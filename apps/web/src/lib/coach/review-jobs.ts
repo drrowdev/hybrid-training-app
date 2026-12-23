@@ -86,7 +86,8 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
         const before = checkpoint.stage?.step;
         const after = next.stage?.step;
         const continued = checkpoint.stage?.step === "strategy" && next.stage?.step === "strategy" &&
-          (next.stage.partial?.prescriptions.length ?? 0) > (checkpoint.stage.partial?.prescriptions.length ?? 0);
+          ((!checkpoint.stage.decision && !checkpoint.stage.partial && !!next.stage.decision) ||
+            (!checkpoint.stage.partial && !!next.stage.partial?.prescriptions.length));
         const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
           continued ||
           (checkpoint.stage?.step === "strategy" && !checkpoint.stage.retry && next.stage?.step === "strategy" && next.stage.retry) ||

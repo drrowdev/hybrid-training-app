@@ -131,10 +131,15 @@ describe("requested assessments without changing goals", () => {
     reassess: "Compare effort at the next matching session.", question: null, raceActions: [], returnReasons: [] };
   const frequency = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly", why: "Keep frequency.",
     expected: "Retain pressing strength.", review: "Compare effort at the same load." };
-  const page = (prescriptions: object[], more = false) => ({ prescriptions, more });
-  const strategy = (decision = "revise", prescriptions: object[] = [{ from: first.from, until: first.until, check: frequency, slotMinutes: 30 }], more = false) =>
-    answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart.",
-      ...page(decision === "revise" ? prescriptions : [], more) }), 0.07);
+  const strategy = (decision = "revise") =>
+    answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart." }), 0.07);
+  const page = (rows: { from: string; until: string; check: typeof frequency; slotMinutes: number | null }[] =
+    [{ from: first.from, until: first.until, check: frequency, slotMinutes: 30 }], more = false) =>
+    answer(JSON.stringify({ more, prescriptions: rows.map(({ from, until, check, slotMinutes }) => {
+      const { modality, why, expected, review, metric, ...rest } = check;
+      return { from, until, modality, rationale: { why, expected, review, tradeoff: null },
+        checks: [{ ...rest, metric: metric === "sessions" && modality === "strength" ? "splitSessions" : metric, slotMinutes }] };
+    }) }), 0.03);
   const programme = (phase = change, item: object = frequency, correction = false) => answer(JSON.stringify({ id: "staged", ...(correction ? { assessment: advice } : {}),
     phases: [{ ...phase, commitments: [item] }], doses: [], assumptions: [], tradeoffs: [] }), 0.09);
 
@@ -145,12 +150,13 @@ describe("requested assessments without changing goals", () => {
     const rows = [{ from: first.from, until: first.until, check, slotMinutes: null }];
     const bySport = [{ modality: "strength", explanation: "Your usual lifts need more time than the current plan allows." },
       { modality: "swim", explanation: "Keep the pool time you handled last week." }];
-    const decision = JSON.parse(strategy("revise", rows).text);
+    const decision = JSON.parse(strategy().text);
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockResolvedValueOnce(answer(JSON.stringify({ ...decision, bySport })))
+      .mockResolvedValueOnce(page(rows))
       .mockResolvedValueOnce(programme(change, check));
     await start({ text });
-    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
     const [saved] = await replies.seasonProposals("1970-01-01", 1);
     expect(saved?.candidate.phases[0]?.commitments).toContainEqual(expect.objectContaining(check));
     const [message] = await replies.says("1970-01-01", 1);
@@ -158,13 +164,14 @@ describe("requested assessments without changing goals", () => {
       advice.recommendation, advice.rationale, advice.reassess, ...bySport.map((entry) => entry.explanation),
     ]);
     expect(message?.sections?.slice(-2).map(({ label }) => label)).toEqual(["Strength", "Swimming"]);
-    expect(ask).toHaveBeenCalledTimes(4);
+    expect(ask).toHaveBeenCalledTimes(5);
   });
 
   it("DC-K4: resumes only the interrupted season stage and validates the saved programme without another model call", async () => {
     const { start, deliver, deliveries, ask, replies, tables, status, jobs, store } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations, 0.05))
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late")).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(page())
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late")).mockResolvedValueOnce(programme());
     await start({ text });
     await Promise.all([deliver(deliveries[0]!), deliver(deliveries[0]!)]);
@@ -174,20 +181,21 @@ describe("requested assessments without changing goals", () => {
     await jobs.resume(deliveries[1]!);
     await deliver(deliveries[2]!);
     await deliver(deliveries[3]!);
-    expect(await status()).toMatchObject({ resumable: true });
-    await jobs.resume(deliveries[3]!);
     await deliver(deliveries[4]!);
+    expect(await status()).toMatchObject({ resumable: true });
+    await jobs.resume(deliveries[4]!);
+    await deliver(deliveries[5]!);
     expect(await status()).toMatchObject({ active: true, checking: true });
     expect(tables.coach_proposals).toHaveLength(0);
     expect(await replies.says("1970-01-01", 10)).toEqual([]);
-    await deliver(deliveries[5]!);
-    await deliver(deliveries[5]!);
-    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy", "programme", "programme"]);
+    await deliver(deliveries[6]!);
+    await deliver(deliveries[6]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "strategy_page", "programme", "programme"]);
     expect(ask.mock.calls[2]![1].prepared.body).toContain(findings.strengths);
     expect(ask.mock.calls[4]![1].prepared.body).toContain("Keep two exposures");
     expect(ask.mock.calls.slice(1).every(([config]) => config.maxOutputTokens < 16000)).toBe(true);
     expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([
-      { costUsd: 0.02, for: "reply" }, { costUsd: 0.05, for: "season" }, { costUsd: 0.07, for: "season" }, { costUsd: 0.09, for: "season" },
+      { costUsd: 0.02, for: "reply" }, { costUsd: 0.05, for: "season" }, { costUsd: 0.07, for: "season" }, { costUsd: 0.03, for: "season" }, { costUsd: 0.09, for: "season" },
     ]);
     expect((await replies.seasonProposals("1970-01-01", 1))[0]?.candidate.phases[0]?.commitments).toEqual([{ ...frequency, from: first.from, until: first.until, slotMinutes: 30 }]);
     expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
@@ -241,19 +249,19 @@ describe("requested assessments without changing goals", () => {
     };
     try {
       ask.mockResolvedValueOnce(route()).mockImplementationOnce(slow(answer(observations)))
-        .mockImplementationOnce(slow(strategy())).mockImplementationOnce(slow(programme()));
+        .mockImplementationOnce(slow(strategy())).mockImplementationOnce(slow(page())).mockImplementationOnce(slow(programme()));
       await start({ text });
-      for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
-      expect(ask.mock.calls.slice(1).map(([config]) => config.timeoutMs)).toEqual([280_000, 280_000, 280_000]);
+      for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+      expect(ask.mock.calls.slice(1).map(([config]) => config.timeoutMs)).toEqual([280_000, 280_000, 280_000, 280_000]);
       const original = deps.readExport;
       deps.readExport = async () => ({ ok: false });
-      await deliver(deliveries[3]!);
+      await deliver(deliveries[4]!);
       expect(await status()).toMatchObject({ resumable: true, outcome: { code: "export" } });
       expect(tables.coach_proposals).toHaveLength(0);
       deps.readExport = original;
-      await jobs.resume(deliveries[3]!);
-      await deliver(deliveries[4]!);
-      expect(ask).toHaveBeenCalledTimes(4);
+      await jobs.resume(deliveries[4]!);
+      await deliver(deliveries[5]!);
+      expect(ask).toHaveBeenCalledTimes(5);
       expect(tables.coach_proposals).toHaveLength(1);
       expect(await status()).toBeNull();
     } finally { vi.useRealTimers(); }
@@ -289,9 +297,7 @@ describe("requested assessments without changing goals", () => {
 
   it("rejects an inconsistent question before paying for a continuation page", async () => {
     const { start, deliver, deliveries, ask, tables } = await background();
-    const rows = Array.from({ length: 3 }, (_, i) => ({ from: first.from, until: first.until,
-      check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
-    const draft = strategy("revise", rows, true);
+    const draft = strategy();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(draft.text), question: "Private question?" })))
       .mockResolvedValueOnce(strategy("keep"));
@@ -307,11 +313,11 @@ describe("requested assessments without changing goals", () => {
   it("DC-K4: gives the correction only the missing swim field and its phase dates, not raw draft text", async () => {
     const { start, deliver, deliveries, ask, tables } = await background();
     const bad = { ...change, objective: "Private rejected text", targets: { ...change.targets, swim: 50 }, longestSwimMetres: undefined };
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page())
       .mockResolvedValueOnce(programme(bad)).mockResolvedValueOnce(programme(change, frequency, true));
     await start({ text });
-    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
-    const call = ask.mock.calls[4]![1];
+    for (let i = 0; i < 7; i++) await deliver(deliveries[i]!);
+    const call = ask.mock.calls[5]![1];
     expect(call.format).toBe("programme_correction");
     expect(call.prepared.payload.brief?.training).toMatchObject({ invalidPhases: [
       { from: first.from, until: first.until, missing: "longestSwimMetres", swimMinutes: 50 },
@@ -326,12 +332,12 @@ describe("requested assessments without changing goals", () => {
       until: addDaysToYmd(weekStart, 6),
       objective: "Private rejected text", targets: { ...change.targets, swim: 50 }, longestSwimMetres: undefined }));
     expect(phases.length).toBeGreaterThan(12);
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page())
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "long", phases, doses: [], assumptions: [], tradeoffs: [] })))
       .mockResolvedValueOnce(programme(change, frequency, true));
     await start({ text });
-    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
-    const call = ask.mock.calls[4]![1];
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
+    const call = ask.mock.calls[5]![1];
     expect(call.prepared.payload.brief?.training).toMatchObject({ invalidPhases: phases.map(({ from, until }) => ({ from, until })) });
     expect(call.prepared.body).not.toContain("Private rejected text");
   });
@@ -342,13 +348,13 @@ describe("requested assessments without changing goals", () => {
     const near = { from: first.from, until: first.until, check: frequency, slotMinutes: 30 };
     const far = { ...near, from: later.from, until: later.until };
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(strategy("revise", [near, far, far]))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page([near, far, far]))
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "staged", phases: [change, { ...later, commitments: [frequency] }],
         doses: [], assumptions: [], tradeoffs: [] })));
     await start({ text });
-    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme"]);
-    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "programme"]);
+    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({
       seasonStrategy: { prescriptions: [{ from: first.from, until: first.until }] },
     });
     const [saved] = await replies.seasonProposals("1970-01-01", 1);
@@ -362,22 +368,22 @@ describe("requested assessments without changing goals", () => {
     const rows = Array.from({ length: 13 }, (_, i) => ({ from: first.from, until: first.until,
       check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(strategy("revise", rows, true))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page(rows, true))
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
-      .mockResolvedValueOnce(answer(JSON.stringify(page([{ ...rows[0]!, check: { ...rows[0]!.check, minimum: 3 } }]))))
+      .mockResolvedValueOnce(page([{ ...rows[0]!, check: { ...rows[0]!.check, minimum: 3 } }]))
       .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: rows.length, from: first.from, until: first.until }] })))
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late"));
     await start({ text });
-    for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
     expect(await status()).toMatchObject({ resumable: true });
     expect(JSON.stringify(await status())).not.toContain("lift-0");
-    await jobs.resume(deliveries[2]!);
-    for (let i = 3; i < 6; i++) await deliver(deliveries[i]!);
+    await jobs.resume(deliveries[3]!);
+    for (let i = 4; i < 7; i++) await deliver(deliveries[i]!);
     expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([
-      undefined, "athlete", "strategy", "strategy_page", "strategy_page", "overlap_repair", "programme",
+      undefined, "athlete", "strategy", "strategy_page", "strategy_page", "strategy_page", "overlap_repair", "programme",
     ]);
-    expect(ask.mock.calls[3]![1].prepared.body).toBe(ask.mock.calls[4]![1].prepared.body);
-    expect(ask.mock.calls[6]![1].prepared.payload.brief?.training).toMatchObject({
+    expect(ask.mock.calls[4]![1].prepared.body).toBe(ask.mock.calls[5]![1].prepared.body);
+    expect(ask.mock.calls[7]![1].prepared.payload.brief?.training).toMatchObject({
       seasonStrategy: { prescriptions: rows.map(({ check }) => ({ slug: check.slug })) },
     });
     expect(tables.coach_proposals).toHaveLength(0);
@@ -388,32 +394,82 @@ describe("requested assessments without changing goals", () => {
     const rows = (n: number) => Array.from({ length: 12 }, (_, i) => ({ from: first.from, until: first.until,
       check: { ...frequency, metric: "movement", slug: `lift-${n}-${i}` }, slotMinutes: null }));
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(strategy("revise", rows(0), true));
-    ask.mockResolvedValueOnce(answer(JSON.stringify(page(rows(1), true))));
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page(rows(0), true));
+    ask.mockResolvedValueOnce(page(rows(1), true));
     await start({ text });
-    for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
-    await deliver(deliveries[2]!);
-    expect(deliveries).toHaveLength(3);
-    expect(ask).toHaveBeenCalledTimes(4);
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    await deliver(deliveries[3]!);
+    expect(deliveries).toHaveLength(4);
+    expect(ask).toHaveBeenCalledTimes(5);
     expect(await status()).toMatchObject({ active: false, resumable: false, outcome: { code: "strategy_incomplete", assessmentSaved: true } });
-    expect((await jobs.resume(deliveries[2]!)).status).toBe(409);
+    expect((await jobs.resume(deliveries[3]!)).status).toBe(409);
     const messages = await replies.says("1970-01-01", 10);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.sections?.map(({ text }) => text)).toEqual(Object.values(JSON.parse(observations)));
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
-  it("DC-K4: completes more than 48 distinct checks without paging or losing a promise", async () => {
-    const { start, deliver, deliveries, ask, replies } = await background();
-    const rows = Array.from({ length: 49 }, (_, i) => ({ from: first.from, until: first.until,
-      check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(strategy("revise", [...rows, rows[0]!])).mockResolvedValueOnce(programme(change, rows[0]!.check));
+  it("DC-K4: resumes a large grouped prescription without regenerating advice or publishing incomplete work", async () => {
+    const { start, deliver, deliveries, ask, replies, jobs, status, tables } = await background();
+    const cutoff = new CoachProviderError("bad_response", "incomplete", 200, "output_limit");
+    const rationale = { why: "The recorded sessions fit this schedule.", expected: "Maintain pressing strength.",
+      review: "Compare the final working sets at the same load.", tradeoff: null };
+    const checks = [
+      { metric: "fullBodySessions", minimum: 2, sets: 6, slotMinutes: 30, day: null, timing: "weekly" },
+      { metric: "trainingDays", minimum: 2, slotMinutes: 30, day: null, timing: "weekly" },
+      { metric: "movement", slug: "bench-press-flat", minimum: 1, sets: 3, reps: "4-6", restSeconds: 120, then: null, day: null, timing: "weekly" },
+    ];
+    const grouped = { from: first.from, until: first.until, modality: "strength", rationale, checks };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockRejectedValueOnce(cutoff).mockResolvedValueOnce(answer(JSON.stringify({ prescriptions: [grouped], more: false })))
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "p", phases: [{ ...change, commitments: [] }], doses: [], assumptions: [], tradeoffs: [] })));
     await start({ text });
-    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme"]);
+    for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { code: "output_limit" } });
+    expect(tables.coach_proposals).toHaveLength(0);
+    expect(await replies.says("1970-01-01", 10)).toEqual([]);
+    await jobs.resume(deliveries[2]!);
+    for (let i = 3; i < 6; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "strategy_page", "programme"]);
+    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({ savedStrategy: { recommendation: advice.recommendation } });
+    expect(ask.mock.calls[4]![1].prepared.body).toBe(ask.mock.calls[3]![1].prepared.body);
+    expect(ask.mock.calls[4]![0].maxOutputTokens).toBeGreaterThan(ask.mock.calls[3]![0].maxOutputTokens);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.phases[0]?.commitments).toMatchObject([
+      { metric: "fullBodySessions", slotMinutes: 30, sets: 6, why: rationale.why },
+      { metric: "trainingDays", minimum: 2, review: rationale.review },
+      { metric: "movement", slug: "bench-press-flat", sets: 3, reps: "4-6", restSeconds: 120, expected: rationale.expected },
+    ]);
+    expect(await status()).toBeNull();
+  });
+
+  it("DC-K4: an oversized repeated rationale survives the programme handoff, JSONB round trip and approval", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, deps, store } = await background();
+    const checks = Array.from({ length: 49 }, (_, i) => ({
+      metric: "movement", slug: `lift-${i}`, minimum: 1, timing: "weekly", day: null, then: null, sets: 2, reps: "4-6", restSeconds: 90 }));
+    const rationale = { why: "Evidence from the prior lifting block. ".repeat(30).trim(),
+      expected: frequency.expected, review: frequency.review, tradeoff: "Leave out accessories." };
+    const group = { from: first.from, until: first.until, modality: "strength", rationale, checks: [...checks, checks[0]!] };
+    const compact = answer(JSON.stringify({ prescriptions: [group], more: false }));
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(compact)
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "compact", phases: [{ ...change, commitments: [] }], doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "programme"]);
+    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({
+      seasonStrategy: { reasons: [rationale], prescriptions: checks.map(({ slug }) => ({ slug, reasonRef: 0 })) },
+    });
+    const row = tables.coach_proposals![0]!;
+    expect(Buffer.byteLength(JSON.stringify(row.items))).toBeLessThan(60_000);
+    row.items = jsonbReordered(JSON.parse(JSON.stringify(row.items)));
     const [saved] = await replies.seasonProposals("1970-01-01", 1);
-    expect(saved?.candidate.phases[0]?.commitments?.map((entry) => entry.slug)).toEqual(rows.map((row) => row.check.slug));
+    expect(Buffer.byteLength(JSON.stringify(saved!.candidate))).toBeGreaterThan(60_000);
+    const written = saved!.candidate.phases[0]!.commitments!;
+    expect(written.map((entry) => entry.slug)).toEqual(checks.map((entry) => entry.slug));
+    expect(written.every((entry) => entry.why === rationale.why && entry.tradeoff === rationale.tradeoff)).toBe(true);
+    expect((await applyRequest(deps, { proposalId: saved!.id })).body.kind).toBe("applied");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toEqual(written);
   });
 
   it("DC-K4: after a cutoff, repair overlaps by reference without regenerating a completed strategy", async () => {
@@ -421,7 +477,7 @@ describe("requested assessments without changing goals", () => {
     const row = { from: first.from, until: first.until, check: frequency, slotMinutes: 30 };
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockRejectedValueOnce(new CoachProviderError("bad_response", "incomplete", 200, "output_limit"))
-      .mockResolvedValueOnce(strategy("revise", [row, { ...row, check: { ...frequency, minimum: 3 } }]))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page([row, { ...row, check: { ...frequency, minimum: 3 } }]))
       .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: 1, from: row.from, until: row.until }] })))
       .mockResolvedValueOnce(programme());
     await start({ text });
@@ -433,9 +489,10 @@ describe("requested assessments without changing goals", () => {
     await deliver(deliveries[3]!);
     await deliver(deliveries[4]!);
     await deliver(deliveries[5]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "overlap_repair", "programme"]);
-    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({ disputed: [{ ref: 0 }, { ref: 1 }] });
-    expect(ask.mock.calls[5]![1].prepared.payload.brief?.training).toMatchObject({
+    await deliver(deliveries[6]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "strategy_page", "overlap_repair", "programme"]);
+    expect(ask.mock.calls[5]![1].prepared.payload.brief?.training).toMatchObject({ disputed: [{ ref: 0 }, { ref: 1 }] });
+    expect(ask.mock.calls[6]![1].prepared.payload.brief?.training).toMatchObject({
       seasonStrategy: { recommendation: findings.recommendation, prescriptions: [{ minimum: 2, slotMinutes: 30 }] },
     });
     expect(tables.coach_proposals).toHaveLength(1);
@@ -445,14 +502,14 @@ describe("requested assessments without changing goals", () => {
     const { start, deliver, deliveries, ask, replies, status, tables } = await background();
     const scope = { from: first.from, until: first.until, check: { ...frequency, metric: "fullBodySessions" } };
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(strategy("revise", [{ ...scope, slotMinutes: null }]))
-      .mockResolvedValueOnce(strategy("revise", [{ ...scope, slotMinutes: 50 }]))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page([{ ...scope, slotMinutes: null }]))
+      .mockResolvedValueOnce(page([{ ...scope, slotMinutes: 50 }]))
       .mockResolvedValueOnce(programme(change, { ...frequency, modality: "swim" }))
       .mockResolvedValueOnce(programme(change, { ...frequency, modality: "swim" }, true));
     await start({ text });
-    for (let i = 0; i < 7; i++) await deliver(deliveries[i]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "programme", "programme_correction"]);
-    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({ invalidFields: ["slot"] });
+    for (let i = 0; i < 8; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "strategy_page", "programme", "programme_correction"]);
+    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({ invalidFields: ["slot"] });
     expect(await status()).toMatchObject({ resumable: false, outcome: { issue: "commitments" } });
     expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
     expect(tables.coach_proposals).toHaveLength(0);
@@ -464,16 +521,16 @@ describe("requested assessments without changing goals", () => {
     const check = { ...frequency, metric: "fullBodySessions" };
     const scope = { from: first.from, until: first.until, check, slotMinutes: 45 };
     const accessory = { ...frequency, modality: "swim", minimum: 1 };
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy("revise", [scope]))
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page([scope]))
       .mockResolvedValueOnce(programme(change, { ...accessory, minimum: 0 }))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: 1 }] })))
       .mockResolvedValueOnce(programme({ ...change, targets: { ...change.targets, strength: 100 } }, accessory, true));
     await start({ text });
-    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
     expect(tables.coach_proposals).toHaveLength(0);
-    await deliver(deliveries[5]!);
     await deliver(deliveries[6]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "minimum_repair", "programme_correction"]);
+    await deliver(deliveries[7]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "programme", "minimum_repair", "programme_correction"]);
     expect(ask.mock.calls.at(-1)![1].prepared.payload.brief?.training).toMatchObject({
       prescription: { commitments: expect.arrayContaining([expect.objectContaining({ value: 1, decision: expect.objectContaining(check) })]) },
     });
@@ -489,17 +546,17 @@ describe("requested assessments without changing goals", () => {
     const { start, deliver, deliveries, ask, replies, status, jobs, tables } = await background();
     const items = [{ ...frequency, minimum: 0, why: "Maintain two sessions." },
       { ...frequency, metric: "trainingDays", modality: "swim", minimum: 0, why: "Pool work is optional this week." }];
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page())
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "d", phases: [{ ...change, commitments: items }], doses: [], assumptions: [], tradeoffs: [] })))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: items.map((item, i) => ({ ref: `c${i}`, commitment: { ...item, metric: "minutes", minimum: 10 } })) })))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c1", minimum: null }, { ref: "c0", minimum: 2 }] })));
     await start({ text });
-    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
     expect(await status()).toMatchObject({ resumable: true });
     expect(tables.coach_proposals).toHaveLength(0);
-    await jobs.resume(deliveries[4]!);
-    await deliver(deliveries[5]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "minimum_repair", "minimum_repair"]);
+    await jobs.resume(deliveries[5]!);
+    await deliver(deliveries[6]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "programme", "minimum_repair", "minimum_repair"]);
     const [proposal] = await replies.seasonProposals("1970-01-01", 1);
     expect(proposal?.candidate.phases[0]?.commitments).toEqual([{ ...frequency, from: first.from, until: first.until, slotMinutes: 30 }]);
     expect(proposal?.preview.lines.some(({ text }) => text.includes(items[1]!.why))).toBe(true);
@@ -508,31 +565,31 @@ describe("requested assessments without changing goals", () => {
 
   it("stops offering paid retries after repeated invalid repairs, retaining the private checkpoint", async () => {
     const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page())
       .mockResolvedValueOnce(programme(change, { ...frequency, minimum: 0 }))
       .mockResolvedValue(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: -1 }] })));
     await start({ text });
-    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
-    await jobs.resume(deliveries[4]!);
-    await deliver(deliveries[5]!);
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
+    await jobs.resume(deliveries[5]!);
+    await deliver(deliveries[6]!);
     expect(await status()).toMatchObject({ resumable: false });
-    expect(await jobs.resume(deliveries[5]!)).toMatchObject({ status: 409 });
+    expect(await jobs.resume(deliveries[6]!)).toMatchObject({ status: 409 });
     expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
     expect(tables.coach_proposals).toHaveLength(0);
-    expect(deliveries).toHaveLength(6);
+    expect(deliveries).toHaveLength(7);
   });
 
   it("DC-K4: repairs only the invalid item after a staged programme correction", async () => {
     const { start, deliver, deliveries, ask, tables, status } = await background();
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page())
       .mockResolvedValueOnce(programme({ ...change, targets: { ...change.targets, strength: 0 } }))
       .mockResolvedValueOnce(programme(change, { ...frequency, restSeconds: 30 }, true))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: frequency }] })));
     await start({ text });
-    for (let i = 0; i < 7; i++) await deliver(deliveries[i]!);
-    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "programme_correction", "commitment_repair"]);
-    expect(ask.mock.calls[4]![1].prepared.body).toContain("firstDraft");
-    expect(ask.mock.calls[5]![1].prepared.body).not.toContain("firstDraft");
+    for (let i = 0; i < 8; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy_page", "programme", "programme_correction", "commitment_repair"]);
+    expect(ask.mock.calls[5]![1].prepared.body).toContain("firstDraft");
+    expect(ask.mock.calls[6]![1].prepared.body).not.toContain("firstDraft");
     expect(tables.coach_proposals).toHaveLength(1);
     expect(await status()).toBeNull();
   });

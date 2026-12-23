@@ -56,16 +56,19 @@ const programme = {
   doses: list(object({ event: text, modality, minimum: doseRef, recommended: doseRef, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
 };
-// Require an explicit choice of lifting content rather than letting a
-// generic session count stand for a full-body prescription.
-const strategyDecision = { anyOf: [
-  object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality: choice(decisionModalities.filter((key) => key !== "strength")), day, ...common }),
-  object({ timing: common.timing, metric: choice(["minutes", "trainingDays", "splitSessions"]), modality: choice(["strength"]), day,
-    minimum: floor, rationale: common.rationale }),
-  ...decision.anyOf.slice(1),
+// Dates, sport and rationale belong to the decision, not every measurement.
+const measure = { minimum: floor, timing: common.timing };
+const movement = { day, sets: exercise.sets, reps: exercise.reps, restSeconds: exercise.restSeconds, ...measure };
+const checks = { anyOf: [
+  object({ metric: choice(["minutes", "longestMetres"]), day, ...measure }),
+  object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays", "splitSessions"]), day, ...measure }),
+  object({ sets: nullable(floor), metric: choice(["fullBodySessions"]), slotMinutes: floor, day, ...measure }),
+  object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor }),
+  object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
+  object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
 ] };
 const prescription = { anyOf: [
-  object({ check: strategyDecision, from: text, until: text, slotMinutes: nullable(floor) }),
+  object({ checks: list(checks), modality, from: text, until: text, rationale }),
   object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
 ] };
 const page = {
@@ -75,7 +78,7 @@ const page = {
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice, ...page }),
+  strategy: object({ direction: text, ...advice }),
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
@@ -86,8 +89,8 @@ const schemas = {
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
-    { ...schemas[name], $defs: name === "strategy" || name === "strategy_page" ? { rationale, prescription }
+  const schema = name === "athlete" || name === "strategy" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
+    { ...schemas[name], $defs: name === "strategy_page" ? { prescription }
       : name === "commitment_repair" ? { rationale } : { rationale, dose } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

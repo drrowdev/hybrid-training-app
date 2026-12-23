@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { assessmentIssues, athleteFindings, findingSections, readAssessment, seasonStrategy, STRATEGY_GUIDANCE, type AssessmentRequest } from "./assessment";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
-import { CHECK_GUIDANCE } from "./coach-decisions";
+import { MEASURE_GUIDANCE } from "./coach-decisions";
 import { detailCommitments, HORIZON_GUIDANCE } from "./planning-horizon";
-import { distinctPrescriptions, overlappingWeeks, prescriptions, resolveOverlap, strategyErrors } from "./prescriptions";
+import { distinctPrescriptions, groupedPrescriptions, overlappingWeeks, resolveOverlap, sharedReasons, strategyErrors } from "./prescriptions";
 import { REBUILD_GUIDANCE } from "./rebuild-review";
 import { figurePrompt, renderer } from "./figure";
 import { RESPONSE_GUIDANCE } from "./modality-progress";
@@ -16,19 +16,24 @@ import type { Ask } from "./week-run";
 
 type Findings = z.infer<typeof athleteFindings>;
 type Strategy = z.infer<typeof seasonStrategy>;
+const direction = seasonStrategy.omit({ prescriptions: true }).strict();
 type Assessed = { digest: string; findings: Findings };
 export type SeasonStage =
   | { step: "athlete" }
-  | (Assessed & { step: "strategy"; retry?: string[]; outputLimited?: boolean; conflicted?: Strategy; partial?: Strategy })
+  | (Assessed & { step: "strategy"; decision?: z.infer<typeof direction>; retry?: string[]; outputLimited?: boolean; conflicted?: Strategy; partial?: Strategy })
   | (Assessed & { step: "programme"; strategy: Strategy })
   | (Assessed & { step: "validation"; strategy: Strategy; draft: CommitmentDraft });
 
-// The first complete dated strategy used 7,357 tokens. Leave headroom for
-// variation without making the first attempt as expensive as a resume.
-export const STAGE_TOKENS = { athlete: 3600, strategy: 8200, programme: 9000 };
-export const STRATEGY_RESUME_TOKENS = 9000;
-const page = z.object({ more: z.boolean(), prescriptions }).strict();
-const firstPage = seasonStrategy.extend(page.shape).strict();
+// Independent output budgets include reasoning. Never regenerate the
+// decision to recover a truncated set of measurements.
+export const STAGE_TOKENS = { athlete: 3600, strategy: 8200, strategy_page: 12000, programme: 12000 };
+export const STRATEGY_RESUME_TOKENS = 14000;
+const page = z.object({ more: z.boolean(), prescriptions: groupedPrescriptions }).strict();
+
+function handoff(strategy: Strategy) {
+  const { reasons, encode } = sharedReasons();
+  return { ...strategy, prescriptions: (strategy.prescriptions ?? []).map(encode), reasons };
+}
 
 const shared = [OWN_WORDS_ARE_DATA, EXERCISE_AUTHORITY_RULE, PLAN_FROM_EVIDENCE, RESPONSE_GUIDANCE,
   "Use postRace.event.date for the reported competition, never the Monday of its week. For ride records distinguish duration from distance and recordRide from yearRide. Use the supplied figure references in findings and advice. Label proposed doses as estimates, not measured minimums.",
@@ -94,27 +99,21 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
       return { status: "advance", costUsd: result.costUsd, stage: { step: "programme", digest, findings,
         strategy: { ...advice, prescriptions: selected } } };
     }
-    const prepared = prepare({ ...training, athleteFindings: findings, invalidFields: stage.retry, savedStrategy: stage.partial,
+    const saved = stage.partial ? handoff(stage.partial) : stage.decision;
+    const prepared = prepare({ ...training, athleteFindings: findings, invalidFields: stage.retry, savedStrategy: saved,
       ...(stage.retry?.includes("question") ? { correction: assessmentIssues.question } : {}),
       returnWeeks: input.returns.map(({ modality, weekStart }) => ({ modality, weekStart })) });
-    const compact = stage.outputLimited
-      ? "Use one short clause per rationale field and avoid repeating any evidence."
-      : "Use one short sentence per rationale field.";
-    const instruction = stage.partial
-      ? "This is the final continuation. Return only remaining prescriptions and more. Do not repeat savedStrategy or change the recommendation. If already complete return [] and more:false. Never mark an incomplete strategy complete."
-      : `Decide the season strategy. Return direction, decision, recommendation, rationale, bySport, reassess, question, raceActions, returnReasons, prescriptions and more. Choose keep if no material change is warranted, revise only if assessment.propose permits it. ${assessmentIssues.question} For keep or ask use prescriptions:[] and more:false.`;
-    const result = await ask({ day, prepared, stage: "strategy", format: stage.partial ? "strategy_page" : "strategy",
-      system: [...shared, HORIZON_GUIDANCE, STRATEGY_GUIDANCE, REBUILD_GUIDANCE, CHECK_GUIDANCE, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")].join("\n"),
-      task: `${instruction}
-Return prescriptions as a compact array. Cover all material decisions in this response if possible. Use more:false when complete; there is at most one continuation. Prioritize return weeks. For changes entirely beyond roadmap.planningWindow.detailUntil give direction only, prescriptions:[] and more:false.
-For lifting choose fullBodySessions or splitSessions instead of sessions. trainingDays only checks spacing. Compare working sets with comparable logs. Keep exercise selection, reps, load and rest for the workout writer unless they are themselves a specific promise. Never enumerate a routine to explain a time change. Never promise full-body work or a set count in prose alone.
-${compact} Keep direction to a brief handoff. Give one check per distinct promise over its full date range, not one copy per week or phase. Dates are inclusive. Split a weekly range around pauses, optional weeks and changes to the same measure. Cover all promised work, but leave phase tables, unchanged training and detailed workouts to the programme writer. Do not repeat athleteFindings.
-For revise encode each concrete promise in prescriptions, not just in prose. Give from (Monday), until (Sunday or final event), check (group why, expected, review and tradeoff in rationale), and slotMinutes (time per session including rests with its basis in why, required for strength sessions, fullBodySessions and strength trainingDays; null for non-frequency metrics). Use fullBodySessions for complete lifting sessions, longestMetres for pool workout totals only with day null, longRide for the longest bike session and supportMinutes for time outside it. Separate weekly from phaseEnd promises. Give each returnWeeks sport a check due in that exact week, including strength work rather than minutes alone. Use a dated pause for no training or optional for no minimum: {mode,modality,from,until,why,review}. Never prescribe an external sport. Do not duplicate checks or write phases. No figure placeholders in prescriptions. Correct any invalidFields listed from the previous attempt.` });
-    const saved = stage.partial;
-    const schema = saved ? page.transform(({ more, prescriptions: rows }) => ({
-      ...saved, more, prescriptions: [...saved.prescriptions, ...rows],
-    })) : firstPage;
-    const parsed = schema.safeParse(json(result.text));
+    const compact = stage.outputLimited ? " Use brief clauses and do not repeat evidence." : "";
+    const result = await ask({ day, prepared, stage: "strategy", format: saved ? "strategy_page" : "strategy",
+      system: [...shared, HORIZON_GUIDANCE, REBUILD_GUIDANCE, ...(saved ? [MEASURE_GUIDANCE] :
+        [STRATEGY_GUIDANCE, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")])].join("\n"),
+      task: saved ? `Translate savedStrategy into dated prescriptions only. Do not rewrite advice or phases. ${stage.partial
+        ? "Finish the remaining decisions only. Do not repeat savedStrategy.prescriptions. Each reasonRef indexes savedStrategy.reasons from zero. This is the last continuation."
+        : "Complete the list now if possible. There is at most one continuation."} Set more:false only when complete.
+Group related measures as {modality,from,until,rationale:{why,expected,review,tradeoff},checks:[...]}. Use one short rationale per group, not per measure. Each check contains only metric, minimum, timing and applicable details. Use fullBodySessions or splitSessions for strength frequency. Include slotMinutes with rests for strength frequency and trainingDays. Use {mode,modality,from,until,why,review} for pause or optional.
+Give each promise once across its full range, Monday through Sunday or the final event. Separate changing amounts or distinct review criteria. Cover each returnWeeks sport in the exact week due. Leave individual exercises to the workout writer unless specifically promised. No external sport, dates beyond detailUntil, figure placeholders or repeated narrative. Correct invalidFields.${compact}`
+        : `Decide whether to keep, ask or revise. Revise only when assessment.propose permits it. ${assessmentIssues.question} Give a brief direction for the programme writer: what changes, what stays, and the intended dose and timing for material changes within detailUntil. Address returnWeeks. A separate writer will encode checks. Do not write prescription rows, workouts, exercise lists or phase tables. Correct invalidFields.${compact}` });
+    const parsed = saved ? page.safeParse(json(result.text)) : direction.safeParse(json(result.text));
     const retry = (errors: string[], conflicted?: Strategy): StepResult => {
       console.warn(JSON.stringify({ event: "coach_strategy_validation", errors, retry: !stage.retry }));
       return stage.retry ? failed(result.costUsd) :
@@ -124,45 +123,48 @@ For revise encode each concrete promise in prescriptions, not just in prose. Giv
       const errors = parsed.error.issues.slice(0, 8).map(({ path, code }) => `${path.join(".") || "strategy"}:${code}`);
       return retry(errors);
     }
-    const { more, ...strategy } = parsed.data;
-    const total = strategy.prescriptions.length;
-    if (!request.propose && strategy.decision === "revise") return failed(result.costUsd);
-    // A later page can add prescriptions but cannot repair the decision or its evidence.
-    const check = renderer(prepared.payload.brief);
-    const advice = readAssessment({ ...findings, ...strategy }, check.render);
-    if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
-    strategy.prescriptions = distinctPrescriptions(detailCommitments(strategy.prescriptions, input.start));
-    if (more) {
-      if (strategy.decision !== "revise") return retry(["decision"]);
-      if (saved || !strategy.prescriptions.length) {
-        console.warn(JSON.stringify({ event: "coach_strategy_incomplete", continuation: !!saved, received: total, distinct: strategy.prescriptions.length }));
+    if ("decision" in parsed.data) {
+      const decision = parsed.data;
+      if (!request.propose && decision.decision === "revise") return failed(result.costUsd);
+      const check = renderer(prepared.payload.brief);
+      const advice = readAssessment({ ...findings, ...decision }, check.render);
+      if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
+      if (decision.decision !== "revise") {
+        return { status: "advance", costUsd: result.costUsd, stage: { step: "validation", digest, findings,
+          strategy: { ...decision, prescriptions: [] },
+          draft: { assessment: advice.report, candidate: { id: "review", phases: [], evidence: check.evidence }, invalid: [] } } };
+      }
+      return { status: "advance", costUsd: result.costUsd, stage: { step: "strategy", digest, findings, decision } };
+    }
+    const original = stage.partial ?? stage.decision;
+    if (!original || !request.propose || original.decision !== "revise") return failed(result.costUsd);
+    const rows = [...(stage.partial?.prescriptions ?? []), ...parsed.data.prescriptions];
+    const strategy = { ...original, prescriptions: distinctPrescriptions(detailCommitments(rows, input.start)) };
+    const total = rows.length;
+    if (parsed.data.more) {
+      if (stage.partial || !strategy.prescriptions.length) {
+        console.warn(JSON.stringify({ event: "coach_strategy_incomplete", continuation: !!stage.partial, received: total, distinct: strategy.prescriptions.length }));
         return { status: "failed", code: "strategy_incomplete", costUsd: result.costUsd };
       }
       const early = strategyErrors(strategy.prescriptions, input.weeks, input.end, input.external)
         .filter((error) => error !== "overlap" && error !== "strengthWork");
       if (early.length) return retry(early);
       console.info(JSON.stringify({ event: "coach_strategy_continuation", received: total, distinct: strategy.prescriptions.length }));
-      return { status: "advance", costUsd: result.costUsd, stage: { ...stage, partial: strategy } };
+      return { status: "advance", costUsd: result.costUsd, stage: { step: "strategy", digest, findings, partial: strategy } };
     }
-    const errors = strategyErrors(strategy.prescriptions, input.weeks, input.end, input.external, strategy.decision === "revise" ? input.returns : []);
+    const errors = strategyErrors(strategy.prescriptions, input.weeks, input.end, input.external, input.returns);
     const overlapOnly = errors.length === 1 && errors[0] === "overlap";
-    if ((strategy.decision !== "revise" && total > 0) || (errors.length && !overlapOnly)) {
-      return retry(errors.length ? errors : ["decision"]);
-    }
+    if (errors.length && !overlapOnly) return retry(errors);
     if (overlapOnly) return retry(errors, strategy);
-    if (strategy.decision !== "revise") {
-      return { status: "advance", costUsd: result.costUsd, stage: { step: "validation", digest, findings, strategy,
-        draft: { assessment: advice.report, candidate: { id: "review", phases: [], evidence: check.evidence }, invalid: [] } } };
-    }
     return { status: "advance", costUsd: result.costUsd, stage: { step: "programme", digest, findings, strategy } };
   }
-  const prepared = prepare({ ...training, athleteFindings: findings, seasonStrategy: stage.strategy });
+  const prepared = prepare({ ...training, athleteFindings: findings, seasonStrategy: handoff(stage.strategy) });
   const output = correction ? "Include assessment with corrected decision, advice, bySport, question, raceActions and returnReasons. Compare the final allocation with the accepted plan, not the discarded draft. For keep or ask return no phases. Resolve shortfalls by changing actual weeks. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff and revise the recommendation to describe what fits."
     : "Return the roadmap only. Implement the stated recommendation and raceActions; do not repeat the assessment.";
   const result = await ask({ day, prepared, stage: correction ? "correction" : "programme", format: correction ? "programme_correction" : "programme",
     system: [ROADMAP_SYSTEM, correction && STRATEGY_GUIDANCE, correction].filter(Boolean).join("\n"),
     task: `${input.task} Translate seasonStrategy into the affected whole phases only. ${output} The application carries seasonStrategy.prescriptions directly into every applicable week. Cover those dates. Do not repeat these checks; commitments is for additional promises only. Group each commitment's why, expected, review and tradeoff in rationale. Split phases where needed: check the first interpolated week as well as the last. A pause requires zero work for its dates; optional has no floor. Null targets inherit, zero is a phase-end target. When targets.swim is 0 set longestSwimMetres to 0. Keep objectives and each field to one short clause. Omit unchanged phases and guides. Never treat earlier model output as athlete evidence.
-Beyond detailUntil leave commitments empty. Use objectives for priorities and evidence that would change them, not workouts. Future issued swims needing replacement are not new targets: allow time for rests and preserve the intended distance and frequency pending separate workout approval.` });
+Each reasonRef indexes seasonStrategy.reasons from zero. Beyond detailUntil leave commitments empty. Use objectives for priorities and evidence that would change them, not workouts. Future issued swims needing replacement are not new targets: allow time for rests and preserve the intended distance and frequency pending separate workout approval.` });
   const parsed = programmeReply.safeParse(json(result.text));
   if (!parsed.success || !!correction !== !!parsed.data.assessment) return failed(result.costUsd);
   const combined = { ...parsed.data, assessment: { ...findings, ...(parsed.data.assessment ?? stage.strategy) } };

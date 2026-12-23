@@ -7264,3 +7264,9 @@ ADR 0125, DC-K4: a season revision pairs one explanation per relevant sport with
 Four successful strategy responses without a programme were consistent with the old four-page ceiling. The logs did not include generated rows. Replace fixed slots with variable-length lists, retain one bounded continuation, and save the independent analysis when strategy generation cannot finish. Keep partial plans private. Compare strength coverage by week, preserve phase objectives beyond 300 characters and include all affected dates in correction feedback (ADR 0125, DC-K4).
 
 Offline fixtures covered 49 distinct checks in one response, duplicate delivery, conflicting rows, an unfinished continuation and a repeated output cutoff. Three saved season proposals retained their in-window coverage after deduplication. No live model evaluation.
+
+## [2026-12-23] fix | Separate season decisions from grouped workout checks
+
+ADR 0125, DC-K4: checkpoint advice before writing prescriptions for revisions. Share one rationale across related measures and resume an interrupted prescription without regenerating the decision. Retain validation, approval fingerprints and spend limits.
+
+Offline stress case: 76 checks, 40 phases. The earlier combined response measured 10,222 tokens with o200k_base. Split responses measured 233 for advice, 4,241 for prescriptions and 4,335 for the programme. The simulated oversized proposal round-tripped through the test store. Three previously exported proposals also restored exactly. These are fixture measurements, not evidence of live model cost or reliability.

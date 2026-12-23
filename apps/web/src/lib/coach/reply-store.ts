@@ -17,6 +17,7 @@ import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
 import type { Redraw } from "./season-redraw";
 import type { SeasonProposal } from "./season-proposal";
 import { assumptionsOf, phasesOf, sayingsOf } from "./season-state";
+import { restoreReasons, sharedReasons } from "./prescriptions";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { storedEvidence, type Evidence } from "./figure";
@@ -330,13 +331,16 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   if (item.assessment !== undefined && !assessment.success) return null;
   const preview = previewOf(item["preview"]);
   if (!suggestion || !preview) return null;
+  const candidate = item.candidate as unknown as RoadmapCandidate;
+  const phases = item.reasons === undefined ? candidate.phases : phasesOf(restoreReasons(item.candidate.phases, item.reasons));
+  if (!phases) return null;
   const replaces = text(item["replaces"]);
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
     ...(assessment.success ? { assessment: assessment.data } : {}),
     ...(typeof item.scheduleKey === "string" ? { scheduleKey: item.scheduleKey } :
       row.status === "pending" && !preview.blocked ? { needsRefresh: true as const } : {}),
-    because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview, ...(replaces ? { replaces } : {}),
+    because: becauseOf(item["because"]), candidate: { ...candidate, phases }, preview, ...(replaces ? { replaces } : {}),
   };
 }
 
@@ -742,9 +746,16 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     },
 
     async keepSeason({ noteId, proposal, costUsd, replaces }) {
-      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview,
-        ...(proposal.assessment ? { assessment: proposal.assessment } : {}), ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) }];
-      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      const item = { kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview,
+        ...(proposal.assessment ? { assessment: proposal.assessment } : {}), ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) };
+      let items: Row[] = [item];
+      if (Buffer.byteLength(JSON.stringify(items)) > MAX_SEASON_BYTES) {
+        const { reasons, encode } = sharedReasons();
+        const phases = item.candidate.phases.map((phase) => phase.commitments
+          ? { ...phase, commitments: phase.commitments.map(encode) } : phase);
+        items = [{ ...item, candidate: { ...item.candidate, phases }, reasons }];
+        if (Buffer.byteLength(JSON.stringify(items)) > MAX_SEASON_BYTES) return fail("proposal");
+      }
       // What the coach proposed before and the athlete has not answered is replaced by this.
       const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
       const made = await own.from("coach_proposals").insert({ user_id: userId, digest: seasonDigestOf(proposal.basis, noteId, proposal.candidate), basis: proposal.basis, items }).select("id").single();

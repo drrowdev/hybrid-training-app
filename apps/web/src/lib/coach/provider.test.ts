@@ -67,7 +67,15 @@ describe("coach provider", () => {
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
-  it.each(["assessment", "strategy", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+  it("does not ask for exercise prescriptions in the coaching decision", async () => {
+    const { send, seen } = fakeSend(ok());
+    await askCoach(config, callWith({ format: "strategy" }), { ledger: memoryLedger(), send });
+    const schema = JSON.stringify(seen[0]!.body.text);
+    expect(schema).toContain("bySport");
+    expect(schema).not.toMatch(/prescriptions|restSeconds|slotMinutes/);
+  });
+
+  it.each(["assessment", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const variants: string[] = [];

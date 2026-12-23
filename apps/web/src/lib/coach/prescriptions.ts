@@ -25,6 +25,75 @@ export const prescriptions = z.array(z.union([work, exception]).transform((entry
       why: entry.why, expected: entry.why, review: entry.review };
 }).pipe(commitment));
 
+const words = z.string().trim().min(1);
+const rationale = z.object({ why: words, expected: words, review: words, tradeoff: words.nullable() }).strict();
+const group = z.object({
+  ...dates, modality: z.enum(decisionModalities),
+  rationale,
+  checks: z.array(z.record(z.string(), z.unknown())).nonempty(),
+}).strict();
+
+// Expand once at the boundary. Every measurement still passes the same
+// metric, timing, slot and date checks as an individually written promise.
+export const groupedPrescriptions = z.array(z.union([group, exception])).transform((groups, ctx) => {
+  const rows: unknown[] = [];
+  for (const entry of groups) {
+    if ("mode" in entry) {
+      rows.push(entry);
+      continue;
+    }
+    const { from, until, modality, rationale } = entry;
+    for (const { slotMinutes = null, ...check } of entry.checks) {
+      if (["modality", "from", "until", "rationale"].some((key) => Object.hasOwn(check, key)) ||
+        (modality === "strength" && check.metric === "sessions")) {
+        ctx.addIssue({ code: "custom", message: "Invalid grouped check" });
+        return z.NEVER;
+      }
+      rows.push({ from, until, slotMinutes, check: { ...check, modality, rationale } });
+    }
+  }
+  return rows;
+}).pipe(prescriptions);
+
+/** Preserve measurement order and share identical explanations across phases. */
+export function sharedReasons() {
+  const reasons: z.infer<typeof rationale>[] = [];
+  const refs = new Map<string, number>();
+  const encode = ({ why, expected, review, tradeoff, ...measure }: Commitment) => {
+    const reason = { why, expected, review, tradeoff: tradeoff ?? null };
+    const key = JSON.stringify(reason);
+    let reasonRef = refs.get(key);
+    if (reasonRef === undefined) {
+      reasonRef = reasons.push(reason) - 1;
+      refs.set(key, reasonRef);
+    }
+    return { ...measure, reasonRef };
+  };
+  return { reasons, encode };
+}
+
+export function restoreReasons(phases: unknown[], value: unknown) {
+  const reasons = z.array(rationale).safeParse(value);
+  if (!reasons.success) return null;
+  const phase = z.object({ commitments: z.array(z.object({ reasonRef: z.number().int().nonnegative() }).passthrough()).optional() }).passthrough();
+  const parsed = z.array(phase).safeParse(phases);
+  if (!parsed.success) return null;
+  const restored = [];
+  for (const entry of parsed.data) {
+    if (!entry.commitments) { restored.push(entry); continue; }
+    const checks: Commitment[] = [];
+    for (const { reasonRef, ...measure } of entry.commitments) {
+      const reason = reasons.data[reasonRef];
+      if (!reason || ["why", "expected", "review", "tradeoff", "rationale"].some((key) => Object.hasOwn(measure, key))) return null;
+      const check = wireCommitment.safeParse({ ...measure, rationale: reason });
+      if (!check.success) return null;
+      checks.push(check.data);
+    }
+    restored.push({ ...entry, commitments: checks });
+  }
+  return restored;
+}
+
 /** Checkpoints round-trip through JSONB, so project into schema order before
  * comparing. Different prescriptions or reasons still need conflict review. */
 export function distinctPrescriptions(items: readonly Commitment[]) {

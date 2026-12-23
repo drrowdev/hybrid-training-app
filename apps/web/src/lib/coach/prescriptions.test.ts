@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
-import { bindPrescriptions, prescriptions, resolveOverlap, strategyErrors } from "./prescriptions";
+import { bindPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
@@ -19,6 +19,20 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: grouped checks preserve timing, optional weeks and pauses and reject a broken measure as a whole", () => {
+    const group = { from, until, modality: "bike", rationale, checks: [
+      { metric: "longRide", minimum: 60, timing: "phaseEnd" },
+      { metric: "supportMinutes", minimum: 30, timing: "weekly" },
+    ] };
+    const parsed = groupedPrescriptions.parse([group, pause, { ...pause, modality: "run", mode: "optional" }]);
+    expect(parsed.map((item) => item.metric)).toEqual(["longRide", "supportMinutes", "pause", "optional"]);
+    expect(decisionsFor(bindPrescriptions(original.intents, parsed), from).map((item) => item.metric))
+      .toEqual(["supportMinutes", "pause", "optional"]);
+    for (const override of [{ modality: "run" }, { minimum: 0 }, { restSeconds: 60 }, { from: weeks[1] }]) {
+      expect(groupedPrescriptions.safeParse([{ ...group, checks: [group.checks[0], { ...group.checks[1], ...override }] }]).success).toBe(false);
+    }
+    expect(restoreReasons([{ commitments: [{ ...group.checks[0], modality: "bike", reasonRef: 1 }] }], [rationale])).toBeNull();
+  });
   it("DC-K4: keeps full-body set requirements separate from a split routine", () => {
     const [full, split] = prescriptions.parse([{ ...lift, check: { ...lift.check, sets: 5 } },
       { ...lift, check: { ...lift.check, metric: "splitSessions" } }]);
