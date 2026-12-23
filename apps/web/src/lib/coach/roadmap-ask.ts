@@ -25,7 +25,7 @@ import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
-import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
+import { detailPhases, HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
 import { DECISION_GUIDANCE } from "./coach-decisions";
 import { splitCommitments, type RepairItem } from "./commitment-repair";
 import { RETURN_GUIDANCE, type PostRace } from "./post-race";
@@ -79,7 +79,7 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
  * What the athlete reads of a change is what the coach says it changed, so the coach is asked to write that for them: short, and only about the change. Left to the system instructions, which are
  * for a whole season, it explained the rest of the season too.
  */
-export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
+export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a future week or give a figure for it only through planningWindow.detailUntil. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
   postRace?: PostRace;
@@ -133,8 +133,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   const gap = currentInterruption(facts.recent, facts.returning);
-  const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history) : [];
   const window = planningWindow(facts.start, input.acceptedWeeks?.weeks ?? []);
+  const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history, window.detailUntil) : [];
   return {
     kind: "roadmap",
     training: {
@@ -171,12 +171,12 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         ...(input.revising ? {
           revising: {
-            current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), ...(phase.commitments?.length ? { commitments: phase.commitments } : {}), basis: phase.basis })),
+            current: detailPhases(input.revising.current, facts.start).map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), ...(phase.commitments?.length ? { commitments: phase.commitments } : {}), basis: phase.basis })),
             ...(input.acceptedWeeks ? { acceptedWeeks: window.weeks } : {}),
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
             ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),
-            ...(input.revising.previousProposal ? { previousProposal: input.revising.previousProposal } : {}),
+            ...(input.revising.previousProposal ? { previousProposal: detailPhases(input.revising.previousProposal, facts.start) } : {}),
             ...(input.revising.earlierTradeoffs && input.revising.earlierTradeoffs.length > 0 ? { yourEarlierTradeoffs: input.revising.earlierTradeoffs } : {}),
             ...(input.revising.conversation ? { conversation: input.revising.conversation } : {}),
           },
@@ -205,7 +205,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
 export type CommitmentDraft = { candidate: RoadmapCandidate; assessment: Assessment; invalid: RepairItem[] };
 const omitNulls = (value: unknown) => isRow(value) ? Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
-export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest, hasStrategyChecks = false):
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest, hasStrategyChecks = false, planningStart?: string):
   { candidate: RoadmapCandidate; assessment?: Assessment } |
   { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"]; draft?: CommitmentDraft } {
   const failure = (issue: AssessmentIssue, errors: string[]) => request ? { errors, issue } : { errors };
@@ -229,6 +229,7 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   if (assessment && (assessment.decision === "revise") !== (supplied.length > 0)) return issue("decision", ["Inconsistent assessment decision."]);
   if (assessment?.decision === "revise" && !assessment.raceActions) return issue("race", ["Invalid race decisions."]);
   const invalid: RepairItem[] = [];
+  const detailUntil = planningStart && planningHorizon(planningStart).detailUntil;
   const phases = supplied.map((phase, index) => {
     if (!isRow(phase)) return phase;
     const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
@@ -239,7 +240,8 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     if (phase.longestSwimMetres === null && isRow(clean.targets) && clean.targets.swim === 0) {
       clean.longestSwimMetres = 0;
     }
-    if (clean.commitments !== undefined) clean.commitments = splitCommitments(clean.commitments, index, invalid);
+    if (detailUntil && typeof clean.from === "string" && clean.from > detailUntil) delete clean.commitments;
+    else if (clean.commitments !== undefined) clean.commitments = splitCommitments(clean.commitments, index, invalid);
     return clean;
   });
   const doses = Array.isArray(raw.doses) ? raw.doses.map((dose) => isRow(dose)
@@ -255,6 +257,7 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     ...(assessment ? { draft: { candidate, assessment, invalid } } : {}) };
   // Legacy assessments predate both the short rationale and commitment checks.
   if (!hasStrategyChecks && assessment?.decision === "revise" && isRow(raw.assessment) && raw.assessment.rationale !== undefined &&
+    (!detailUntil || candidate.phases.some((phase) => phase?.from <= detailUntil)) &&
     !candidate.phases.some((phase) => phase?.commitments?.length)) {
     return issue("commitments", ["Missing training commitments."]);
   }

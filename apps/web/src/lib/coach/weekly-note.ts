@@ -11,6 +11,7 @@ import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { currentInterruption, interruptionForBrief } from "./interruption";
 import { eventPreparation } from "./season-account";
+import { eventProgressionGaps } from "./prescription-review";
 import type { LongHistory } from "./history-brief";
 import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
@@ -77,7 +78,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.postRace && RETURN_GUIDANCE,
     weekly.rebuildReview && REBUILD_GUIDANCE,
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Completion alone is not improvement. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
-    weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
+    weekly.reassess && "Use weekly.reassess and planningChecks. For weeks entering detail, develop the block objective from completed training, comparable performances, feedback and fixed commitments. A simulated target is not a promise. Propose adjustments for approval only when warranted; otherwise keep the plan. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
     weekly.decisions && "Review weekly.decisions before writing. Compare repeated shortfalls, stalled builds and the current distribution with accepted sessions, performance and stated priorities. Check shared benefits and interference across active objectives, including all legs of multisport goals. A flat workload is not proof of a plateau. If a goal or previous race priority is genuinely underserved, compare feasible substitutions within the athlete's time. Propose a concrete change now or explain what protects the current plan and when to reassess. Never raise work solely to fill a gap. Respect rejected proposals and external ownership.",
@@ -163,12 +164,15 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
-  const reassess = input.rebuildReview?.sports.some((sport) => sport.mode === "review") || input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
+  const priorDetail = new Set(before.skeleton.weeks.slice(0, DETAIL_WEEKS).map((week) => week.weekStart));
+  const enteringDetail = ahead.map((week) => week.weekStart).filter((date) => !priorDetail.has(date));
+  const newlyDue = enteringDetail.length ? eventProgressionGaps(head).filter((item) => enteringDetail.includes(item.weekStart)) : [];
+  const reassess = enteringDetail.length > 0 || input.rebuildReview?.sports.some((sport) => sport.mode === "review") || input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
     input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
   const near = head.facts.events.filter((event) => event.date <= horizon);
-  const preparation = eventPreparation(head.skeleton, near, head.doses ?? [], input.history);
+  const preparation = eventPreparation(head.skeleton, near, head.doses ?? [], input.history, planningHorizon(start).detailUntil);
   const raceFigures = input.races?.flatMap((race) => race.figures) ?? [];
   const last = lived.weeks.at(-1);
   const delivery = last && last.weekStart === input.layout?.weekStart && !input.recordEnds ? MODALITIES.flatMap((modality) => {
@@ -189,7 +193,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.rebuildReview && !input.recordEnds ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
         ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
-        ...(reassess ? { reassess: { phaseBoundary: boundary, objective: phase?.objective, reviewBy: phase?.until,
+        ...(reassess ? { reassess: { phaseBoundary: boundary, enteringDetail, objective: phase?.objective, reviewBy: phase?.until,
+          ...(newlyDue.length ? { preparationToReview: newlyDue } : {}),
           raceReported: !!input.races?.length, blockReview: !!input.block, changedResponse: !!input.decisions?.length } } : {}),
         lived: livedForBrief(lived),
         ...(input.upcoming?.length ? { racePreparation: input.upcoming } : {}),

@@ -1,21 +1,19 @@
 import { deltaOf, type DayLabel, type PreviewView } from "@/components/coach/coach-view";
-import { addDaysToYmd } from "@/lib/dates";
+import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import type { Revision } from "./accepted-roadmap";
 import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
-import { phaseDirection, planningHorizon } from "./planning-horizon";
-import { decisionWarning } from "./coach-decisions";
+import { detailPhases, phaseDirection, planningHorizon } from "./planning-horizon";
 import { prescriptionSummary } from "./prescriptions";
 import { MODALITIES } from "./progression-eval";
 import type { StoredSeasonProposal } from "./reply-store";
 import type { PreviewRecord } from "./reply-view";
-import { readDoses, type PhaseIntent } from "./roadmap-candidate";
-import { seasonAccount } from "./season-account";
+import type { PhaseIntent } from "./roadmap-candidate";
 import { phasesOf } from "./season-state";
 
 type Review = NonNullable<PreviewView["review"]>;
 
-function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel, phases: PhaseIntent[]): Omit<Review, "decisions"> {
+function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel, phases: PhaseIntent[]): Review {
   const weeks = (record.ahead ?? []).filter((week) => !week.outline);
   const first = weeks[0];
   if (!first) return { changes: [] };
@@ -131,57 +129,25 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
   return [...changes].map(([label, text]) => ({ label, text }));
 }
 
-/** Several commitments can describe the same measured shortfall. Keep the
- * amount visible once and retain each explanation in the assessment. */
-function groupShortfalls(lines: PreviewRecord["lines"], phases: PhaseIntent[], day: DayLabel) {
-  const groups = new Map<string, { line: PreviewRecord["lines"][number]; detail: string }[]>();
-  for (const line of lines) {
-    if (line.tone !== "warn") continue;
-    const match = /^([\d., ]+): (.+?) (Planned: (\d+) of \d+ [^.]+\.) (.+)$/.exec(line.text);
-    if (!match) continue;
-    const [, when, , amount, value] = match;
-    for (const phase of phases) {
-      const decision = phase.commitments?.find((item) => {
-        const warning = decisionWarning({ decision: item, weekStart: phase.from, value: Number(value), basis: "calculated", status: "partial" });
-        return line.text === `${when}: ${withDays(warning, day)}`;
-      });
-      if (!decision || decision.day || decision.slug || decision.tradeoff) continue;
-      const key = `${when} · ${sportLabel(decision.modality)} · ${amount}`;
-      const group = groups.get(key) ?? [];
-      group.push({ line, detail: withDays(`${decision.why} ${decision.review}`, day) });
-      groups.set(key, group);
-      break;
-    }
-  }
-  const findings: { label: string; text: string }[] = [];
-  const redundant = new Set<PreviewRecord["lines"][number]>();
-  for (const [label, group] of groups) {
-    if (group.length < 2) continue;
-    group[0]!.line.text = label;
-    for (const { line } of group.slice(1)) redundant.add(line);
-    findings.push({ label, text: [...new Set(group.map(({ detail }) => detail))].join("\n\n") });
-  }
-  return { lines: lines.filter((line) => !redundant.has(line)), findings };
-}
-
-/** Old cards flattened each decision into both a warning and a phase line.
- * Only remove exact, attributable copies; preserve unrelated and dated warnings. */
+/** Keep planning checks in the saved proposal, not in the athlete's review. */
 export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel, raceSports?: ReadonlyMap<string, string>) {
-  const phases = phasesOf(proposal.candidate.phases);
-  if (!phases || (!proposal.assessment && !phases.some((phase) => phase.commitments?.length))) return { record };
-  const notes = new Set<string>();
+  const lines = record.lines.filter((line) => line.tone !== "warn").map((line) => ({ ...line }));
+  const cleaned = { ...record, lines };
+  const parsed = phasesOf(proposal.candidate.phases);
+  if (!parsed || (!proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };
+  const start = head?.facts.start ?? mondayOfYmd(proposal.createdAt.slice(0, 10));
+  const { detailUntil } = planningHorizon(start);
+  const phases = detailPhases(parsed, start);
   const dated = (value: string) => withDays(value, day);
-  const lines = record.lines.map((line) => ({ ...line }));
   const data = comparison(record, head, day, phases);
   // Optional work is part of the rationale, not a scheduling conflict.
   const optional = new Map<string, string[]>();
   for (const note of proposal.candidate.tradeoffs ?? []) {
     const match = /^(\d{4}-\d{2}-\d{2}) · ([^:]+): ([\s\S]+)$/.exec(note);
-    if (!match || !phases.some((phase) => phase.from === match[1]) ||
+    if (!match || match[1]! > detailUntil || !phases.some((phase) => phase.from === match[1]) ||
       !MODALITIES.some((key) => sportLabel(key) === match[2])) continue;
     const label = `${match[2]} · ${dated(match[1]!)}`;
     optional.set(label, [...(optional.get(label) ?? []), dated(match[3]!)]);
-    notes.add(dated(note));
   }
   for (const phase of phases) {
     const description = lines.find((line) => line.tone === "ok" && dated(line.text).startsWith(`${day(phase.from)} to ${day(phase.until)} — `));
@@ -190,7 +156,6 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
       if (description || (head && phaseDirection(old, phase, head.facts.start))) data.reason = dated(phase.objective);
     }
     for (const item of phase.commitments ?? []) {
-      if (item.tradeoff) notes.add(dated(`${item.why} ${item.tradeoff} ${item.review}`));
       if (description) {
         const repeated = dated(`${item.why} ${item.expected} ${item.review}`);
         description.text = dated(description.text).replace(repeated, "").replace(/ {2,}/g, " ").trimEnd();
@@ -198,28 +163,10 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
     }
     if (description?.text.endsWith(" —")) description.text += ` ${dated(phase.objective)}`;
   }
-  const grouped = groupShortfalls(lines.filter((line) => line.tone !== "warn" || !notes.has(dated(line.text))), phases, day);
   const promises = [...new Map(phases.flatMap((phase) => phase.commitments ?? [])
     .filter((item) => item.from).map((item) => [JSON.stringify(item), item])).values()];
-  grouped.findings.unshift(...prescriptionSummary(promises, day));
-  for (const [label, entries] of optional) grouped.findings.push({ label, text: [...new Set(entries)].join("\n\n") });
-  const cleaned = { ...record, lines: grouped.lines };
-  const limit = head?.statedWeeklyMinutes;
-  const outlook = head && planningHorizon(head.facts.start).outlookUntil;
-  const decisions: string[] = [];
-  if (head && limit !== undefined && !record.blocked) {
-    const accepted = seasonAccount(head).doses;
-    const doses = readDoses(proposal.candidate.doses ?? head.doses, head.facts).doses;
-    for (const { time, event, modality } of seasonAccount({ ...head, doses }).doses) {
-      if (time?.minimum === undefined || time.minimum <= limit) continue;
-      const previous = accepted.find((entry) => entry.event.date === event.date && entry.modality === modality)?.time?.minimum;
-      const reduced = data.changes.some((row) => row.label === sportLabel(modality) && row.before !== undefined && row.after !== undefined && row.after < row.before);
-      if (!reduced && previous !== undefined && previous >= time.minimum) continue;
-      decisions.push(`${event.name ?? sportLabel(modality)} · ${day(event.date)}: ${outlook && event.date > outlook
-        ? "Preparation alongside your other training may exceed your weekly limit."
-        : `Estimated preparation and fixed training total ${time.minimum} min a week, above your ${limit} min limit.`}`);
-    }
-  }
+  const findings = prescriptionSummary(promises, day);
+  for (const [label, entries] of optional) findings.push({ label, text: [...new Set(entries)].join("\n\n") });
   const content = head ? trainingChanges(record, head, phases, day, raceSports).filter(({ text }) => text !== data.reason) : [];
-  return { record: cleaned, review: { ...data, content, findings: grouped.findings, decisions: [...new Set(decisions)] } satisfies Review };
+  return { record: cleaned, review: { ...data, content, findings } satisfies Review };
 }
