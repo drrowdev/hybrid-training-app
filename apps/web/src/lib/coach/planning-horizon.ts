@@ -1,7 +1,7 @@
 import { addDaysToYmd } from "../dates";
 import type { SkeletonWeek } from "./progression-skeleton";
 import type { PhaseIntent } from "./roadmap-candidate";
-import { MODALITIES } from "./progression-eval";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { SPORT } from "./focus";
 import { commitments, type Commitment } from "./coach-decisions";
 
@@ -17,6 +17,18 @@ export function planningHorizon(start: string) {
     detailUntil: addDaysToYmd(start, DETAIL_WEEKS * 7 - 1),
     outlookUntil: addDaysToYmd(start, OUTLOOK_WEEKS * 7 - 1),
   };
+}
+
+/** Both alternatives include the same completed work. A pause means no
+ * more sessions, not a negative credit against another sport's workload. */
+export function accountedWeek(plan: ModalityMinutes, logged: Partial<ModalityMinutes>) {
+  const minutes = { ...plan };
+  let total = 0;
+  for (const key of MODALITIES) {
+    minutes[key] = Math.max(logged[key] ?? 0, plan[key]);
+    total += minutes[key];
+  }
+  return { minutes, total };
 }
 
 export function projectedRange(totals: readonly number[]) {

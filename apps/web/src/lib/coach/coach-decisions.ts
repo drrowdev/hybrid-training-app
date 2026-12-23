@@ -234,7 +234,7 @@ export function sessionCheck(decision: Commitment, weekStart: string, sessions: 
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
   switch (decision.metric) {
-    case "pause": value = mine.length; break;
+    case "pause": value = basis === "mixed" ? mine.filter((session) => !session.logged).length : mine.length; break;
     case "optional": value = null; break;
     case "longRide": value = Math.max(0, ...mine.map((session) => session.minutes)); break;
     case "minutes": value = total; break;
@@ -281,13 +281,25 @@ export function shortfall(check: DecisionCheck) {
   return check.status === "partial" || check.status === "compromised";
 }
 
+function decisionUnit(decision: Commitment) {
+  const sessions = decision.minimum === 1 ? "session" : "sessions";
+  return { pause: "pause", optional: "optional", minutes: "min", sessions, trainingDays: decision.minimum === 1 ? "day" : "days", fullBodySessions: `full-body ${sessions}`,
+    longestMetres: "m", longRide: "min on the longest ride", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
+}
+
+export function decisionTarget(decision: Commitment) {
+  if (decision.metric === "pause") return "No further sessions";
+  if (decision.metric === "optional") return "Optional";
+  const slot = decision.slotMinutes ? ` (about ${decision.slotMinutes} min${decision.minimum > 1 ? " each" : ""})` : "";
+  const unit = decision.metric === "longestMetres" ? "m in one swim" : decisionUnit(decision);
+  return `At least ${decision.minimum} ${unit}${slot}${decision.day ? ` on ${decision.day}` : ""}`;
+}
+
 export function decisionWarning({ decision, value, basis }: DecisionCheck) {
   if (decision.metric === "pause" || decision.metric === "optional") {
     return `${sportLabel(decision.modality)}: ${decision.why} ${decision.metric === "pause" && value ? "Work conflicts with the pause. " : ""}${decision.review}`;
   }
-  const sessions = decision.minimum === 1 ? "session" : "sessions";
-  const unit = { minutes: "min", sessions, trainingDays: decision.minimum === 1 ? "day" : "days", fullBodySessions: `full-body ${sessions}`,
-    longestMetres: "m", longRide: "min on the longest ride", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
+  const unit = decisionUnit(decision);
   const source = { calculated: "Planned", mixed: "Completed and scheduled", scheduled: "Scheduled", logged: "Logged" }[basis];
   const amount = value === null ? "Not enough workout detail to verify this." : decision.slotMinutes && basis === "calculated"
     ? `The week fits at most ${value} of ${decision.minimum} ${unit} at an estimated ${decision.slotMinutes} min each.`

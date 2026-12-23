@@ -1,7 +1,8 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionModalities, dueInWeek, type Commitment } from "./coach-decisions";
+import { commitment, decisionModalities, decisionsFor, decisionTarget, dueInWeek, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
 
@@ -170,11 +171,16 @@ export function resolveOverlap(items: readonly Commitment[], weeks: readonly str
     const kept = refs.filter((ref) => !removed?.has(ref));
     if (!removed || [...removed].some((ref) => !kept.some((other) => conflicts(items[ref]!, items[other]!)))) return null;
   }
+  return omitWeeks(items, weeks, end, (_, week, ref) => !!omitted.get(week)?.has(ref));
+}
+
+function omitWeeks(items: readonly Commitment[], weeks: readonly string[], end: string,
+  omit: (item: Commitment, week: string, ref: number) => boolean) {
   return items.flatMap((item, ref) => {
-    if (![...omitted.values()].some((refs) => refs.has(ref))) return [item];
+    if (!weeks.some((week) => dueInWeek(item, week, end) && omit(item, week, ref))) return [item];
     const spans: Commitment[] = [];
     for (const week of weeks) {
-      if (!dueInWeek(item, week, end) || omitted.get(week)?.has(ref)) continue;
+      if (!dueInWeek(item, week, end) || omit(item, week, ref)) continue;
       const until = addDaysToYmd(week, 6) < end ? addDaysToYmd(week, 6) : end;
       const last = spans.at(-1);
       if (last?.until && addDaysToYmd(last.until, 1) === week) last.until = until;
@@ -184,13 +190,68 @@ export function resolveOverlap(items: readonly Commitment[], weeks: readonly str
   });
 }
 
+export const weekMetrics = ["sessions", "trainingDays", "fullBodySessions", "minutes", "longestMetres", "longRide", "supportMinutes", "optional", "pause"] as const;
+export const weekDecision = z.object({
+  modality: z.enum(decisionModalities), weekStart: z.string().date(), metric: z.enum(weekMetrics),
+  minimum: z.number().int().nonnegative().safe(),
+}).strict().refine(({ modality, metric, minimum }) => {
+  if ((metric === "optional" || metric === "pause") !== (minimum === 0)) return false;
+  if (metric === "fullBodySessions") return modality === "strength";
+  if (metric === "longestMetres") return modality === "swim";
+  if (metric === "supportMinutes" || metric === "longRide") return modality === "bike";
+  if (metric === "trainingDays") return minimum <= 7;
+  return metric !== "minutes" || modality !== "strength";
+});
+type WeekDecision = z.infer<typeof weekDecision>;
+type Coverage = { modality: string; weekStart: string } | WeekDecision;
+
+function matches(item: Commitment, decision: WeekDecision) {
+  return item.metric === decision.metric && item.minimum === decision.minimum;
+}
+
+/** Read back the selected programme, including any compromise introduced
+ * during correction. Never reconstruct a dose from the strategy's prose. */
+export function decisionSections(phases: readonly PhaseIntent[], entries: readonly WeekDecision[], gaps: readonly DecisionCheck[] = []) {
+  const groups = new Map<string, { rows: Map<string, string[]>; reasons: Set<string> }>();
+  for (const entry of [...entries].sort((a, b) => a.weekStart.localeCompare(b.weekStart))) {
+    const due = decisionsFor(phases, entry.weekStart).filter((item) => item.modality === entry.modality);
+    const decision = due.find((item) => matches(item, entry));
+    if (!decision || due.some((item) => item !== decision && conflicts(item, decision))) return null;
+    const label = sportLabel(entry.modality);
+    const group = groups.get(label) ?? { rows: new Map<string, string[]>(), reasons: new Set<string>() };
+    const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === entry.weekStart &&
+      gap.decision.modality === entry.modality && matches(gap.decision, entry));
+    const target = short ? `Target not met: ${decisionTarget(decision)}` : decisionTarget(decision);
+    group.rows.set(target, [...(group.rows.get(target) ?? []), entry.weekStart]);
+    group.reasons.add(decision.why);
+    if (decision.tradeoff) group.reasons.add(`${entry.weekStart}: ${decision.tradeoff}`);
+    groups.set(label, group);
+  }
+  return [...groups].map(([label, { rows, reasons }]) => ({
+    label, reason: [...reasons].join(" "),
+    targets: [...rows].map(([target, dates]) =>
+      `${dates.length === 1 ? "Week" : "Weeks"} of ${dates.join(", ")}: ${target}.`).join("\n"),
+  }));
+}
+
+/** The writer cannot downgrade a prescribed week. Leave a gap for the
+ * coverage repair, preserving optional weeks either side of it. */
+export function alignWeeklyDecisions(items: readonly Commitment[], weeks: readonly string[], end: string, required: readonly WeekDecision[]) {
+  if (!required.length) return items;
+  return omitWeeks(items, weeks, end, (item, week) => validRange(item, weeks, end) &&
+    required.some((entry) => entry.modality === item.modality && entry.weekStart === week &&
+      (!item.minimum || !entry.minimum || (entry.metric === item.metric && !item.day)) && !matches(item, entry)));
+}
+
 export function missingCoverage(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
-  returns: readonly { modality: string; weekStart: string }[] = []) {
+  returns: readonly Coverage[] = []) {
   const missing: { modality: string; weekStart: string; issue: string }[] = [];
-  for (const { modality, weekStart } of returns) {
+  for (const entry of returns) {
+    const { modality, weekStart } = entry;
     if (!external.includes(modality) && !items.some((item) => item.modality === modality && item.from && item.until &&
-      dueInWeek(item, weekStart, end) && (modality !== "strength" || item.metric !== "minutes"))) {
-      missing.push({ modality, weekStart, issue: `return:${modality}` });
+      dueInWeek(item, weekStart, end) && ("metric" in entry ? matches(item, entry) : modality !== "strength" || item.metric !== "minutes"))) {
+      if (!missing.some((gap) => gap.modality === modality && gap.weekStart === weekStart))
+        missing.push({ modality, weekStart, issue: `return:${modality}` });
     }
   }
   const lifting = items.filter((item) => item.modality === "strength");
@@ -204,7 +265,7 @@ export function missingCoverage(items: readonly Commitment[], weeks: readonly st
 }
 
 export function strategyErrors(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
-  returns: readonly { modality: string; weekStart: string }[] = []) {
+  returns: readonly Coverage[] = []) {
   const errors = new Set(missingCoverage(items, weeks, end, external, returns).map((gap) => gap.issue));
   for (const item of items) {
     if (!validRange(item, weeks, end)) errors.add("dates");

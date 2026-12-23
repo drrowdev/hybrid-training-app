@@ -7274,3 +7274,7 @@ Offline stress case: 76 checks, 40 phases. The earlier combined response measure
 ## [2026-12-23] fix | Preserve valid work across mixed season repairs
 
 DC-K4, ADR 0125: reproduced the production sequence offline: missing strength, HYROX and swim returns plus an overlap, then overlap alone with retry denied. A coverage patch now adds only missing sport-weeks; the separate overlap selection sees disputed rows only. Equivalent overlapping commitments merge locally. Tests cover duplicate deliveries, billing, interrupted selection, incomplete and out-of-scope patches, and preservation of uncontested work. Production logs show a short continuation request, not the private response or its reasoning.
+
+## [2026-12-23] fix | Compare remaining work and preserve weekly decisions
+
+DC-K4, ADR 0125: after independent critique, new comparisons include the same completed work before and after approval. A pause checks remaining sessions. Changed and promised sport-weeks have a primary measure or explicit exception; coverage repair checks that decision and retains unrelated weeks. Accepted allocations and the first flagged return checkpoint inform both advice and correction. Offline examples distinguish distance from time, actual from planned minutes, and legitimate optional weeks from a missed prescription.

@@ -273,7 +273,18 @@ function previewOf(value: unknown): PreviewRecord | null {
   const differences = Array.isArray(value.differences) ? value.differences.flatMap((entry) =>
     isRow(entry) && typeof entry.weekStart === "string" && Array.isArray(entry.lines) && entry.lines.every((line) => typeof line === "string")
       ? [{ weekStart: entry.weekStart, lines: entry.lines }] : []) : [];
+  let completed: PreviewRecord["completed"];
+  if (value.completed !== undefined) {
+    if (!isRow(value.completed) || typeof value.completed.weekStart !== "string" || !isRow(value.completed.minutes)) return null;
+    completed = { weekStart: value.completed.weekStart, minutes: {} };
+    for (const key of MODALITIES) {
+      const minutes = value.completed.minutes[key];
+      if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 0) return null;
+      completed.minutes[key] = minutes;
+    }
+  }
   return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact,
+    ...(completed ? { completed } : {}),
     ...(differences.length ? { differences } : {}),
     ...(value["healthOnly"] === true ? { healthOnly: true } : {}),
     ...(isRow(build) && (build["weeklyHours"] === null || typeof build["weeklyHours"] === "number") ? { build: { weeklyHours: build["weeklyHours"], ...(typeof build["weeks"] === "number" ? { weeks: build["weeks"] } : {}) } } : {}),

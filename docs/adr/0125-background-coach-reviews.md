@@ -191,3 +191,20 @@ An explicit `more` means unfinished, not evidence of token exhaustion.
 Request all sports together and identify only outstanding return checks
 on continuation. Keep the single continuation, ledger reservations, retry
 limits and claim checks. Never publish a partial plan to save a call.
+
+**Decision and delivery.** For changed or explicitly promised sport-weeks
+and each flagged return, strategy names one primary measure and minimum,
+or an explicit pause or optional choice. Leave unchanged training alone.
+The prescription writer owns session length and exercise detail. Read each
+primary measure back from the selected programme after correction. Its dated
+target, reason and trade-off replace the independent sport paragraph; never
+publish a missing or contradictory decision. A mismatch
+uses the existing coverage repair with the affected accepted weeks, not
+another planning pass. The first flagged return week sets the review date
+even after a programme correction. These checks compare structured data;
+they cannot prove that every sentence in free text is true.
+
+Freeze the current week's logged minutes at proposal creation. Compare
+each sport using the greater of completed and allocated minutes on both
+sides, without changing the allocation or claiming completed work was
+planned. In a mixed week, only future sessions can violate a new pause.

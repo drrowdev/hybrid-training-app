@@ -183,6 +183,8 @@ describe("what the coach keeps of the conversation", () => {
     const row = (item: unknown) => ({ id: "p", basis: "b", status: "pending", created_at: "2026-11-01T00:00:00Z", items: [item] });
     const read = parseProposal(row({ statementId: "s", tells: [tell], preview: { ...preview, ahead: [...preview.ahead!, { weekStart: 3 }, { weekStart: "x", kind: "party", total: 1, minutes: {} }], fact: { label: 1 }, blocked: "" } }));
     expect(read?.preview).toEqual({ ...preview, fact: null, blocked: null });
+    const completed = { weekStart: "2026-12-07", minutes: { run: 40, swim: 10, strength: 30, bike: 0, mobility: 0, hyrox: 0 } };
+    expect(parseProposal(row({ statementId: "s", tells: [tell], preview: { ...preview, completed } }))?.preview.completed).toEqual(completed);
   });
 
   it("keeps the weeks of a kept preview that are an outline as an outline, and no others", () => {

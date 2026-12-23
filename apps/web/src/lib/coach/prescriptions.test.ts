@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
-import { bindPrescriptions, distinctPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
+import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
@@ -19,6 +19,25 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: reads the final swim decision and refuses a missing or contradictory programme", () => {
+    const due = [{ modality: "swim" as const, weekStart: from, metric: "longestMetres" as const, minimum: 1800 }];
+    const phase = original.intents[0]!;
+    const pool = prescriptions.parse([swim]);
+    expect(decisionSections([{ ...phase, commitments: [] }], due)).toBeNull();
+    expect(decisionSections([{ ...phase, commitments: [...pool, ...prescriptions.parse([pause])] }], due)).toBeNull();
+    expect(decisionSections([{ ...phase, commitments: pool }], due)?.[0]?.targets).toContain("1800 m");
+    expect(decisionSections([{ ...phase, commitments: prescriptions.parse([pause]) }],
+      [{ ...due[0]!, metric: "pause", minimum: 0 }])?.[0]?.targets).not.toContain("1800 m");
+  });
+  it("DC-K4: a shorter swim or a time budget does not satisfy a promised distance", () => {
+    const due = [{ modality: "swim" as const, weekStart: from, metric: "longestMetres" as const, minimum: 1800 }];
+    const check = (metric: string, minimum: number) => strategyErrors(prescriptions.parse([
+      { ...swim, check: { ...swim.check, metric, minimum } },
+    ]), weeks, end, [], due);
+    expect(check("minutes", 5)).toContain("return:swim");
+    expect(check("longestMetres", 1500)).toContain("return:swim");
+    expect(check("longestMetres", 1800)).toEqual([]);
+  });
   it("DC-K4: grouped checks preserve timing, optional weeks and pauses and reject a broken measure as a whole", () => {
     const group = { from, until, modality: "bike", rationale, checks: [
       { metric: "longRide", minimum: 60, timing: "phaseEnd" },
@@ -150,6 +169,10 @@ describe("strategy through prescription and delivery", () => {
     expect(sessionCheck(check(off), from, scheduled, "scheduled").status).toBe("compromised");
     expect(sessionCheck(check(off), from, [], "scheduled").status).toBe("fulfilled");
     expect(sessionCheck(check(off), from, [], "logged").status).toBe("unknown");
+    const completed = { ...scheduled[0]!, logged: true };
+    expect(sessionCheck(check(off), from, [completed], "mixed").status).toBe("fulfilled");
+    expect(sessionCheck(check(off), from, [completed, ...scheduled], "mixed").status).toBe("compromised");
+    expect(sessionCheck(check(off), from, [completed], "logged").status).toBe("compromised");
     expect(sessionCheck(check(optional), from, [], "scheduled").status).toBe("unknown");
     expect(prescriptionReview(original, off)?.removed.some((item) => item.modality === "swim")).not.toBe(true);
   });

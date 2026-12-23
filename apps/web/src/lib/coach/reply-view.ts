@@ -12,6 +12,7 @@ import { routineLoadComparison } from "./season-state";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
+  completed?: { weekStart: string; minutes: Partial<Record<Modality, number>> };
   differences?: { weekStart: string; lines: string[] }[];
   activity?: PreviewView["activity"];
   healthOnly?: true;

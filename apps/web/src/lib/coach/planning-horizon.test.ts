@@ -10,6 +10,7 @@ import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
 import { savedComparisons, seasonSummary } from "./proposal-summary";
+import { seasonPreview } from "./season-proposal";
 import { decisionWarning } from "./coach-decisions";
 import { addDaysToYmd } from "../dates";
 
@@ -146,6 +147,26 @@ describe("rolling planning decisions", () => {
     expect(summary?.weekly?.[second.weekStart]).toEqual([{ label: "Strength", before: second.minutes.strength, after: second.minutes.strength - moved, amount: `−${moved}` }]);
     expect(seasonSummary(proposal, preview, null, day).review?.changes).toEqual([summary?.changes[1]]);
     expect(seasonSummary(proposal, { ...preview, ahead: [{ ...ahead[0]!, was: null }] }, head, day).review?.changes).toEqual([]);
+  });
+  it("DC-K4: freezes completed work on both sides without treating logged time as an accepted allocation", () => {
+    const day = coachLabels(null).day;
+    const first = weeks[0]!;
+    const next = structuredClone(head);
+    const changed = next.skeleton.weeks[0]!;
+    changed.minutes.strength += 30;
+    changed.minutes.bike = 0;
+    changed.total += 30 - first.minutes.bike;
+    const done = first.minutes.strength + 10;
+    const completed = { weekStart: first.weekStart, minutes: { ...first.minutes, strength: done, bike: first.minutes.bike + 20 } };
+    const snapshot = seasonPreview(head, next, { completed, day, tradeoffs: [], direction: [] });
+    const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: first.weekStart,
+      suggestion: "Move strength.", because: {}, candidate: { id: "a", phases }, preview: snapshot };
+    const accounted = seasonSummary(proposal, snapshot, head, day);
+    expect(seasonSummary({ ...proposal, status: "approved" }, snapshot, null, day).record).toEqual(accounted.record);
+    expect(accounted.review?.weekly?.[first.weekStart]).toEqual([expect.objectContaining({ before: done, after: done + 20 })]);
+    expect(accounted.record.ahead?.[0]).toMatchObject({ was: first.total + 30, total: first.total + 50 });
+    expect(accounted.review?.reason).toContain(`${first.minutes.strength} min`);
+    expect(changed.minutes.bike).toBe(0);
   });
   it("reprojects a stored proposal without changing the candidate, warnings or approval basis", () => {
     const day = coachLabels(null).day;
