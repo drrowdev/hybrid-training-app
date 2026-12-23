@@ -61,7 +61,10 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const prior = await reviewStatus(admin, userId);
     if (prior?.id !== previous || !prior.resumable) return stale;
     const id = randomUUID();
-    const { data, error } = await table().update({ id, status: "queued", updated_at: timestamp(), outcome: null })
+    // Existing paused jobs predate the strategy budget marker. Carry only
+    // the failure category through the claim, not the private review data.
+    const outcome = prior.outcome?.code === "output_limit" ? prior.outcome : null;
+    const { data, error } = await table().update({ id, status: "queued", updated_at: timestamp(), outcome })
       .eq("user_id", userId).eq("id", previous).select("id").maybeSingle();
     if (error) throw new Error("Could not resume review.");
     return data ? dispatch(id) : stale;
@@ -71,10 +74,11 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     // Rotate the delivery ID between stages. Duplicates and late messages cannot spend again.
     const { data, error } = await table().update({ status: "running", updated_at: timestamp() })
       .eq("user_id", userId).eq("id", id).eq("status", "queued")
-      .gte("updated_at", new Date(Date.now() - LEASE_MS).toISOString()).select("checkpoint").maybeSingle();
+      .gte("updated_at", new Date(Date.now() - LEASE_MS).toISOString()).select("checkpoint,outcome").maybeSingle();
     if (error) throw new Error("Could not claim review.");
     if (!data) return;
     const checkpoint: ReviewCheckpoint = data.checkpoint;
+    if (checkpoint.stage?.step === "strategy" && data.outcome?.code === "output_limit") checkpoint.stage.outputLimited = true;
     let nextId: string | undefined;
     let result: ReplyRequest;
     try {
@@ -110,7 +114,8 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const { kind, code } = result.body;
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
     const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan || (checkpoint.stage && checkpoint.stage.step !== "validation");
-    const exhausted = checkpoint.stage?.step === "validation" && code === "not_read";
+    const exhausted = (checkpoint.stage?.step === "validation" && code === "not_read") ||
+      (checkpoint.stage?.step === "strategy" && checkpoint.stage.outputLimited && code === "output_limit");
     const retry = kind === "failed" && (exhausted || ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||
         (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));
