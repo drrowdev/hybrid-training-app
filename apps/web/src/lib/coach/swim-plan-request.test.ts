@@ -497,6 +497,26 @@ describe("setting up a swimming plan on request", () => {
     expect(itemOf(worse.tables).plan!.notes.repeats).toBe(true);
   });
 
+  it.each([false, true])("DC-K4: a swim correction must improve the short week without losing another visit (loses visit: %s)", async (losesVisit) => {
+    const season = structuredClone(roadmap);
+    const phase = headOf(season.roadmap).intents[0]!;
+    phase.commitments = [{ modality: "swim", metric: "sessions", minimum: 2, timing: "weekly",
+      why: "Keep two visits", expected: "Keep frequency", review: "Check attendance" }];
+    const context = await setup({ roadmap: season, block: async (body, attempt) => {
+      const brief = JSON.parse(body).brief.training.swim as SwimBrief;
+      const block = JSON.parse(blockOf(brief, [`Version ${attempt}`]));
+      if (attempt === 1) block.weeks[1].workouts.pop();
+      else if (losesVisit) block.weeks[2].workouts.pop();
+      return result(JSON.stringify(block));
+    } });
+    expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+    expect(context.blockCalls).toHaveLength(2);
+    expect(context.blockCalls[1]!.task).toContain("2027-01-25");
+    const saved = itemOf(context.tables).plan!;
+    expect(saved.preview.weeks.map((week) => week.swims.length)).toEqual(losesVisit ? [2, 1, 2] : [2, 2, 2]);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.09, for: "swim" }]);
+  });
+
   it("keeps the largest block it will write: 24 swims of five parts each with a word to the swimmer, within what a proposal can hold", async () => {
     const big = (body: string) => {
       const brief = (JSON.parse(body) as { brief: { training: { swim: SwimBrief } } }).brief.training.swim;

@@ -43,6 +43,8 @@ import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessi
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
+import { rebuildReview } from "./rebuild-review";
+import { decisionGaps, improves } from "./correction-quality";
 import { completedWork, MIN_LIFT_WEEKS, scheduledStrength, strengthComparison } from "./strength-work";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
@@ -271,12 +273,14 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const reviewRace = !!focus || actionable.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
     || actionable.some((race) => race.date >= addDaysToYmd(weekStart, -7) && race.date <= addDaysToYmd(weekStart, 6)));
   const postRace = postRaceContext(state.intake, athlete.history, state.roadmap.roadmap, today, weekStart, raw);
+  const rebuild = garminEndsOn ? undefined : rebuildReview(state.roadmap.roadmap, athlete.history, today, conversation);
   const recentWork = completedWork(raw, sessions, [1, 2, 3, 4].map((i) => addDaysToYmd(weekStart, -7 * i)));
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weekLayoutBrief({
       postRace,
+      rebuildReview: rebuild,
       completedWork: recentWork,
       decisionHistory: priorDecisions,
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, raceReviews, reviewRace, raceFocus: focus,
@@ -314,7 +318,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     : "";
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, {
     system: postRace ? `${WEEK_LAYOUT_SYSTEM}\n${RETURN_GUIDANCE}` : WEEK_LAYOUT_SYSTEM,
-    task: `${task}${decisionTask}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
+    task: `${task}${decisionTask}${rebuild ? " Fit accepted work, not old targets. No catch-up. For monitor keep the agreed response unless evidence changes. For review explain any shortfall and when to reassess." : ""}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
   }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
@@ -348,10 +352,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${check.decision.minimum} (${check.decision.metric}).` +
         (check.decision.metric === "fullBodySessions" ? " Include lower body, press and pull in each lift. Show working sets, reps and load or effort; exclude warm-ups from the count." : "")] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
+    let fewerSets = false;
     if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
       week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {
       const comparison = strengthComparison(postRace?.baseline.work ?? recentWork, scheduledStrength(Object.values(checked.layout.days).flat()));
       if (comparison && comparison.weeks.length >= MIN_LIFT_WEEKS && comparison.comparisons.some((item) => item.fewer)) {
+        fewerSets = true;
         const reductions = comparison.comparisons.filter((item) => item.fewer).map((item) => `${item.pattern}: ${item.logged.join("/")} logged vs ${item.scheduled} scheduled`);
         if (postRace && weekStart >= postRace.returnFrom && !read.draft.departures?.some((entry) => entry.guideline === "working-sets")) {
           missed.push(`Reconsider working sets (${reductions.join("; ")}). Restore appropriate work or explain the deliberate trade-off in departures with guideline working-sets.`);
@@ -363,7 +369,15 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (fit?.repair) {
       missed.push(`Strength: ${fit.available} min available. Session minutes / estimated minutes including rests: ${fit.workouts.map((item) => `${item.minutes}/${item.estimate ?? "unknown"}`).join(", ")}. Fit the work inside each session and the available week while preserving the promised work.`);
     }
-    return { ok: true as const, draft: read.draft, checked, checks, missed, fit };
+    const gaps = [
+      ...decisionGaps(checks),
+      { key: "unresolved", amount: missed.length },
+      { key: "liftingTime", amount: fit?.excess ?? 0 },
+      { key: "workingSets", amount: Number(fewerSets) },
+      ...MODALITIES.filter((modality) => (remaining[modality] ?? 0) > 0 && !actual.some((session) => session.modality === modality))
+        .map((modality) => ({ key: `absent:${modality}`, amount: 1 })),
+    ];
+    return { ok: true as const, draft: read.draft, checked, checks, missed, fit, gaps };
   };
   // What an answer was not used for is the one thing the athlete is not told, so it is the record: the days and causes, never the athlete's words.
   const record = (reasons: readonly string[], attempt: number) => console.error(JSON.stringify({ event: "coach_week_refused", attempt, reasons: reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
@@ -388,14 +402,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
           answered += result.costUsd;
           const corrected = judge(result.text);
           if (!corrected.ok) record(corrected.reasons, 2);
-          if (!judged.ok || (corrected.ok && corrected.missed.length < judged.missed.length &&
-            (!judged.fit || judged.fit.status === "unknown" || (corrected.fit && corrected.fit.status !== "unknown" && corrected.fit.excess <= judged.fit.excess)) &&
-            judged.checks.every((item, index) => {
-              const replacement = corrected.checks[index];
-              if (item.decision.metric === "pause") return replacement && (item.value !== 0 || replacement.value === 0);
-              return replacement && (item.value === null || (replacement.value !== null &&
-                replacement.value >= Math.min(item.value, item.decision.minimum)));
-            }))) judged = corrected;
+          if (!judged.ok || (corrected.ok && improves(judged.gaps, corrected.gaps) &&
+            (!judged.fit || judged.fit.status === "unknown" || corrected.fit?.status !== "unknown"))) judged = corrected;
         } catch {
           // The first answer's outcome stands.
         }

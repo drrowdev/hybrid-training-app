@@ -23,7 +23,7 @@ import type { AssessmentInput } from "./assessment";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
-import { detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
+import { detailedDifferences, improvesPlan, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
 import { stableId, type PhaseIntent, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
@@ -509,13 +509,19 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
 
   try {
     let repair: PlanRepair | undefined;
+    let first: { considered: Considered; redraw: Redraw } | undefined;
     for (;;) {
       const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, conversation: input.conversation });
       if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
       if (redrawn.status !== "redrawn") return finish(considered);
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
-      const prescription = !repair && drawn.revised && prescriptionReview(headOf(roadmap.roadmap), headOf(drawn.revised.roadmap));
-      if (prescription && needsCorrection(prescription)) {
+      const revision = drawn.revised && headOf(drawn.revised.roadmap);
+      const prescription = revision ? prescriptionReview(headOf(roadmap.roadmap), revision) : null;
+      if (repair && first && revision && !improvesPlan(repair, prescription, revision)) {
+        return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+      }
+      if (!repair && prescription && needsCorrection(prescription) && drawn.effect === "revision" && drawn.digest) {
+        first = { considered: drawn, redraw: { ...redrawn.redraw, digest: drawn.digest } };
         repair = { prescription, previous: redrawn.redraw.candidate };
         continue;
       }

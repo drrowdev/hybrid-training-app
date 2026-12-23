@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { athleteProfile, decisionChecks } from "./athlete-profile";
+import { rebuildReview } from "./rebuild-review";
 import { postRaceContext, returnReductions, returnWarnings } from "./post-race";
 import { scheduledStrength, strengthComparison } from "./strength-work";
 import type { LoadWeek } from "./load-fusion";
@@ -13,6 +14,126 @@ const logged = (i: number, run: number, bike = 0): LoadWeek => ({
   weekStart: date(i), minutes: run + bike, sessions: 3, byModality: { run, bike },
 });
 const response = { lifts: [], swim: null, response: null };
+
+describe("rebuilding after a disruption", () => {
+  function scenario() {
+    const original = structuredClone(headOf(roadmap.roadmap));
+    original.at = original.facts.start = date(0);
+    original.facts.events = [{ kind: "ride", date: date(12), priority: "A" }];
+    original.skeleton.weeks = Array.from({ length: 7 }, (_, i) => ({
+      ...original.skeleton.weeks[0]!, kind: "build", weekStart: date(i), total: 210,
+      minutes: { run: 90, bike: 120, strength: 0, hyrox: 0, mobility: 0, swim: 0 },
+    }));
+    const current = structuredClone(original);
+    current.at = current.facts.start = date(3);
+    current.intents = [{ ...original.intents[0]!, from: date(3), until: addDaysToYmd(date(4), -1) }];
+    current.skeleton.weeks = current.skeleton.weeks.slice(3);
+    const history = [-3, -2, -1, 0, 1, 2].map((i) => logged(i, 90, 120));
+    return { original, current, history };
+  }
+
+  it("DC-K4: exposes a phase-end rebound after missed running without treating continuing cycling as a break", () => {
+    const { original, current, history } = scenario();
+    const review = () => rebuildReview({ revisions: [original, current] }, history, date(3));
+    expect(review()).toBeUndefined();
+    history.splice(-2, 2, logged(1, 0, 120), logged(2, 0, 120));
+    const snapshot = structuredClone(current);
+    expect(review()).toMatchObject({ remainingWeeks: 1, sports: [{
+      modality: "run", weeksWithoutSportLogged: 2, priorWindow: { from: date(-3), through: addDaysToYmd(date(1), -1), meanMinutes: 90 },
+    }] });
+    expect(review()?.sports[0]?.upcoming[0]).toMatchObject({ earlierMinutes: 90, plannedMinutes: 90 });
+    expect(current).toEqual(snapshot);
+    history.at(-1)!.unavailable = true;
+    expect(review()).toBeUndefined();
+  });
+
+  it("DC-K4: flags a persistent cut only when the earlier workload fits again, not a taper or new goal", () => {
+    const { original, current, history } = scenario();
+    const limited = structuredClone(original);
+    limited.at = date(1);
+    limited.statedWeeklyMinutes = 150;
+    for (const week of limited.skeleton.weeks) { week.minutes.bike = 60; week.total = 150; }
+    history.splice(-2, 2, logged(1, 90, 60), logged(2, 90, 60));
+    const review = () => rebuildReview({ revisions: [original, limited, current] }, history, date(3));
+    current.skeleton.weeks[0]!.minutes.bike = 60;
+    expect(review()).toBeUndefined();
+    current.skeleton.weeks[1]!.minutes.bike = 60;
+    current.statedWeeklyMinutes = 150;
+    expect(review()).toBeUndefined();
+    current.statedWeeklyMinutes = 240;
+    expect(review()).toMatchObject({ earlierPlanAt: date(0), currentWeeklyLimit: 240,
+      earlierLowerLimit: { at: date(1), minutes: 150 }, sports: [{ modality: "bike", persistentReduction: true }] });
+    expect(review()?.sports[0]?.recent.at(-1)).toMatchObject({ plannedMinutes: 60, loggedMinutes: 60 });
+    current.skeleton.weeks[1]!.kind = "taper";
+    expect(review()).toBeUndefined();
+    current.skeleton.weeks[1]!.kind = "build";
+    current.facts.events = [{ kind: "ride", date: date(12), priority: "A", distanceKm: 80 }];
+    expect(review()).toBeUndefined();
+  });
+
+  it("DC-K4: a short return does not replace the pre-break reference, and a new sustained block retires it", () => {
+    const { original, current, history } = scenario();
+    history.splice(-2, 2, logged(1, 0, 120), logged(2, 0, 120));
+    for (const week of current.skeleton.weeks) week.minutes.run = 20;
+    const review = () => rebuildReview({ revisions: [original, current] }, history, current.facts.start)?.sports[0];
+    const anchor = review()?.priorWindow;
+    expect(anchor?.meanMinutes).toBe(90);
+    for (const minutes of [20, 30, 40, 45, 50]) {
+      const index = history.length - 3;
+      history.push(logged(index, minutes, 120));
+      const last = original.skeleton.weeks.at(-1)!;
+      original.skeleton.weeks.push({ ...last, weekStart: date(index + 4) });
+      current.skeleton.weeks.shift();
+      current.skeleton.weeks.push({ ...current.skeleton.weeks[0]!, weekStart: date(index + 4) });
+      current.facts.start = current.skeleton.weeks[0]!.weekStart;
+      expect(review()?.priorWindow).toEqual(anchor);
+    }
+    for (const row of history.slice(-4)) row.byModality.run = 100;
+    expect(review()?.priorWindow).toEqual({ from: date(4), through: addDaysToYmd(date(8), -1), meanMinutes: 100 });
+    history.at(-3)!.unavailable = true;
+    expect(review()?.priorWindow).toBeNull();
+  });
+
+  it("DC-K4: monitors the same reduced block until the check is due or a new shortfall appears", () => {
+    const { original, current, history } = scenario();
+    const previous = structuredClone(current);
+    previous.at = previous.facts.start = date(2);
+    previous.skeleton.weeks.unshift(structuredClone(original.skeleton.weeks[2]!));
+    for (const revision of [previous, current]) for (const week of revision.skeleton.weeks) week.minutes.bike = 50;
+    history[5] = logged(2, 90, 50);
+    const check = (due: number) => rebuildReview({ revisions: [original, previous, current] }, history, date(3), {
+      theyWrote: [], yourEarlierNotes: [{ writtenOn: date(2), asked: [], suggested: null, proposed: null,
+        decisionReviews: [{ decision: { modality: "bike", metric: "minutes", timing: "weekly", minimum: 50,
+          why: "Time limited", expected: "Retain frequency", review: "Compare effort" },
+          weekStart: date(1), action: "continue", reason: "Continue", logged: { status: "fulfilled", value: 50 },
+          nextCheck: { weekStart: date(due), criterion: "Review the ride" } }] }],
+    })?.sports[0];
+    expect(rebuildReview({ revisions: [original, previous, current] }, history, date(3))?.sports[0]?.mode).toBe("monitor");
+    expect(check(5)?.mode).toBe("monitor");
+    expect(check(3)?.mode).toBe("monitor");
+    expect(check(2)?.mode).toBe("review");
+    history[5] = logged(2, 90, 15);
+    expect(check(5)?.mode).toBe("review");
+  });
+
+  it("held out: distinguishes a dated absence from a missing sync and respects a pause or external ownership", () => {
+    const { original, current, history } = scenario();
+    const review = () => rebuildReview({ revisions: [original, current] }, history, date(3));
+    original.unavailable = [{ from: date(2), until: addDaysToYmd(date(3), -1), modality: "bike" }];
+    original.skeleton.weeks[2]!.minutes.bike = 0;
+    history[5] = logged(2, 90);
+    expect(review()?.sports[0]?.recent.at(-1)).toMatchObject({ statedAbsence: true, loggedMinutes: 0 });
+    current.facts.focus = { bike: "pause" };
+    expect(review()).toBeUndefined();
+    current.facts.focusUntil = { bike: date(2) };
+    expect(review()?.sports[0]?.modality).toBe("bike");
+    current.facts.externalPrograms = [{ modality: "bike", basis: "stated" }];
+    expect(review()).toBeUndefined();
+    current.facts.externalPrograms = [];
+    history[4]!.unavailable = true;
+    expect(review()).toBeUndefined();
+  });
+});
 
 describe("post-race comparisons", () => {
   const race = { kind: "activity-result", activityId: "123456", date: "2027-01-10", startedAt: "2027-01-10T08:00:00Z",

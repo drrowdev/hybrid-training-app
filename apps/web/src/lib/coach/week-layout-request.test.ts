@@ -69,6 +69,15 @@ const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [],
 
 afterEach(() => vi.restoreAllMocks());
 
+it("DC-K4: gives the layout writer a sport-specific gap alongside the accepted week, without changing its target", async () => {
+  const context = await setup({ export: syntheticExport({ asOf: "2027-01-17", noRunsFrom: "2027-01-04" }) });
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  const week = context.briefOf().training.week;
+  expect(week.rebuildReview).toMatchObject({ sports: [{ modality: "run", weeksWithoutSportLogged: 2 }] });
+  expect(week.plan).toMatchObject({ minutes: { run: headOf(roadmap.roadmap).skeleton.weeks[0]!.minutes.run } });
+  expect((await context.store.state())!.roadmap).toEqual(roadmap);
+});
+
 it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {
   const context = await setup();
   const accepted = structuredClone(roadmap);
@@ -82,6 +91,21 @@ it("DC-K4: fixes an overfull strength slot even when session count and total wee
   expect(context.calls).toHaveLength(2);
   const [stored] = await context.replies.weekProposals("1970-01-01", 1);
   expect(stored!.layout.days.Mon[0]?.minutes).toBe(55);
+});
+
+it("DC-K4: improving the lifting slot cannot remove all of a different planned sport", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "sessions", modality: "strength", minimum: 2,
+    timing: "weekly", why: "Separate the lifts.", expected: "Maintain pressing strength.", review: "Compare the presses." }];
+  await context.store.saveState({ roadmap: accepted });
+  let count = 0;
+  context.answer(async () => result(++count === 1 ? answer({ Thu: [] }) : answer({ Tue: [], Sat: [] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(2);
+  const [stored] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(stored!.layout.days.Tue[0]?.modality).toBe("swim");
+  expect(stored!.layout.days.Thu).toEqual([]);
 });
 
 it("DC-K4: a buildable week missing a promised movement gets one repair, with the original available if repair fails", async () => {

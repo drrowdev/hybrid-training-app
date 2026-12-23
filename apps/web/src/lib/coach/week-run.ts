@@ -31,6 +31,7 @@ import { toldRunsOf } from "./told-runs";
 import { EVENT_SOON_DAYS, weekRead } from "./week-read";
 import { applicableReviews, currentRacePlans, racePreparation, racesToReview, reviewedWithAnswers, sourcedReviews, type RaceBrief } from "./competition-review";
 import { decisionChecks } from "./athlete-profile";
+import { rebuildReview } from "./rebuild-review";
 import { riseWarnings } from "./season-state";
 import { DETAIL_WEEKS } from "./planning-horizon";
 
@@ -144,6 +145,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
+      rebuildReview: covered || closing ? undefined : rebuildReview(patched.roadmap, athlete.history, today, input.conversation),
       postRace: closing ? undefined : postRaceContext(state.intake, athlete.history, roadmap, today, start, raw),
       completedWork: completedWork(raw, sessions, account.weeks.map(({ weekStart }) => weekStart)),
       decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks),

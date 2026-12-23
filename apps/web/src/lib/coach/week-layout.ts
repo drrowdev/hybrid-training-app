@@ -140,6 +140,7 @@ export type ExternalRuns = { source?: string; days: readonly Day[]; stated: read
 
 export type LayoutBriefInput = {
   postRace?: import("./post-race").PostRace;
+  rebuildReview?: ReturnType<typeof import("./rebuild-review").rebuildReview>;
   completedWork?: ReturnType<typeof import("./strength-work").completedWork>;
   decisionHistory?: ReturnType<typeof import("./planning-checks").decisionHistory>;
   raceReviews?: import("./competition-review").RacePlanning;
@@ -248,6 +249,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       week: {
         today, weekStart, firstDay, days,
         ...(input.postRace ? { postRace: input.postRace } : {}),
+        ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
         ...(decisions.length ? { decisions } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory } : {}),

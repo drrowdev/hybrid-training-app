@@ -29,6 +29,7 @@ import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-ho
 import { DECISION_GUIDANCE } from "./coach-decisions";
 import { splitCommitments, type RepairItem } from "./commitment-repair";
 import { RETURN_GUIDANCE, type PostRace } from "./post-race";
+import { REBUILD_GUIDANCE, type rebuildReview } from "./rebuild-review";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 
 /**
@@ -37,6 +38,7 @@ import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  REBUILD_GUIDANCE,
   EXERCISE_AUTHORITY_RULE,
   PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs and assumptions only"),
@@ -81,6 +83,7 @@ export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sen
 
 export type RoadmapBriefInput = {
   postRace?: PostRace;
+  rebuildReview?: ReturnType<typeof rebuildReview>;
   returnReview?: ReturnType<typeof import("./post-race").returnReductions>;
   raceReviews?: import("./competition-review").RacePlanning;
   today: string;
@@ -138,6 +141,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
       ...figures(training),
       roadmap: {
         ...(input.postRace ? { postRace: { ...input.postRace, review: input.returnReview ?? [] } } : {}),
+        ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         today: input.today,
         start: facts.start,
@@ -230,6 +234,11 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
       !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect", "commitments"].includes(key))));
     if (clean.targets) clean.targets = omitNulls(clean.targets);
+    // An explicit zero-minute endpoint determines its distance. An inherited
+    // target, missing field or whole-phase pause is a different decision.
+    if (phase.longestSwimMetres === null && isRow(clean.targets) && clean.targets.swim === 0) {
+      clean.longestSwimMetres = 0;
+    }
     if (clean.commitments !== undefined) clean.commitments = splitCommitments(clean.commitments, index, invalid);
     return clean;
   });
