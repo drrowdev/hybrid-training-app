@@ -3,6 +3,7 @@ import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
 import { bindPrescriptions, prescriptions, resolveOverlap, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
+import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
 import { roadmap } from "./reply-fixtures";
 
@@ -131,13 +132,42 @@ describe("strategy through prescription and delivery", () => {
     expect(scheduled().status).not.toBe("fulfilled");
   });
 
-  it("held out: a dated ride requirement remains due through split phases beyond the detail window", () => {
+  it("held out: an accepted ride remains intact but only prompts correction once its week enters detail", () => {
     const target = { ...swim, from: weeks[4], until: end, check: { ...swim.check, metric: "longRide", modality: "bike", minimum: 120 } };
     const head = structuredClone(original);
     head.intents = bindPrescriptions(head.intents, prescriptions.parse([target]));
     expect(decisionsFor(head.intents, weeks[3]!)).toHaveLength(0);
+    expect(prescriptionReview(original, head)).toBeNull();
+    head.facts.start = weeks[1]!;
     expect(prescriptionReview(original, head)?.commitments.some((item) => item.weekStart === weeks[4])).toBe(true);
     const check = decisionsFor(head.intents, weeks[4]!)[0]!;
     expect(sessionCheck(check, weeks[4]!, [60, 60].map((minutes) => ({ day: "Tue", modality: "bike", minutes })), "scheduled").value).toBe(60);
+  });
+
+  it("DC-K4: limits a crossing weekly promise without pulling a later milestone forward or changing phase targets", () => {
+    const weekly = prescriptions.parse([{ ...swim, until: end }])[0]!;
+    const phase = { ...original.intents[0]!, until: end, commitments: [weekly, { ...weekly, timing: "phaseEnd" as const },
+      { ...weekly, from: weeks[4]! }] };
+    const [limited] = detailPhases([phase], from);
+    expect(limited?.commitments).toEqual([{ ...weekly, until: planningHorizon(from).detailUntil }]);
+    expect(limited?.targets).toEqual(phase.targets);
+    expect(phase.commitments).toHaveLength(3);
+  });
+
+  it("does not substitute an early ride for a distant peak or demand station details outside the window", () => {
+    const head = structuredClone(original);
+    const event = weeks[7]!;
+    head.facts.events = [{ date: event, kind: "ride", priority: "A" }, { date: weeks[8]!, kind: "hyrox", priority: "A" }];
+    head.doses = [{ event, modality: "bike", basis: "assumed", why: "Estimate", minimum: { peakWeekMinutes: 300 }, recommended: {} }];
+    for (const [i, week] of head.skeleton.weeks.entries()) {
+      week.kind = "build";
+      week.race = false;
+      week.longRide = i === 5 ? 150 : 60;
+      week.minutes.bike = week.longRide + 30;
+      week.minutes.hyrox = 40;
+    }
+    expect(eventProgressionGaps(head)).toEqual([]);
+    head.facts.start = weeks[4]!;
+    expect(eventProgressionGaps(head).map((gap) => gap.weekStart)).toEqual([weeks[5], weeks[7]]);
   });
 });

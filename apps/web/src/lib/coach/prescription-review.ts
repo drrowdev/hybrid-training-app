@@ -7,18 +7,20 @@ import { longestSwimByWeek, stableId, type RoadmapCandidate } from "./roadmap-ca
 import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
-import { planningHorizon, planningWindow } from "./planning-horizon";
+import { detailPhases, planningHorizon, planningWindow } from "./planning-horizon";
 import { commitments, decisionsFor, decisionWarnings, missingDecisions, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { decisionGaps, improves, type Gap } from "./correction-quality";
 
 /** Compare concurrent work, not the biggest ride and biggest week on different dates. */
 export function eventProgressionGaps(after: Revision) {
+  const { detailUntil } = planningHorizon(after.facts.start);
   const gaps: { weekStart: string; warning: string }[] = [];
   for (const leg of eventPreparation(after.skeleton, after.facts.events, after.doses ?? [])) {
     if (after.facts.externalPrograms?.some((p) => p.modality === leg.modality)) continue;
     if (leg.modality === "bike" && leg.rides?.length) {
       const peak = leg.rides.reduce((a, b) => b.longRide >= a.longRide ? b : a);
+      if (peak.weekStart > detailUntil) continue;
       const guide = leg.guide?.comparisons.find((entry) => entry.measure === "peakWeekMinutes")?.minimum;
       if (guide && peak.longRide + peak.supportMinutes < guide) {
         gaps.push({ weekStart: peak.weekStart, warning: `The ${peak.longRide} min long ride leaves ${peak.supportMinutes} min of other riding. That week is ${guide - peak.longRide - peak.supportMinutes} min below the ${leg.guide!.basis} cycling estimate for ${leg.event}.` });
@@ -29,7 +31,7 @@ export function eventProgressionGaps(after: Revision) {
     if (!event || event.goal) continue;
     const last = after.skeleton.weeks.findLast((week) => week.kind === "build" && !week.race && week.minutes.hyrox > 0 &&
       week.weekStart < mondayOfYmd(event.date) && (!event.from || week.weekStart >= event.from));
-    if (!last) continue;
+    if (!last || last.weekStart > detailUntil) continue;
     const phase = after.intents.find((item) => item.from <= last.weekStart && item.until >= last.weekStart);
     if (phase && !after.skeleton.weeks.some((week) => week.weekStart >= phase.from && week.weekStart <= last.weekStart &&
       week.minutes.hyrox > 0 && decisionsFor([phase], week.weekStart).some((check) => check.modality === "hyrox" &&
@@ -56,10 +58,9 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
   feasibility: { weekStart: string; warning: string }[] = []) {
   const window = planningWindow(after.facts.start, after.skeleton.weeks);
   const targets = longestSwimByWeek(after.intents, after.skeleton.weeks, after.facts.swimming);
-  const decisions = after.skeleton.weeks.flatMap((week) =>
-    phaseChecks(after, week, targets.get(week.weekStart) ?? null)
-      .filter(({ decision }) => week.weekStart <= window.detailUntil || decision.from !== undefined));
-  const gaps = [...decisions.filter(shortfall), ...conflicts];
+  const near = { ...after, intents: detailPhases(after.intents, after.facts.start) };
+  const decisions = window.weeks.flatMap((week) => phaseChecks(near, week, targets.get(week.weekStart) ?? null));
+  const gaps = [...decisions, ...conflicts].filter((item) => item.weekStart <= window.detailUntil && shortfall(item));
   const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start).filter((week) => week.weekStart <= window.detailUntil);
   const cuts = after.reconciled.filter((entry) => entry.weekStart <= window.detailUntil && entry.proposed > entry.used
     && (entry.because === "weekly time" || entry.because === "session limit" || entry.because === "riding share")
@@ -73,7 +74,7 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
       after.facts.focus?.[modality] !== "pause" && !after.facts.externalPrograms?.some((program) => program.modality === modality)
       ? [{ weekStart: week.weekStart, modality, before: delta[0] }] : [];
   }));
-  const preparation = eventPreparation(after.skeleton, after.facts.events, after.doses ?? []);
+  const preparation = eventPreparation(after.skeleton, after.facts.events, after.doses ?? [], undefined, window.detailUntil);
   const earlier = eventPreparation(before.skeleton, before.facts.events, before.doses ?? []);
   const newGaps = preparation.flatMap((leg) => {
     const prior = earlier.find((item) => item.event === leg.event && item.modality === leg.modality);
@@ -134,7 +135,7 @@ function planGaps(review: ReturnType<typeof prescriptionReview>): Gap[] {
 }
 
 export function improvesPlan(first: PlanRepair, next: ReturnType<typeof prescriptionReview>, revised: Revision) {
-  return !missingDecisions(first.previous.phases, revised.intents).length &&
+  return !missingDecisions(detailPhases(first.previous.phases, revised.facts.start), revised.intents).length &&
     improves(planGaps(first.prescription), planGaps(next));
 }
 

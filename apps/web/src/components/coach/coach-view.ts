@@ -306,7 +306,6 @@ export type PreviewView = {
     period?: string;
     weekly?: Record<string, { label: string; before: number; after: number; amount: string }[]>;
     changes: { label: string; amount: string; before?: number; after?: number }[];
-    decisions: string[];
   };
   differences?: { label: string; lines: string[] }[];
   phaseChanges?: { label: string; objective: string; targets: string[] }[];

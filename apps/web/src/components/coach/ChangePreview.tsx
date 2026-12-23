@@ -40,7 +40,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
     }
   };
 
-  const lines = review ? preview.lines.filter((line) => line.tone !== "ok") : preview.lines;
+  const lines = review ? preview.lines.filter((line) => line.tone === "ask") : preview.lines;
   const notices = (
     <>
       {!!lines.length && <ul className={styles.lines}>
@@ -75,7 +75,6 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       {!!review.content?.length && <ul className={styles.contentChanges}>
         {review.content.map(({ label, text }) => <li key={label}><strong>{label}</strong> {text}</li>)}
       </ul>}
-      {review.decisions.map((text) => <p key={text} className={styles.reviewDecision}>{text}</p>)}
       {notices}
       {!!review.findings?.length && <ReviewDetail label="Training assessment" sections={review.findings} />}
       {review.checkpoint && <ReviewCheckpoint text={review.checkpoint} />}

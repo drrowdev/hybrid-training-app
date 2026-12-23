@@ -465,6 +465,18 @@ describe("a change the coach proposed in its note", () => {
     coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation: { replies: [], proposals: [], nothings: [], seasonProposals }, basis: BASIS, ...over }));
   const status = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "preview") as { preview: { status: string; title: string } } | undefined)?.preview;
 
+  it("keeps saved season checks out of both the proposal and assessment without losing questions or blockers", () => {
+    const note = { tone: "warn" as const, text: "The booked swim is shorter than the target." };
+    const question = { tone: "ask" as const, text: "Is Monday available?" };
+    const saved = season({ assessment: { scope: "season", propose: true }, preview: { ...preview, lines: [note, question, note] } });
+    const card = page([saved]).thread.find((item) => item.kind === "preview");
+    expect(card).toMatchObject({ preview: { lines: [question] } });
+    expect(JSON.stringify(card)).not.toContain(note.text);
+    expect(saved.preview.lines).toHaveLength(3);
+    const blocked = page([{ ...saved, preview: { ...saved.preview, blocked: "Check availability." } }]);
+    expect(blocked.thread.find((item) => item.kind === "preview")).toMatchObject({ preview: { lines: [question], blocked: "Check availability." } });
+  });
+
   it("joins only the matching assessment to the proposal, keeping the question and unmatched evidence visible", () => {
     const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review my plan.", noteId: null, questionId: null, quote: null };
     const sections = [{ label: "Recommendation", text: "Keep both swims. Move the ride." }, { label: "Why", text: "The pool closes early." },

@@ -1,5 +1,5 @@
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
-import { DETAIL_WEEKS, planningWindow } from "./planning-horizon";
+import { detailPhases, DETAIL_WEEKS, planningWindow } from "./planning-horizon";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { DAYS } from "./plan-eval";
 import { revisionForWeek } from "./lived-vs-roadmap";
@@ -115,8 +115,9 @@ export function strengthFit(sessions: readonly LayoutSession[], available: numbe
 /** Compare the simulated budgets with actual commitments, not a presumed
  * number of sessions. These comparisons prompt review, never a hard cut. */
 export function planningChecks(head: Revision, raw: Record<string, unknown>, today: string, rules: readonly WatchRule[],
-  sessions: (weekStart: string) => LayoutSession[] = () => []) {
+  sessions: (weekStart: string) => LayoutSession[] = () => [], replacingSwims?: ReadonlySet<string>) {
   const { weeks } = planningWindow(head.facts.start, head.skeleton.weeks);
+  const near = { ...head, intents: detailPhases(head.intents, head.facts.start) };
   const targets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
   const pace = metresPerMinuteOf(recentSwimsFromExport(raw, rules), swimFromExport(raw, rules)?.weeks ?? []);
   const external = new Set(head.facts.externalPrograms?.map((program) => program.modality));
@@ -131,7 +132,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     if (swim && pace && Math.ceil(swim / pace) > minutes.swim) {
       warnings.push(`At your recent pool pace, ${swim} m would take about ${Math.ceil(swim / pace)} min including rests; the week allows ${minutes.swim} min.`);
     }
-    if (swim && weekStart >= today && issued.length && Math.max(...issued) < swim) {
+    if (swim && weekStart >= today && !replacingSwims?.has(weekStart) && issued.length && Math.max(...issued) < swim) {
       warnings.push(`Your longest scheduled swim is ${Math.max(...issued)} m, below the ${swim} m workout goal.`);
     }
     const layout = sessions(weekStart);
@@ -153,7 +154,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     if (!external.has("bike") && support !== null && supportingRides > support) {
       warnings.push(`The long ride leaves ${support} min for other rides; your other scheduled rides total ${supportingRides} min.`);
     }
-    const checks = phaseChecks(head, week, swim ?? null);
+    const checks = phaseChecks(near, week, swim ?? null);
     return { weekStart, warnings, ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
       ...(strength && recent ? { scheduledStrength: strength, versusRecent: strengthComparison(recent, strength) } : {}),
       ...(!external.has("strength") && minutes.strength ? { strengthFit: { status: lifting.status, workouts: lifting.workouts } } : {}),

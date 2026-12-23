@@ -81,7 +81,6 @@ function initial(scenario: Scenario): State {
       weekly: Object.fromEntries([4, 11, 18, 25].map((date, i) => [`2027-01-${String(date).padStart(2, "0")}`,
         [{ label: "Swimming", before: 60, after: i < 3 ? 75 : 50, amount: i < 3 ? "+15" : "−10" }]])),
       changes: [{ label: "Swimming", amount: "+35 min", before: 240, after: 275 }, { label: "Total", amount: "+35 min", before: 600, after: 635 }],
-      decisions: [],
       checkpoint: "After the next swim, compare your breathing and rhythm across repeats.",
       ...(scenario === "long-revision" ? {
         reason: "You held a steady pace on longer repeats in your last three swims. Extra pool time gives you more chances to practise turns. Your stroke stayed smooth early in the session, but by the last few lengths you were taking an extra breath before each turn. Keep the first repeats easy so you can practise the same approach each time.\n\nKeep the long ride on Saturday. An easier Friday leaves room for the pool without putting two hard sessions back to back.",

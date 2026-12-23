@@ -328,8 +328,7 @@
 .reviewDetail .assessment { font-size: 15px; line-height: 1.6; }
 .reviewDetail .assessment + .assessment { margin-top: 18px; }
 .reviewDetail + .comparison { margin-top: 0; }
-.reviewDecision, .checkpoint, .preview[data-review] .lines { margin: 10px 0 0; }
-.reviewDecision { color: var(--cp-text-soft); }
+.checkpoint, .preview[data-review] .lines { margin: 10px 0 0; }
 .contentChanges { list-style: none; margin: 12px 0 0; padding: 0; color: var(--cp-text-soft); }
 .contentChanges li + li { margin-top: 6px; }
 .contentChanges strong { color: var(--cp-text); margin-right: 4px; }

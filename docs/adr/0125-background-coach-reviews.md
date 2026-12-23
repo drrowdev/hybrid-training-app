@@ -59,7 +59,7 @@ about adaptation or limits on what the athlete can do.
 Keep the full simulation for event readiness comparisons, explicit constraints,
 the approval fingerprint and weekly recalculation from completed training.
 Do not buy a rewrite for a projected weekly cut or a distant estimate gap
-alone. Still warn on worsening preparation gaps, review a sport disappearing
+alone. Internally check worsening preparation gaps, review a sport disappearing
 for a whole phase, and retain race consistency, safety and approval checks.
 Reproject old pending comparisons against their matching accepted revision
 without rewriting a saved proposal or changing previously accepted training.
@@ -69,7 +69,16 @@ changes in training response and near-term conflicts as decision points.
 Compare swim time with measured pace including rests and scheduled workouts,
 supporting rides with time outside the long ride, and accepted lifts with
 exercise and rest estimates. Missing sessions are unknown. These checks
-inform the Coach and warn the athlete, never silently change a week (DC-K4).
+inform the Coach, never silently change a week (DC-K4).
+
+**2026-12-23 — apply the horizon before approval.** Bound new dated
+prescriptions and phase commitments to the same four weeks. End recurring
+checks at the boundary without bringing later milestones forward. Keep phase
+targets for simulation. As weeks enter detail, reassess the forecast against
+completed training and feedback in the normal weekly review. Keep planner
+warnings internal, including on old proposals; show the actual change,
+questions and blockers, not a list of diagnostics in the assessment.
+Eligible swim changes go to the linked workout proposal for separate approval.
 
 **2026-12-22 — following decisions through to the record.** Phase
 `commitments` describe the intended action and premise, expected response,
@@ -86,7 +95,7 @@ or frequency. Compare the calculated plan with available accepted sessions
 and pool workouts, then check the final calendar-ready week including work
 already done. Use the existing single correction opportunity, deadline
 and spend ledger. An invalid replacement for a usable week does not
-discard that week. Surface shortfalls, lost decisions, unknown evidence
+discard that week. Check shortfalls, lost decisions, unknown evidence
 and deliberate trade-offs before approval. Free prose is not proof that
 a target was specified, scheduled or met.
 

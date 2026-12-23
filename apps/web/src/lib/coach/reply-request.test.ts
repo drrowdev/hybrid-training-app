@@ -297,6 +297,27 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_proposals).toHaveLength(1);
   });
 
+  it("DC-K4: keeps later estimates in the simulation without binding distant strategy or programme promises", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    const later = headOf(roadmap.roadmap).intents.at(-1)!;
+    const near = { from: first.from, until: first.until, check: frequency, slotMinutes: 30 };
+    const far = { ...near, from: later.from, until: later.until };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(strategy("revise", [near, far, far]))
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "staged", phases: [change, { ...later, commitments: [frequency] }],
+        doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme"]);
+    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({
+      seasonStrategy: { prescriptions: [{ from: first.from, until: first.until }] },
+    });
+    const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.commitments).toHaveLength(1);
+    expect(saved?.candidate.phases.at(-1)?.targets).toEqual(later.targets);
+    expect(saved?.candidate.phases.at(-1)?.commitments).toBeUndefined();
+  });
+
   it("DC-K4: resumes only the missing page and checks the whole strategy across page boundaries", async () => {
     const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
     const rows = prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,

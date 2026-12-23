@@ -59,6 +59,7 @@ export type SwimBriefInput = {
   maxWeeks: number;
   skeleton: readonly { weekStart: string; kind: string; swimMinutes: number; total: number }[];
   recent: RecentSwims | null;
+  reconsider?: ReturnType<typeof import("./swim-plan").swimRevisionOf>;
   poolM: number;
   unavailable: readonly Unavailable[];
   sessionLimits: readonly SessionLimit[];
@@ -86,6 +87,7 @@ export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
       swim: {
         today: input.today, start: input.start, maxWeeks: input.maxWeeks, poolM: input.poolM,
         skeleton: input.skeleton, ...(input.recent ? { recent: input.recent } : {}),
+        ...(input.reconsider ? { reconsider: input.reconsider } : {}),
         ...(cannot.length > 0 ? { cannot } : {}), ...(limits.length > 0 ? { sessionLimits: limits } : {}),
         other: {
           ...(input.held && input.held.length > 0 ? { held: input.held } : {}),

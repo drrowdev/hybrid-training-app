@@ -187,9 +187,19 @@ describe("setting up a swimming plan on request", () => {
       phase.longestSwimMetres = 1800;
       const rows = swimPlanRows({ start: "2027-01-18", weeks: 2 });
       const payload = { ...pool(2500), ...rows };
-      const context = await setup({ intake: statedPool(25, "2027-01-17"), export: payload, roadmap: season });
+      const options = { intake: statedPool(25, "2027-01-17"), export: payload, roadmap: season };
+      const worse = await setup(options);
+      expect((await swimPlanRequest(worse.deps)).body).toMatchObject({ kind: "stopped", reason: "has_plan" });
+      expect(worse.previewSwim).not.toHaveBeenCalled();
+      expect(spent(worse.tables)).toEqual([{ costUsd: 0.09, for: "swim" }]);
+      const context = await setup({ ...options, block: async (body, attempt) => {
+        const block = JSON.parse(blockFor(body).text);
+        if (attempt === 2) for (const week of block.weeks) week.workouts[1].sections[1].items[0].repeats = 8;
+        return result(JSON.stringify(block));
+      } });
       expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
       expect(context.blockSwimOf()).toMatchObject({ reconsider: { targetMetres: 1600, issued: expect.any(Array) } });
+      expect(context.swimOf().reconsider).toEqual(context.blockSwimOf().reconsider);
       expect(context.blockCalls).toHaveLength(2);
       expect(itemOf(context.tables).plan?.form.replacePlanId).toBe(SWIM_PLAN_ID);
       expect(rows.swim_plans[0]?.status).toBe("active");

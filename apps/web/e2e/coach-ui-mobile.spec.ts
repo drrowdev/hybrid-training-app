@@ -44,7 +44,7 @@ test.describe("@mobile coach page", () => {
   test("discussion and revision share one input and keep the proposal available", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=revision`);
     const card = page.getByTestId("coach-preview");
-    await expect(card.locator('[data-tone="warn"]')).toHaveCount(1);
+    await expect(card.locator('[data-tone="warn"]')).toHaveCount(0);
     await expect(card.getByTestId("coach-apply")).toBeVisible();
     await expect(card.getByRole("textbox")).toHaveCount(0);
     await expect(card.locator("details")).toHaveCount(0);
@@ -72,11 +72,12 @@ test.describe("@mobile coach page", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
-  test("a long proposal keeps the comparison and warnings outside its expandable explanations", async ({ page }) => {
+  test("a long proposal keeps the comparison visible and excludes planner warnings even from details", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=long-revision`);
     const card = page.getByTestId("coach-preview");
     await expect(card.getByRole("table")).toBeInViewport();
-    await expect(card.locator('[data-tone="warn"]')).toBeVisible();
+    await expect(card.locator('[data-tone="warn"]')).toHaveCount(0);
+    await expect(card).not.toContainText("Friday’s ride takes the second pool slot.");
     await expect(card.locator("details[open]")).toHaveCount(0);
     const details = card.locator("details");
     await expect(details).toHaveCount(3);

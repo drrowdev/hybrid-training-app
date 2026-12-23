@@ -5,6 +5,7 @@ import type { CoachState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
+import { detailPhases } from "./planning-horizon";
 import { postRaceContext } from "./post-race";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
@@ -113,10 +114,11 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
   const { costUsd } = result;
-  const read = parseCandidateReply(result.text, prepared.payload.brief);
+  const read = parseCandidateReply(result.text, prepared.payload.brief, undefined, false, facts.start);
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
   // A well-shaped answer is not always a season: what cannot be read as phases is an answer that was not read, and is paid for as one.
-  const phases = phasesOf(read.candidate.phases);
+  const parsed = phasesOf(read.candidate.phases);
+  const phases = parsed && detailPhases(parsed, facts.start);
   if (!phases || !bindRaceFocus(phases, raceReviews)) return { status: "failed", code: "not_read", costUsd };
   // No phase written is the season's phases standing as they are for the events as they now are. A season the coach never drew has no phases to stand in for, so what it writes is the whole of it.
   let written: ReturnType<typeof overwritePhases>;

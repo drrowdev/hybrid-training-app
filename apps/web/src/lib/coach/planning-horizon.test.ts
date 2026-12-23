@@ -31,7 +31,7 @@ describe("rolling planning decisions", () => {
     why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
   const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
 
-  it("DC-K4: summarises old cards from changed minutes and a matching rationale while preserving conflicts and questions", () => {
+  it("summarises old cards from changed minutes and a matching rationale while keeping questions separate from checks", () => {
     const day = coachLabels(null).day;
     const phase = phases[0]!;
     const first = weeks[0]!;
@@ -44,7 +44,7 @@ describe("rolling planning decisions", () => {
         { tone: "ask" as const, text: "Is the pool available?" },
       ], ahead: [{ ...first, was: first.total, total: first.total + 15, minutes: { ...first.minutes, strength: first.minutes.strength + 15 } }] } };
     const { record, review } = seasonSummary(proposal, proposal.preview, head, day);
-    expect(record.lines.filter((line) => line.tone !== "ok")).toEqual(proposal.preview.lines.slice(2));
+    expect(record.lines.filter((line) => line.tone !== "ok")).toEqual(proposal.preview.lines.slice(3));
     expect(record.lines[0]?.text).not.toContain(decision.review);
     expect(review?.reason).toContain("2 strength sessions");
     expect(review?.reason).toContain(`${first.minutes.strength} min`);
@@ -63,7 +63,7 @@ describe("rolling planning decisions", () => {
     expect(alternative?.checkpoint).toBeUndefined();
     expect(proposal.preview.lines).toHaveLength(4);
   });
-  it("groups identical planned gaps by date and sport without losing explanations or other warnings", () => {
+  it("does not turn repeated planned gaps into expandable warnings", () => {
     const day = coachLabels(null).day;
     const phase = phases[0]!;
     const checks = ["Space the sessions.", "Maintain pressing."].map((why) => ({ ...decision, tradeoff: undefined, why }));
@@ -74,9 +74,8 @@ describe("rolling planning decisions", () => {
     const preview = { title: "Change", blocked: null, fact: null, ahead: null, lines: [warn(phase.from, 0), warn(phase.from, 1), ...other] };
     const { record, review } = seasonSummary({ id: "p", basis: "b", status: "pending", noteId: "n", createdAt: phase.from,
       suggestion: "Hold.", because: {}, preview, candidate: { id: "c", phases: [{ ...phase, commitments: checks }] } }, preview, head, day);
-    expect(record.lines).toHaveLength(3);
-    expect(record.lines.slice(1)).toEqual(other);
-    for (const check of checks) expect(review?.findings?.[0]?.text).toContain(check.why);
+    expect(record.lines).toEqual([]);
+    expect(review?.findings).toEqual([]);
   });
 
   it("shows distance and race practice changes before approval even without a change of minutes", () => {
@@ -96,7 +95,7 @@ describe("rolling planning decisions", () => {
     expect(practice("strength")?.at(-1)?.text).toBe(check.why);
     expect(practice("run")?.at(-1)?.text).toBe(phase.raceFocus.why);
   });
-  it("DC-K4: surfaces new or worsened event gaps but not an unrelated standing estimate", () => {
+  it("does not add estimate warnings to a review when an assumed event dose exceeds available time", () => {
     const event = addDaysToYmd(head.facts.start, 150);
     const dose = { event, modality: "bike" as const, minimum: { peakWeekMinutes: 700 }, recommended: {},
       basis: "assumed" as const, why: "Allow for the long ride." };
@@ -105,13 +104,12 @@ describe("rolling planning decisions", () => {
     const preview = { title: "Plan", blocked: null, lines: [], fact: null, ahead: null };
     const proposal = { id: "p", noteId: "n", status: "pending" as const, basis: "b", createdAt: event, because: {},
       suggestion: "Adjust lifting", candidate: { id: "c", phases, doses: [dose] }, preview };
-    const decisions = () => seasonSummary(proposal, preview, plan, coachLabels(null).day).review?.decisions;
-    expect(decisions()).toEqual([]);
+    const summary = () => seasonSummary(proposal, preview, plan, coachLabels(null).day);
+    const original = summary();
     proposal.candidate.doses = [{ ...dose, minimum: { peakWeekMinutes: 750 } }];
-    expect(decisions()).toHaveLength(1);
-    expect(decisions()?.[0]).not.toContain("750");
+    expect(summary()).toEqual(original);
     plan.doses = [];
-    expect(decisions()).toHaveLength(1);
+    expect(summary()).toEqual(original);
   });
   it("keeps a redistribution visible even when the sport nets to zero, without guessing a historical breakdown", () => {
     const day = coachLabels(null).day;
@@ -175,6 +173,9 @@ describe("rolling planning decisions", () => {
     const distant = structuredClone(weeks);
     distant[12]!.total += 200;
     expect(planningWindow(head.facts.start, distant)).toEqual(first);
+    const rolled = { ...head, facts: { ...head.facts, start: weeks[1]!.weekStart }, skeleton: { ...head.skeleton, weeks: weeks.slice(1) } };
+    const brief = weeklyNoteBrief({ before: head, head: rolled, lived: { asOf: weeks[1]!.weekStart, weeks: [], plannedTotal: 0, livedTotal: 0 } });
+    expect(brief.training).toMatchObject({ weekly: { reassess: { enteringDetail: [weeks[4]!.weekStart] } } });
   });
 
   it("DC-K4: a projected weekly adjustment does not buy a correction, but losing a whole future sport or a near commitment does", () => {
@@ -212,6 +213,10 @@ describe("rolling planning decisions", () => {
     expect(checks).toHaveLength(4);
     expect(checks[0]?.scheduledSwimsMetres).toHaveLength(2);
     expect(checks[0]?.warnings.some((line) => line.includes("3000 m"))).toBe(true);
+    const linked = planningChecks(plan, record, start, [], undefined, new Set([start]));
+    expect(linked[0]?.scheduledSwimsMetres).toEqual(checks[0]?.scheduledSwimsMetres);
+    expect(linked[0]?.warnings).toHaveLength(planningChecks(plan, record, start, [])[0]!.warnings.length - 1);
+    expect(linked[1]?.warnings).toEqual(planningChecks(plan, record, start, [])[1]?.warnings);
     expect(checks[0]?.minutesBeyondLongRide).toBe(10);
     first.longRide = 90;
     expect(evaluate()[0]!.warnings.length).toBe(checks[0]!.warnings.length - 1);

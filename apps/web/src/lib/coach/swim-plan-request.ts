@@ -206,7 +206,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: swimPlanBrief({
       response,
-      today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
+      today, start, maxWeeks, skeleton, recent, reconsider, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
       program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept), known: swimFactsBrief(swimProfile),
       ...(replacing?.poolM !== undefined && replacing.shape ? { replacing: { poolM: replacing.poolM, endsOn: replacing.endedOn, weekdays: replacing.shape.weekdays, sessionMinutes: replacing.shape.sessionMinutes, goal: replacing.shape.goal } } : {}),
@@ -225,7 +225,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   try {
     let result: CoachResult;
     try {
-      const task = reconsider ? `${SWIM_PLAN_TASK} Cover all remaining swims through ${reconsider.lastDate}.` : SWIM_PLAN_TASK;
+      const task = reconsider ? `${SWIM_PLAN_TASK} Cover all remaining swims through ${reconsider.lastDate}. Use reconsider and its changes to resolve the dated gaps in issued workouts. Allow time for rests at recorded pace, not a faster assumed pace.` : SWIM_PLAN_TASK;
       result = await asked({ system: SWIM_PLAN_SYSTEM, task, prepared, day: today }, left);
     } catch (error) {
       await billing.keepCost(billed, "swim").catch(() => console.error("Coach cost not saved"));
@@ -394,6 +394,24 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       return { status: 200, body: { kind: "refused" } };
     }
     const written = judged.checked;
+
+    // A retry can be better than the first draft and still be worse than
+    // the booked swims. Keep those bookings unless the handoff improves.
+    if (reconsider && movedOf(pool, raw) === null) {
+      const changes = [reconsider, ...reconsider.changes];
+      const handoffGaps = (swims: Usable["swims"]) => [
+        ...decisionGaps(checks(swims).filter((item) => changes.some((change) => change.weekStart === item.weekStart))),
+        ...changes.map(({ weekStart, targetMetres }) => {
+          const longest = Math.max(0, ...swims.filter((swim) => mondayOfYmd(swim.date) === weekStart).map((swim) => swim.metres));
+          return { key: weekStart, amount: (targetMetres ?? 0) - longest };
+        }),
+      ];
+      const issued = changes.flatMap(({ issued }) => issued.map(({ date, minutes, metres }) => ({ date, minutes, metres: metres! })));
+      if (!improves(handoffGaps(issued), handoffGaps(written.swims))) {
+        await billing.keepCost(spent(), "swim");
+        return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
+      }
+    }
 
     const form = swimFormOf(choice, facts, start, written.course, replacing?.id);
     const previewed = await deps.previewSwim(form);

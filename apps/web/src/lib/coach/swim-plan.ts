@@ -11,6 +11,7 @@ import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import { decisionsFor, sessionCheck, shortfall } from "./coach-decisions";
+import { planningHorizon } from "./planning-horizon";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
 export type PlanSwim = { day: Day; date: string; title: string; minutes: number; metres?: number; intensity: Intensity; lines: string[] };
@@ -35,6 +36,7 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
   const current = targets(head);
   const revised = targets(accepted);
   const prior = targets(previous);
+  const { detailUntil } = planningHorizon(head.facts.start);
   const changed = [];
   let accounted = 0;
   for (const { weekStart, minutes } of head.skeleton.weeks) {
@@ -43,7 +45,7 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
     const issued = swimPlanWeek(raw, weekStart, today)?.sessions;
     if (!issued?.length || issued.some((swim) => !swim.metres)) return null;
     accounted += issued.length;
-    if (!minutes.swim) continue;
+    if (!minutes.swim || weekStart > detailUntil) continue;
     const target = current.get(weekStart);
     const before = prior.get(weekStart) ?? 0;
     const distance = target && target > before && (revised.get(weekStart) ?? 0) > before &&

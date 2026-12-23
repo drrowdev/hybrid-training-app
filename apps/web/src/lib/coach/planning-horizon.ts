@@ -3,7 +3,7 @@ import type { SkeletonWeek } from "./progression-skeleton";
 import type { PhaseIntent } from "./roadmap-candidate";
 import { MODALITIES } from "./progression-eval";
 import { SPORT } from "./focus";
-import { commitments } from "./coach-decisions";
+import { commitments, type Commitment } from "./coach-decisions";
 
 // Planning conventions, not physiological limits. Roll with the first week
 // still being planned, never with the first week a proposed edit happens to touch.
@@ -69,11 +69,32 @@ export function planningWindow(start: string, weeks: readonly SkeletonWeek[]) {
     ({ weekStart, kind, minutes, total, longRide })) };
 }
 
-export const HORIZON_GUIDANCE = "Use planningWindow. Give specific weekly changes only through detailUntil. Through outlookUntil describe block priorities and approximate ranges. Beyond that explain strategy, event sequencing, competing demands and what evidence would change the decision. Phase targets beyond detailUntil are simulation inputs for feasibility, not prescriptions. Preserve unaffected phases. Never fine-tune distant minutes from a recent result.";
+export const HORIZON_GUIDANCE = "Use planningWindow. Give specific weekly changes, prescriptions and commitments only through detailUntil. Through outlookUntil describe block priorities and approximate ranges. Beyond that explain strategy, event sequencing, competing demands and what evidence would change the decision. Phase targets beyond detailUntil are simulation inputs for feasibility, not prescriptions. Preserve unaffected phases. Never fine-tune distant minutes from a recent result.";
+
+/** Limit newly proposed work, never bring a later milestone forward. */
+export function detailCommitments(items: readonly Commitment[], start: string, phase?: Pick<PhaseIntent, "from" | "until">) {
+  const { detailUntil } = planningHorizon(start);
+  return items.flatMap((item) => {
+    const from = item.from ?? phase?.from;
+    const until = item.until ?? phase?.until;
+    if (!from || !until || from > detailUntil || until < start || (phase && phase.from > detailUntil)) return [];
+    if (until <= detailUntil) return [item];
+    return item.timing === "phaseEnd" ? [] : [{ ...item, from, until: detailUntil }];
+  });
+}
+
+export function detailPhases(phases: readonly PhaseIntent[], start: string): PhaseIntent[] {
+  return phases.map((phase) => {
+    if (!phase.commitments?.length) return phase;
+    const { commitments, ...rest } = phase;
+    const near = detailCommitments(commitments, start, phase);
+    return near.length ? { ...rest, commitments: near } : rest;
+  });
+}
 
 export function phaseOutlook(phases: readonly PhaseIntent[], start: string) {
   const { detailUntil } = planningHorizon(start);
-  return phases.map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
+  return detailPhases(phases, start).map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
     role, from, until, objective, protect,
     ...(commitments?.length && from <= detailUntil ? { commitments } : {}),
     ...(until <= detailUntil ? { targets, longRide, longestSwimMetres } : {}),
