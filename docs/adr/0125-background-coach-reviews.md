@@ -143,3 +143,18 @@ requires `store=true` and polling by response ID. The provider documents
 30-day default storage of responses. Keep `store=false` and the independent
 queue deadlines. Changing provider retention would require a separate
 privacy decision and a design for polling, deletion and spend reconciliation.
+
+**2026-12-23 — finish a season strategy without filling slots.** Use a
+variable-length list of material decisions instead of twelve nullable slots
+per call. One continuation can finish a long strategy. Keep the existing
+output-token, deadline and spend guards; never infer completion from a row
+count. A repeated `more` is a terminal incomplete plan, not a parser error
+or a reason to publish a prefix. Preserve only the separately generated
+athlete findings on terminal strategy exhaustion. A resumable failure
+remains private so that saving a message cannot invalidate the input digest.
+
+Deduplicate identical dated decisions after applying the rolling horizon.
+Conflicting prescriptions still need resolution. Compare strength work by
+the weeks it covers, not identical date boundaries. Keep full phase objectives
+and send every affected phase's safe field hints in the single correction.
+The proposal still has to fit the existing database limit.

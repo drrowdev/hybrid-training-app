@@ -320,10 +320,12 @@ describe("what the page does with the answer to a reply", () => {
     expect(out(200, failed)).toMatchObject({ sent: false, notice: { tone: "warn" } });
     expect(out(200, { ...failed, assessmentSaved: true })).toMatchObject({ sent: true, notice: { tone: "warn" } });
     expect(out(200, failed).notice).not.toEqual(out(200, { ...failed, issue: "evidence" }).notice);
+    expect(out(200, { kind: "failed", code: "not_read", repairExhausted: true }).notice)
+      .not.toEqual(out(200, { kind: "failed", code: "not_read" }).notice);
   });
 
   it("distinguishes provider limits from unavailable service after findings were saved", () => {
-    const notices = ["rate_limited", "context_limit", "output_limit", "unavailable", "connection", "error"].map((code) => {
+    const notices = ["rate_limited", "context_limit", "output_limit", "strategy_incomplete", "not_read", "unavailable", "connection", "error"].map((code) => {
       const result = out(200, { kind: "failed", code, assessmentSaved: true });
       expect(result.sent).toBe(true);
       expect(result.notice?.tone).toBe("warn");

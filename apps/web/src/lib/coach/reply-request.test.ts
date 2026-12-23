@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { addDaysToYmd } from "../dates";
 import { headOf, phasesFrom } from "./accepted-roadmap";
 import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
@@ -18,7 +19,6 @@ import { events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap,
 import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
 import { reviewJobs, reviewStatus } from "./review-jobs";
-import { prescriptionSlots } from "./review-format";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
 import { offlinePreview } from "./swim-offline";
@@ -131,9 +131,7 @@ describe("requested assessments without changing goals", () => {
     reassess: "Compare effort at the next matching session.", question: null, raceActions: [], returnReasons: [] };
   const frequency = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly", why: "Keep frequency.",
     expected: "Retain pressing strength.", review: "Compare effort at the same load." };
-  const page = (rows: object[], more = false) => ({
-    prescriptions: Object.fromEntries(prescriptionSlots.map((key, index) => [key, rows[index] ?? null])), more,
-  });
+  const page = (prescriptions: object[], more = false) => ({ prescriptions, more });
   const strategy = (decision = "revise", prescriptions: object[] = [{ from: first.from, until: first.until, check: frequency, slotMinutes: 30 }], more = false) =>
     answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart.",
       ...page(decision === "revise" ? prescriptions : [], more) }), 0.07);
@@ -198,7 +196,7 @@ describe("requested assessments without changing goals", () => {
   });
 
   it.each([true, false])("resumes only a truncated strategy with more output room, without a paid loop (completes: %s)", async (completes) => {
-    const { start, deliver, deliveries, ask, status, jobs, tables } = await background();
+    const { start, deliver, deliveries, ask, status, jobs, tables, replies } = await background();
     const cutoff = new CoachProviderError("bad_response", "incomplete", 200, "output_limit");
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockImplementationOnce(async (_, call, provider) => {
@@ -211,6 +209,7 @@ describe("requested assessments without changing goals", () => {
     await deliver(deliveries[0]!);
     await deliver(deliveries[1]!);
     expect(await status()).toMatchObject({ resumable: true, outcome: { code: "output_limit" } });
+    expect(await replies.says("1970-01-01", 10)).toEqual([]);
     expect(deliveries).toHaveLength(2);
     expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toContainEqual({ costUsd: 0.48, for: "season" });
     await jobs.resume(deliveries[1]!);
@@ -225,7 +224,8 @@ describe("requested assessments without changing goals", () => {
       await deliver(deliveries[3]!);
       expect(await status()).toBeNull();
     } else {
-      expect(await status()).toMatchObject({ resumable: false });
+      expect(await status()).toMatchObject({ resumable: false, outcome: { code: "output_limit", assessmentSaved: true } });
+      expect(await replies.says("1970-01-01", 10)).toHaveLength(1);
       expect((await jobs.resume(deliveries[2]!)).status).toBe(409);
       expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
     }
@@ -289,7 +289,7 @@ describe("requested assessments without changing goals", () => {
 
   it("rejects an inconsistent question before paying for a continuation page", async () => {
     const { start, deliver, deliveries, ask, tables } = await background();
-    const rows = prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,
+    const rows = Array.from({ length: 3 }, (_, i) => ({ from: first.from, until: first.until,
       check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
     const draft = strategy("revise", rows, true);
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
@@ -320,6 +320,22 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_proposals).toHaveLength(1);
   });
 
+  it("sends every affected date to the single phase correction even beyond twelve phases", async () => {
+    const { start, deliver, deliveries, ask } = await background();
+    const phases = weeks.map(({ weekStart }, index) => ({ ...change, id: `phase${index}`, from: weekStart,
+      until: addDaysToYmd(weekStart, 6),
+      objective: "Private rejected text", targets: { ...change.targets, swim: 50 }, longestSwimMetres: undefined }));
+    expect(phases.length).toBeGreaterThan(12);
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "long", phases, doses: [], assumptions: [], tradeoffs: [] })))
+      .mockResolvedValueOnce(programme(change, frequency, true));
+    await start({ text });
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    const call = ask.mock.calls[4]![1];
+    expect(call.prepared.payload.brief?.training).toMatchObject({ invalidPhases: phases.map(({ from, until }) => ({ from, until })) });
+    expect(call.prepared.body).not.toContain("Private rejected text");
+  });
+
   it("DC-K4: keeps later estimates in the simulation without binding distant strategy or programme promises", async () => {
     const { start, deliver, deliveries, ask, replies } = await background();
     const later = headOf(roadmap.roadmap).intents.at(-1)!;
@@ -343,12 +359,12 @@ describe("requested assessments without changing goals", () => {
 
   it("DC-K4: resumes only the missing page and checks the whole strategy across page boundaries", async () => {
     const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
-    const rows = prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,
+    const rows = Array.from({ length: 13 }, (_, i) => ({ from: first.from, until: first.until,
       check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockResolvedValueOnce(strategy("revise", rows, true))
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
-      .mockResolvedValueOnce(answer(JSON.stringify(page([rows[0]!]))))
+      .mockResolvedValueOnce(answer(JSON.stringify(page([{ ...rows[0]!, check: { ...rows[0]!.check, minimum: 3 } }]))))
       .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: rows.length, from: first.from, until: first.until }] })))
       .mockRejectedValueOnce(new CoachProviderError("timeout", "late"));
     await start({ text });
@@ -367,18 +383,37 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
-  it("DC-K4: a strategy that never finishes stops without publishing a partial programme", async () => {
-    const { start, deliver, deliveries, ask, status, tables } = await background();
-    const rows = (n: number) => prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,
+  it("DC-K4: a strategy that never finishes saves only the independent findings and stops spending", async () => {
+    const { start, deliver, deliveries, ask, status, tables, replies, jobs } = await background();
+    const rows = (n: number) => Array.from({ length: 12 }, (_, i) => ({ from: first.from, until: first.until,
       check: { ...frequency, metric: "movement", slug: `lift-${n}-${i}` }, slotMinutes: null }));
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockResolvedValueOnce(strategy("revise", rows(0), true));
-    for (let i = 1; i <= 3; i++) ask.mockResolvedValueOnce(answer(JSON.stringify(page(rows(i), true))));
+    ask.mockResolvedValueOnce(answer(JSON.stringify(page(rows(1), true))));
     await start({ text });
-    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
-    expect(deliveries).toHaveLength(5);
-    expect(await status()).toMatchObject({ active: false, resumable: false, outcome: { code: "not_read" } });
+    for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
+    await deliver(deliveries[2]!);
+    expect(deliveries).toHaveLength(3);
+    expect(ask).toHaveBeenCalledTimes(4);
+    expect(await status()).toMatchObject({ active: false, resumable: false, outcome: { code: "strategy_incomplete", assessmentSaved: true } });
+    expect((await jobs.resume(deliveries[2]!)).status).toBe(409);
+    const messages = await replies.says("1970-01-01", 10);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.sections?.map(({ text }) => text)).toEqual(Object.values(JSON.parse(observations)));
     expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("DC-K4: completes more than 48 distinct checks without paging or losing a promise", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    const rows = Array.from({ length: 49 }, (_, i) => ({ from: first.from, until: first.until,
+      check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(strategy("revise", [...rows, rows[0]!])).mockResolvedValueOnce(programme(change, rows[0]!.check));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme"]);
+    const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.commitments?.map((entry) => entry.slug)).toEqual(rows.map((row) => row.check.slug));
   });
 
   it("DC-K4: after a cutoff, repair overlaps by reference without regenerating a completed strategy", async () => {

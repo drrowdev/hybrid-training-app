@@ -1,5 +1,5 @@
 import { addDaysToYmd } from "../dates";
-import { ASSESSMENT_SYSTEM, assessmentIssues, type AssessmentInput, type AssessmentIssue } from "./assessment";
+import { ASSESSMENT_SYSTEM, assessmentIssues, findingSections, type AssessmentInput, type AssessmentIssue } from "./assessment";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import { renderer, type Evidence } from "./figure";
@@ -91,7 +91,7 @@ function invalidPhases(reasons: string[], candidate: RoadmapCandidate, facts: Ro
     const match = /^Phase (\d+) /.exec(reason);
     return match ? [Number(match[1]) - 1] : [];
   }));
-  return [...indexes].slice(0, 12).flatMap((index) => {
+  return [...indexes].flatMap((index) => {
     const phase = candidate.phases[index];
     if (!phase) return [];
     const external = facts.externalPrograms?.map(({ modality }) => modality).filter((modality) =>
@@ -308,6 +308,18 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   let findings = repair?.findings;
   let shared: ReturnType<typeof roadmapBrief> | undefined;
   const failed = (code: string, issue?: AssessmentIssue): Proposed => {
+    // Only the independent athlete stage predates every draft and correction.
+    // Never publish a partial strategy or write chat while it can be resumed.
+    if (stage?.step === "strategy" && original && (code === "strategy_incomplete" ||
+      (code === "output_limit" && (stage.outputLimited || stage.conflicted)) ||
+      (code === "not_read" && stage.partial && !stage.conflicted))) {
+      const check = renderer(original.payload.brief);
+      const sections = findingSections(stage.findings, check.render);
+      const text = sections.map((section) => section.text).join("\n\n");
+      if (!check.errors.length) return { status: "failed", code: code === "not_read" ? "strategy_incomplete" : code, costUsd,
+        assessment: { text, sections, evidence: check.evidence,
+          unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: null }, withoutCoachsWords(original.body)) } };
+    }
     const saved = findings && recordedFindings(shared, findings);
     return { status: "failed", code, costUsd, ...(issue ? { issue } : {}), ...(saved ? { assessment: saved } : {}) };
   };
@@ -360,7 +372,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together. Use null for omitted optional fields and targets, not zero. Use empty arrays for unused lists." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
         const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
         if (stage && original && assessment) {
-          return await advanceSeason(stage, {
+          const advanced = await advanceSeason(stage, {
             base, consent, evidence: brief, digest: original.manifest.sha256, ask, request: assessment.request,
             start: facts.start,
             weeks: head.skeleton.weeks.map((week) => week.weekStart), end: lastEvent,
@@ -368,6 +380,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
             task: `${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`,
             correction: repair ? [repair.issue && assessmentIssues[repair.issue], repair.plan && RESOLVE_PLAN].filter(Boolean).join("\n") : undefined,
           });
+          if (advanced.status !== "failed") return advanced;
+          costUsd += advanced.costUsd;
+          return failed(advanced.code);
         }
         const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
         result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"),

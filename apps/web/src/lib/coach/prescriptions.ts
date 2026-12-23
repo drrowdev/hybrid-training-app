@@ -25,6 +25,12 @@ export const prescriptions = z.array(z.union([work, exception]).transform((entry
       why: entry.why, expected: entry.why, review: entry.review };
 }).pipe(commitment));
 
+/** Checkpoints round-trip through JSONB, so project into schema order before
+ * comparing. Different prescriptions or reasons still need conflict review. */
+export function distinctPrescriptions(items: readonly Commitment[]) {
+  return [...new Map(items.map((item) => [JSON.stringify(commitment.parse(item)), item])).values()];
+}
+
 function sameMeasure(a: Commitment, b: Commitment) {
   return a.modality === b.modality && a.metric === b.metric && a.day === b.day && a.slug === b.slug && a.then === b.then;
 }
@@ -97,8 +103,10 @@ export function strategyErrors(items: readonly Commitment[], weeks: readonly str
     if (item.metric === "longestMetres" && item.modality !== "swim") errors.add("distance");
     if (item.metric === "longestMetres" && item.day) errors.add("distanceDay");
     if (item.metric === "minutes" && item.modality === "strength" &&
-      !items.some((other) => other.modality === item.modality && other.minimum > 0 && other.metric !== "minutes" &&
-        other.from === item.from && other.until === item.until)) errors.add("strengthWork");
+      weeks.some((week) => dueInWeek(item, week, end) && !items.some((other) =>
+        other.modality === item.modality && other.minimum > 0 && other.metric !== "minutes" && dueInWeek(other, week, end)))) {
+      errors.add("strengthWork");
+    }
   }
   if (overlappingWeeks(items, weeks, end).length) errors.add("overlap");
   return [...errors];

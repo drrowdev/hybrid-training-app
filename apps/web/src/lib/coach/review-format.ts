@@ -56,9 +56,6 @@ const programme = {
   doses: list(object({ event: text, modality, minimum: doseRef, recommended: doseRef, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
 };
-// Azure's strict subset does not support maxItems. Fixed nullable slots
-// bound each delivery without repeating the decision schema for every row.
-export const prescriptionSlots = Array.from({ length: 12 }, (_, i) => `item${i + 1}`);
 // Require an explicit choice of lifting content rather than letting a
 // generic session count stand for a full-body prescription.
 const strategyDecision = { anyOf: [
@@ -70,11 +67,10 @@ const strategyDecision = { anyOf: [
 const prescription = { anyOf: [
   object({ check: strategyDecision, from: text, until: text, slotMinutes: nullable(floor) }),
   object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
-  { type: "null" },
 ] };
 const page = {
-  prescriptions: object(Object.fromEntries(prescriptionSlots.map((key) => [key, { $ref: "#/$defs/prescription" }]))),
-  more: { type: "boolean" },
+  prescriptions: list({ $ref: "#/$defs/prescription" }),
+  more: { type: "boolean", description: "False when all material decisions are covered. Only request a continuation if the response cannot fit." },
 };
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
