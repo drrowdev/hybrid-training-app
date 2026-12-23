@@ -60,12 +60,13 @@ const schemas = {
   ] }) }),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
+  overlap_repair: object({ omit: list(object({ ref: integer, from: text, until: text })) }),
   minimum_repair: object({ repairs: list(object({ ref: text, minimum: nullable(floor) })) }),
   commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision })) }),
 };
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "minimum_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
+  const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

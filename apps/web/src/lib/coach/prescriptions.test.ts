@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
-import { bindPrescriptions, prescriptions, strategyErrors } from "./prescriptions";
+import { bindPrescriptions, prescriptions, resolveOverlap, strategyErrors } from "./prescriptions";
 import { prescriptionReview, scheduleKey } from "./prescription-review";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
 import { roadmap } from "./reply-fixtures";
@@ -18,6 +18,20 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: resolving a week off preserves both sides of the progression and unrelated work", () => {
+    const week = weeks[1]!;
+    const off = { ...pause, from: week, until: "2027-01-31" };
+    const rows = prescriptions.parse([{ ...swim, until: end }, off, lift]);
+    const omit = { ref: 0, from: week, until: off.until };
+    const fixed = resolveOverlap(rows, weeks, end, { omit: [omit] });
+    expect(fixed).toEqual([{ ...rows[0], until: "2027-01-24" }, { ...rows[0], from: weeks[2] }, rows[1], rows[2]]);
+    expect(strategyErrors(fixed!, weeks, end, [])).toEqual([]);
+    for (const invalid of [[{ ...omit, from }], [omit, omit], [omit, { ...omit, ref: 1 }], [{ ...omit, ref: 2 }],
+      [{ ...omit, ref: 99 }], [{ ...omit, minimum: 5 }], []]) {
+      expect(resolveOverlap(rows, weeks, end, { omit: invalid })).toBeNull();
+    }
+  });
+
   it("DC-K4: a cycling-only handoff cannot stand for a return to lifting and swimming", () => {
     const bike = { ...swim, check: { ...swim.check, modality: "bike", metric: "supportMinutes", minimum: 25 } };
     const returns = ["swim", "strength"].map((modality) => ({ modality, weekStart: from }));

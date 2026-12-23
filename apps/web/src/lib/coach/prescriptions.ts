@@ -25,6 +25,58 @@ function sameMeasure(a: Commitment, b: Commitment) {
   return a.modality === b.modality && a.metric === b.metric && a.day === b.day && a.slug === b.slug && a.then === b.then;
 }
 
+function conflicts(a: Commitment, b: Commitment) {
+  return a.modality === b.modality && (!a.minimum || !b.minimum || (sameMeasure(a, b) && a.timing === b.timing));
+}
+
+export function overlappingWeeks(items: readonly Commitment[], weeks: readonly string[], end: string) {
+  return weeks.flatMap((week) => {
+    const due = items.flatMap((item, ref) => dueInWeek(item, week, end) ? [ref] : []);
+    const refs = due.filter((a) => due.some((b) => a !== b && conflicts(items[a]!, items[b]!)));
+    return refs.length ? [{ week, refs }] : [];
+  });
+}
+
+const resolution = z.object({ omit: z.array(z.object({
+  ref: z.number().int().nonnegative(), ...dates,
+}).strict()).nonempty() }).strict();
+
+// A correction can select between competing rows, never invent a dose,
+// remove uncontested work or leave a disputed week without a decision.
+export function resolveOverlap(items: readonly Commitment[], weeks: readonly string[], end: string, value: unknown) {
+  const parsed = resolution.safeParse(value);
+  if (!parsed.success) return null;
+  const disputed = overlappingWeeks(items, weeks, end);
+  const omitted = new Map<string, Set<number>>();
+  for (const { ref, from, until } of parsed.data.omit) {
+    const range = weeks.filter((week) => week >= from && week <= until);
+    if (!range.length || range[0] !== from || (until !== end && addDaysToYmd(range.at(-1)!, 6) !== until) || until > end) return null;
+    for (const week of range) {
+      const removed = omitted.get(week) ?? new Set<number>();
+      if (removed.has(ref) || !disputed.some((entry) => entry.week === week && entry.refs.includes(ref))) return null;
+      removed.add(ref);
+      omitted.set(week, removed);
+    }
+  }
+  for (const { week, refs } of disputed) {
+    const removed = omitted.get(week);
+    const kept = refs.filter((ref) => !removed?.has(ref));
+    if (!removed || [...removed].some((ref) => !kept.some((other) => conflicts(items[ref]!, items[other]!)))) return null;
+  }
+  return items.flatMap((item, ref) => {
+    if (![...omitted.values()].some((refs) => refs.has(ref))) return [item];
+    const spans: Commitment[] = [];
+    for (const week of weeks) {
+      if (!dueInWeek(item, week, end) || omitted.get(week)?.has(ref)) continue;
+      const until = addDaysToYmd(week, 6) < end ? addDaysToYmd(week, 6) : end;
+      const last = spans.at(-1);
+      if (last?.until && addDaysToYmd(last.until, 1) === week) last.until = until;
+      else spans.push({ ...item, from: week, until });
+    }
+    return spans;
+  });
+}
+
 export function strategyErrors(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
   returns: readonly { modality: string; weekStart: string }[] = []) {
   const errors = new Set<string>();
@@ -44,11 +96,7 @@ export function strategyErrors(items: readonly Commitment[], weeks: readonly str
       !items.some((other) => other.modality === item.modality && other.minimum > 0 && other.metric !== "minutes" &&
         other.from === item.from && other.until === item.until)) errors.add("strengthWork");
   }
-  for (const week of weeks) {
-    const due = items.filter((item) => dueInWeek(item, week, end));
-    if (due.some((a, i) => due.slice(i + 1).some((b) => a.modality === b.modality &&
-      (!a.minimum || !b.minimum || (sameMeasure(a, b) && a.timing === b.timing))))) errors.add("overlap");
-  }
+  if (overlappingWeeks(items, weeks, end).length) errors.add("overlap");
   return [...errors];
 }
 

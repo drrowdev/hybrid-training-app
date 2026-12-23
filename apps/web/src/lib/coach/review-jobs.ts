@@ -115,7 +115,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
     const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan || (checkpoint.stage && checkpoint.stage.step !== "validation");
     const exhausted = (checkpoint.stage?.step === "validation" && code === "not_read") ||
-      (checkpoint.stage?.step === "strategy" && checkpoint.stage.outputLimited && code === "output_limit");
+      (checkpoint.stage?.step === "strategy" && (checkpoint.stage.outputLimited || checkpoint.stage.conflicted) && code === "output_limit");
     const retry = kind === "failed" && (exhausted || ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||
         (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));

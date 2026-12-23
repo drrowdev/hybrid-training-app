@@ -406,6 +406,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         tier.maxOutputTokens = format === "strategy" && resume?.stage?.step === "strategy" && resume.stage.outputLimited
           ? STRATEGY_RESUME_TOKENS : STAGE_TOKENS[format];
         tier.reasoningEffort = format === "programme" ? "low" : "medium";
+      } else if (call.format === "overlap_repair") {
+        tier.reasoningEffort = "low";
+        tier.maxOutputTokens = 2048;
       } else if (call.format === "commitment_repair" || call.format === "minimum_repair") {
         tier.reasoningEffort = "low";
         // Reserve space for the affected rows and reasoning, not a new season.

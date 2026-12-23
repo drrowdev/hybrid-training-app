@@ -190,7 +190,7 @@ describe("requested assessments without changing goals", () => {
     await deliver(deliveries[2]!);
     expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy"]);
     const [initial, resumed] = ask.mock.calls.slice(2);
-    expect(initial![0].maxOutputTokens).toBeGreaterThan(4200);
+    expect(initial![0].maxOutputTokens).toBeGreaterThan(7357);
     expect(resumed![0].maxOutputTokens).toBeGreaterThan(initial![0].maxOutputTokens);
     expect(resumed![1].task).not.toBe(initial![1].task);
     expect(resumed![1].prepared.body).toBe(initial![1].prepared.body);
@@ -258,6 +258,31 @@ describe("requested assessments without changing goals", () => {
     expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy"]);
     expect(tables.coach_proposals).toHaveLength(0);
     expect(await status()).toBeNull();
+  });
+
+  it("DC-K4: after a cutoff, repair overlaps by reference without regenerating a completed strategy", async () => {
+    const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
+    const row = { from: first.from, until: first.until, check: frequency, slotMinutes: 30 };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockRejectedValueOnce(new CoachProviderError("bad_response", "incomplete", 200, "output_limit"))
+      .mockResolvedValueOnce(strategy("revise", [row, { ...row, check: { ...frequency, minimum: 3 } }]))
+      .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: 1, from: row.from, until: row.until }] })))
+      .mockResolvedValueOnce(programme());
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    await jobs.resume(deliveries[1]!);
+    await deliver(deliveries[2]!);
+    expect(JSON.stringify(await status())).not.toContain(frequency.why);
+    await deliver(deliveries[3]!);
+    await deliver(deliveries[4]!);
+    await deliver(deliveries[5]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "overlap_repair", "programme"]);
+    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({ disputed: [{ ref: 0 }, { ref: 1 }] });
+    expect(ask.mock.calls[5]![1].prepared.payload.brief?.training).toMatchObject({
+      seasonStrategy: { recommendation: findings.recommendation, prescriptions: [{ minimum: 2, slotMinutes: 30 }] },
+    });
+    expect(tables.coach_proposals).toHaveLength(1);
   });
 
   it("DC-K4: repairs an unpriced strength recommendation without redoing athlete analysis or exposing a contradictory draft", async () => {
