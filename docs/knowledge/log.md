@@ -7224,3 +7224,7 @@ The first strategy with dated prescriptions reached 4,200 output tokens after 10
 ## [2026-12-23] fix | Resolve overlapping prescriptions without rewriting the season
 
 The resumed strategy completed at 7,357 tokens. An overlap triggered a full replacement with no conflicting rows supplied; that replacement hit 9,000 tokens. Allow 8,200 on first generation, keeping the existing resume ceiling. When overlap is the only defect in a validated strategy, save it privately and ask for references and dates only. Require a competing decision to remain for every omission and recheck the resulting calendar before programme generation (DC-K4). Earlier failed jobs did not save the conflicting strategy.
+
+## [2026-12-23] fix | Checkpoint long season strategies in bounded pages
+
+The overlap repair requires a complete strategy, but the previous output schema allowed an unlimited list of prescriptions in one response. Use twelve nullable slots and an explicit continuation flag. Keep the recommendation and completed rows private between deliveries. Only request remaining rows, with the same evidence and spend checks. Validate the combined dates, coverage and conflicts before programme generation. Stop at four pages rather than publish a partial strategy or continue indefinitely (DC-K4). This bounds prescription count, not the length of individual explanations.

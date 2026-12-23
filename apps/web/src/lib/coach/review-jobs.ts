@@ -85,7 +85,10 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
       result = await process(checkpoint, async (next) => {
         const before = checkpoint.stage?.step;
         const after = next.stage?.step;
+        const continued = checkpoint.stage?.step === "strategy" && next.stage?.step === "strategy" &&
+          (next.stage.partial?.prescriptions.length ?? 0) > (checkpoint.stage.partial?.prescriptions.length ?? 0);
         const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
+          continued ||
           (checkpoint.stage?.step === "strategy" && !checkpoint.stage.retry && next.stage?.step === "strategy" && next.stage.retry) ||
           (before === "strategy" && (after === "programme" || after === "validation")) ||
           (before === "programme" && !checkpoint.repair?.draft && after === "validation");
@@ -114,7 +117,8 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const { kind, code } = result.body;
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
     const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan || (checkpoint.stage && checkpoint.stage.step !== "validation");
-    const exhausted = (checkpoint.stage?.step === "validation" && code === "not_read") ||
+    const exhausted = ((checkpoint.stage?.step === "validation" ||
+      (checkpoint.stage?.step === "strategy" && checkpoint.stage.partial && !checkpoint.stage.conflicted)) && code === "not_read") ||
       (checkpoint.stage?.step === "strategy" && (checkpoint.stage.outputLimited || checkpoint.stage.conflicted) && code === "output_limit");
     const retry = kind === "failed" && (exhausted || ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||

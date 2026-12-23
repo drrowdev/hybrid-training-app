@@ -58,7 +58,7 @@ const noSleep = async () => {};
 describe("coach provider", () => {
   it.each([
     ["assessment", "phases"], ["commitment_repair", "repairs"], ["minimum_repair", "repairs"], ["athlete", "strengths"],
-    ["strategy", "direction"], ["programme", "phases"], ["programme_correction", "assessment"], ["overlap_repair", "omit"],
+    ["strategy", "direction"], ["strategy_page", "more"], ["programme", "phases"], ["programme_correction", "assessment"], ["overlap_repair", "omit"],
   ] as const)("sends a closed %s schema to Responses without enabling retention", async (format, field) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
@@ -67,7 +67,7 @@ describe("coach provider", () => {
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
-  it.each(["assessment", "strategy", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+  it.each(["assessment", "strategy", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const variants: string[] = [];
