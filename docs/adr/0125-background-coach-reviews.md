@@ -158,3 +158,21 @@ Conflicting prescriptions still need resolution. Compare strength work by
 the weeks it covers, not identical date boundaries. Keep full phase objectives
 and send every affected phase's safe field hints in the single correction.
 The proposal still has to fit the existing database limit.
+
+**2026-12-23 — checkpoint advice before prescriptions.** A production
+strategy consumed its full 8,200-token response allowance in 122 seconds.
+Keep the strategy response to the decision, direction and advice. Only a
+revision needs the additional prescription call. Persist the validated
+decision in the existing private checkpoint, then give related checks one
+sport, date range and rationale. Expand them through the individual
+commitment validators. A continuation or manual resume cannot rewrite the
+decision. Keep the existing one-continuation and explicit retry safeguards.
+
+The prescription and programme calls each have 12,000 output tokens,
+including reasoning. A manually resumed strategy or prescription gets
+14,000. Each call reserves its own cost and uses the existing deadline.
+Use shared reason references when sending checks to the next writer and
+when the ordinary season proposal would exceed the 60,000-byte guard.
+Read older rows directly. Reconstruct and validate the measurements before
+approval; the approval fingerprint still covers the expanded plan. No
+schema change, rewrite of stored plans or increase in the storage limit.
