@@ -23,16 +23,20 @@ const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Delo
 export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; where: string; detail: string };
 
 /**
- * The athlete's complete weeks by modality, oldest first. Station work, HYROX-style sessions and rowing count as HYROX work, and a class
+ * Station work, HYROX-style sessions and rowing count as HYROX work, and a class
  * the athlete named as mobility; cycling of every kind, indoors and out, is bike. Hiking, skiing, racket sports and the like are not the coach's
  * to plan and are left out.
  */
+export function loggedMinutesByModality(week: LoadWeek): ModalityMinutes {
+  const by = (...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
+  return { strength: by("strength"), run: by("run"), swim: by("swim"), hyrox: by("hyrox", "row"), mobility: by("class"), bike: by("bike") };
+}
+
 /** The athlete's complete weeks by modality with the Monday each began, oldest first. */
 export function datedWeeksByModality(load: readonly LoadWeek[], asOf: string): { weekStart: string; minutes: ModalityMinutes }[] {
-  const by = (week: LoadWeek, ...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
   return [...load].filter((week) => !week.unavailable && addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
     weekStart: week.weekStart,
-    minutes: { strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"), bike: by(week, "bike") },
+    minutes: loggedMinutesByModality(week),
   }));
 }
 

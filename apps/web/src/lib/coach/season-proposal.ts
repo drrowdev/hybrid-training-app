@@ -429,6 +429,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const advice = read.assessment;
     const dateWarnings = postRace && raceDateConflict(postRace.event, [
       ...(advice?.sections.map((section) => section.text) ?? []),
+      ...(advice?.sports?.map((section) => section.text) ?? []),
       ...(advice?.returnReasons?.flatMap((item) => [item.reason, item.alternative, item.reassess]) ?? []),
       ...required.flatMap((item) => [item.why, item.expected, item.review]),
       ...read.candidate.phases.flatMap((phase) => [phase.objective, ...(phase.commitments ?? []).map((item) => item.why)]),
@@ -437,18 +438,27 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       postRace?.baseline.weeks.includes(baselineWeek) && new Set([reason, alternative, reassess]).size === 3);
     const report = (reductions: typeof returnReview = [], warnings: string[] = []) => {
       if (!advice) return {};
-      const reasons = reductions.flatMap(({ modality }) => {
+      const sports = advice.sports;
+      const reasons = sports?.length ? [] : reductions.flatMap(({ modality }) => {
         const rows = grounded?.filter((entry) => entry.modality === modality) ?? [];
         if (rows.length !== 1) return [];
         const { baselineWeek, reason, alternative, reassess } = rows[0]!;
         return [{ label: `${sportLabel(modality)} · week of ${input.day(baselineWeek)}`, text: [reason, alternative, reassess].join("\n\n") }];
       });
       const explanation = advice.sections.some((section) => section.label === "Why") ? "Why" : "Trade-offs";
-      const sections = advice.sections.flatMap((section) => section.label === explanation
+      // Keep the independent findings available for repair. A successful
+      // revision publishes only the explanation paired with the selected plan.
+      const visible = sports?.length ? [
+        ...advice.sections.filter(({ label }) => ["Recommendation", "Why", "When to reassess"].includes(label)),
+        ...sports,
+      ] : advice.sections;
+      const sections = visible.flatMap((section) => section.label === explanation
         ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
-        evidence: evidenceRows?.filter((entry) => entry.field.startsWith("assessment.")),
+        evidence: evidenceRows?.filter(({ field }) => sports?.length
+          ? field.startsWith("assessment.bySport.") || ["assessment.recommendation", "assessment.rationale", "assessment.reassess"].includes(field)
+          : field.startsWith("assessment.")),
         unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
     };
     if (read.candidate.phases.length === 0) {

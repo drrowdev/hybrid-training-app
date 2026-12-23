@@ -85,7 +85,10 @@ function initial(scenario: Scenario): State {
       ...(scenario === "long-revision" ? {
         reason: "You held a steady pace on longer repeats in your last three swims. Extra pool time gives you more chances to practise turns. Your stroke stayed smooth early in the session, but by the last few lengths you were taking an extra breath before each turn. Keep the first repeats easy so you can practise the same approach each time.\n\nKeep the long ride on Saturday. An easier Friday leaves room for the pool without putting two hard sessions back to back.",
         checkpoint: "After the next swim, compare your breathing and rhythm across repeats. If you can hold your pace without extra rest, extend the final repeat.\n\nAt the end of this block I’ll compare the longer rides at the same effort before adding more time on the bike.",
-        findings: [{ label: "Swimming", text: "Compare the first and last turns.\n\n- Check your breathing.\n- Note any extra rest." }],
+        findings: [
+          { label: "Swimming", text: "Your pace held steady in your last three swims, but you needed an extra breath before the last few turns. I’d use the extra pool time to practise turns at an easy pace." },
+          { label: "Cycling", text: "You said your legs felt heavy on Saturday’s long ride. I’d keep Friday easy rather than add another hard session." },
+        ],
       } : {}),
     } } }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {

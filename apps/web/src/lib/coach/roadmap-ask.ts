@@ -41,7 +41,7 @@ export const ROADMAP_SYSTEM = [
   REBUILD_GUIDANCE,
   EXERCISE_AUTHORITY_RULE,
   PLAN_FROM_EVIDENCE,
-  figurePrompt("tradeoffs and assumptions only"),
+  figurePrompt("tradeoffs, assumptions and any assessment explanations"),
   RESPONSE_GUIDANCE,
   "Distinguish longestOnRecord (historical experience) from longest in the stated rideHistory window and recent sustained training. Name the period. Neither a past peak nor a reference is current readiness.",
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",

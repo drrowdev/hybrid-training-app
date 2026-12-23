@@ -80,6 +80,16 @@ warnings internal, including on old proposals; show the actual change,
 questions and blockers, not a list of diagnostics in the assessment.
 Eligible swim changes go to the linked workout proposal for separate approval.
 
+**2026-12-23 — athlete-facing explanations.** The strategy and any corrected
+advice include a short explanation per relevant sport. Publish the explanations
+that belong to the selected plan, not the analysis of a discarded draft.
+Keep the distinction between the accepted plan, logged performance and the
+recommendation explicit. Give one next review point. Exercise checks, dose
+floors and individual follow-ups stay with the plan for workout generation
+and later evaluation. Existing proposals can compare saved weekly allocations
+where the accepted baseline still matches; never infer a sport total from
+an exercise frequency or a minimum.
+
 **2026-12-22 — following decisions through to the record.** Phase
 `commitments` describe the intended action and premise, expected response,
 review trigger and any deliberate compromise. They are proposals, not new

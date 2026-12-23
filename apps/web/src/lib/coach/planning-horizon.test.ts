@@ -9,7 +9,7 @@ import { weeklyNoteBrief } from "./weekly-note";
 import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
-import { seasonSummary } from "./proposal-summary";
+import { savedComparisons, seasonSummary } from "./proposal-summary";
 import { decisionWarning } from "./coach-decisions";
 import { addDaysToYmd } from "../dates";
 
@@ -75,7 +75,7 @@ describe("rolling planning decisions", () => {
     const { record, review } = seasonSummary({ id: "p", basis: "b", status: "pending", noteId: "n", createdAt: phase.from,
       suggestion: "Hold.", because: {}, preview, candidate: { id: "c", phases: [{ ...phase, commitments: checks }] } }, preview, head, day);
     expect(record.lines).toEqual([]);
-    expect(review?.findings).toEqual([]);
+    expect(review?.findings ?? []).toEqual([]);
   });
 
   it("shows distance and race practice changes before approval even without a change of minutes", () => {
@@ -91,9 +91,9 @@ describe("rolling planning decisions", () => {
     expect(seasonSummary(proposal, { ...preview, differences: [] }, { ...head, intents: [phase] }, coachLabels(null).day).review?.content).toEqual([]);
     const check = { ...decision, why: "Practise the lift under race conditions." };
     const linked = { ...proposal, candidate: { ...proposal.candidate, phases: [{ ...phase, commitments: [check] }] } };
-    const practice = (sport: string) => seasonSummary(linked, preview, head, coachLabels(null).day, new Map([["event-a", sport]])).review?.content;
-    expect(practice("strength")?.at(-1)?.text).toBe(check.why);
-    expect(practice("run")?.at(-1)?.text).toBe(phase.raceFocus.why);
+    const practice = seasonSummary(linked, preview, head, coachLabels(null).day).review?.content;
+    expect(practice?.at(-1)?.text).toBe(phase.raceFocus.why);
+    expect(JSON.stringify(practice)).not.toContain(check.why);
   });
   it("does not add estimate warnings to a review when an assumed event dose exceeds available time", () => {
     const event = addDaysToYmd(head.facts.start, 150);
@@ -110,6 +110,15 @@ describe("rolling planning decisions", () => {
     expect(summary()).toEqual(original);
     plan.doses = [];
     expect(summary()).toEqual(original);
+  });
+  it("distinguishes work already logged this week from a historical comparison on saved proposals", () => {
+    const date = weeks[0]!.weekStart;
+    const review = { changes: [], weekly: { [date]: [{ label: "Cycling", before: 30, after: 60, amount: "+30" }] } };
+    const load = { weekStart: date, sessions: 1, minutes: 60, byModality: { bike: 60 } };
+    const current = savedComparisons(review, [load], date);
+    const previous = savedComparisons(review, [{ ...load, weekStart: addDaysToYmd(date, -7) }], date);
+    expect(current).not.toEqual(previous);
+    expect(savedComparisons(review, [{ ...load, unavailable: true }], date)).toEqual(savedComparisons(review, [], date));
   });
   it("keeps a redistribution visible even when the sport nets to zero, without guessing a historical breakdown", () => {
     const day = coachLabels(null).day;

@@ -110,9 +110,9 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
       : "Use one short sentence per rationale field.";
     const instruction = stage.partial
       ? "Continue savedStrategy. Return only the next prescriptions and more. Do not repeat earlier rows or change the recommendation."
-      : `Decide the season strategy. Return direction, decision, recommendation, rationale, reassess, question, raceActions, returnReasons, prescriptions and more. Choose keep if no material change is warranted, revise only if assessment.propose permits it. ${assessmentIssues.question} For keep or ask use all null slots and more:false.`;
+      : `Decide the season strategy. Return direction, decision, recommendation, rationale, bySport, reassess, question, raceActions, returnReasons, prescriptions and more. Choose keep if no material change is warranted, revise only if assessment.propose permits it. ${assessmentIssues.question} For keep or ask use all null slots and more:false.`;
     const result = await ask({ day, prepared, stage: "strategy", format: stage.partial ? "strategy_page" : "strategy",
-      system: [...shared, HORIZON_GUIDANCE, STRATEGY_GUIDANCE, REBUILD_GUIDANCE, CHECK_GUIDANCE, figurePrompt("recommendation, rationale, reassess and returnReasons")].join("\n"),
+      system: [...shared, HORIZON_GUIDANCE, STRATEGY_GUIDANCE, REBUILD_GUIDANCE, CHECK_GUIDANCE, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")].join("\n"),
       task: `${instruction}
 Fill prescriptions.item1 through item${prescriptionSlots.length} in order, then null for unused slots. Use more:true only for remaining promises within roadmap.planningWindow.detailUntil. Prioritize return weeks first. For changes entirely beyond that date give direction only, all null slots and more:false.
 For lifting choose fullBodySessions or splitSessions instead of sessions. trainingDays only checks spacing. Compare working sets per movement pattern with comparable logs, justify reductions and specify how reps, load and effort will progress. Never promise full-body work or a set count in prose alone.
@@ -163,7 +163,7 @@ For revise encode each concrete promise in prescriptions, not just in prose. Giv
     return { status: "advance", costUsd: result.costUsd, stage: { step: "programme", digest, findings, strategy } };
   }
   const prepared = prepare({ ...training, athleteFindings: findings, seasonStrategy: stage.strategy });
-  const output = correction ? "Include assessment with corrected decision, advice, question, raceActions and returnReasons. For keep or ask return no phases. Resolve shortfalls by changing actual weeks. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff and revise the recommendation to describe what fits."
+  const output = correction ? "Include assessment with corrected decision, advice, bySport, question, raceActions and returnReasons. Compare the final allocation with the accepted plan, not the discarded draft. For keep or ask return no phases. Resolve shortfalls by changing actual weeks. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff and revise the recommendation to describe what fits."
     : "Return the roadmap only. Implement the stated recommendation and raceActions; do not repeat the assessment.";
   const result = await ask({ day, prepared, stage: correction ? "correction" : "programme", format: correction ? "programme_correction" : "programme",
     system: [ROADMAP_SYSTEM, correction && STRATEGY_GUIDANCE, correction].filter(Boolean).join("\n"),

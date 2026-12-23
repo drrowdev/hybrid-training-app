@@ -477,6 +477,34 @@ describe("a change the coach proposed in its note", () => {
     expect(blocked.thread.find((item) => item.kind === "preview")).toMatchObject({ preview: { lines: [question], blocked: "Check availability." } });
   });
 
+  it("uses the actual allocation for a saved review, not its minima or individual exercise frequency", () => {
+    const state = roadmap();
+    const head = headOf(state.roadmap);
+    const week = head.skeleton.weeks[0]!;
+    week.minutes.strength = 50;
+    const phase = head.intents[0]!;
+    const check = { modality: "strength" as const, from: phase.from, until: phase.until, timing: "weekly" as const,
+      why: "Internal rationale.", expected: "Retain strength.", review: "Internal follow-up." };
+    const request = { id: "ask", recordedAt: "2027-01-18T12:00:00Z", text: "Review", noteId: null, questionId: null, quote: null };
+    const sections = [{ label: "Recommendation", text: "Restore lifting." }, { label: "Why", text: "Ambiguous draft." },
+      { label: "When to reassess", text: "Compare effort next week." }, { label: "Strengths", text: "Earlier findings." },
+      { label: "Strength · week of 1 Jan", text: check.review }];
+    const answer = { id: "says", statementId: request.id, recordedAt: request.recordedAt, sections, text: sections.map((s) => s.text).join("\n\n") };
+    const saved = season({ noteId: request.id, assessment: { scope: "season", propose: true },
+      candidate: { id: "c", phases: [{ ...phase, commitments: [
+        { ...check, metric: "movement", slug: "pendlay-row", minimum: 1 }, { ...check, metric: "minutes", minimum: 80 },
+        { ...check, metric: "fullBodySessions", minimum: 2, slotMinutes: 50 },
+      ] }] }, preview: { ...preview, ahead: [{ ...week, was: week.total, total: week.total + 50, minutes: { ...week.minutes, strength: 100 } }] } });
+    const model = page([], { state: { shared: true, roadmap: state }, conversation: { replies: [request], proposals: [], nothings: [],
+      says: [answer], seasonProposals: [saved] } });
+    const card = model.thread.find((item) => item.kind === "preview");
+    if (card?.kind !== "preview") throw new Error("Missing proposal");
+    expect(card.preview.review?.reason).toContain("2 full-body");
+    expect(card.preview.review?.findings).toMatchObject([{ label: "Strength", text: expect.stringContaining("100 min") }]);
+    expect(card.preview.review?.checkpoint).toBe(sections[2]!.text);
+    for (const hidden of [check.why, check.review, "80 min", "pendlay-row", sections[1]!.text]) expect(JSON.stringify(card)).not.toContain(hidden);
+  });
+
   it("joins only the matching assessment to the proposal, keeping the question and unmatched evidence visible", () => {
     const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review my plan.", noteId: null, questionId: null, quote: null };
     const sections = [{ label: "Recommendation", text: "Keep both swims. Move the ride." }, { label: "Why", text: "The pool closes early." },

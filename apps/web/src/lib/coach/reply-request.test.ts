@@ -140,6 +140,29 @@ describe("requested assessments without changing goals", () => {
   const programme = (phase = change, item: object = frequency, correction = false) => answer(JSON.stringify({ id: "staged", ...(correction ? { assessment: advice } : {}),
     phases: [{ ...phase, commitments: [item] }], doses: [], assumptions: [], tradeoffs: [] }), 0.09);
 
+  it("DC-K4: saves one explanation per sport and one checkpoint without publishing exercise checks", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    const check = { ...frequency, metric: "movement", minimum: 1, slug: "bench-press-flat",
+      why: "Private exercise rationale.", review: "Private exercise checkpoint." };
+    const rows = [{ from: first.from, until: first.until, check, slotMinutes: null }];
+    const bySport = [{ modality: "strength", explanation: "Your usual lifts need more time than the current plan allows." },
+      { modality: "swim", explanation: "Keep the pool time you handled last week." }];
+    const decision = JSON.parse(strategy("revise", rows).text);
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(answer(JSON.stringify({ ...decision, bySport })))
+      .mockResolvedValueOnce(programme(change, check));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.commitments).toContainEqual(expect.objectContaining(check));
+    const [message] = await replies.says("1970-01-01", 1);
+    expect(message?.sections?.map(({ text }) => text)).toEqual([
+      advice.recommendation, advice.rationale, advice.reassess, ...bySport.map((entry) => entry.explanation),
+    ]);
+    expect(message?.sections?.slice(-2).map(({ label }) => label)).toEqual(["Strength", "Swimming"]);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
   it("DC-K4: resumes only the interrupted season stage and validates the saved programme without another model call", async () => {
     const { start, deliver, deliveries, ask, replies, tables, status, jobs, store } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations, 0.05))
