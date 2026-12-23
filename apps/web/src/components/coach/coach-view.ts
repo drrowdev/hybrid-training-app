@@ -1153,6 +1153,7 @@ export function weekOutcomeOf(status: number, body: unknown, resumes: string): N
 function replyFailureText(code: string | null, resumes: string): string {
   switch (code) {
     case "review_interrupted": return "The plan review was interrupted.";
+    case "strategy_incomplete": return "The Coach couldn’t finish the season plan.";
     case "rate_limited": return "The Coach service is busy. Try again in a few minutes.";
     case "context_limit": return "The Coach couldn’t fit the training data into one review.";
     case "output_limit": return "The review reached the response length limit before it was complete.";
@@ -1217,6 +1218,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
       const saved = answer.assessmentSaved === true;
       const message = saved && answer.code === "timeout" ? "The plan revision timed out." :
         answer.issue ? assessmentFailureText(answer.issue) :
+        answer.repairExhausted && answer.code === "not_read" ? "The Coach couldn’t complete the review." :
         saved && answer.code === "error" ? "The Coach couldn’t finish revising the plan." :
           replyFailureText(typeof answer.code === "string" ? answer.code : null, resumes);
       return saved ? { sent: true, notice: { tone: "warn", text: `${message} Only the assessment findings were saved.` } } : warn(message);

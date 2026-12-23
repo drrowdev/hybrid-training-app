@@ -460,7 +460,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       }
       const failure = result.status === "failed" ? { code: result.code, ...(result.issue ? { issue: result.issue } : {}) } : null;
       // A partial chat entry would change the evidence digest on resume.
-      if (failure && stage) return reply(200, "failed", failure);
+      if (failure && stage && !(stage.step === "strategy" && result.assessment)) return reply(200, "failed", failure);
       if (failure && resume?.findingsSaved) return reply(200, "failed", { ...failure, assessmentSaved: true });
       if (!result.assessment) {
         await billing.keepCost(owed, "season");

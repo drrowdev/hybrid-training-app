@@ -7258,3 +7258,9 @@ An offline replay matched the pending schedule fingerprint. Limiting the commitm
 ## [2026-12-23] fix | Separate season advice from workout checks
 
 ADR 0125, DC-K4: a season revision pairs one explanation per relevant sport with the selected proposal and one shared checkpoint. Preserve the exercise checks for workout generation and approval, not as assessment paragraphs. For older dated proposals, compare the actual weekly allocations and available logged work rather than presenting a commitment minimum as a total. No extra review stage or change to saved plans.
+
+## [2026-12-23] fix | Remove the fixed season prescription count
+
+Four successful strategy responses without a programme were consistent with the old four-page ceiling. The logs did not include generated rows. Replace fixed slots with variable-length lists, retain one bounded continuation, and save the independent analysis when strategy generation cannot finish. Keep partial plans private. Compare strength coverage by week, preserve phase objectives beyond 300 characters and include all affected dates in correction feedback (ADR 0125, DC-K4).
+
+Offline fixtures covered 49 distinct checks in one response, duplicate delivery, conflicting rows, an unfinished continuation and a repeated output cutoff. Three saved season proposals retained their in-window coverage after deduplication. No live model evaluation.

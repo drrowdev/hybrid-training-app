@@ -76,6 +76,14 @@ export const seasonStrategy = assessment.omit({ strengths: true, priorities: tru
   prescriptions,
 });
 
+export function findingSections(item: z.infer<typeof athleteFindings>, render: ReturnType<typeof renderer>["render"]) {
+  return [
+    { label: "Strengths", text: render(item.strengths, "assessment.strengths") },
+    { label: "Priorities", text: render(item.priorities, "assessment.priorities") },
+    { label: "Trade-offs", text: render(item.reasoning, "assessment.reasoning") },
+  ];
+}
+
 export function readAssessment(value: unknown, render: ReturnType<typeof renderer>["render"]) {
   const parsed = assessment.safeParse(value);
   if (!parsed.success) return { issue: "assessment" as const };
@@ -96,11 +104,7 @@ export function readAssessment(value: unknown, render: ReturnType<typeof rendere
     }
   }
   const onCard = item.decision === "revise" && recommendation.length <= 360 && !recommendation.includes("\n");
-  const findings = [
-    { label: "Strengths", text: render(item.strengths, "assessment.strengths") },
-    { label: "Priorities", text: render(item.priorities, "assessment.priorities") },
-    { label: "Trade-offs", text: render(item.reasoning, "assessment.reasoning") },
-  ];
+  const findings = findingSections(item, render);
   const lead = { label: "Recommendation", text: recommendation };
   const sports = item.bySport?.map(({ modality, explanation }) => ({
     label: sportLabel(modality), text: render(explanation, `assessment.bySport.${modality}`),

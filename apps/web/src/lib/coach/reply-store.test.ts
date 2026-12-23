@@ -165,8 +165,10 @@ describe("what the coach keeps of the conversation", () => {
     expect(wordy.tradeoffs).toHaveLength(6);
     expect(wordy.tradeoffs!.every((saying) => saying.length === 500)).toBe(true);
     expect(wordy.assumptions).toEqual(["Fine."]);
-    const long = read(candidate({ phases: [{ ...phase, id: "i".repeat(200), objective: "o".repeat(900) }] }))!.redraw!.candidate.phases[0]!;
-    expect([long.id.length, long.objective.length]).toEqual([80, 300]);
+    const objective = `${"Continue the build. ".repeat(18)}Extend only if the previous ride felt comfortable.`;
+    const long = read(candidate({ phases: [{ ...phase, id: "i".repeat(200), objective }] }))!.redraw!.candidate.phases[0]!;
+    expect(long.id).toHaveLength(80);
+    expect(long.objective).toBe(objective);
     // A phase that is nothing, has no targets or no day, or carries minutes that are not numbers is a season that is not applied, and so is a damaged digest read as none.
     const { targets: _dropped, ...noTargets } = phase;
     void _dropped;

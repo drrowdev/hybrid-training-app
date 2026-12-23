@@ -77,11 +77,21 @@ describe("strategy through prescription and delivery", () => {
     expect(check([bike, lift, swim])).toEqual([]);
     expect(check([lift, { ...swim, from: weeks[1] }])).toEqual(["return:swim"]);
     expect(check([lift, swim, pause])).toContain("overlap");
-    expect(check([lift, swim, swim])).toContain("overlap");
+    expect(check([lift, swim, { ...swim, check: { ...swim.check, minimum: 1500 } }])).toContain("overlap");
     expect(check([{ ...lift, slotMinutes: null }, swim])).toContain("slot");
     expect(check([lift, { ...swim, until: "2027-01-29" }])).toContain("dates");
     expect(strategyErrors(prescriptions.parse([bike]), weeks, end, ["bike"])).toContain("external");
     expect(prescriptions.safeParse([{ ...lift, check: { ...lift.check, minimum: 0 } }]).success).toBe(false);
+  });
+
+  it("DC-K4: compares lifting work by weeks covered, not identical start and end dates", () => {
+    const time = { ...lift, slotMinutes: null, check: { ...lift.check, metric: "minutes", minimum: 90 } };
+    const check = (items: object[]) => strategyErrors(prescriptions.parse([time, ...items]), weeks, end, []);
+    const opening = { ...lift, until: "2027-01-24" };
+    const rest = { ...lift, from: weeks[1] };
+    expect(check([opening, rest])).toEqual([]);
+    expect(check([opening, { ...rest, from: weeks[2] }])).toContain("strengthWork");
+    expect(check([{ ...lift, check: { ...lift.check, timing: "phaseEnd" } }])).toContain("strengthWork");
   });
 
   it("DC-K4: a pause takes effect immediately, expires, and is not the same as optional work or a recovery label", () => {

@@ -79,7 +79,6 @@ const MAX_SAYINGS = 6;
 export const MAX_ASSUMPTION_CHARS = 800;
 export const MAX_SAYING_CHARS = 500;
 const MAX_ID_CHARS = 80;
-const MAX_OBJECTIVE_CHARS = 300;
 
 /** What the coach said of a change as a short list of sentences: whatever is not text is left out. */
 export const sayingsOf = (value: unknown, limit = MAX_SAYING_CHARS): string[] =>
@@ -91,8 +90,7 @@ const isRow = (value: unknown): value is Record<string, unknown> => typeof value
 
 /**
  * The phases of a season the model wrote or that were kept, when every one of them is a phase in shape: text for what is text, days that are on the calendar, and minutes that are numbers. Whether they are a
- * season is for the checks of a revision; this is only whether they can be read at all, so that what cannot is refused before anything works on it. The id and the objective are cut to the length they are shown
- * at. Null when any is not.
+ * season is for the checks of a revision. Keep the objective intact: a condition at the end can change what the athlete is agreeing to.
  */
 export function phasesOf(value: unknown): PhaseIntent[] | null {
   if (!Array.isArray(value)) return null;
@@ -103,7 +101,7 @@ export function phasesOf(value: unknown): PhaseIntent[] | null {
     if (!isRow(phase["targets"]) || !Object.values(phase["targets"]).every((minutes) => typeof minutes === "number" && Number.isFinite(minutes))) return null;
     const checks = commitments.optional().safeParse(phase.commitments);
     if (!checks.success) return null;
-    phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), id: phase["id"].slice(0, MAX_ID_CHARS), objective: phase["objective"].slice(0, MAX_OBJECTIVE_CHARS) } as unknown as PhaseIntent);
+    phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), id: phase["id"].slice(0, MAX_ID_CHARS) } as unknown as PhaseIntent);
   }
   return phases;
 }
