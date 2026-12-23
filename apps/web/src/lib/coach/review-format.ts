@@ -33,10 +33,12 @@ const decision = { anyOf: [
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
 ] };
 const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nullable(integer), longestSessionMinutes: nullable(integer) });
+const doseRef = { $ref: "#/$defs/dose" };
 const findings = { strengths: text, priorities: text, reasoning: text };
 const advice = {
   decision: choice(["keep", "ask", "revise"]),
   recommendation: text, rationale: text, reassess: text,
+  bySport: list(object({ modality, explanation: text })),
   question: { ...nullable(text), description: "One question for ask. Must be null for keep or revise." },
   raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
   returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
@@ -51,7 +53,7 @@ const programme = {
     protect: nullable(list(modality)),
     raceFocus: nullable(object({ source: text, why: text })), commitments: list(decision),
   })),
-  doses: list(object({ event: text, modality, minimum: dose, recommended: dose, basis, why: text })),
+  doses: list(object({ event: text, modality, minimum: doseRef, recommended: doseRef, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
 };
 // Azure's strict subset does not support maxItems. Fixed nullable slots
@@ -89,6 +91,7 @@ export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
   const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
-    { ...schemas[name], $defs: name === "strategy" || name === "strategy_page" ? { rationale, prescription } : { rationale } };
+    { ...schemas[name], $defs: name === "strategy" || name === "strategy_page" ? { rationale, prescription }
+      : name === "commitment_repair" ? { rationale } : { rationale, dose } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

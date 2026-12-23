@@ -3,8 +3,10 @@ import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import type { Revision } from "./accepted-roadmap";
 import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
-import { detailPhases, phaseDirection, planningHorizon } from "./planning-horizon";
-import { prescriptionSummary } from "./prescriptions";
+import { detailPhases, phaseDirection } from "./planning-horizon";
+import { decisionsFor } from "./coach-decisions";
+import { loggedMinutesByModality } from "./skeleton-plan";
+import type { LoadWeek } from "./load-fusion";
 import { MODALITIES } from "./progression-eval";
 import type { StoredSeasonProposal } from "./reply-store";
 import type { PreviewRecord } from "./reply-view";
@@ -13,7 +15,7 @@ import { phasesOf } from "./season-state";
 
 type Review = NonNullable<PreviewView["review"]>;
 
-function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel, phases: PhaseIntent[]): Review {
+function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseIntent[]): Review {
   const weeks = (record.ahead ?? []).filter((week) => !week.outline);
   const first = weeks[0];
   if (!first) return { changes: [] };
@@ -50,15 +52,19 @@ function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel,
   if (!focus) return { period, weekly, changes };
   const sport = SPORT[focus.key];
   const lead = focus.delta > 0 ? `More time for ${sport}` : focus.delta < 0 ? `Less time for ${sport}` : `A different weekly split for ${sport}`;
-  const matching = phases.flatMap((phase) => focus.dates.some((date) => date >= phase.from && date <= phase.until)
-    ? phase.commitments?.filter((item) => item.modality === focus.key) ?? [] : []);
-  const firstCheck = matching[0];
+  const date = focus.dates[0]!;
+  const change = weekly[date]?.find((row) => row.label === sportLabel(focus.key));
+  const matching = decisionsFor(phases, date).filter((item) => item.modality === focus.key && !item.day);
+  const fullBody = matching.find((item) => item.metric === "fullBodySessions");
+  if (change && fullBody?.slotMinutes && change.before < fullBody.minimum * fullBody.slotMinutes && change.after >= fullBody.minimum * fullBody.slotMinutes) {
+    const sessions = fullBody.minimum === 1 ? "session" : "sessions";
+    return { period, weekly, changes, lead, reason: `Your current plan allows ${change.before} min for ${sport} in the week of ${shortDay(date)}. The proposal makes room for ${fullBody.minimum} full-body ${sessions} at an estimated ${fullBody.slotMinutes} min${fullBody.minimum > 1 ? " each" : ""}.` };
+  }
   // Legacy drafts have no athlete-facing rationale. Only describe a recurring
   // session target if the same one applies throughout the changed weeks.
-  const frequency = matching.find((check) => check.metric === "sessions" && check.timing === "weekly" && !check.day &&
-    focus.dates.every((date) => phases.some((phase) => phase.from <= date && phase.until >= date &&
-      phase.commitments?.some((item) => item.modality === focus.key && item.metric === "sessions" &&
-        item.timing === "weekly" && !item.day && item.minimum === check.minimum))));
+  const frequency = matching.find((check) => check.metric === "sessions" && check.timing === "weekly" &&
+    focus.dates.every((date) => decisionsFor(phases, date).some((item) => item.modality === focus.key && item.metric === "sessions" &&
+      item.timing === "weekly" && !item.day && item.minimum === check.minimum)));
   if (focus.delta > 0 && frequency) {
     const reduced = sports.find(({ key, delta }) => delta < 0 && pairs.some(({ old, week }) =>
       (week.minutes[key] ?? 0) < old.minutes[key] && (week.minutes[focus.key] ?? 0) > old.minutes[focus.key]));
@@ -74,15 +80,36 @@ function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel,
     };
   }
 
-  return {
-    period, weekly, changes, lead,
-    ...(firstCheck ? { reason: withDays(firstCheck.why, day) } : {}),
-  };
+  return { period, weekly, changes, lead };
+}
+
+/** Older proposals have no sport explanations. Compare the first changed
+ * week with the record rather than inventing coach intent from exercise checks. */
+export function savedComparisons(review: Review, load: readonly LoadWeek[], today: string) {
+  const history = load.filter((week) => !week.unavailable).map((week) => ({ weekStart: week.weekStart, minutes: loggedMinutesByModality(week) }));
+  return MODALITIES.flatMap((key) => {
+    const label = sportLabel(key);
+    const first = Object.entries(review.weekly ?? {}).find(([, rows]) => rows.some((row) => row.label === label));
+    if (!first) return [];
+    const [date, rows] = first;
+    const row = rows.find((entry) => entry.label === label)!;
+    const logged = history.findLast((week) => week.minutes[key] > 0 && week.weekStart <= date &&
+      (week.weekStart === date || addDaysToYmd(week.weekStart, 6) < today));
+    const when = `the week of ${shortDay(date)}`;
+    if (logged?.weekStart === date && logged.minutes[key] === row.after) {
+      return [{ label, text: `You’ve already logged ${row.after} min for ${when}. That covers the proposed total.` }];
+    }
+    if (logged && logged.minutes[key] === row.after) {
+      return [{ label, text: `The proposed ${row.after} min for ${when} matches what you logged in the week of ${shortDay(logged.weekStart)}.` }];
+    }
+    const previous = logged ? ` You logged ${logged.minutes[key]} min in the week of ${shortDay(logged.weekStart)}.` : "";
+    return [{ label, text: `For ${when}, the proposal changes ${row.before} min to ${row.after} min.${previous}` }];
+  });
 }
 
 /** A time comparison cannot show a change of workout content. Use the
  * checked weeks for distances, and the accepted intent for phase comparisons. */
-function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseIntent[], day: DayLabel, raceSports?: ReadonlyMap<string, string>) {
+function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseIntent[], day: DayLabel) {
   const changes = new Map<string, string>();
   const swim = record.differences?.flatMap(({ lines }) => lines.filter((line) => line.startsWith("Longest swim: "))) ?? [];
   if (swim.length) {
@@ -100,8 +127,7 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
     const focus = phase.raceFocus;
     const from = `From ${shortDay(phase.from)}`;
     if (focus && !races.has(focus.source) && !prior.every((old) => old.raceFocus?.source === focus.source && old.raceFocus.why === focus.why)) {
-      const practice = phase.commitments?.filter((item) => item.modality === raceSports?.get(focus.source));
-      changes.set(from, withDays(practice?.length === 1 ? practice[0]!.why : focus.why, day));
+      changes.set(from, withDays(focus.why, day));
       races.add(focus.source);
     } else if (!focus && prior.some((old) => old.raceFocus)) {
       changes.set(from, `Race practice changes. ${withDays(phase.objective, day)}`);
@@ -123,32 +149,22 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
         other.metric === item.metric && other.modality === item.modality && other.slug === item.slug && other.then === item.then &&
         other.day === item.day && other.minimum === item.minimum && other.sets === item.sets && other.reps === item.reps &&
         other.restSeconds === item.restSeconds && other.timing === item.timing)) continue;
-      changes.set(label, withDays(item.why, day));
+      changes.set(label, withDays(phase.objective, day));
     }
   }
   return [...changes].map(([label, text]) => ({ label, text }));
 }
 
 /** Keep planning checks in the saved proposal, not in the athlete's review. */
-export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel, raceSports?: ReadonlyMap<string, string>) {
+export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel) {
   const lines = record.lines.filter((line) => line.tone !== "warn").map((line) => ({ ...line }));
   const cleaned = { ...record, lines };
   const parsed = phasesOf(proposal.candidate.phases);
   if (!parsed || (!proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };
   const start = head?.facts.start ?? mondayOfYmd(proposal.createdAt.slice(0, 10));
-  const { detailUntil } = planningHorizon(start);
   const phases = detailPhases(parsed, start);
   const dated = (value: string) => withDays(value, day);
-  const data = comparison(record, head, day, phases);
-  // Optional work is part of the rationale, not a scheduling conflict.
-  const optional = new Map<string, string[]>();
-  for (const note of proposal.candidate.tradeoffs ?? []) {
-    const match = /^(\d{4}-\d{2}-\d{2}) · ([^:]+): ([\s\S]+)$/.exec(note);
-    if (!match || match[1]! > detailUntil || !phases.some((phase) => phase.from === match[1]) ||
-      !MODALITIES.some((key) => sportLabel(key) === match[2])) continue;
-    const label = `${match[2]} · ${dated(match[1]!)}`;
-    optional.set(label, [...(optional.get(label) ?? []), dated(match[3]!)]);
-  }
+  const data = comparison(record, head, phases);
   for (const phase of phases) {
     const description = lines.find((line) => line.tone === "ok" && dated(line.text).startsWith(`${day(phase.from)} to ${day(phase.until)} — `));
     if (!data.reason) {
@@ -163,10 +179,6 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
     }
     if (description?.text.endsWith(" —")) description.text += ` ${dated(phase.objective)}`;
   }
-  const promises = [...new Map(phases.flatMap((phase) => phase.commitments ?? [])
-    .filter((item) => item.from).map((item) => [JSON.stringify(item), item])).values()];
-  const findings = prescriptionSummary(promises, day);
-  for (const [label, entries] of optional) findings.push({ label, text: [...new Set(entries)].join("\n\n") });
-  const content = head ? trainingChanges(record, head, phases, day, raceSports).filter(({ text }) => text !== data.reason) : [];
-  return { record: cleaned, review: { ...data, content, findings } satisfies Review };
+  const content = head ? trainingChanges(record, head, phases, day).filter(({ text }) => text !== data.reason) : [];
+  return { record: cleaned, review: { ...data, content } satisfies Review };
 }

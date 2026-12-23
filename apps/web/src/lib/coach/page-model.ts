@@ -6,7 +6,6 @@ import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
 import { isExternallyProgrammed, noteKey, notesFromIntake, watchRulesFromIntake } from "./intake";
 import { resultsOf } from "./activity-result";
-import { sourceOf } from "./competition-review";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
@@ -18,7 +17,7 @@ import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, Sto
 import { factOf, NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
 import { changeScope, phasesOf, routineLoadComparison } from "./season-state";
 import { phaseDirection, planningHorizon } from "./planning-horizon";
-import { seasonSummary } from "./proposal-summary";
+import { savedComparisons, seasonSummary } from "./proposal-summary";
 import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { currentSwimDraft, usableLinkedSwim } from "./swim-plan";
@@ -277,10 +276,10 @@ export function pendingPreview(proposal: StoredSeasonProposal, head: Revision, d
 }
 
 /** Keep the proposal readable after the note or its basis changes. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null, raceSports: ReadonlyMap<string, string>): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null): ThreadItem | null {
   const current = !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis;
   const { record, review } = seasonSummary(proposal, current && head ? pendingPreview(proposal, head, labels.day) : proposal.preview,
-    current ? head : null, labels.day, raceSports);
+    current ? head : null, labels.day);
   const preview = proposal.status === "approved" ? appliedView(record, proposal.id, labels.day, undos) :
     proposal.status === "rejected" ? previewViewOf(record, "dismissed", labels.day) :
       savedPreview(record, current, labels, canRetryProposal(proposal, siblings));
@@ -446,15 +445,13 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   let newestNote: NoteView | null = null;
   const seasonProposals = input.conversation?.seasonProposals ?? [];
-  const raceSports = new Map(resultsOf(input.state.intake ?? {}).filter((result) => result.competition)
-    .map((result) => [sourceOf(result), result.modality]));
   if (newest) {
     const unread = input.seen !== newest.id;
     const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
     // A question the athlete has answered since is shown as answered.
     const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
     const proposals = seasonProposals.filter((entry) => entry.noteId === newest.id);
-    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head, raceSports) ?? []);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head) ?? []);
     newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     items.push(...proposed.reverse());
@@ -462,7 +459,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   for (const proposal of seasonProposals) {
     if (proposal.noteId === newest?.id) continue;
-    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head, raceSports);
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head);
     if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete
@@ -548,15 +545,22 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const parts = new Map(answer.sections.map(({ label, text }) => [label, withDays(text, labels.day)]));
     const reason = parts.get("Why");
     const recommendation = parts.get("Recommendation");
-    review.findings = [...(review.findings ?? []), ...answer.sections.flatMap(({ label, text }) =>
-      ["Recommendation", "Why", "When to reassess", "Question"].includes(label) ? [] : [{ label, text: withDays(text, labels.day) }])];
+    const findings = [...parts].flatMap(([label, text]) =>
+      ["Recommendation", "Why", "When to reassess", "Question"].includes(label) ? [] : [{ label, text }]);
+    const legacy = parts.has("Strengths") && phasesOf(proposal.candidate.phases)?.some((phase) => phase.commitments?.some((item) => item.from));
+    const record = enabled && input.overview?.record;
+    const history = legacy && review.weekly && record
+      ? fusedWeeklyLoad(record.raw, RECORD_WEEKS, watchRulesFromIntake(input.state.intake ?? {}), record.sessions) : [];
+    const comparisons = legacy ? savedComparisons(review, history, input.today) : [];
+    review.findings = comparisons.length ? comparisons : findings.filter(({ label }) =>
+      !MODALITIES.some((sport) => label.startsWith(`${sport.label} · week of `)));
     if (reason && recommendation) {
       review.lead = recommendation;
-      review.reason = reason;
-      review.checkpoint = parts.get("When to reassess");
+      if (!comparisons.length || !review.reason) review.reason = reason;
     } else if (!review.lead) {
       review.lead = proposal.because.coachSuggested ?? (recommendation && !recommendation.includes("\n") ? recommendation : undefined);
     }
+    review.checkpoint = parts.get("When to reassess") ?? review.checkpoint;
     const question = parts.get("Question");
     if (question && card.preview.status === "open" && !card.preview.lines.some((line) => line.text === question)) {
       card.preview.lines.unshift({ tone: "ask", text: question });

@@ -147,7 +147,8 @@ describe("assessment advice", () => {
     const decision = { modality: "strength", metric: "minutes", minimum: 120, timing: "phaseEnd",
       why: "Keep time for the lifts.", expected: "Maintain strength.", review: "Check sets." };
     const draft = (corrected: boolean) => reply(request.state, { assessment: { ...findings, ...advice, decision: "revise",
-      recommendation: corrected ? "Second recommendation." : "First recommendation." } }, (phase) => ({
+      recommendation: corrected ? "Second recommendation." : "First recommendation.",
+      bySport: [{ modality: "strength", explanation: corrected ? "Second reason." : "First reason." }] } }, (phase) => ({
       ...phase, targets: { ...phase.targets, strength: !corrected || variant === "unchanged" ? 65 : variant === "worse" ? 40 : 120 },
       commitments: [{ ...decision, minimum: corrected && variant === "weaker" ? 60 : 120 }],
     }));
@@ -162,7 +163,26 @@ describe("assessment advice", () => {
     expect(phase.commitments?.[0]?.minimum).toBe(120);
     expect(final.proposal.suggestion).toBe(variant === "better" ? "Second recommendation." : "First recommendation.");
     expect(final.assessment?.text).toContain(final.proposal.suggestion);
+    expect(final.assessment?.sections.at(-1)).toEqual({ label: "Strength", text: variant === "better" ? "Second reason." : "First reason." });
     expect(final.costUsd).toBe(0.1);
+  });
+
+  it("rejects duplicate sport explanations and resolves only references for the published sport", async () => {
+    const request = await input();
+    let attempt = 0;
+    const ask = vi.fn<Ask>(async ({ prepared }) => {
+      const [key] = Object.keys(JSON.parse(prepared.body).brief.training.figures);
+      const sport = { modality: "strength", explanation: `Your training record shows {{${key}}}.` };
+      return answer(reply(request.state, { assessment: { ...findings, ...advice, decision: "revise",
+        strengths: `Independent observation: {{${key}}}.`, bySport: ++attempt === 1 ? [sport, sport] : [sport] } },
+        (phase) => ({ ...phase, targets: { ...phase.targets, strength: 65 }, commitments: [
+          { modality: "strength", metric: "sessions", timing: "weekly", minimum: 1, why: "Keep frequency.", expected: "Hold load.", review: "Review effort." },
+        ] })));
+    });
+    const result = await proposeSeason({ ...request, ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ status: "proposed", assessment: { evidence: [{ field: "assessment.bySport.strength" }] } });
+    expect(result.assessment?.sections.at(-1)?.text).toContain(result.assessment?.evidence?.[0]?.phrase);
   });
 
   it("keeps the evidence for a short rationale and a specific follow-up separate from the advice", async () => {

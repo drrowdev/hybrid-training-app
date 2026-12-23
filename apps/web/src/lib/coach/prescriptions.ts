@@ -2,7 +2,6 @@ import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
 import { commitment, decisionModalities, dueInWeek, type Commitment } from "./coach-decisions";
-import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
 
@@ -127,25 +126,5 @@ export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonl
       checks.push(extra);
     }
     return checks.length ? { ...phase, commitments: checks } : phase;
-  });
-}
-
-export function prescriptionSummary(items: readonly Commitment[], day: (date: string) => string) {
-  return items.flatMap((item) => {
-    if (!item.from || !item.until) return [];
-    const date = item.timing === "phaseEnd" ? `By ${day(item.until)}` : `${day(item.from)}–${day(item.until)}`;
-    const label = `${sportLabel(item.modality)} · ${date}`;
-    const n = item.minimum;
-    const sessions = n === 1 ? "session" : "sessions";
-    const dose = {
-      pause: "Pause", optional: "Optional", minutes: `${n} min`, sessions: `${n} ${sessions}`,
-      trainingDays: `${n} training ${n === 1 ? "day" : "days"}`, fullBodySessions: `${n} full-body ${sessions}`,
-      supportMinutes: `${n} min outside the longest ride`, longRide: `${n} min long ride`,
-      longestMetres: `${n.toLocaleString("en-GB")} m longest swim`, movement: `${n} ${sessions}`, sequence: `${n} ${sessions}`,
-    }[item.metric];
-    const perWeek = item.minimum && item.timing === "weekly" ? " per week" : "";
-    const slot = item.slotMinutes ? ` (about ${item.slotMinutes} min each)` : "";
-    const work = item.metric === "fullBodySessions" && item.sets ? `, at least ${item.sets} working sets each` : "";
-    return [{ label, text: [`${dose}${perWeek}${slot}${work}${item.day ? ` · ${item.day}` : ""}.`, item.why, item.tradeoff, item.review].filter(Boolean).join(" ") }];
   });
 }

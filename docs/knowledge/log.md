@@ -7254,3 +7254,7 @@ Keep the pre-break reference through a short return and monitor settled decision
 ADR 0125, DC-K4: apply the rolling four-week boundary to strategy, programme writing, corrections and review. Preserve the full feasibility simulation. Revisit newly entering weeks against actual training. Keep planner checks internal rather than displaying warnings in the proposal or its details. Send eligible swim discrepancies to setup and workout writing; keep existing bookings when a proposed replacement does not improve them.
 
 An offline replay matched the pending schedule fingerprint. Limiting the commitments left all 29 simulated weeks unchanged and identified both near-term swim replacements. No proposal was accepted and no live model response was evaluated.
+
+## [2026-12-23] fix | Separate season advice from workout checks
+
+ADR 0125, DC-K4: a season revision pairs one explanation per relevant sport with the selected proposal and one shared checkpoint. Preserve the exercise checks for workout generation and approval, not as assessment paragraphs. For older dated proposals, compare the actual weekly allocations and available logged work rather than presenting a commitment minimum as a total. No extra review stage or change to saved plans.
