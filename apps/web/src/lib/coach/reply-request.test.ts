@@ -170,6 +170,41 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
   });
 
+  it.each([true, false])("resumes only a truncated strategy with more output room, without a paid loop (completes: %s)", async (completes) => {
+    const { start, deliver, deliveries, ask, status, jobs, tables } = await background();
+    const cutoff = new CoachProviderError("bad_response", "incomplete", 200, "output_limit");
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockImplementationOnce(async (_, call, provider) => {
+        await provider.ledger.addUsd(call.day, 0.48);
+        throw cutoff;
+      });
+    if (completes) ask.mockResolvedValueOnce(strategy("keep"));
+    else ask.mockRejectedValueOnce(cutoff);
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { code: "output_limit" } });
+    expect(deliveries).toHaveLength(2);
+    expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toContainEqual({ costUsd: 0.48, for: "season" });
+    await jobs.resume(deliveries[1]!);
+    await deliver(deliveries[2]!);
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy"]);
+    const [initial, resumed] = ask.mock.calls.slice(2);
+    expect(initial![0].maxOutputTokens).toBeGreaterThan(4200);
+    expect(resumed![0].maxOutputTokens).toBeGreaterThan(initial![0].maxOutputTokens);
+    expect(resumed![1].task).not.toBe(initial![1].task);
+    expect(resumed![1].prepared.body).toBe(initial![1].prepared.body);
+    if (completes) {
+      await deliver(deliveries[3]!);
+      expect(await status()).toBeNull();
+    } else {
+      expect(await status()).toMatchObject({ resumable: false });
+      expect((await jobs.resume(deliveries[2]!)).status).toBe(409);
+      expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
+    }
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it("gives each stage a fresh deadline and resumes interrupted validation without regenerating the programme", async () => {
     const { start, deliver, deliveries, ask, status, jobs, tables, deps } = await background();
     vi.useFakeTimers({ toFake: ["Date"] });

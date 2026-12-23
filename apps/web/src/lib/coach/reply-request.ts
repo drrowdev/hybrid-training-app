@@ -18,7 +18,7 @@ import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord 
 import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } from "./season-proposal";
-import { STAGE_TOKENS, type SeasonStage } from "./season-stages";
+import { STAGE_TOKENS, STRATEGY_RESUME_TOKENS, type SeasonStage } from "./season-stages";
 import { scheduleKey } from "./prescription-review";
 import { resultsOf } from "./activity-result";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -403,7 +403,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         : coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left));
       const format = call.format === "programme_correction" ? "programme" : call.format;
       if (format === "athlete" || format === "strategy" || format === "programme") {
-        tier.maxOutputTokens = STAGE_TOKENS[format];
+        tier.maxOutputTokens = format === "strategy" && resume?.stage?.step === "strategy" && resume.stage.outputLimited
+          ? STRATEGY_RESUME_TOKENS : STAGE_TOKENS[format];
         tier.reasoningEffort = format === "programme" ? "low" : "medium";
       } else if (call.format === "commitment_repair" || call.format === "minimum_repair") {
         tier.reasoningEffort = "low";
