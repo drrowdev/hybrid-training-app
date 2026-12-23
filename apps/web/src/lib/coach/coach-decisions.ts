@@ -46,7 +46,10 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
     return;
   }
   if (item.metric === "fullBodySessions" && item.modality !== "strength") invalid("modality");
-  for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) if (item[field] !== undefined) invalid(field);
+  for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) {
+    if (item.metric === "fullBodySessions" && field === "sets") continue;
+    if (item[field] !== undefined) invalid(field);
+  }
   if (item.metric === "supportMinutes" || item.metric === "longRide") {
     if (item.modality !== "bike") invalid("modality");
     if (item.day) invalid("day");
@@ -114,7 +117,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   });
 }
 
-export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. fullBodySessions is strength only: lower body, press and pull each session. For frequency use trainingDays (distinct days, at most seven, one with a fixed day) or sessions. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). ONLY movement and sequence use slug (required), sets, reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence). Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. fullBodySessions is strength only: lower body, press and pull each session; sets is the promised minimum working sets per session, null if unspecified. For frequency use trainingDays (distinct days, at most seven, one with a fixed day) or sessions. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. ${CHECK_GUIDANCE}`;
 
 export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) {
@@ -209,12 +212,17 @@ function hasMovement(session: DecisionSession, decision: Commitment): boolean | 
   });
 }
 
-function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[]) {
-  const slugs = session.logged ? session.exercises?.map((exercise) => exercise.slug) :
-    session.parts?.flatMap((part) => part.kind === "circuit" ? part.movements : part.kind === "movement" ? [part] : [])
-      .filter((part) => part.role !== "warmup").map((part) => part.slug);
-  if (!slugs?.length) return null;
-  const patterns = slugs.map((key) => catalog.find((entry) => entry.slug === key)?.pattern);
+function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[], minimumSets?: number) {
+  const work = session.logged ? session.exercises?.filter((exercise) => exercise.sets.length).map((exercise) => ({
+    slug: exercise.slug, count: exercise.sets.reduce((n, set) => n + (set.n ?? 1), 0),
+  })) : session.parts?.flatMap<PartMovement>((part) => part.kind === "circuit"
+    ? part.movements.map((move) => ({ ...move, sets: part.rounds })) : part.kind === "movement" ? [part] : [])
+    .filter((part) => part.role !== "warmup").map((part) => ({ slug: part.slug, count: lower(part.sets) }));
+  if (!work?.length) return null;
+  const patterns = work.map(({ slug }) => catalog.find((entry) => entry.slug === slug)?.pattern);
+  if (minimumSets && work.reduce((sum, item) => sum + (item.count ?? 0), 0) < minimumSets) {
+    return work.some((item) => item.count === undefined) ? null : false;
+  }
   if (strengthCoverage.every(([, wanted]) => wanted.some((pattern) => patterns.includes(pattern)))) return true;
   return patterns.includes(undefined) ? null : false;
 }
@@ -240,7 +248,7 @@ export function sessionCheck(decision: Commitment, weekStart: string, sessions: 
     case "fullBodySessions":
     case "sequence":
     case "movement": {
-      const matches = mine.map((session) => decision.metric === "fullBodySessions" ? fullBody(session, catalog) : hasMovement(session, decision));
+      const matches = mine.map((session) => decision.metric === "fullBodySessions" ? fullBody(session, catalog, decision.sets) : hasMovement(session, decision));
       value = matches.filter(Boolean).length;
       if (value < decision.minimum && matches.includes(null)) value = null;
       break;

@@ -7228,3 +7228,9 @@ The resumed strategy completed at 7,357 tokens. An overlap triggered a full repl
 ## [2026-12-23] fix | Checkpoint long season strategies in bounded pages
 
 The overlap repair requires a complete strategy, but the previous output schema allowed an unlimited list of prescriptions in one response. Use twelve nullable slots and an explicit continuation flag. Keep the recommendation and completed rows private between deliveries. Only request remaining rows, with the same evidence and spend checks. Validate the combined dates, coverage and conflicts before programme generation. Stop at four pages rather than publish a partial strategy or continue indefinitely (DC-K4). This bounds prescription count, not the length of individual explanations.
+
+## [2026-12-23] fix | Carry season decisions into pool and lifting sessions
+
+DC-K4, DC-SW9: a season decision is not permission to overwrite booked workouts. Compare the remaining pool schedule against newly accepted distance, frequency and time commitments. Pass those commitments to both swim writers, correct insufficient days before writing sets and use the linked week approval for a replacement. Preserve started work, external ownership and safety checks. Full-body prescriptions distinguish a split routine from lower-body, press and pull coverage in each lift, with an optional working-set minimum per lift. Missing detail remains unknown.
+
+For revised builds compare cycling support in the actual long-ride week and flag missing HYROX station checks. These are review prompts and warnings, not training limits. Distinguish reported competition dates from week starts and logged ride duration records from rolling-year references. A local replay of the pending proposal against issued swims found both workout-distance gaps and the later missing visit. No athlete record was changed.

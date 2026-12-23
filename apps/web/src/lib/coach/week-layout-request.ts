@@ -341,10 +341,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(checked.layout.days, pool)];
     const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
-    const missed = checks.flatMap((check, index) => shortfall(check) && !check.decision.tradeoff &&
+    const missed = checks.flatMap((check, index) => (shortfall(check) || (check.status === "unknown" && !doneSoFar.length &&
+      check.decision.metric === "fullBodySessions")) && (!check.decision.tradeoff || check.decision.metric === "fullBodySessions") &&
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
       ? [check.decision.metric === "pause" ? `Decision ${index + 1}: leave out ${check.decision.modality} this week. Preserve completed and fixed sessions.` :
-        `Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);
+        `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${check.decision.minimum} (${check.decision.metric}).` +
+        (check.decision.metric === "fullBodySessions" ? " Include lower body, press and pull in each lift. Show working sets, reps and load or effort; exclude warm-ups from the count." : "")] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
     if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
       week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {

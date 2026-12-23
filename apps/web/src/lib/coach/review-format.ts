@@ -27,7 +27,7 @@ const exercise = { modality, day, sets: nullable(floor), reps: { anyOf: [floor, 
 // fields entirely: a weekly frequency cannot carry a rest prescription.
 const decision = { anyOf: [
   object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality, day, ...common }),
-  object({ day, metric: choice(["fullBodySessions"]), modality: choice(["strength"]), ...common }),
+  object({ day, metric: choice(["fullBodySessions"]), modality: choice(["strength"]), sets: nullable(floor), ...common }),
   object({ modality: choice(["bike"]), metric: choice(["supportMinutes", "longRide"]), ...common }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
@@ -54,8 +54,16 @@ const programme = {
 // Azure's strict subset does not support maxItems. Fixed nullable slots
 // bound each delivery without repeating the decision schema for every row.
 export const prescriptionSlots = Array.from({ length: 12 }, (_, i) => `item${i + 1}`);
+// Require an explicit choice of lifting content rather than letting a
+// generic session count stand for a full-body prescription.
+const strategyDecision = { anyOf: [
+  object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality: choice(decisionModalities.filter((key) => key !== "strength")), day, ...common }),
+  object({ timing: common.timing, metric: choice(["minutes", "trainingDays", "splitSessions"]), modality: choice(["strength"]), day,
+    minimum: floor, rationale: common.rationale }),
+  ...decision.anyOf.slice(1),
+] };
 const prescription = { anyOf: [
-  object({ check: decision, from: text, until: text, slotMinutes: nullable(floor) }),
+  object({ check: strategyDecision, from: text, until: text, slotMinutes: nullable(floor) }),
   object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
   { type: "null" },
 ] };

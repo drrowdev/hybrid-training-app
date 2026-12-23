@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
 import { bindPrescriptions, prescriptions, resolveOverlap, strategyErrors } from "./prescriptions";
-import { prescriptionReview, scheduleKey } from "./prescription-review";
+import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
 import { roadmap } from "./reply-fixtures";
 
@@ -18,6 +18,42 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: keeps full-body set requirements separate from a split routine", () => {
+    const [full, split] = prescriptions.parse([{ ...lift, check: { ...lift.check, sets: 5 } },
+      { ...lift, check: { ...lift.check, metric: "splitSessions" } }]);
+    expect(full).toMatchObject({ metric: "fullBodySessions", sets: 5 });
+    expect(split).toMatchObject({ metric: "sessions", minimum: 2 });
+    expect(prescriptions.safeParse([{ ...swim, check: { ...swim.check, metric: "splitSessions" } }]).success).toBe(false);
+  });
+  it("DC-K4: checks supporting time in the long-ride week, not a different high-volume week", () => {
+    const head = structuredClone(original);
+    const event = weeks[2]!;
+    head.facts.events = [{ date: event, kind: "ride", priority: "A" }];
+    head.doses = [{ event, modality: "bike", basis: "assumed", why: "Rehearsal.",
+      minimum: { peakWeekMinutes: 200 }, recommended: { peakWeekMinutes: 250 } }];
+    const [first, second] = head.skeleton.weeks;
+    Object.assign(first!, { kind: "build", race: false, longRide: 90 });
+    Object.assign(second!, { kind: "build", race: false, longRide: 150 });
+    first!.minutes.bike = 230;
+    second!.minutes.bike = 180;
+    expect(eventProgressionGaps(head)).toMatchObject([{ weekStart: second!.weekStart }]);
+    second!.minutes.bike = 205;
+    expect(eventProgressionGaps(head)).toEqual([]);
+  });
+
+  it("DC-K4: counts a station check due in the final build, not just time or an unrelated sport", () => {
+    const head = structuredClone(original);
+    head.facts.events = [{ date: weeks[1]!, kind: "hyrox", priority: "A" }];
+    Object.assign(head.skeleton.weeks[0]!, { kind: "build", race: false });
+    head.skeleton.weeks[0]!.minutes.hyrox = 40;
+    head.intents[0]!.commitments = prescriptions.parse([swim]);
+    expect(eventProgressionGaps(head)).toMatchObject([{ weekStart: from }]);
+    head.intents[0]!.commitments = prescriptions.parse([{ from, until, slotMinutes: null, check: {
+      modality: "hyrox", metric: "movement", slug: "carry", minimum: 1, timing: "weekly", rationale,
+    } }]);
+    expect(eventProgressionGaps(head)).toEqual([]);
+  });
+
   it("DC-K4: resolving a week off preserves both sides of the progression and unrelated work", () => {
     const week = weeks[1]!;
     const off = { ...pause, from: week, until: "2027-01-31" };

@@ -11,6 +11,16 @@ const figure = z.object({
 });
 export type Figure = z.infer<typeof figure>;
 export type Evidence = Figure & { field: string };
+export function rideRecordFigures(history?: Pick<import("./riding").RidingHistory, "longestOnRecord" | "longest" | "asOf">): Figure[] {
+  if (!history) return [];
+  return [history.longestOnRecord, history.longest[0]].flatMap((ride, index) => {
+    if (!ride) return [];
+    const period = index === 0 ? "on record" : `in the year ending ${history.asOf}`;
+    return [{ metric: index === 0 ? "recordRide" : "yearRide", value: ride.minutes, unit: "min" as const,
+      basis: "measured" as const, period: ride.date, premise: `longest recorded duration ${period}`,
+      phrase: `your longest ride by time ${period} (${ride.minutes} min${ride.km === null ? "" : `, ${ride.km} km`} on ${ride.date})` }];
+  });
+}
 const MAX_REFERENCES = 24;
 export const storedEvidence = z.array(figure.extend({ field: z.string().min(1) })).max(MAX_REFERENCES);
 

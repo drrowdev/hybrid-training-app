@@ -7,7 +7,12 @@ import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
 
 const dates = { from: z.string().refine(isISODate), until: z.string().refine(isISODate) };
-const work = z.object({ ...dates, check: wireCommitment, slotMinutes: z.number().int().positive().safe().nullable() }).strict();
+const strategyCheck = z.preprocess((value) => {
+  if (value && typeof value === "object" && "metric" in value && value.metric === "splitSessions" &&
+    "modality" in value && value.modality === "strength") return { ...value, metric: "sessions" };
+  return value;
+}, wireCommitment);
+const work = z.object({ ...dates, check: strategyCheck, slotMinutes: z.number().int().positive().safe().nullable() }).strict();
 const exception = z.object({ ...dates, mode: z.enum(["pause", "optional"]), modality: z.enum(decisionModalities),
   why: z.string().trim().min(1), review: z.string().trim().min(1) }).strict();
 
@@ -140,6 +145,7 @@ export function prescriptionSummary(items: readonly Commitment[], day: (date: st
     }[item.metric];
     const perWeek = item.minimum && item.timing === "weekly" ? " per week" : "";
     const slot = item.slotMinutes ? ` (about ${item.slotMinutes} min each)` : "";
-    return [{ label, text: [`${dose}${perWeek}${slot}${item.day ? ` · ${item.day}` : ""}.`, item.why, item.tradeoff, item.review].filter(Boolean).join(" ") }];
+    const work = item.metric === "fullBodySessions" && item.sets ? `, at least ${item.sets} working sets each` : "";
+    return [{ label, text: [`${dose}${perWeek}${slot}${work}${item.day ? ` · ${item.day}` : ""}.`, item.why, item.tradeoff, item.review].filter(Boolean).join(" ") }];
   });
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { longRideShareFromExport, ridingFromExport, withRiding } from "./riding";
+import { rideRecordFigures } from "./figure";
 
 const ride = (date: string, minutes: number, extra: Record<string, unknown> = {}) => ({ sport: "cycling", started_at: `${date}T07:00:00Z`, duration_s: minutes * 60, distance_m: minutes * 400, ...extra });
 const raw = {
@@ -11,6 +12,13 @@ const raw = {
 };
 
 describe("the riding the athlete has done", () => {
+  it("keeps historical and rolling-year references tied to their measured dates", () => {
+    expect(rideRecordFigures(ridingFromExport(raw, "2026-11-24"))).toMatchObject([
+      { metric: "recordRide", period: "2024-01-01", value: 500, basis: "measured" },
+      { metric: "yearRide", period: "2026-07-04", value: 271, basis: "measured" },
+    ]);
+    expect(rideRecordFigures(ridingFromExport(raw, "2029-01-01"))).toHaveLength(1);
+  });
   it("counts the rides of the last year up to the day, indoors and out, and names the longest", () => {
     const riding = ridingFromExport(raw, "2026-11-24");
     expect(riding).toMatchObject({ rides: 3, longRides: 1, typicalMinutes: 60 });

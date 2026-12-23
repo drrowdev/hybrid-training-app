@@ -197,6 +197,32 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: payload, roadmap: season }), "has_plan");
     });
 
+    it("DC-K4: a later frequency change reaches both writers and the linked replacement needs approval", async () => {
+      const season = structuredClone(roadmap);
+      season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));
+      const phase = headOf(season.roadmap).intents.find((p) => p.from <= "2027-01-25" && p.until >= "2027-01-25")!;
+      phase.commitments = [{ modality: "swim", metric: "sessions", minimum: 2, timing: "weekly",
+        from: "2027-01-25", until: "2027-01-31", why: "Practise turns.", expected: "Two visits.", review: "Compare effort." }];
+      const rows = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [2] });
+      const setupReply = vi.fn().mockResolvedValueOnce(result(JSON.stringify(plan({ weekdays: [2] }))))
+        .mockResolvedValueOnce(result(JSON.stringify(plan({ weekdays: [2, 4] }))));
+      const context = await setup({ export: { ...pool(2500), ...rows }, roadmap: season, reply: setupReply });
+      expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+      expect(itemOf(context.tables).plan?.weekdays).toEqual([2, 4]);
+      expect(context.blockCalls).toHaveLength(1);
+      for (const input of [context.swimOf().skeleton, context.blockSwimOf().week]) {
+        expect(input).toContainEqual(expect.objectContaining({ weekStart: "2027-01-25", commitments: phase.commitments }));
+      }
+      expect(itemOf(context.tables).plan?.form.replacePlanId).toBe(SWIM_PLAN_ID);
+      expect(rows.swim_plans[0]?.status).toBe("active");
+      const met = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [2, 4] });
+      await stoppedFor(await setup({ export: { ...pool(2500), ...met }, roadmap: season }), "has_plan");
+      const longer = swimPlanRows({ start: "2027-01-18", weeks: 4, weekdays: [2] });
+      const shorter = await setup({ export: { ...pool(2500), ...longer }, roadmap: season });
+      expect((await swimPlanRequest(shorter.deps)).body.kind).toBe("refused");
+      expect(shorter.previewSwim).not.toHaveBeenCalled();
+    });
+
     describe("a swimming plan that is running, written for another pool than the one they said they swim in now", () => {
       const running = (over: Partial<Parameters<typeof swimPlanRows>[0]> = {}) => swimPlanRows({ start: "2027-01-11", weeks: 2, ...over });
       /** The pool they said on the 17th, with the watch's last swim (the 12th, in 50 m) before it. */

@@ -1,5 +1,7 @@
 import { headOf } from "./accepted-roadmap";
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
+import { decisionsFor, decisionWarnings, sessionCheck, shortfall } from "./coach-decisions";
+import { DAYS } from "./plan-eval";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
@@ -188,6 +190,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const longestSwimTargets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
   const skeleton = weeks.slice(0, maxWeeks).map((week) => ({
     weekStart: week.weekStart, kind: week.kind, swimMinutes: week.minutes.swim ?? 0, total: week.total,
+    commitments: decisionsFor(head.intents, week.weekStart).filter((item) => item.modality === "swim"),
     longestSwimMetres: longestSwimTargets.get(week.weekStart) ?? null,
   }));
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
@@ -221,7 +224,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   try {
     let result: CoachResult;
     try {
-      result = await asked({ system: SWIM_PLAN_SYSTEM, task: SWIM_PLAN_TASK, prepared, day: today }, left);
+      const task = reconsider ? `${SWIM_PLAN_TASK} Cover all remaining swims through ${reconsider.lastDate}.` : SWIM_PLAN_TASK;
+      result = await asked({ system: SWIM_PLAN_SYSTEM, task, prepared, day: today }, left);
     } catch (error) {
       await billing.keepCost(billed, "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
@@ -247,11 +251,36 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     };
     if ("ask" in read) return await keepQuestions(read.ask);
 
-    const checked = checkSwimDraft(read.draft, { maxWeeks, poolM, sessionLimits: athlete.sessionLimits, texts, answers });
+    const bounds = { maxWeeks, poolM, sessionLimits: athlete.sessionLimits, texts, answers };
+    let checked = checkSwimDraft(read.draft, bounds);
     if (!checked.ok) {
       console.error(JSON.stringify({ event: "coach_swim_refused", reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
       await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "refused" } };
+    }
+    // The workout writer cannot add weekdays. Spend the single correction
+    // on setup instead when the proposed schedule cannot hold the visits.
+    const visits = Math.max(0, ...skeleton.slice(0, checked.choice.weeks).flatMap((week) => week.commitments
+      .filter((item) => !item.day && (item.metric === "sessions" || item.metric === "trainingDays"))
+      .map((item) => item.minimum)));
+    const retrySetup = checked.choice.weekdays.length < visits && remaining() >= RETRY_BLOCK_MS;
+    if (retrySetup) {
+      if (!(await stillTheirs())) {
+        await billing.keepCost(spent(), "swim");
+        return { status: 200, body: { kind: "failed", code: "state_changed" } };
+      }
+      const revised = await asked({ system: SWIM_PLAN_SYSTEM, prepared, day: today,
+        task: `${SWIM_PLAN_TASK} The proposed schedule has ${checked.choice.weekdays.length} days but a week needs ${visits} visits. Reconsider the weekdays within the athlete's availability. Keep the same block length and facts.` }, remaining());
+      answered += revised.costUsd;
+      const next = parseSwimReply(revised.text);
+      if ("ask" in next) return await keepQuestions(next.ask);
+      if ("errors" in next) {
+        await billing.keepCost(spent(), "swim");
+        return { status: 200, body: { kind: "failed", code: "not_read" } };
+      }
+      const revisedDays = checkSwimDraft({ ...read.draft, choice: { ...checked.choice, weekdays: next.draft.choice.weekdays } }, bounds);
+      if (revisedDays.ok && revisedDays.choice.weekdays.length >= visits) checked = revisedDays;
+      else console.warn(JSON.stringify({ event: "coach_swim_setup_shortfall", valid: revisedDays.ok }));
     }
     // The swimming module needs how far they swim without stopping, their strokes, their equipment and their level, and none has a default: each they have not said is asked for, all in one go.
     // What they have kept in the application of how they swim stands for what the plan is made from, and what the coach asked before is asked only of what it does not hold.
@@ -274,6 +303,10 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
     const choice = checked.choice;
+    if (reconsider && reconsider.lastDate >= addDaysToYmd(start, choice.weeks * 7)) {
+      await billing.keepCost(spent(), "swim");
+      return { status: 200, body: { kind: "refused" } };
+    }
     const progress = swimFromExport(raw, rules);
     const metresPerMinute = metresPerMinuteOf(recent, progress?.weeks ?? []);
     const lastWeeks = (progress?.weeks ?? []).slice(-2).map((week) => week.metres);
@@ -286,7 +319,10 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
         reconsider,
         today, start, weeks: choice.weeks, days: dayNamesOf(choice.weekdays), poolM, goal: choice.goal,
         facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
-        season: skeleton.map((week) => ({ weekStart: week.weekStart, kind: week.kind, swimMinutes: week.swimMinutes, aboutMetres: metresPerMinute ? Math.round((week.swimMinutes * metresPerMinute) / 50) * 50 : null, longestSwimMetres: week.longestSwimMetres })),
+        season: skeleton.map(({ weekStart, kind, swimMinutes, commitments, longestSwimMetres }) => ({
+          weekStart, kind, swimMinutes, commitments, longestSwimMetres,
+          aboutMetres: metresPerMinute ? Math.round((swimMinutes * metresPerMinute) / 50) * 50 : null,
+        })),
         recent, metresPerMinute,
         ...(progress ? { progress: { weeks: progress.weeks.filter((week) => week.swims > 0).slice(-8).map(({ weekStart, swims, metres, movingMinutes, pacePer100m }) => ({ weekStart, swims, metres, movingMinutes, pacePer100m })), ...(progress.pace ? { pace: progress.pace } : {}) } } : {}),
         previous: previousSwimsOf(raw), unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits, conversation,
@@ -309,17 +345,24 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     answered += swimsAnswer.costUsd;
     let judged = judge(swimsAnswer.text);
     // An answer that cannot be used, or whose weeks repeat, is asked for once more: the repeating weeks stand when the second answer is no better or cannot be had, since the athlete may have asked for them.
+    const gaps = (swims: Extract<BlockCheck, { ok: true }>["swims"]) => skeleton.slice(0, choice.weeks).flatMap(({ weekStart, commitments }) => {
+      const pool = swims.filter((swim) => mondayOfYmd(swim.date) === weekStart);
+      const sessions = pool.map(({ date, minutes, metres }) => ({ day: DAYS[isoWeekdayYmd(date)]!, modality: "swim" as const, minutes: minutes ?? 0, metres }));
+      return commitments.filter((item) => item.metric !== "minutes" || pool.every((swim) => swim.minutes !== null))
+        .map((item) => sessionCheck(item, weekStart, sessions, "scheduled")).filter(shortfall);
+    });
     const wanted = (answer: typeof judged): string[] | null => {
       if (!answer.ok) return answer.reasons;
-      if (reconsider && answer.checked.notes.roadmapSwimTargetShortfalls?.some((gap) => gap.weekStart === start)) {
-        return ["Reconsider the first swim week against its accepted workout distance. If shorter work is preferable explain the specific trade-off and when to progress."];
+      const missed = gaps(answer.checked.swims);
+      if (missed.length || (reconsider && answer.checked.notes.roadmapSwimTargetShortfalls?.length)) {
+        return ["Check every week against its accepted swim commitments and longest workout. If a target cannot fit, explain the trade-off and when to progress."];
       }
       return answer.checked.notes.repeats ? [BLOCK_REPEATS_SAYS] : null;
     };
     const again = wanted(judged);
     if (again) {
       console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 1, reasons: again.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
-      if (remaining() >= RETRY_BLOCK_MS) {
+      if (!retrySetup && remaining() >= RETRY_BLOCK_MS) {
         try {
           swimsAnswer = await asked({ system: SWIM_BLOCK_SYSTEM, task: swimBlockRetryTask(again), prepared: block, day: today }, remaining());
           answered += swimsAnswer.costUsd;
@@ -359,7 +402,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const unmatched = numbersNotGiven({ summary: written.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, choice: { ...choice, reasons: [] }, preview }));
     const plan: StoredSwimPlan = {
       form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
-      setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
+      setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview),
+      reasons: [...written.reasons, ...decisionWarnings(gaps(written.swims))], notes: written.notes,
       ...(written.evidence ? { evidence: written.evidence } : {}),
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn, ...(replacing.poolM !== undefined ? { poolM: replacing.poolM } : {}) } } : {}),
