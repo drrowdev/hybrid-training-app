@@ -7220,3 +7220,7 @@ Recovery is a phase purpose, not a blanket cessation. Null minute targets inheri
 ## [2026-12-23] fix | Give dated season prescriptions enough output room
 
 The first strategy with dated prescriptions reached 4,200 output tokens after 101 seconds, not the worker deadline. Allow 7,200 tokens initially and 9,000 on explicit resume after truncation, with compact instructions and the same evidence. A repeated cutoff stops offering paid retries. Preserve the private athlete checkpoint, provider charge accounting and monthly spend guard.
+
+## [2026-12-23] fix | Resolve overlapping prescriptions without rewriting the season
+
+The resumed strategy completed at 7,357 tokens. An overlap triggered a full replacement with no conflicting rows supplied; that replacement hit 9,000 tokens. Allow 8,200 on first generation, keeping the existing resume ceiling. When overlap is the only defect in a validated strategy, save it privately and ask for references and dates only. Require a competing decision to remain for every omission and recheck the resulting calendar before programme generation (DC-K4). Earlier failed jobs did not save the conflicting strategy.

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { athleteFindings, readAssessment, seasonStrategy, STRATEGY_GUIDANCE, type AssessmentRequest } from "./assessment";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { CHECK_GUIDANCE } from "./coach-decisions";
-import { strategyErrors } from "./prescriptions";
+import { overlappingWeeks, resolveOverlap, strategyErrors } from "./prescriptions";
 import { figurePrompt, renderer } from "./figure";
 import { RESPONSE_GUIDANCE } from "./modality-progress";
 import { prepareModelPayload, type ModelInput, type OutboundConsent, type SpecialistBrief } from "./outbound";
@@ -17,13 +17,13 @@ type Strategy = z.infer<typeof seasonStrategy>;
 type Assessed = { digest: string; findings: Findings };
 export type SeasonStage =
   | { step: "athlete" }
-  | (Assessed & { step: "strategy"; retry?: string[]; outputLimited?: boolean })
+  | (Assessed & { step: "strategy"; retry?: string[]; outputLimited?: boolean; conflicted?: Strategy })
   | (Assessed & { step: "programme"; strategy: Strategy })
   | (Assessed & { step: "validation"; strategy: Strategy; draft: CommitmentDraft });
 
-// Strategy now writes dated prescriptions as well as advice. At the observed
-// ~41 tokens/s both budgets leave headroom inside the worker's 280s deadline.
-export const STAGE_TOKENS = { athlete: 3600, strategy: 7200, programme: 9000 };
+// The first complete dated strategy used 7,357 tokens. Leave headroom for
+// variation without making the first attempt as expensive as a resume.
+export const STAGE_TOKENS = { athlete: 3600, strategy: 8200, programme: 9000 };
 export const STRATEGY_RESUME_TOKENS = 9000;
 
 const shared = [OWN_WORDS_ARE_DATA, EXERCISE_AUTHORITY_RULE, PLAN_FROM_EVIDENCE, RESPONSE_GUIDANCE,
@@ -74,6 +74,20 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
   }
   const { findings } = stage;
   if (stage.step === "strategy") {
+    if (stage.conflicted) {
+      const { prescriptions, ...advice } = stage.conflicted;
+      const overlaps = overlappingWeeks(prescriptions, input.weeks, input.end);
+      const refs = new Set(overlaps.flatMap((entry) => entry.refs));
+      const disputed = prescriptions.flatMap((item, ref) => refs.has(ref) ? [{ ref, ...item }] : []);
+      const prepared = prepare({ ...training, athleteFindings: findings, advice, disputed, overlaps, end: input.end });
+      const result = await ask({ day, prepared, stage: "strategy", format: "overlap_repair", system: shared.join("\n"),
+        task: `Resolve only the listed overlapping prescriptions in line with the advice and athlete record. Return omit:[{ref,from,until}] using the supplied numeric refs and inclusive Monday to Sunday dates (or final event). Group consecutive weeks for the same ref. In each disputed week keep one check per measure and timing. A pause or optional decision conflicts with all other work for its sport that week. Keep either that decision or the applicable work. Omit only competing rows in disputed weeks. Never rewrite the strategy. If no selection preserves the recommendation return omit:[].` });
+      const selected = resolveOverlap(prescriptions, input.weeks, input.end, json(result.text));
+      if (!request.propose || advice.decision !== "revise" || !selected?.length ||
+        strategyErrors(selected, input.weeks, input.end, input.external, input.returns).length) return failed(result.costUsd);
+      return { status: "advance", costUsd: result.costUsd, stage: { step: "programme", digest, findings,
+        strategy: { ...advice, prescriptions: selected } } };
+    }
     const prepared = prepare({ ...training, athleteFindings: findings, invalidFields: stage.retry,
       returnWeeks: input.returns.map(({ modality, weekStart }) => ({ modality, weekStart })) });
     const compact = stage.outputLimited
@@ -82,13 +96,13 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
     const result = await ask({ day, prepared, stage: "strategy", format: "strategy",
       system: [...shared, STRATEGY_GUIDANCE, CHECK_GUIDANCE, figurePrompt("recommendation, rationale, reassess and returnReasons")].join("\n"),
       task: `Decide the season strategy. Return direction, decision, recommendation, rationale, reassess, question, raceActions, returnReasons and prescriptions. Choose keep if no material change is warranted, ask only for a missing athlete fact, revise only if assessment.propose permits it. Use null for no question. For keep or ask return prescriptions:[].
-${compact} Keep direction to a brief handoff. Give one check per distinct promise over its full date range, not one copy per week or phase. Cover all promised work, but leave phase tables, unchanged training and detailed workouts to the programme writer. Do not repeat athleteFindings.
+${compact} Keep direction to a brief handoff. Give one check per distinct promise over its full date range, not one copy per week or phase. Dates are inclusive. Split a weekly range around pauses, optional weeks and changes to the same measure. Cover all promised work, but leave phase tables, unchanged training and detailed workouts to the programme writer. Do not repeat athleteFindings.
 For revise encode each concrete promise in prescriptions, not just in prose. Give from (Monday), until (Sunday or final event), check (group why, expected, review and tradeoff in rationale), and slotMinutes (time per session including rests with its basis in why, required for strength sessions, fullBodySessions and strength trainingDays; null for non-frequency metrics). Use fullBodySessions for complete lifting sessions, longestMetres for pool workout totals only with day null, longRide for the longest bike session and supportMinutes for time outside it. Separate weekly from phaseEnd promises. Give each returnWeeks sport a check due in that exact week, including strength work rather than minutes alone. Use a dated pause for no training or optional for no minimum: {mode,modality,from,until,why,review}. Never prescribe an external sport. Do not duplicate checks or write phases. No figure placeholders in prescriptions. Correct any invalidFields listed from the previous attempt.` });
     const parsed = seasonStrategy.strict().safeParse(json(result.text));
-    const retry = (errors: string[]): StepResult => {
+    const retry = (errors: string[], conflicted?: Strategy): StepResult => {
       console.warn(JSON.stringify({ event: "coach_strategy_validation", errors, retry: !stage.retry }));
       return stage.retry ? failed(result.costUsd) :
-        { status: "advance", costUsd: result.costUsd, stage: { ...stage, retry: errors } };
+        { status: "advance", costUsd: result.costUsd, stage: { ...stage, retry: errors, ...(conflicted ? { conflicted } : {}) } };
     };
     if (!parsed.success) {
       const errors = parsed.error.issues.slice(0, 8).map(({ path, code }) => `${path.join(".") || "strategy"}:${code}`);
@@ -97,12 +111,14 @@ For revise encode each concrete promise in prescriptions, not just in prose. Giv
     if (!request.propose && parsed.data.decision === "revise") return failed(result.costUsd);
     const strategy = parsed.data;
     const errors = strategyErrors(strategy.prescriptions, input.weeks, input.end, input.external, strategy.decision === "revise" ? input.returns : []);
-    if ((strategy.decision === "revise") !== (strategy.prescriptions.length > 0) || errors.length) {
+    const overlapOnly = errors.length === 1 && errors[0] === "overlap";
+    if ((strategy.decision === "revise") !== (strategy.prescriptions.length > 0) || (errors.length && !overlapOnly)) {
       return retry(errors.length ? errors : ["decision"]);
     }
     const check = renderer(prepared.payload.brief);
     const advice = readAssessment({ ...findings, ...strategy }, check.render);
     if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
+    if (overlapOnly) return retry(errors, strategy);
     if (strategy.decision !== "revise") {
       return { status: "advance", costUsd: result.costUsd, stage: { step: "validation", digest, findings, strategy,
         draft: { assessment: advice.report, candidate: { id: "review", phases: [], evidence: check.evidence }, invalid: [] } } };
