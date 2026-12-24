@@ -309,3 +309,12 @@ Only an accepted observation enters workout planning and the review of
 the elapsed week. It is a question to investigate, never personal evidence.
 The first overall review and individual sport checks may fall on different
 dates. No extra model call or background job is required.
+
+**2026-12-24 — require a frequency decision alongside lifting time.**
+The first live follow-up put a weekly time budget in the plan but left
+the requested frequency in prose. Strength groups now choose frequency
+before additional checks, or explicitly say why the count is deferred.
+Unknown duration does not erase a known count. Older inline frequency
+checks still read as written. Combining assessment stages retains each
+writer's reference limit independently. Programme refusals log a fixed
+failure category, never the writer's text.

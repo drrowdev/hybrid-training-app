@@ -167,10 +167,10 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
       : "Correct prescriptions only. Keep savedStrategy advice and any weeklyDecisions measures and minima. Replace only invalid groups, one per repairs entry in order when supplied. For locked checks correct only the calendar IDs. Never repeat settled groups.";
     const result = await ask({ day, prepared, stage: "strategy", format: saved ? "strategy_page" : "strategy",
       system: [...shared, HORIZON_GUIDANCE, REBUILD_GUIDANCE, MEASURE_GUIDANCE,
-        "For strength frequency, use metric trainingDays or sessions and explicitly select coverage. fullBodyDays means trainingDays with coverage fullBody; fullBodySessions means sessions with coverage fullBody. Use unrestricted only when no whole-body pattern is promised. For generic frequency sets must be null.", ...(saved ? [] :
+        "For strength, put the requested or recommended count in frequency even if you also change minutes. Full-body days mean metric trainingDays with coverage fullBody. Use sessions for a session count. Use unrestricted and sets:null for a split or unspecified pattern. Defer with a reason only when neither the athlete nor your recommendation sets a count. Leave slotMinutes null rather than guessing. Put additional measures in checks, or [] for frequency alone.", ...(saved ? [] :
         [STRATEGY_GUIDANCE, grounding, checkpoint, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")])].join("\n"),
       task: `${task}
-Group related measures by sport. Use calendar IDs for from and until, inclusive, even for one week. Put the main measure first. Consider returnWeeks against actual work and feedback; explain a reduced return, do not invent a dose. Give slotMinutes including rests when known. Minutes alone reserve time, not a frequency. Leave exercise detail to the workout writer unless specifically promised.
+Group related measures by sport and date range, sharing one rationale. Do not repeat a frequency in overlapping groups. Use calendar IDs for from and until, inclusive, even for one week. Put the main measure first. Consider returnWeeks against actual work and feedback; explain a reduced return, do not invent a dose. Give slotMinutes including rests when known. Leave exercise detail to the workout writer unless specifically promised.
 Optional means skipping all of this sport would still fulfil your advice. Omit unchanged work instead of making it optional. For a build or a protected routine, give the smallest supported commitment for each affected week. If progression depends on feedback, keep the supported work and put the condition for increasing it in review. If no work can be promised, explain why and what would change that. Match the recommendation to the actual weeks and measures.
 ${saved ? "" : "For each priority that needs monitoring, including a deliberate hold, put observe:{week,criterion} in bySport. Choose a calendar week ID for the first useful review. In one short sentence give an observable outcome, comparable baseline and what would change the plan. If no comparison exists, say how to establish it. Check the actual limiter in ordinary training, not a proxy or an extra test. Use null for no follow-up. No dates or figure placeholders in criterion."}
 The athlete sees why and tradeoff beside the target. Give one short reason per group based on the record or a stated assumption. No figure placeholders in prescriptions. No external sport or prescriptions beyond detailUntil. Correct invalidFields.${compact}` });
@@ -197,7 +197,7 @@ The athlete sees why and tradeoff beside the target. Give one short reason per g
         if (!date || /[{}]/.test(sport.observe.criterion)) return retry(["observe"]);
         sport.observe.week = date.from;
       }
-      const check = renderer(prepared.payload.brief);
+      const check = renderer(prepared.payload.brief, "staged");
       const advice = readAssessment({ ...findings, ...decision }, check.render);
       if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
       if (decision.decision !== "revise") {
@@ -279,10 +279,15 @@ The athlete sees why and tradeoff beside the target. Give one short reason per g
     task: `${input.task} Translate seasonStrategy into the affected whole phases only. ${output} The application carries seasonStrategy.prescriptions directly into every applicable week. Cover those dates. Do not repeat these checks; commitments is for additional promises only. Group each commitment's why, expected, review and tradeoff in rationale. Split phases where needed: check the first interpolated week as well as the last. A pause requires zero work for its dates; optional has no floor. Null targets inherit, zero is a phase-end target. When targets.swim is 0 set longestSwimMetres to 0. Keep objectives and each field to one short clause. Omit unchanged phases and guides. Never treat earlier model output as athlete evidence.
 Each reasonRef indexes seasonStrategy.reasons from zero. Beyond detailUntil leave commitments empty. Use objectives for priorities and evidence that would change them, not workouts. Future issued swims needing replacement are not new targets: allow time for rests and preserve the intended distance and frequency pending separate workout approval.` });
   const parsed = programmeReply.safeParse(json(result.text));
-  if (!parsed.success || !!correction !== !!parsed.data.assessment) return failed(result.costUsd);
+  const rejected = (issue: string) => {
+    console.warn(JSON.stringify({ event: "coach_programme_validation", issue, correction: !!correction }));
+    return failed(result.costUsd);
+  };
+  if (!parsed.success || !!correction !== !!parsed.data.assessment) return rejected("shape");
   const combined = { ...parsed.data, assessment: { ...findings, ...(parsed.data.assessment ?? stage.strategy) } };
-  const read = parseCandidateReply(JSON.stringify(combined), prepared.payload.brief, request, stage.strategy.prescriptions?.length > 0, input.start);
+  const read = parseCandidateReply(JSON.stringify(combined), prepared.payload.brief, request, stage.strategy.prescriptions?.length > 0, input.start, "staged");
   const draft = "errors" in read ? read.draft : read.assessment ? { candidate: read.candidate, assessment: read.assessment, invalid: [] } : undefined;
-  if (!draft || !phasesOf(draft.candidate.phases)) return failed(result.costUsd);
+  if (!draft) return rejected("errors" in read ? read.issue ?? "candidate" : "assessment");
+  if (!phasesOf(draft.candidate.phases)) return rejected("phase_shape");
   return { status: "advance", costUsd: result.costUsd, stage: { ...stage, step: "validation", draft } };
 }

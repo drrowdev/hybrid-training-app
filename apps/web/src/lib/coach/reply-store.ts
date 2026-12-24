@@ -20,7 +20,7 @@ import { assumptionsOf, phasesOf, sayingsOf } from "./season-state";
 import { restoreReasons, sharedReasons } from "./prescriptions";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
-import { storedEvidence, type Evidence } from "./figure";
+import { storedEvidence, storedSeasonEvidence, type Evidence } from "./figure";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
 import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
 import { acceptedLayoutOf, layoutOf, type WeekLayout, type WeekScheduling } from "./week-layout";
@@ -713,7 +713,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
         const statementId = text(row["data"]["statementId"]);
         const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
-        const evidence = storedEvidence.safeParse(row.data.evidence);
+        const evidence = (Array.isArray(row.data.sections) ? storedSeasonEvidence : storedEvidence).safeParse(row.data.evidence);
         const sections = Array.isArray(row.data.sections) ? row.data.sections.flatMap((entry) =>
           isRow(entry) && typeof entry.label === "string" && typeof entry.text === "string" ? [{ label: entry.label, text: entry.text }] : []) : [];
         const joined = sections.map((part) => part.text).join("\n\n");

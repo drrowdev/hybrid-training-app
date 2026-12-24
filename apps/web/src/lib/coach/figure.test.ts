@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { figures, performanceFigures, renderer } from "./figure";
+import { figures, performanceFigures, renderer, storedSeasonEvidence } from "./figure";
 import type { ModalityProgress } from "./modality-progress";
 import { parseCandidateReply } from "./roadmap-ask";
 import { assumptionsOf } from "./season-state";
@@ -34,6 +34,18 @@ describe("held-out performance comparisons", () => {
       { metric: "runEfficiency", value: -15, unit: "%", period: windows.recent, premise: expect.stringContaining(windows.before) },
       { metric: "bikeEfficiency", value: 15, unit: "%", period: windows.recent, premise: expect.stringContaining(windows.before) },
     ]);
+  });
+
+  it("limits each stage separately and rechecks the limit on storage", () => {
+    const reader = renderer(brief, "staged");
+    reader.render("{{runEfficiency}}".repeat(24), "assessment.priorities");
+    reader.render("{{bikeEfficiency}}", "assessment.rationale");
+    reader.render("{{bikeEfficiency}}", "tradeoffs.0");
+    expect(reader.errors).toEqual([]);
+    expect(storedSeasonEvidence.safeParse(reader.evidence).success).toBe(true);
+    reader.render("{{bikeEfficiency}}", "assessment.strengths");
+    expect(reader.errors).not.toHaveLength(0);
+    expect(storedSeasonEvidence.safeParse([...reader.evidence, reader.evidence[0]]).success).toBe(false);
   });
 
   it("does not let another period, unavailable tier, injected table or malformed key establish a measurement", () => {
