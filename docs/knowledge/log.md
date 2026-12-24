@@ -7334,3 +7334,10 @@ DC-K4, ADR 0125: the subsequent assessment preserved full-body days
 and sport-specific reviews, but a pre-existing rationale suppressed
 reconsideration of a new five-minute shortfall. Exercise both a better
 correction and a worse alternative that must leave the first draft intact.
+
+## [2026-12-24] fix | Distinguish shared minutes from additional work
+
+DC-K4, ADR 0125: the next live draft aligned its weekly time with the
+full-body commitment, but also showed a weaker milestone and internal
+frequency notes. Preserve the underlying checks and separate review
+criteria without presenting the same training as a second requirement.

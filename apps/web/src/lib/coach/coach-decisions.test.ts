@@ -138,6 +138,18 @@ describe("commitment verification", () => {
     expect(sessionCheck(swim, week, [{ ...scheduled, metres: 1600 }], "scheduled").status).toBe("partial");
   });
 
+  it("DC-K4: marks overlapping time as shared without discarding the milestone's separate question or the weekly deficit", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    const minimum = { ...decision, metric: "minutes" as const, minimum: 90 };
+    head.intents[0]!.commitments = [minimum, { ...minimum, minimum: 40, timing: "phaseEnd", from: week,
+      until: "2027-01-24", review: "Check comfort late in the ride." }];
+    const rows = decisionHistory({ revisions: [head] }, "2027-01-25", "2027-01-24", [],
+      [{ day: week, date: week, modality: "bike", minutes: 65 }], {});
+    expect(rows).toMatchObject([{ logged: { status: "partial" } },
+      { includedInWeeklyMinimum: true, decision: { review: "Check comfort late in the ride." }, logged: { value: 65 } }]);
+    expect(rows[0]).not.toHaveProperty("includedInWeeklyMinimum");
+  });
+
   it("DC-K4: returns actual session frequency without assuming unobserved weeks were missed", () => {
     const head = structuredClone(headOf(roadmap.roadmap));
     head.intents[0]!.commitments = [{ ...decision, modality: "strength", metric: "minutes", minimum: 60 }];

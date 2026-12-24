@@ -328,3 +328,9 @@ not a change in rationale. Preserve deliberate compromises with warnings
 when a correction offers no improvement. Keep all checks for delivery,
 but show only the strongest simultaneous unqualified weekly minute
 floor, distinguishing milestones and fixed days.
+
+If a weekly minimum already covers an equal or lesser end milestone for
+that sport, show the weekly floor once. Keep both outcomes in history
+and identify the shared minutes. An allocation alone never hides a
+milestone. Frequency deferral is a writer decision, not athlete-facing
+copy; put genuine uncertainty in the training rationale.

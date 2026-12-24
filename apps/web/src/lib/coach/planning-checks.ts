@@ -7,7 +7,7 @@ import { unavailableOn, unavailableShare } from "./limits";
 import { activeEvents } from "./practice";
 import { eventLegs } from "./events";
 import { loggedSessionOf } from "./layout-lived";
-import { decisionsFor, discretionarySports, loggedSession, phaseChecks, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
+import { decisionsFor, discretionarySports, loggedSession, phaseChecks, redundantMinutes, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { marksFromExport } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
@@ -83,7 +83,8 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
         ? unavailableOn(revision.unavailable, decision.modality, addDaysToYmd(weekStart, DAYS.indexOf(decision.day)))
         : unavailableShare(revision.unavailable, decision.modality, weekStart) === 1;
       const delivery = end > covered ? "coverage unknown" : exposure.length ? "logged" : absent ? "stated absence" : "none logged";
-      return { weekStart, decision, delivery, ...(decision.modality === "strength" && strengthDetailDue(decisions)
+      return { weekStart, decision, delivery, ...(redundantMinutes(decision, decisions) ? { includedInWeeklyMinimum: true } : {}),
+        ...(decision.modality === "strength" && strengthDetailDue(decisions)
         ? { strengthSessions: { scheduled: scheduled?.filter((s) => s.modality === "strength").length ?? null,
           logged: end <= covered ? logged.filter((s) => s.modality === "strength").length : null } } : {}),
         scheduled: planned ? { status: planned.status, value: planned.value } : null,
