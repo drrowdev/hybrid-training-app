@@ -58,7 +58,7 @@ const noSleep = async () => {};
 describe("coach provider", () => {
   it.each([
     ["assessment", "phases"], ["commitment_repair", "repairs"], ["minimum_repair", "repairs"], ["athlete", "strengths"],
-    ["strategy", "direction"], ["strategy_page", "more"], ["programme", "phases"], ["programme_correction", "assessment"], ["overlap_repair", "omit"],
+    ["strategy", "direction"], ["strategy_page", "prescriptions"], ["programme", "phases"], ["programme_correction", "assessment"], ["overlap_repair", "omit"],
   ] as const)("sends a closed %s schema to Responses without enabling retention", async (format, field) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
@@ -67,15 +67,18 @@ describe("coach provider", () => {
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
-  it("does not ask for exercise prescriptions in the coaching decision", async () => {
+  it.each(["strategy", "strategy_page"] as const)("uses one complete grouped check contract in %s without a pagination flag", async (format) => {
     const { send, seen } = fakeSend(ok());
-    await askCoach(config, callWith({ format: "strategy" }), { ledger: memoryLedger(), send });
-    const schema = JSON.stringify(seen[0]!.body.text);
-    expect(schema).toContain("bySport");
-    expect(schema).not.toMatch(/prescriptions|restSeconds|slotMinutes/);
+    await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
+    const { schema } = JSON.parse(JSON.stringify(seen[0]!.body.text)).format;
+    expect(schema.properties.prescriptions.items.$ref).toBe("#/$defs/prescription");
+    expect(schema.$defs.prescription.anyOf).toHaveLength(2);
+    expect(schema.properties).not.toHaveProperty("more");
+    expect(schema.properties).not.toHaveProperty("weeklyDecisions");
+    if (format === "strategy") expect(schema.required).toEqual(expect.arrayContaining(["bySport", "prescriptions"]));
   });
 
-  it.each(["assessment", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+  it.each(["assessment", "strategy", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const variants: string[] = [];

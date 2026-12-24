@@ -1,5 +1,4 @@
 import { decisionModalities } from "./coach-decisions";
-import { weekMetrics } from "./prescriptions";
 import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
 
@@ -62,7 +61,7 @@ const measure = { minimum: floor, timing: common.timing };
 const movement = { day, sets: exercise.sets, reps: exercise.reps, restSeconds: exercise.restSeconds, ...measure };
 const checks = { anyOf: [
   object({ metric: choice(["minutes", "longestMetres"]), day, ...measure }),
-  object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays", "splitSessions"]), day, ...measure }),
+  object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
   object({ sets: nullable(floor), metric: choice(["fullBodySessions"]), slotMinutes: floor, day, ...measure }),
   object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
@@ -72,16 +71,11 @@ const prescription = { anyOf: [
   object({ checks: list(checks), modality, from: text, until: text, rationale }),
   object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
 ] };
-const page = {
-  prescriptions: list({ $ref: "#/$defs/prescription" }),
-  more: { type: "boolean", description: "Default false. Finish all sports and weeks here. True only for unfinished work at the response length limit." },
-};
+const page = { prescriptions: list({ $ref: "#/$defs/prescription" }) };
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice, weeklyDecisions: { ...list(object({ modality, weekStart: text,
-    metric: choice(weekMetrics), minimum: integer })),
-    description: "One primary measure per changed or explicitly promised sport-week and each returnWeek. Monday dates. Positive minimum except 0 for pause or optional. Strength uses frequency, not minutes. Exclude external and unchanged work. Empty for keep or ask." } }),
+  strategy: object({ direction: text, ...advice, ...page }),
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
@@ -92,8 +86,8 @@ const schemas = {
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "strategy" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
-    { ...schemas[name], $defs: name === "strategy_page" ? { prescription }
+  const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
+    { ...schemas[name], $defs: name === "strategy_page" || name === "strategy" ? { prescription }
       : name === "commitment_repair" ? { rationale } : { rationale, dose } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

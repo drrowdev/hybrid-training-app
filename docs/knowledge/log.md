@@ -7278,3 +7278,7 @@ DC-K4, ADR 0125: reproduced the production sequence offline: missing strength, H
 ## [2026-12-23] fix | Compare remaining work and preserve weekly decisions
 
 DC-K4, ADR 0125: after independent critique, new comparisons include the same completed work before and after approval. A pause checks remaining sessions. Changed and promised sport-weeks have a primary measure or explicit exception; coverage repair checks that decision and retains unrelated weeks. Accepted allocations and the first flagged return checkpoint inform both advice and correction. Offline examples distinguish distance from time, actual from planned minutes, and legitimate optional weeks from a missed prescription.
+
+## [2026-12-24] fix | Write season advice and dated checks together
+
+DC-K4, ADR 0125: two responses of 91 and 59 tokens signalled more work without hitting the provider limit. Removed routine translation and model-controlled pagination. The programme receives validated grouped decisions; summaries come from the resolved checks. Offline scenarios cover duplicate hints, unresolved coverage, explicit cutoffs, saved advice and legacy checkpoints. No live assessment was run for this change.

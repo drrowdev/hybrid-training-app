@@ -14,9 +14,7 @@ function advancesStrategy(before: SeasonStage | undefined, after: SeasonStage | 
   if (after.conflicted) return true;
   if (before.coverage) return false;
   if (after.coverage) return true;
-  if (!before.retry && after.retry) return true;
-  if (before.partial) return false;
-  return before.decision ? !!after.partial?.prescriptions.length : !!after.decision;
+  return !before.retry && !!after.retry;
 }
 
 const queued: ReplyRequest = { status: 202, body: { kind: "review_queued" } };
