@@ -51,6 +51,9 @@ export function scheduleKey(revision: Revision, lines: readonly { text: string; 
     [from, until, objective, raceFocus?.source, raceFocus?.quote, raceFocus?.why]);
   const checks = revision.intents.map((phase) => commitments.parse(phase.commitments ?? []));
   const material = lines.filter((line) => line.material).map((line) => line.text);
+  const reviews = revision.intents.flatMap((phase) => (phase.followUps ?? []).map(({ modality, weekStart, criterion }) =>
+    [phase.from, modality, weekStart, criterion]));
+  if (reviews.length) return stableId([weeks, direction, checks, material, reviews]);
   if (material.length) return stableId([weeks, direction, checks, material]);
   return stableId(checks.some((items) => items.length) ? [weeks, direction, checks] : [weeks, direction]);
 }

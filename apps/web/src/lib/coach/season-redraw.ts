@@ -1,4 +1,4 @@
-import { headOf, overwritePhases, phasesFrom, type Because } from "./accepted-roadmap";
+import { bindFollowUps, headOf, overwritePhases, phasesFrom, type Because } from "./accepted-roadmap";
 import { athleteSkeleton, correctedPlanningFacts, roadmapFactsOf } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import type { CoachState } from "./coach-state";
@@ -136,6 +136,6 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   void _written;
   return {
     status: "redrawn", costUsd,
-    redraw: { because, candidate: { ...drawn, phases: written.phases, assumptions: assumptionsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
+    redraw: { because, candidate: { ...drawn, phases: bindFollowUps(written.phases, current), assumptions: assumptionsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
   };
 }

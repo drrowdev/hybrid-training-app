@@ -22,13 +22,19 @@ const rationale = object({ why: text, expected: text, review: text, tradeoff: nu
 const floor = { ...integer, description: "Positive whole number, at least 1. For no minimum omit the commitment, not a zero." };
 const common = { minimum: floor, timing: choice(["weekly", "phaseEnd"]), rationale: { $ref: "#/$defs/rationale" } };
 const day = nullable(choice(DAYS));
+const otherSports = choice(decisionModalities.filter((key) => key !== "strength"));
+const strengthFrequency = {
+  coverage: { ...choice(["fullBody", "unrestricted"]), description: "Full-body requires lower body, press and pull in each qualifying session. Use unrestricted for splits or unspecified coverage." },
+  metric: choice(["trainingDays", "sessions"]), sets: { ...nullable(floor), description: "Working sets per full-body session only; otherwise null." }, day,
+};
 const exercise = { modality, day, sets: nullable(floor), reps: { anyOf: [floor, { ...text, description: "Ascending whole-number range, e.g. 6-8" }, { type: "null" }] },
   restSeconds: nullable({ ...integer, description: "Non-negative seconds; 0 means immediate, null means unspecified." }) };
 // Distinct leading keys disambiguate strict anyOf branches. Omit inapplicable
 // fields entirely: a weekly frequency cannot carry a rest prescription.
 const decision = { anyOf: [
-  object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality, day, ...common }),
-  object({ day, metric: choice(fullBodyMetrics), modality: choice(["strength"]), sets: nullable(floor), ...common }),
+  object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality: otherSports, day, ...common }),
+  object({ day, metric: choice([...fullBodyMetrics, "trainingDays", "sessions", "minutes"]), modality: choice(["strength"]),
+    sets: strengthFrequency.sets, ...common }),
   object({ modality: choice(["bike"]), metric: choice(["supportMinutes", "longRide"]), ...common }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
@@ -66,17 +72,15 @@ const checkTypes = {
   movement: object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
   sequence: object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
 };
-const checks = (...extra: Schema[]) => list({ anyOf: [
-  ...extra, ...Object.keys(checkTypes).map((key) => ({ $ref: `#/$defs/${key}` })),
+const checks = (extra?: Schema, strength = false) => list({ anyOf: [
+  ...(extra ? [extra] : []), ...Object.keys(checkTypes).filter((key) => !strength || key !== "frequency").map((key) => ({ $ref: `#/$defs/${key}` })),
 ] });
 const week = choice(Array.from({ length: DETAIL_WEEKS }, (_, i) => `W${i + 1}`));
 const reason = { $ref: "#/$defs/rationale" };
 // Distinct leading keys for strict anyOf; select the sport before its checks.
 const prescription = { anyOf: [
   object({ modality: choice(["strength"]), from: week, until: week, rationale: reason,
-    checks: checks(object({ sets: nullable(floor), metric: { ...choice(fullBodyMetrics),
-      description: "Use fullBodyDays for separate full-body days. Generic trainingDays does not guarantee full-body work." },
-      slotMinutes: nullable(floor), day, ...measure })) }),
+    checks: checks(object({ ...strengthFrequency, slotMinutes: nullable(floor), ...measure }), true) }),
   object({ from: week, modality: choice(["swim"]), until: week, rationale: reason,
     checks: checks(object({ minimum: floor, metric: choice(["longestMetres"]), timing: common.timing })) }),
   object({ until: week, modality: choice(["bike"]), from: week, rationale: reason,
@@ -90,7 +94,8 @@ const { decision: choiceOfAction, ...explanation } = advice;
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ decision: choiceOfAction, direction: text, ...page, ...explanation }),
+  strategy: object({ decision: choiceOfAction, direction: text, ...page, ...explanation,
+    bySport: list(object({ modality, explanation: text, observe: nullable(object({ week, criterion: text })) })) }),
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),

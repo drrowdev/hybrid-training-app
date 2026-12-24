@@ -1,5 +1,5 @@
 import { addDaysISO, isISODate } from "@hta/domain";
-import { commitments, pausedIn, type Commitment } from "./coach-decisions";
+import { commitments, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
 import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
@@ -19,6 +19,7 @@ export const ROLES: readonly SkeletonKind[] = ["build", "deload", "taper", "reco
  * proposal. How a week gets there, and what the athlete's own limits allow of it, is for code to work out and say.
  */
 export type PhaseIntent = {
+  followUps?: FollowUp[];
   commitments?: Commitment[];
   raceFocus?: { source: string; why: string; quote?: string };
   id: string;

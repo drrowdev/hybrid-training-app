@@ -7312,3 +7312,11 @@ offline four-week replay covers external runs, variable pool access,
 skipped optional work, a missed lift, athlete feedback and a later
 measured result. It checks the evidence reaching the Coach, not the
 quality of a live model's analysis.
+
+## [2026-12-24] fix | Bind strength coverage and dated Coach follow-ups
+
+DC-K4, ADR 0125: a live assessment discussed full-body lifting but
+committed only to generic days. Require separate frequency and coverage
+choices in the staged writer. Keep observations for unchanged sports
+through approval, event redraws and skipped weekly notes, without
+treating them as new workouts or measured outcomes.

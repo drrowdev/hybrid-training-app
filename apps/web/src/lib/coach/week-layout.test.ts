@@ -34,6 +34,7 @@ const answer = (days: Record<string, unknown[]> = week(), reasons: unknown = ["T
 type Copy = { weekStart: string; days: Record<string, Record<string, unknown>[]>; reasons?: unknown };
 /** What the coach was given of the week, as far as the tests read it. */
 type BriefWeek = { days: { day: string; over?: boolean }[]; events: Record<string, unknown>[]; [key: string]: unknown };
+const weekOf = (brief: ReturnType<typeof weekLayoutBrief>) => (brief.training as { week: Record<string, unknown> }).week;
 const drafted = (days: Record<string, unknown[]> = week(), reasons: unknown = []): DraftLayout => {
   const read = parseWeekLayout(answer(days, reasons));
   if (!("draft" in read)) throw new Error(read.errors.join(" "));
@@ -46,6 +47,17 @@ const refusedWith = (draft: DraftLayout, over: Partial<LayoutFacts> = {}): strin
 };
 
 describe("reading the coach's answer as a layout", () => {
+  it("DC-K4: an observation reaches only its intended week and adds no sessions or minutes", () => {
+    const plan = structuredClone(head);
+    const weekStart = addDaysToYmd(WEEK, 7);
+    const followUp = { modality: "swim" as const, weekStart, criterion: "Compare rests on the same pool set." };
+    const brief = (date: string) => weekOf(weekLayoutBrief({ head: plan, weekStart: date, today: date, unavailable: [], sessionLimits: [] }));
+    const before = brief(weekStart);
+    plan.intents[0]!.followUps = [followUp];
+    expect(brief(WEEK)).not.toHaveProperty("followUps");
+    expect(brief(weekStart)).toEqual({ ...before, followUps: { observeDuringPlannedWork: [followUp] } });
+  });
+
   it("keeps the source of a session note and a reason through validation and storage", () => {
     const brief = weekLayoutBrief({ head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] });
     const reply = answer(week({ Wed: [{ ...session("run", 45), note: "Part of {{runPlan0}}." }] }), ["Allow for {{strengthPlan0}}."]);
@@ -611,7 +623,6 @@ describe("what a layout is warned of against the athlete's own record", () => {
   it("tells the coach what the week owes the events it trains for, only when an event asks, and to write each sport once", () => {
     const input = { head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] };
     const practice = practiceOf([{ kind: "triathlon", date: "2027-04-11", priority: "A", goal: true }], WEEK, "build")!;
-    const weekOf = (brief: ReturnType<typeof weekLayoutBrief>) => (brief.training as { week: Record<string, unknown> }).week;
     expect(weekOf(weekLayoutBrief({ ...input, practice }))["practice"]).toEqual(practice);
     expect(practice).toMatchObject({ sessions: { swim: 2, bike: 2, run: 2 }, quality: 2 });
     expect(weekOf(weekLayoutBrief(input))).not.toHaveProperty("practice");

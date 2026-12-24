@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import type { FollowUp } from "./coach-decisions";
 import { demandChanged } from "./events";
 import { absentWeek, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -44,6 +45,21 @@ export type Because = { athleteSaid?: string; coachSuggested?: string };
 /** The phases of a proposal that are still to come from `start`: the ones that are over are dropped and the one under way continues from `start`. */
 export const phasesFrom = (phases: readonly PhaseIntent[], start: string): PhaseIntent[] =>
   phases.filter((phase) => phase.until >= start).map((phase) => (phase.from < start ? { ...phase, from: start } : phase));
+
+/** A review belongs to a calendar week, not to the phase boundaries a
+ * programme writer happened to choose. It never prescribes a workout. */
+export function bindFollowUps(phases: PhaseIntent[], current: readonly PhaseIntent[], updates: readonly FollowUp[] = []) {
+  const prior = current.flatMap((phase) => phase.followUps ?? [])
+    .filter((item) => !updates.some((next) => next.modality === item.modality));
+  const reviews = [...prior, ...updates];
+  if (!reviews.length) return phases;
+  return phases.map((phase) => {
+    const followUps = reviews.filter(({ weekStart }) => phase.from <= weekStart && weekStart <= phase.until);
+    if (!followUps.length && !phase.followUps) return phase;
+    return { ...phase, followUps };
+  });
+}
+
 /**
  * The phases a revision comes to when the coach writes only the ones it changes. The changes stand in for whole phases: they start where a phase of the roadmap starts and
  * end where one ends, and may be more or fewer than the phases they stand in for. Every other phase is the same phase, so the numbers the coach did not decide to change

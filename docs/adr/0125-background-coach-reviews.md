@@ -296,3 +296,16 @@ Separate incomplete coverage, no log, stated absence and logged exposure.
 An optional session can support an adjustment without proving compliance.
 Progression needs a fulfilled commitment and measured evidence; judging
 comparability and the response remains the Coach's responsibility.
+
+**2026-12-24 — separate coverage, frequency and observation (DC-K4).**
+The staged writer chooses session or day counts independently of full-body
+coverage. Resolve those choices to the existing measures before any repair.
+Neither minutes nor prose can promote an unrestricted day to full-body work.
+
+A strategy can set a dated observation for a sport without prescribing
+extra training. Resolve its week against the supplied calendar, carry it
+through corrections and phase replacements, and include it in approval.
+Only an accepted observation enters workout planning and the review of
+the elapsed week. It is a question to investigate, never personal evidence.
+The first overall review and individual sport checks may fall on different
+dates. No extra model call or background job is required.

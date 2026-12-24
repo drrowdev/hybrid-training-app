@@ -241,6 +241,8 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     if (!isRow(phase)) return phase;
     const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
       !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect", "commitments"].includes(key))));
+    // Only the dated strategy can supply monitoring decisions.
+    delete clean.followUps;
     if (clean.targets) clean.targets = omitNulls(clean.targets);
     // An explicit zero-minute endpoint determines its distance. An inherited
     // target, missing field or whole-phase pause is a different decision.

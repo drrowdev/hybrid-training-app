@@ -8,7 +8,7 @@ import { seasonOver, weekAheadStart } from "./note-start";
 import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
 import { planningHorizon } from "./planning-horizon";
-import { commitments } from "./coach-decisions";
+import { commitments, followUps } from "./coach-decisions";
 
 /** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
 const KEPT_SAYINGS = 30;
@@ -101,8 +101,10 @@ export function phasesOf(value: unknown): PhaseIntent[] | null {
     if (typeof phase["from"] !== "string" || !isCalendarDay(phase["from"]) || typeof phase["until"] !== "string" || !isCalendarDay(phase["until"])) return null;
     if (!isRow(phase["targets"]) || !Object.values(phase["targets"]).every((minutes) => typeof minutes === "number" && Number.isFinite(minutes))) return null;
     const checks = commitments.optional().safeParse(phase.commitments);
-    if (!checks.success) return null;
-    phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), id: phase["id"].slice(0, MAX_ID_CHARS) } as unknown as PhaseIntent);
+    const reviews = followUps.optional().safeParse(phase.followUps);
+    if (!checks.success || !reviews.success) return null;
+    phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), ...(reviews.data ? { followUps: reviews.data } : {}),
+      id: phase["id"].slice(0, MAX_ID_CHARS) } as unknown as PhaseIntent);
   }
   return phases;
 }

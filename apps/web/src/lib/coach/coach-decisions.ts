@@ -18,6 +18,14 @@ export const decisionMetrics = ["minutes", "sessions", "trainingDays", ...fullBo
 export const isFullBody = (metric: string) => fullBodyMetrics.some((name) => name === metric);
 export const isFrequency = (metric: string) => metric === "trainingDays" || metric === "sessions" || isFullBody(metric);
 const calendarDay = z.string().refine(isISODate);
+export const followUps = z.array(z.object({
+  modality: z.enum(decisionModalities), weekStart: calendarDay, criterion: words,
+}).strict());
+export type FollowUp = z.infer<typeof followUps>[number];
+
+export function followUpsFor(phases: readonly PhaseIntent[], weekStart: string) {
+  return phases.flatMap((phase) => phase.followUps?.filter((item) => item.weekStart === weekStart) ?? []);
+}
 export const strengthCoverage = [["lower body", ["squat", "hinge"]], ["a press", ["press"]], ["a pull", ["pull"]]] as const;
 const repRange = z.string().regex(/^[1-9]\d*\s*[-–]\s*[1-9]\d*$/).refine((value) => {
   const [min, max] = value.split(/[-–]/).map(Number);

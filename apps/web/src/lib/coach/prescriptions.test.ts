@@ -20,6 +20,19 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: strength coverage and frequency are separate decisions, never inferred from the wording or minutes", () => {
+    const group = (metric: string, coverage: string, sets: number | null = null, modality = "strength") => ({
+      from, until, modality, rationale, checks: [{ metric, coverage, sets, day: null, minimum: 2, timing: "weekly", slotMinutes: 40 }],
+    });
+    expect(groupedPrescriptions.parse([group("trainingDays", "fullBody"), group("sessions", "fullBody", 6),
+      group("trainingDays", "unrestricted"), group("sessions", "unrestricted")]).map((row) => row.metric))
+      .toEqual(["fullBodyDays", "fullBodySessions", "trainingDays", "sessions"]);
+    for (const invalid of [group("sessions", "unrestricted", 6), group("sessions", "fullBody", null, "bike"),
+      group("minutes", "fullBody"), group("trainingDays", "unknown")]) {
+      expect(groupedPrescriptions.safeParse([invalid]).success).toBe(false);
+    }
+  });
+
   it.each(["pause", "optional"])("DC-K4: limits broad programme additions to the weeks outside a dated %s", (mode) => {
     const off = prescriptions.parse([{ ...pause, from: weeks[1], until: "2027-01-31", modality: "strength", mode }]);
     const work = prescriptions.parse([lift]).map((item) => ({ ...item, from: undefined, until: undefined }));
