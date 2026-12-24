@@ -272,7 +272,7 @@ The athlete sees why and tradeoff beside the target. Give one short reason per g
     return programme(strategy, result.costUsd);
   }
   const prepared = prepare({ ...training, athleteFindings: findings, seasonStrategy: handoff(stage.strategy) });
-  const output = correction ? "Include assessment with corrected decision, advice, bySport, question, raceActions and returnReasons. Compare the final allocation with the accepted plan, not the discarded draft. For keep or ask return no phases. Resolve shortfalls by changing actual weeks. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff and revise the recommendation to describe what fits."
+  const output = correction ? "Include assessment with corrected decision, advice, bySport, question, raceActions and returnReasons. Compare the final allocation with the accepted plan, not the discarded draft. For keep or ask return no phases. Check calculated shortfalls even where a tradeoff is already written. Adjust the affected weeks if justified and feasible, splitting phases where needed. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff naming the specific constraint and revise the recommendation to describe what fits."
     : "Return the roadmap only. Implement the stated recommendation and raceActions; do not repeat the assessment.";
   const result = await ask({ day, prepared, stage: correction ? "correction" : "programme", format: correction ? "programme_correction" : "programme",
     system: [PROGRAMME_SYSTEM, grounding, correction && STRATEGY_GUIDANCE, correction && checkpoint, correction].filter(Boolean).join("\n"),

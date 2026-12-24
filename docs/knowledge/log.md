@@ -7327,3 +7327,10 @@ DC-K4, ADR 0125: the live review delivered sport-specific checks but
 still omitted lifting frequency. Require the decision even with a time
 budget. Separately reproduced an evidence limit across valid stages;
 the cause of the first live programme refusal was not logged.
+
+## [2026-12-24] fix | Reconsider calculated shortfalls despite general trade-offs
+
+DC-K4, ADR 0125: the subsequent assessment preserved full-body days
+and sport-specific reviews, but a pre-existing rationale suppressed
+reconsideration of a new five-minute shortfall. Exercise both a better
+correction and a worse alternative that must leave the first draft intact.

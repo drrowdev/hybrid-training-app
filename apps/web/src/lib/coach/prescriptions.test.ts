@@ -3,7 +3,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck, strengthDetailDue } from "./coach-decisions";
 import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, primaryDecisions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
-import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
+import { eventProgressionGaps, needsCorrection, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
 import { roadmap } from "./reply-fixtures";
@@ -20,6 +20,38 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it.each(["strength", "bike"] as const)("DC-K4: revisit a new or worse calculated %s gap, not an inherited compromise or scheduled shortfall", (modality) => {
+    const before = structuredClone(original);
+    const [item] = prescriptions.parse([{ ...lift, until: addDaysToYmd(from, 6), slotMinutes: null,
+      check: { ...lift.check, modality, metric: "minutes", minimum: 95, rationale: { ...rationale, tradeoff: "Keep other sessions." } } }]);
+    before.skeleton.weeks[0]!.minutes[modality] = 90;
+    const proposed = structuredClone(before);
+    proposed.intents[0]!.commitments = [item!];
+    const review = () => prescriptionReview(before, proposed);
+    expect(needsCorrection(review(), before)).toBe(true);
+    expect(needsCorrection(review())).toBe(false);
+    before.intents[0]!.commitments = [{ ...item!, why: "Earlier rationale." }];
+    expect(needsCorrection(review(), before)).toBe(false);
+    proposed.skeleton.weeks[0]!.minutes[modality] = 85;
+    expect(needsCorrection(review(), before)).toBe(true);
+    proposed.skeleton.weeks[0]!.minutes[modality] = 95;
+    const scheduled = sessionCheck(item!, from, [], "scheduled");
+    expect(needsCorrection(prescriptionReview(before, proposed, [], [scheduled]), before)).toBe(false);
+  });
+
+  it("DC-K4: summarises the strongest simultaneous weekly floor without hiding a fixed day, milestone or rationale", () => {
+    const floor = prescriptions.parse([{ ...lift, slotMinutes: null, check: { ...lift.check, metric: "minutes", minimum: 70 } }])[0]!;
+    const due = [floor, { ...floor, minimum: 85, why: "Longer working sets." },
+      { ...floor, day: "Mon" as const, minimum: 30 }, { ...floor, timing: "phaseEnd" as const, minimum: 95 }];
+    const phase = { ...original.intents[0]!, commitments: due };
+    const last = weeks.filter((week) => week <= phase.until).at(-1)!;
+    const section = decisionSections([phase], [], [], [last])![0]!;
+    expect(section.targets).not.toContain("70 min");
+    for (const target of ["85 min", "30 min on Mon", "95 min"]) expect(section.targets).toContain(target);
+    expect(section.reason).toContain(floor.why);
+    expect(decisionsFor([phase], last)).toHaveLength(4);
+  });
+
   it("DC-K4: a lifting budget needs a separate frequency decision, not a count inferred from time", () => {
     const minutes = { metric: "minutes", minimum: 85, timing: "weekly", day: null };
     const frequency = { coverage: "fullBody", metric: "trainingDays", minimum: 3, timing: "weekly", sets: null, slotMinutes: null, day: null };

@@ -108,11 +108,20 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
     preparation };
 }
 
-export function needsCorrection(review: ReturnType<typeof prescriptionReview>) {
+export function needsCorrection(review: ReturnType<typeof prescriptionReview>, accepted?: Revision) {
   if (!review) return false;
-  return !!(review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length ||
+  if (review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length ||
     review.feasibility.length || review.commitments.some((check) => !check.decision.tradeoff) ||
-    review.newGaps.some((gap) => gap.event <= review.detailUntil));
+    review.newGaps.some((gap) => gap.event <= review.detailUntil)) return true;
+  // A rationale written before interpolation cannot establish that the
+  // writer saw this shortfall. Don't retry an unchanged accepted compromise.
+  const gaps = decisionGaps(review.commitments.filter((check) => check.basis === "calculated"));
+  if (!accepted || !gaps.length) return false;
+  const swims = longestSwimByWeek(accepted.intents, accepted.skeleton.weeks, accepted.facts.swimming);
+  const prior = accepted.skeleton.weeks.filter((week) => week.weekStart <= review.detailUntil)
+    .flatMap((week) => phaseChecks(accepted, week, swims.get(week.weekStart) ?? null)).filter(shortfall);
+  const previous = new Map(decisionGaps(prior).map(({ key, amount }) => [key, amount]));
+  return gaps.some(({ key, amount }) => amount > (previous.get(key) ?? 0));
 }
 
 export type PlanRepair = { prescription: NonNullable<ReturnType<typeof prescriptionReview>>; previous: RoadmapCandidate };
