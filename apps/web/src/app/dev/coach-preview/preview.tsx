@@ -84,11 +84,15 @@ function initial(scenario: Scenario): State {
       changes: [{ label: "Swimming", amount: "+35 min", before: 240, after: 275 }, { label: "Total", amount: "+35 min", before: 600, after: 635 }],
       checkpoint: "After the next swim, compare your breathing and rhythm across repeats.",
       ...(scenario === "long-revision" ? {
+        analysis: [
+          { label: "Current strengths", text: "Your pace held steady across the last three swims." },
+          { label: "Priorities", text: "Keep your breathing steady through the turns before extending the repeats." },
+        ],
         reason: "You held a steady pace on longer repeats in your last three swims. Extra pool time gives you more chances to practise turns. Your stroke stayed smooth early in the session, but by the last few lengths you were taking an extra breath before each turn. Keep the first repeats easy so you can practise the same approach each time.\n\nKeep the long ride on Saturday. An easier Friday leaves room for the pool without putting two hard sessions back to back.",
         checkpoint: "After the next swim, compare your breathing and rhythm across repeats. If you can hold your pace without extra rest, extend the final repeat.\n\nAt the end of this block I’ll compare the longer rides at the same effort before adding more time on the bike.",
         findings: [
-          { label: "Swimming", text: "Your pace held steady in your last three swims, but you needed an extra breath before the last few turns. I’d use the extra pool time to practise turns at an easy pace." },
-          { label: "Cycling", text: "You said your legs felt heavy on Saturday’s long ride. I’d keep Friday easy rather than add another hard session." },
+          { label: "Swimming", text: "Use the extra pool time to practise turns at an easy pace.\n\nWeeks of 4 Jan and 11 Jan: At least 2 sessions." },
+          { label: "Cycling", text: "You said your legs felt heavy on Saturday’s long ride.\n\nWeek of 4 Jan: Friday’s ride is optional. Skip it if your legs still feel heavy." },
         ],
       } : {}),
     } } }] };

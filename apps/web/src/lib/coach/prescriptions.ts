@@ -1,7 +1,7 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFullBody, redundantFrequency, type Commitment, type DecisionCheck } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
@@ -192,14 +192,14 @@ function omitWeeks(items: readonly Commitment[], weeks: readonly string[], end: 
   });
 }
 
-const weekMetrics = ["sessions", "trainingDays", "fullBodySessions", "minutes", "longestMetres", "longRide", "supportMinutes", "optional", "pause"] as const;
+const weekMetrics = ["sessions", "trainingDays", ...fullBodyMetrics, "minutes", "longestMetres", "longRide", "supportMinutes", "optional", "pause"] as const;
 export const weekDecision = z.object({
   modality: z.enum(decisionModalities), weekStart: z.string().date(), metric: z.enum(weekMetrics),
   minimum: z.number().int().nonnegative().safe(),
   day: decisionFields.shape.day,
 }).strict().refine(({ modality, metric, minimum }) => {
   if ((metric === "optional" || metric === "pause") !== (minimum === 0)) return false;
-  if (metric === "fullBodySessions") return modality === "strength";
+  if (isFullBody(metric)) return modality === "strength" && (metric !== "fullBodyDays" || minimum <= 7);
   if (metric === "longestMetres") return modality === "swim";
   if (metric === "supportMinutes" || metric === "longRide") return modality === "bike";
   if (metric === "trainingDays") return minimum <= 7;
@@ -230,26 +230,37 @@ export function primaryDecisions(items: readonly Commitment[], weeks: readonly s
 
 /** Read back the selected programme, including any compromise introduced
  * during correction. Never reconstruct a dose from the strategy's prose. */
-export function decisionSections(phases: readonly PhaseIntent[], entries: readonly WeekDecision[], gaps: readonly DecisionCheck[] = []) {
-  const groups = new Map<string, { rows: Map<string, string[]>; reasons: Set<string> }>();
-  for (const entry of [...entries].sort((a, b) => a.weekStart.localeCompare(b.weekStart))) {
+export function decisionSections(phases: readonly PhaseIntent[], entries: readonly WeekDecision[], gaps: readonly DecisionCheck[] = [],
+  weeks: readonly string[] = [], external: readonly string[] = []) {
+  // The strategy is a contract; programme-only detail is not another gate.
+  for (const entry of entries) {
     const due = decisionsFor(phases, entry.weekStart).filter((item) => item.modality === entry.modality);
-    const decision = due.find((item) => matches(item, entry));
-    if (!decision || due.some((item) => item !== decision && conflicts(item, decision))) return null;
-    const label = sportLabel(entry.modality);
-    const group = groups.get(label) ?? { rows: new Map<string, string[]>(), reasons: new Set<string>() };
-    const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === entry.weekStart &&
-      gap.decision.modality === entry.modality && matches(gap.decision, entry));
-    const target = short ? `Target not met: ${decisionTarget(decision)}` : decisionTarget(decision);
-    group.rows.set(target, [...(group.rows.get(target) ?? []), entry.weekStart]);
-    group.reasons.add(decision.why);
-    if (decision.tradeoff) group.reasons.add(`${entry.weekStart}: ${decision.tradeoff}`);
-    groups.set(label, group);
+    const required = due.find((item) => matches(item, entry));
+    if (!required || due.some((item) => item !== required && conflicts(item, required))) return null;
   }
-  return [...groups].map(([label, { rows, reasons }]) => ({
-    label, reason: [...reasons].join(" "),
+  const groups = new Map<Commitment["modality"], { rows: Map<string, string[]>; reasons: Set<string>; triggers: Set<string> }>();
+  const dates = [...new Set([...weeks, ...entries.map((entry) => entry.weekStart)])].sort();
+  for (const weekStart of dates) {
+    const due = decisionsFor(phases, weekStart);
+    for (const decision of due) {
+      if (external.includes(decision.modality) || decision.metric === "sequence" || decision.metric === "movement") continue;
+      if (!weeks.length && !entries.some((entry) => entry.weekStart === weekStart && entry.modality === decision.modality && matches(decision, entry))) continue;
+      const group = groups.get(decision.modality) ?? { rows: new Map<string, string[]>(), reasons: new Set<string>(), triggers: new Set<string>() };
+      groups.set(decision.modality, group);
+      group.reasons.add(decision.why);
+      if (decision.tradeoff) group.reasons.add(`${weekStart}: ${decision.tradeoff}`);
+      if (decision.metric === "optional") group.triggers.add(decision.review);
+      if (redundantFrequency(decision, due)) continue;
+      const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === weekStart && sameMeasure(gap.decision, decision) &&
+        gap.decision.minimum === decision.minimum);
+      const target = `${short ? "Target not met: " : ""}${decisionTarget(decision)}.${decision.metric === "optional" ? ` ${decision.review}` : ""}`;
+      group.rows.set(target, [...new Set([...(group.rows.get(target) ?? []), weekStart])]);
+    }
+  }
+  return [...groups].map(([modality, { rows, reasons, triggers }]) => ({
+    modality, label: sportLabel(modality), reason: [...reasons].join(" "), triggers: [...triggers],
     targets: [...rows].map(([target, dates]) =>
-      `${dates.length === 1 ? "Week" : "Weeks"} of ${dates.join(", ")}: ${target}.`).join("\n"),
+      `${dates.length === 1 ? "Week" : "Weeks"} of ${dates.join(", ")}: ${target}`).join("\n"),
   }));
 }
 
@@ -299,11 +310,19 @@ export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonl
     if (!items.length) return phase;
     const checks = [...required];
     let extras = phase.commitments ?? [];
-    if (required.length && inherited.includes(phase) && extras.length) {
+    if (required.length && extras.length) {
+      const kept = inherited.includes(phase);
       const weeks: string[] = [];
       for (let week = phase.from; week <= phase.until; week = addDaysToYmd(week, 7)) weeks.push(week);
-      extras = omitWeeks(extras, weeks, phase.until, (extra, week) => required.some((item) =>
-        dueInWeek(item, week, phase.until) && (conflicts(item, extra) || sameMeasure(item, extra))));
+      const superseded = (extra: Commitment, week: string) => required.some((item) =>
+        dueInWeek(item, week, phase.until) && item.modality === extra.modality &&
+        (!item.minimum || (kept && (conflicts(item, extra) || sameMeasure(item, extra)))));
+      // A broad programme check may span an exception. Never erase a new
+      // promise entirely: a direct contradiction still needs correction.
+      extras = extras.flatMap((extra) => {
+        if (!kept && !weeks.some((week) => dueInWeek(extra, week, phase.until) && !superseded(extra, week))) return [extra];
+        return omitWeeks([extra], weeks, phase.until, superseded);
+      });
     }
     for (const extra of extras) {
       const match = checks.find((item) => sameMeasure(item, extra) && item.timing === extra.timing &&

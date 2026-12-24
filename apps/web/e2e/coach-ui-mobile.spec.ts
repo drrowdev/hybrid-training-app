@@ -83,7 +83,8 @@ test.describe("@mobile coach page", () => {
     await expect(card).not.toContainText("Friday’s ride takes the second pool slot.");
     await expect(card.locator("details[open]")).toHaveCount(0);
     const details = card.locator("details");
-    await expect(details).toHaveCount(3);
+    await expect(details).toHaveCount(4);
+    await expect(card.locator("summary")).toContainText(["Training assessment", "Weekly decisions"]);
     for (const item of await details.all()) {
       const toggle = item.locator("summary");
       await toggle.press("Enter");

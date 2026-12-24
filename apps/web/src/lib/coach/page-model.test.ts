@@ -505,6 +505,48 @@ describe("a change the coach proposed in its note", () => {
     for (const hidden of [check.why, check.review, "80 min", "pendlay-row", sections[1]!.text]) expect(JSON.stringify(card)).not.toContain(hidden);
   });
 
+  it("DC-K4: recovers programme-only weeks in an open review without changing the stored proposal", () => {
+    const state = roadmap();
+    const head = headOf(state.roadmap);
+    const [first, second] = head.skeleton.weeks;
+    const phase = head.intents[0]!;
+    const common = { modality: "strength" as const, timing: "weekly" as const,
+      why: "Pool access varies.", expected: "Build consistency.", review: "Check access." };
+    const request = { id: "ask", recordedAt: "2027-01-18T12:00:00Z", text: "Review", noteId: null, questionId: null, quote: null };
+    const sections = [{ label: "Recommendation", text: "Return to lifting." }, { label: "Why", text: "Allow recovery." },
+      { label: "Strength", text: "Optional." }];
+    const answer = { id: "says", statementId: request.id, recordedAt: request.recordedAt, sections, text: sections.map((s) => s.text).join("\n\n") };
+    const saved = season({ noteId: request.id, assessment: { scope: "season", propose: true }, candidate: { id: "mixed", phases: [
+      { ...phase, from: first!.weekStart, until: first!.weekStart, commitments: [
+        { ...common, from: first!.weekStart, until: first!.weekStart, metric: "optional", minimum: 0 }] },
+      { ...phase, id: "next", from: second!.weekStart, until: second!.weekStart, commitments: [
+        { ...common, metric: "trainingDays", minimum: 2 }] },
+    ] } });
+    const before = structuredClone(saved);
+    const model = page([], { state: { shared: true, roadmap: state }, conversation: { replies: [request], proposals: [], nothings: [],
+      says: [answer], seasonProposals: [saved] } });
+    const card = model.thread.find((item) => item.kind === "preview");
+    if (card?.kind !== "preview") throw new Error("Missing proposal");
+    const text = card.preview.review?.findings?.[0]?.text;
+    expect(text).toContain("2 days");
+    expect(text).toContain(common.review);
+    expect(text).not.toContain("full-body");
+    expect(saved).toEqual(before);
+  });
+
+  it("keeps independent findings separate from weekly decisions on a saved staged assessment", () => {
+    const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review.", noteId: null, questionId: null, quote: null };
+    const sections = [{ label: "Recommendation", text: "Protect the swim." }, { label: "Why", text: "Limited pool access." },
+      { label: "Current strengths", text: "Pace was steady." }, { label: "Priorities", text: "Practise turns." },
+      { label: "Trade-offs", text: "The long ride competes with pool time." }, { label: "Swimming", text: "Two swims." }];
+    const answer = { id: "answer", statementId: request.id, recordedAt: request.recordedAt, sections, text: sections.map((s) => s.text).join("\n\n") };
+    const model = page([], { conversation: { replies: [request], proposals: [], nothings: [], says: [answer],
+      seasonProposals: [season({ noteId: request.id, assessment: { scope: "season", propose: true } })] } });
+    expect(model.thread.find((item) => item.kind === "preview")).toMatchObject({
+      preview: { review: { analysis: sections.slice(2, 5), findings: sections.slice(5) } },
+    });
+  });
+
   it("joins only the matching assessment to the proposal, keeping the question and unmatched evidence visible", () => {
     const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review my plan.", noteId: null, questionId: null, quote: null };
     const sections = [{ label: "Recommendation", text: "Keep both swims. Move the ride." }, { label: "Why", text: "The pool closes early." },

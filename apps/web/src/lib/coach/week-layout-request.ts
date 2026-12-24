@@ -39,7 +39,7 @@ import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
-import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
+import { decisionWarning, decisionsFor, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
@@ -347,11 +347,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(checked.layout.days, pool)];
     const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
     const missed = checks.flatMap((check, index) => (shortfall(check) || (check.status === "unknown" && !doneSoFar.length &&
-      check.decision.metric === "fullBodySessions")) && (!check.decision.tradeoff || check.decision.metric === "fullBodySessions") &&
+      isFullBody(check.decision.metric))) && (!check.decision.tradeoff || isFullBody(check.decision.metric)) &&
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
       ? [check.decision.metric === "pause" ? `Decision ${index + 1}: leave out ${check.decision.modality} this week. Preserve completed and fixed sessions.` :
         `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${check.decision.minimum} (${check.decision.metric}).` +
-        (check.decision.metric === "fullBodySessions" ? " Include lower body, press and pull in each lift. Show working sets, reps and load or effort; exclude warm-ups from the count." : "")] : []);
+        (isFullBody(check.decision.metric) ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
     let fewerSets = false;
     if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&

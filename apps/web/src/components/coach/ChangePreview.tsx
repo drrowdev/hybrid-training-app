@@ -76,7 +76,8 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
         {review.content.map(({ label, text }) => <li key={label}><strong>{label}</strong> {text}</li>)}
       </ul>}
       {notices}
-      {!!review.findings?.length && <ReviewDetail label="Training assessment" sections={review.findings} />}
+      {!!review.analysis?.length && <ReviewDetail label="Training assessment" sections={review.analysis} />}
+      {!!review.findings?.length && <ReviewDetail label={review.analysis?.length ? "Weekly decisions" : "Training assessment"} sections={review.findings} />}
       {review.checkpoint && <ReviewCheckpoint text={review.checkpoint} />}
     </>
   );

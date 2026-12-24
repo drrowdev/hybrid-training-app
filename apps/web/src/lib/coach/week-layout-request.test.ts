@@ -94,6 +94,26 @@ it("DC-K4: leaves session count to the weekly writer for a time-only strength de
   expect(saved?.layout.days.Thu[0]?.modality).toBe("strength");
 });
 
+it("DC-K4: checks the promised full-body days even when a split routine meets the time and frequency", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "fullBodyDays", modality: "strength", minimum: 2,
+    timing: "weekly", why: "Practise the main lifts.", expected: "Maintain strength.", review: "Compare working loads." }];
+  await context.store.saveState({ roadmap: accepted });
+  const full = (minutes: number) => {
+    const lift = session("strength", minutes);
+    return { ...lift, parts: lift.parts?.map((part, index) => index === 2 ? { ...part, slug: "back-squat-high-bar" } : part) };
+  };
+  let attempt = 0;
+  context.answer(async () => result(++attempt === 1 ? answer() : answer({ Mon: [full(60)], Thu: [full(65)] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(2);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  for (const day of ["Mon", "Thu"] as const) {
+    expect(saved?.layout.days[day][0]?.parts).toContainEqual(expect.objectContaining({ slug: "back-squat-high-bar" }));
+  }
+});
+
 it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {
   const context = await setup();
   const accepted = structuredClone(roadmap);
