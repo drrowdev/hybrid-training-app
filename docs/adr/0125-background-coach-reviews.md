@@ -208,3 +208,22 @@ Freeze the current week's logged minutes at proposal creation. Compare
 each sport using the greater of completed and allocated minutes on both
 sides, without changing the allocation or claiming completed work was
 planned. In a mixed week, only future sessions can violate a new pause.
+
+**2026-12-24 — one writer for advice and dated checks.** This supersedes
+the separate prescription call and continuation rules above. Two short
+responses requested continuation without a provider cutoff. A model's
+pagination hint is not a completeness check. New strategies return advice
+and grouped dated prescriptions together, without a second list of weekly
+targets or a `more` field. Keep and ask have no prescriptions. The strategy
+uses the existing 12,000-token writer allowance, with 14,000 on explicit
+resume after a provider output limit. The first reservation is larger; a
+successful revision no longer needs a second full-context translation.
+
+Check advice first. If only the checks are invalid, retain the advice and
+use the bounded check repair. Verify independently flagged return weeks and
+strength work, then resolve competing rows before choosing a weekly summary.
+All checks remain binding; a summary is not a second source of targets.
+Continue reading old private checkpoints with their original declared
+minimums and settled rows. Do not create new partial pages. An explicit
+provider cutoff still stops generation; free text alone cannot establish
+whether a promise was omitted. No change to approval or storage limits.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
-import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
+import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, primaryDecisions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
@@ -19,6 +19,27 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: summarises the weekly target without losing a fixed day, swim milestone or station sequence", () => {
+    const items = groupedPrescriptions.parse([
+      { from, until, modality: "swim", rationale, checks: [
+        { metric: "sessions", minimum: 1, day: "Tue", timing: "weekly" },
+        { metric: "longestMetres", minimum: 1800, timing: "phaseEnd" },
+        { metric: "minutes", minimum: 60, timing: "weekly" },
+      ] },
+      { from, until, modality: "hyrox", rationale, checks: [
+        { metric: "sequence", slug: "carry", then: "run", minimum: 1, timing: "weekly" },
+      ] },
+      { from, until, modality: "run", rationale, checks: [{ metric: "sessions", minimum: 1, day: "Thu", timing: "weekly" }] },
+    ]);
+    const bound = bindPrescriptions(original.intents, items);
+    const summaries = primaryDecisions(items, weeks, end);
+    expect(summaries.filter((item) => item.weekStart === from)).toMatchObject([
+      { modality: "swim", metric: "minutes" }, { modality: "run", metric: "sessions", day: "Thu" },
+    ]);
+    expect(summaries.find((item) => item.weekStart === weeks[2] && item.modality === "swim")?.metric).toBe("longestMetres");
+    expect(decisionsFor(bound, weeks[2]!)).toEqual(items);
+    expect(decisionSections(bound, summaries)?.find((row) => row.label === "Running")?.targets).toContain("Thu");
+  });
   it("DC-K4: reads the final swim decision and refuses a missing or contradictory programme", () => {
     const due = [{ modality: "swim" as const, weekStart: from, metric: "longestMetres" as const, minimum: 1800 }];
     const phase = original.intents[0]!;

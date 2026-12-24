@@ -1,7 +1,7 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionModalities, decisionsFor, decisionTarget, dueInWeek, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, type Commitment, type DecisionCheck } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
@@ -45,8 +45,7 @@ export const groupedPrescriptions = z.array(z.union([group, exception])).transfo
     }
     const { from, until, modality, rationale } = entry;
     for (const { slotMinutes = null, ...check } of entry.checks) {
-      if (["modality", "from", "until", "rationale"].some((key) => Object.hasOwn(check, key)) ||
-        (modality === "strength" && check.metric === "sessions")) {
+      if (["modality", "from", "until", "rationale"].some((key) => Object.hasOwn(check, key))) {
         ctx.addIssue({ code: "custom", message: "Invalid grouped check" });
         return z.NEVER;
       }
@@ -190,10 +189,11 @@ function omitWeeks(items: readonly Commitment[], weeks: readonly string[], end: 
   });
 }
 
-export const weekMetrics = ["sessions", "trainingDays", "fullBodySessions", "minutes", "longestMetres", "longRide", "supportMinutes", "optional", "pause"] as const;
+const weekMetrics = ["sessions", "trainingDays", "fullBodySessions", "minutes", "longestMetres", "longRide", "supportMinutes", "optional", "pause"] as const;
 export const weekDecision = z.object({
   modality: z.enum(decisionModalities), weekStart: z.string().date(), metric: z.enum(weekMetrics),
   minimum: z.number().int().nonnegative().safe(),
+  day: decisionFields.shape.day,
 }).strict().refine(({ modality, metric, minimum }) => {
   if ((metric === "optional" || metric === "pause") !== (minimum === 0)) return false;
   if (metric === "fullBodySessions") return modality === "strength";
@@ -206,7 +206,23 @@ type WeekDecision = z.infer<typeof weekDecision>;
 type Coverage = { modality: string; weekStart: string } | WeekDecision;
 
 function matches(item: Commitment, decision: WeekDecision) {
-  return item.metric === decision.metric && item.minimum === decision.minimum;
+  return item.metric === decision.metric && item.minimum === decision.minimum && (!decision.day || decision.day === item.day);
+}
+
+/** Select a summary only after resolving conflicts. All measures still bind. */
+export function primaryDecisions(items: readonly Commitment[], weeks: readonly string[], end: string) {
+  return weeks.flatMap((weekStart) => {
+    const primary = new Map<string, WeekDecision>();
+    for (const item of items) {
+      if (!dueInWeek(item, weekStart, end)) continue;
+      const { modality, metric, minimum, day } = item;
+      const prior = primary.get(modality);
+      if (prior && (!prior.day || day)) continue;
+      const row = weekDecision.safeParse({ modality, metric, minimum, weekStart, ...(day ? { day } : {}) });
+      if (row.success) primary.set(modality, row.data);
+    }
+    return [...primary.values()];
+  });
 }
 
 /** Read back the selected programme, including any compromise introduced
