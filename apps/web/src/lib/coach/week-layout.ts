@@ -28,7 +28,7 @@ import { MODALITIES } from "./progression-eval";
 import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
-import { decisionsFor, strengthDetailDue } from "./coach-decisions";
+import { decisionsFor, discretionarySports, optionalForWeek, strengthDetailDue } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
 import type { Trigger } from "./triggers";
@@ -48,6 +48,8 @@ export type LayoutSession = {
   held?: true;
   /** The swimming plan sets this session: the swimming module wrote it, so it is held, it is not the coach's to write or to change, and it carries the lines of what the plan has in it. */
   setBy?: "swim_plan";
+  /** Total workout distance from the pool plan at the time of scheduling. */
+  metres?: number;
   /** A run done straight after the ride listed just before it on the same day, as a brick is: the coach's own run, or one someone else sets that the athlete does straight off the ride. A ride and the run off it are one training session for the day's spacing and its busyness; they are two sessions, each with its own title, minutes and detail. */
   brick?: true;
   /** What a strength or HYROX session is: its exercises, as the app records them; and what a ride is, when it is written so: one cardio part. A session someone else sets has none, since what they set is not seen. */
@@ -222,9 +224,12 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
     ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway: daysBetweenYmd(today, event.date), ...(event.date <= end ? { inWeek: true } : {}),
   }));
   const runs = input.externalRuns;
-  const ahead = head.skeleton.weeks.filter((entry) => entry.weekStart > weekStart).slice(0, AHEAD_WEEKS).map((entry) => ({
-    weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...(entry.longRide !== undefined ? { longRideMinutes: entry.longRide } : {}), ...(entry.race ? { event: true } : {}),
-  }));
+  const ahead = head.skeleton.weeks.filter((entry) => entry.weekStart > weekStart).slice(0, AHEAD_WEEKS).map((entry) => {
+    const options = optionalForWeek(head.intents, entry.weekStart);
+    return { weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...options,
+      ...(entry.longRide !== undefined ? options.optional?.includes("bike") ? { optionalLongRideMinutes: entry.longRide } : { longRideMinutes: entry.longRide } : {}),
+      ...(entry.race ? { event: true } : {}) };
+  });
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const response = prescriptionResponse(input.progress);
   const performance = performanceFigures(input.progress);
@@ -232,12 +237,13 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
   const decisions = decisionsFor(head.intents, weekStart);
+  const discretionary = discretionarySports(decisions);
   const strengthDetail = !head.facts.externalPrograms?.some((entry) => entry.modality === "strength") && strengthDetailDue(decisions);
   const last = input.lastWeek;
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
     && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
       const prior = last.week[modality];
-      if (modality === "strength" || !prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
+      if (modality === "strength" || discretionary.has(modality) || !prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
         || (modality === "run" && runs) || (modality === "swim" && input.swimPlan)
         || input.externalPrograms?.some((program) => program.modality === modality)) return [];
       return [{ modality, previousWeek: last.weekStart, loggedMinutes: prior.did, previousLayoutMinutes: prior.layout,
@@ -246,7 +252,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   return {
     kind: "week-layout",
     training: {
-      ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
+      ...figures([...plannedFigures(week ? [{ ...week, optional: [...discretionary] }] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
         ...(input.postRace ? { postRace: input.postRace } : {}),
@@ -259,7 +265,10 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.reviewRace ? { reviewRace: true } : {}),
         ...(input.raceFocus ? { raceFocus: input.raceFocus } : {}),
         ...(progression.length ? { progression } : {}),
-        ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
+        ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total,
+          ...(discretionary.size ? { optional: [...discretionary] } : {}),
+          ...(week.longRide !== undefined ? discretionary.has("bike") ? { optionalLongRideMinutes: week.longRide } : { longRideMinutes: week.longRide } : {}),
+          ...(week.race ? { event: true } : {}) } } : {}),
         ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
         ...(input.usualSessions ? { usualSessions: { weeksRead: input.usualSessions.weeks, ...Object.fromEntries(Object.entries(input.usualSessions.kinds).map(([kind, usual]) => [kind, { sessionsPerWeek: usual.perWeek, typicalMinutes: usual.minutes }])) } } : {}),
         ...(Object.keys(cannot).length > 0 ? { cannot } : {}),
@@ -292,7 +301,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
 /* ─────────── what the coach answered ─────────── */
 
 /** A session as the coach wrote it, before its kind, length and hardness are checked: what is refused is named, and so it has to be kept to be named. */
-export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; brick?: true; parts?: CoachPart[]; steps?: string[] };
+export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; metres?: number; brick?: true; parts?: CoachPart[]; steps?: string[] };
 export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; evidence?: Evidence[]; racePractice?: RacePractice; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
 
 /**
@@ -404,7 +413,8 @@ export function layoutOf(value: unknown): WeekLayout | null {
       const brick = entry["brick"] === true && entry["modality"] === "run" && read.at(-1)?.modality === "bike";
       read.push({
         modality: entry["modality"] as Modality, title, minutes, intensity: entry["intensity"] as Intensity, ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}),
-        ...(planSwimEntry(entry, entry["modality"] as Modality) ? { setBy: "swim_plan" as const } : {}),
+        ...(planSwimEntry(entry, entry["modality"] as Modality) ? { setBy: "swim_plan" as const,
+          ...(typeof entry.metres === "number" && Number.isFinite(entry.metres) && entry.metres > 0 ? { metres: entry.metres } : {}) } : {}),
         ...detailKept(entry, entry["modality"] as Modality),
       });
     }
@@ -786,7 +796,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       // A ride or a run whose own intervals are hard is a hard session whatever the label says: the week's spacing reads what the session is, and the athlete is told it was counted so.
       const harder = (kind === "bike" || kind === "run") && "parts" in detail && detail.parts !== undefined && intensityOfCardioParts(detail.parts) === "hard" && intensity !== "hard";
       if (harder) counted.push(`${DAY_NAME[day]}'s ${SESSION_WORD[kind]} has hard work in its intervals, so I counted it as a hard session.`);
-      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: harder ? "hard" : intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const } : {}), ...detail });
+      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: harder ? "hard" : intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const, ...(session.metres ? { metres: session.metres } : {}) } : {}), ...detail });
     });
     days[day] = built;
   }

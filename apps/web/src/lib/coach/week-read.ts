@@ -1,5 +1,6 @@
 import { daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
 import { eventBrief, eventLegs, type TrainingEvent } from "./events";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { LoadWeek } from "./load-fusion";
@@ -22,6 +23,7 @@ const pct = (ratio: number) => Math.round((ratio - 1) * 100);
 
 export type ModalityRead = {
   modality: keyof Row;
+  optional?: true;
   did: number;
   planned: number;
   /** Signed share of the plan, 42 for 42% above; null when nothing was planned. */
@@ -38,6 +40,7 @@ export type WeekRead = {
   load: {
     did: number;
     planned: number;
+    optionalMinutes?: number;
     vsPlanPct: number | null;
     /** The week against the mean of the four weeks ending with it, as the cited studies take it; null when the record holds fewer. The position is read from the ratio as it is given, to two decimals. */
     vsFourWeeks: { mean: number; ratio: number; position: "below" | "within" | "above" } | null;
@@ -65,7 +68,7 @@ const workOf = (event: TrainingEvent): (keyof Row)[] => (event.kind === "general
  * weeks, which modalities were far from their plan, how far off the events are and what the work each is done in came to, and what the first planned week asks. Measured unless it says
  * otherwise; the ratios are derived, and the range they are read against is cited with its limits.
  */
-export function weekRead(input: { lived: LivedAccount; history: readonly LoadWeek[]; events: readonly TrainingEvent[]; before: Pick<Revision, "skeleton">; head: Pick<Revision, "skeleton">; asOf: string }): WeekRead | null {
+export function weekRead(input: { lived: LivedAccount; history: readonly LoadWeek[]; events: readonly TrainingEvent[]; before: Pick<Revision, "skeleton"> & Partial<Pick<Revision, "intents">>; head: Pick<Revision, "skeleton">; asOf: string }): WeekRead | null {
   const last = input.lived.weeks.at(-1);
   if (!last) return null;
   const record = datedWeeksByModality(input.history, input.asOf);
@@ -82,6 +85,7 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
   const ratio = mean !== null && mean > 0 ? Math.round((did / mean) * 100) / 100 : null;
   const { low, ratio: high } = RISE_EVIDENCE.acuteChronic;
 
+  const discretionary = discretionarySports(decisionsFor(input.before.intents ?? [], last.weekStart));
   const modalities = MODALITIES.flatMap((modality): ModalityRead[] => {
     const planned = last.planned[modality];
     const done = last.lived[modality];
@@ -89,7 +93,8 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
     const prior = at < 0 ? [] : record.slice(Math.max(0, at - 2), at).map((week) => week.minutes[modality]);
     const biggest = prior.length === 2 ? Math.max(...prior) : null;
     return [{
-      modality, did: done, planned, vsPlanPct: planned > 0 ? pct(done / planned) : null,
+      modality, did: done, planned, ...(discretionary.has(modality) ? { optional: true as const } : {}),
+      vsPlanPct: planned > 0 && !discretionary.has(modality) ? pct(done / planned) : null,
       before: at > 0 ? record[at - 1]!.minutes[modality] : null, largerOfTwoBefore: biggest, vsLargerOfTwoBeforePct: biggest !== null && biggest > 0 ? pct(done / biggest) : null,
     }];
   });
@@ -98,14 +103,16 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
   const nearest = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
   const nextWork = nearest ? workOf(nearest) : [];
   const gaps = modalities
-    .filter((entry) => materialWeekGap(entry.did, entry.planned))
+    .filter((entry) => (!entry.optional || entry.did > entry.planned) && materialWeekGap(entry.did, entry.planned))
     .sort((a, b) => Math.abs(b.did - b.planned) - Math.abs(a.did - a.planned))
     .map((entry) => ({ modality: entry.modality, did: entry.did, planned: entry.planned, direction: entry.did < entry.planned ? ("under" as const) : ("over" as const), forNextEvent: nextWork.includes(entry.modality) }));
 
+  const optionalMinutes = [...discretionary].reduce((sum, sport) => sum + last.planned[sport], 0);
   return {
     weekStart: last.weekStart,
     load: {
-      did, planned: last.plannedTotal, vsPlanPct: last.plannedTotal > 0 ? pct(did / last.plannedTotal) : null,
+      did, planned: last.plannedTotal, ...(optionalMinutes ? { optionalMinutes } : {}),
+      vsPlanPct: last.plannedTotal > 0 && !optionalMinutes ? pct(did / last.plannedTotal) : null,
       vsFourWeeks: mean !== null && ratio !== null ? { mean: Math.round(mean), ratio, position: ratio < low ? "below" : ratio > high ? "above" : "within" } : null,
       vsLargerOfTwoBefore: larger !== null && larger > 0 ? { larger, risePct: pct(did / larger), limitPct: pct(RISE_EVIDENCE.rail) } : null,
     },

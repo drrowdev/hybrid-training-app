@@ -215,7 +215,8 @@ export function withSwimPlan(draft: DraftLayout, plan: SwimPlanWeek): DraftLayou
   const days: Record<string, DraftSession[]> = {};
   for (const [name, sessions] of Object.entries(draft.days)) days[name] = sessions.filter((session) => session.modality !== "swim");
   for (const swim of plan.sessions) {
-    days[swim.day] = [...(days[swim.day] ?? []), { modality: "swim", title: swim.title, minutes: swim.minutes, intensity: swim.intensity, held: true, setBy: "swim_plan", steps: swim.lines }];
+    days[swim.day] = [...(days[swim.day] ?? []), { modality: "swim", title: swim.title, minutes: swim.minutes, intensity: swim.intensity, held: true, setBy: "swim_plan", steps: swim.lines,
+      ...(swim.metres ? { metres: swim.metres } : {}) }];
   }
   const evidence = draft.evidence?.flatMap((entry) => {
     if (!entry.field.startsWith("days.")) return [entry];

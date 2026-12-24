@@ -1,6 +1,6 @@
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { headOf, type AcceptedRoadmap, type Revision } from "./accepted-roadmap";
-import { decisionsFor } from "./coach-decisions";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
 import type { Conversation } from "./conversation";
 import { demandChanged, eventIdOf } from "./events";
 import { OFF_MIN_WEEKS } from "./interruption";
@@ -68,7 +68,8 @@ export function rebuildReview(roadmap: AcceptedRoadmap, history: readonly LoadWe
   const recent = covered.slice(-SUSTAINED_WINDOW_WEEKS).map(({ weekStart, minutes }) => {
     const revision = revisionForWeek(roadmap, weekStart);
     const planned = revision?.skeleton.weeks.find((week) => week.weekStart === weekStart);
-    return { weekStart, minutes, planned, unavailable: revision?.unavailable ?? [] };
+    return { weekStart, minutes, planned, unavailable: revision?.unavailable ?? [],
+      discretionary: discretionarySports(decisionsFor(revision?.intents ?? [], weekStart)) };
   });
   const sports = MODALITIES.flatMap((modality) => {
     if (head.facts.externalPrograms?.some((program) => program.modality === modality)) return [];
@@ -76,8 +77,9 @@ export function rebuildReview(roadmap: AcceptedRoadmap, history: readonly LoadWe
       const date = week.weekStart;
       const until = revision.facts.focusUntil?.[modality];
       const focus = !until || until >= date ? revision.facts.focus?.[modality] : undefined;
+      const due = decisionsFor(revision.intents, date);
       if (focus === "pause" || focus === "maintain" || week.race || unavailableShare(revision.unavailable, modality, date) ||
-        decisionsFor(revision.intents, date).some((d) => d.modality === modality && !d.minimum)) return null;
+        discretionarySports(due).has(modality) || due.some((d) => d.modality === modality && d.metric === "pause")) return null;
       const first = original.skeleton.weeks.find((entry) => entry.weekStart === date);
       const planned = week.minutes[modality];
       const initial = first?.minutes[modality];
@@ -93,7 +95,7 @@ export function rebuildReview(roadmap: AcceptedRoadmap, history: readonly LoadWe
     const last = recent.at(-1)!;
     const previous = covered.findLastIndex((row) => row.minutes[modality] > 0);
     const gap = previous < 0 ? 0 : covered.length - previous - 1;
-    const expected = last.planned?.minutes[modality] ?? 0;
+    const expected = last.discretionary.has(modality) ? 0 : last.planned?.minutes[modality] ?? 0;
     const short = last.minutes[modality] < expected && materialWeekGap(last.minutes[modality], expected);
     const absence = unavailableShare(last.unavailable, modality, last.weekStart) > 0;
     const returning = !!weeks[0]?.plannedMinutes && (short || gap >= OFF_MIN_WEEKS || (gap > 0 && (expected > 0 || absence)));
@@ -119,8 +121,9 @@ export function rebuildReview(roadmap: AcceptedRoadmap, history: readonly LoadWe
       modality, persistentReduction: persistent, weeksWithoutSportLogged: previous < 0 ? null : gap,
       mode: monitor ? "monitor" : "review", ...(check ? { checkWeek: check } : {}),
       priorWindow: priorWindow(covered, modality, short),
-      recent: recent.map(({ weekStart, minutes, planned, unavailable }) => ({
+      recent: recent.map(({ weekStart, minutes, planned, unavailable, discretionary }) => ({
         weekStart, plannedMinutes: planned?.minutes[modality] ?? null, loggedMinutes: minutes[modality],
+        ...(discretionary.has(modality) ? { optional: true } : {}),
         ...(unavailableShare(unavailable, modality, weekStart) ? { statedAbsence: true } : {}),
       })),
       upcoming: weeks.filter((week) => week !== null),

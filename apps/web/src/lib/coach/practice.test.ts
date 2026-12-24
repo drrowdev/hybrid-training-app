@@ -13,6 +13,22 @@ describe("the phase of the weeks to an event", () => {
 });
 
 describe("what a week owes the events it trains for", () => {
+  it("DC-K4: keeps event context without borrowing frequency or intensity from optional and externally set sports", () => {
+    const tri = event("triathlon", 10);
+    const options = { externalRuns: true, discretionary: new Set(["bike"] as const) };
+    expect(practiceOf([tri], WEEK, "build", options)?.sessions).toEqual({ swim: 2 });
+    const all = practiceOf([tri], WEEK, "build")!.lines;
+    expect(practiceOf([tri], WEEK, "build", { externalRuns: true })?.lines).toEqual(all);
+    expect(practiceOf([tri], WEEK, "build", { discretionary: new Set(["swim"]) })?.lines).toEqual(all);
+    expect(practiceOf([tri], WEEK, "build", options)?.lines).toEqual([all[0]]);
+    expect(practiceOf([event("triathlon", 5)], WEEK, "build", options)?.lines)
+      .toEqual([expect.stringMatching(/swim/i)]);
+    expect(practiceOf([event("triathlon", 1)], WEEK, "taper", options)?.lines).toHaveLength(1);
+    expect(practiceOf([event("ride", 10), event("run", 5)], WEEK, "build", options))
+      .toMatchObject({ sessions: {}, quality: 0, lines: [], events: [{ kind: "ride" }, { kind: "run" }] });
+    expect(practiceOf([event("ride", 5), event("swim", 18)], WEEK, "build", options)?.quality).toBe(1);
+  });
+
   it("asks of a sport the most any one event asks and not what they add up to, so a ride is for a 70.3 and a long ride alike", () => {
     const tri = event("triathlon", 10, { goal: true });
     const ride = event("ride", 25);

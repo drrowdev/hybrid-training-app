@@ -1,6 +1,7 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { activeBlock, underWayOf } from "./block";
+import { optionalForWeek } from "./coach-decisions";
 import type { Conversation } from "./conversation";
 import { distanceFigures, figures, liftFigures, performanceFigures, plannedFigures, swimFigures, type Figure } from "./figure";
 import { loggedWork } from "./done-detail";
@@ -69,7 +70,7 @@ export function replyContextOf(
   const measured = modalityProgressFromExport(raw, rules, { history: historyWeeks, asOf: today });
   const progress = measured && progressForBrief(measured);
   const plannedWeeks = head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
-    .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes }));
+    .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes, ...optionalForWeek(head.intents, weekStart) }));
   const weeklyVolume = historyWeeks.slice(-12);
   const logged = weeklyVolume.slice(-3).flatMap(({ unavailable, weekStart, minutes, sessions }, i): Figure[] =>
     unavailable || !sessions ? [] : [{ metric: `logged${i}`, value: minutes, unit: "min", period: weekStart, basis: "measured",

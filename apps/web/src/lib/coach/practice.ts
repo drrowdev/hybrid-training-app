@@ -32,7 +32,7 @@ const SESSION_FLOOR: Partial<Record<Modality, number>> = { swim: 20, bike: 30, h
 /** The least hard sessions of cardio or station work in a building week, by phase: one in base, two from 12 weeks out, one short one in a taper. */
 const QUALITY: Record<Phase, number> = { base: 1, build: 2, specific: 2, taper: 1 };
 
-type Lines = Partial<Record<Phase, readonly string[]>>;
+type Lines = Partial<Record<Phase, readonly (string | { sport: Modality; text: string })[]>>;
 const LINES: Record<EventKind, Lines> = {
   general: {},
   run: {
@@ -48,9 +48,10 @@ const LINES: Record<EventKind, Lines> = {
     taper: ["Short race-pace touches and much less volume. No further full simulation."],
   },
   triathlon: {
-    base: ["A harder ride (hills or intervals) and a long ride each week. The swims are technique and endurance."],
-    build: ["Intervals and race-pace work come in a little at a time. The long ride keeps building."],
-    specific: ["Race-pace bike work, and the swim keeps its sessions."],
+    base: [{ sport: "bike", text: "A harder ride (hills or intervals) and a long ride each week." },
+      { sport: "swim", text: "The swims are technique and endurance." }],
+    build: ["Intervals and race-pace work come in a little at a time.", { sport: "bike", text: "The long ride keeps building." }],
+    specific: [{ sport: "bike", text: "Race-pace bike work." }, { sport: "swim", text: "Keep the swim sessions." }],
     taper: ["Volume down by a third to a half over 10 to 14 days, with the intensity kept."],
   },
   ride: {
@@ -79,6 +80,7 @@ export type PracticeOptions = {
   externalRuns?: boolean;
   /** Kinds of training someone else programs (the runs among them): the week is not asked for sessions of them. */
   external?: readonly Modality[];
+  discretionary?: ReadonlySet<Modality>;
   /** The week is an event's race week: nothing is owed beyond the race itself. */
   race?: boolean;
   /** The week's plan, by kind: a kind whose minutes cannot make the sessions asked for is not asked for them. */
@@ -86,7 +88,7 @@ export type PracticeOptions = {
 };
 
 /** The events the week is trained for: planned (A or B), not yet past, of a kind that asks for something, and, for a goal that starts later, from its first week. */
-const activeEvents = (events: readonly TrainingEvent[], weekStart: string): TrainingEvent[] =>
+export const activeEvents = (events: readonly TrainingEvent[], weekStart: string): TrainingEvent[] =>
   plannedEvents(events).filter((event) => event.kind !== "general" && event.date >= weekStart && !(event.goal === true && event.from !== undefined && event.from > weekStart));
 
 /**
@@ -104,17 +106,22 @@ export function practiceOf(events: readonly TrainingEvent[], weekStart: string, 
   });
   const quiet = weekKind === "recovery" || weekKind === "return" || options.race === true;
   const sessions: Partial<Record<Modality, number>> = {};
+  const assigned = (sport: Modality) => !(sport === "run" && options.externalRuns) &&
+    !options.external?.includes(sport) && !options.discretionary?.has(sport);
+  const sports = (entry: EventPhase) => Object.keys(SESSIONS[entry.kind]) as Modality[];
+  const applicable = phased.filter((entry) => sports(entry).some(assigned));
   if (!quiet) {
-    for (const entry of phased) {
+    for (const entry of applicable) {
       for (const [modality, asked] of Object.entries(SESSIONS[entry.kind]) as [Modality, number][]) {
-        if ((modality === "run" && options.externalRuns) || options.external?.includes(modality)) continue;
+        if (!assigned(modality)) continue;
         const floor = SESSION_FLOOR[modality] ?? 0;
         if (options.planned !== undefined && (options.planned[modality] ?? 0) < asked * floor) continue;
         sessions[modality] = Math.max(sessions[modality] ?? 0, asked);
       }
     }
   }
-  const quality = quiet ? 0 : weekKind === "build" ? Math.max(...phased.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
-  const lines = weekKind === "build" || weekKind === "taper" ? [...new Set(phased.flatMap((entry) => LINES[entry.kind][entry.phase] ?? []))] : [];
+  const quality = quiet || !applicable.length ? 0 : weekKind === "build" ? Math.max(...applicable.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
+  const lines = weekKind === "build" || weekKind === "taper" ? [...new Set(applicable.flatMap((entry) =>
+    (LINES[entry.kind][entry.phase] ?? []).flatMap((line) => typeof line === "string" ? [line] : assigned(line.sport) ? [line.text] : [])))] : [];
   return { sessions, quality, events: phased, lines };
 }

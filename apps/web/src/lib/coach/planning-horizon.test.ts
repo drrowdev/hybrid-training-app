@@ -18,6 +18,30 @@ const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
+  it("DC-K4: flags discretionary event practice only in the affected weeks, retaining a real minimum", () => {
+    const plan = structuredClone(head);
+    const start = plan.facts.start;
+    const second = addDaysToYmd(start, 7);
+    const third = addDaysToYmd(start, 14);
+    plan.facts.events = [{ kind: "triathlon", priority: "A", date: "2027-05-01" }];
+    for (const week of plan.skeleton.weeks.slice(0, 3)) {
+      week.kind = "build";
+      week.minutes.bike = week.weekStart === third ? 0 : 60;
+    }
+    const base = { modality: "bike" as const, timing: "weekly" as const, why: "Travel.", expected: "Maintain.", review: "Check access." };
+    for (const phase of plan.intents) phase.commitments = [
+      { ...base, metric: "optional", minimum: 0, from: start, until: addDaysToYmd(second, 6) },
+      { ...base, metric: "sessions", minimum: 1, from: second, until: addDaysToYmd(second, 6) },
+      { ...base, metric: "pause", minimum: 0, from: third, until: addDaysToYmd(third, 6) },
+    ];
+    const review = () => planningChecks(plan, raw, start, []).map((row) => row.optionalPriorities?.[0]?.mode);
+    expect(review()).toEqual(["optional", undefined, "paused", undefined]);
+    plan.unavailable = [{ modality: "bike", from: start, until: addDaysToYmd(start, 6) }];
+    expect(review()[0]).toBeUndefined();
+    plan.facts.events[0]!.priority = "C";
+    expect(review()[2]).toBeUndefined();
+  });
+
   it("holds workout duration against each slot, not just the total, and leaves missing details unknown", () => {
     const lift = { title: "Press", modality: "strength", intensity: "moderate", minutes: 10 } as const;
     const fit = (restSeconds: number) => strengthFit([{ ...lift, parts: [

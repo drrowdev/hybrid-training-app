@@ -3,8 +3,11 @@ import { detailPhases, DETAIL_WEEKS, planningWindow } from "./planning-horizon";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { DAYS } from "./plan-eval";
 import { revisionForWeek } from "./lived-vs-roadmap";
+import { unavailableOn, unavailableShare } from "./limits";
+import { activeEvents } from "./practice";
+import { eventLegs } from "./events";
 import { loggedSessionOf } from "./layout-lived";
-import { decisionsFor, loggedSession, phaseChecks, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
+import { decisionsFor, discretionarySports, loggedSession, phaseChecks, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { marksFromExport } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
@@ -75,7 +78,12 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
       const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
-      return { weekStart, decision, ...(decision.modality === "strength" && strengthDetailDue(decisions)
+      const exposure = logged.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day));
+      const absent = decision.day
+        ? unavailableOn(revision.unavailable, decision.modality, addDaysToYmd(weekStart, DAYS.indexOf(decision.day)))
+        : unavailableShare(revision.unavailable, decision.modality, weekStart) === 1;
+      const delivery = end > covered ? "coverage unknown" : exposure.length ? "logged" : absent ? "stated absence" : "none logged";
+      return { weekStart, decision, delivery, ...(decision.modality === "strength" && strengthDetailDue(decisions)
         ? { strengthSessions: { scheduled: scheduled?.filter((s) => s.modality === "strength").length ?? null,
           logged: end <= covered ? logged.filter((s) => s.modality === "strength").length : null } } : {}),
         scheduled: planned ? { status: planned.status, value: planned.value } : null,
@@ -158,7 +166,21 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
       warnings.push(`The long ride leaves ${support} min for other rides; your other scheduled rides total ${supportingRides} min.`);
     }
     const checks = phaseChecks(near, week, swim ?? null);
-    return { weekStart, warnings, ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
+    const due = decisionsFor(near.intents, weekStart);
+    const optional = discretionarySports(due);
+    const paused = due.filter((item) => item.metric === "pause").map((item) => item.modality);
+    const optionalPriorities = [...new Set([...optional, ...paused])].flatMap((modality) => {
+      if (external.has(modality) || head.skeleton.weeks.some((row) => row.weekStart === weekStart && row.race) || !["return", "build"].includes(week.kind) ||
+        unavailableShare(head.unavailable, modality, weekStart) === 1) return [];
+      const focus = head.facts.focusUntil?.[modality];
+      const stance = !focus || focus >= weekStart ? head.facts.focus?.[modality] : undefined;
+      if (stance === "pause" || stance === "maintain") return [];
+      const objectives = activeEvents(head.facts.events, weekStart).filter((event) => eventLegs(event).includes(modality));
+      if (!objectives.length && stance !== "build") return [];
+      return [{ modality, mode: optional.has(modality) ? "optional" : "paused", allocatedMinutes: minutes[modality], events: objectives.map((event) => event.date) }];
+    });
+    return { weekStart, warnings, ...(optionalPriorities.length ? { optionalPriorities } : {}),
+      ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
       ...(strength && recent ? { scheduledStrength: strength, versusRecent: strengthComparison(recent, strength) } : {}),
       ...(!external.has("strength") && minutes.strength ? { strengthFit: { status: lifting.status, workouts: lifting.workouts } } : {}),
       minutesBeyondLongRide: support, acceptedRideCount: rides.length || null };

@@ -185,12 +185,46 @@ describe("commitment verification", () => {
     expect(review("12", undefined, 5)?.action).toBe("unknown");
   });
 
+  it("DC-K4: observed optional training informs adjustment, not a promise or a progression", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    head.intents[0]!.commitments = [{ ...decision, metric: "optional", minimum: 0, from: week, until: "2027-01-24" }];
+    head.unavailable = [{ from: "2027-01-20", until: "2027-01-24" }];
+    const history = (logged: boolean) => decisionHistory({ revisions: [head] }, "2027-01-25", "2027-01-24", [], logged ?
+      [{ date: week, day: week, modality: "bike", minutes: 30, session: { session_rpe: 9 } }] : [], {})[0]!;
+    expect(history(false)).toMatchObject({ delivery: "none logged", logged: { status: "unknown" } });
+    const review = (action: string) => readDecisionReviews([{ ref: "d0", action, reason: "Effort increased.", evidenceIndexes: [0] }],
+      [{ ...history(true), ref: "d0" }], true)[0];
+    expect(review("adjust")).toMatchObject({ action: "adjust", delivery: "logged", logged: { status: "unknown" } });
+    expect(review("progress")?.action).toBe("unknown");
+    head.unavailable[0]!.from = week;
+    expect(history(false).delivery).toBe("stated absence");
+  });
+
+  it("DC-K4: a new dose supersedes an older week, not another rep range due alongside it", () => {
+    const lift = { ...decision, modality: "strength", metric: "movement", slug: "back-squat-high-bar", sets: 3, minimum: 2 };
+    const first = { ref: "a", weekStart: week, decision: { ...lift, reps: 5 }, logged: { status: "fulfilled", value: 2 } };
+    const second = { ref: "b", weekStart: week, decision: { ...lift, reps: "8-10" }, logged: { status: "partial", value: 1 },
+      evidence: [{ date: week, basis: "measured", lift: lift.slug, kg: 75, reps: 8 }] };
+    const prior = { ...first, ref: "old", weekStart: "2027-01-11", decision: { ...lift, reps: 4 } };
+    const advice = { ref: "b", action: "adjust", reason: "Repeat the longer sets.", evidenceIndexes: [0] };
+    for (const history of [[prior, first, second], [second, first, prior]]) {
+      expect(readDecisionReviews([advice], history, true)).toMatchObject([
+        { decision: { reps: "8-10" }, action: "adjust", logged: { status: "partial" } },
+        { decision: { reps: 5 }, action: "unknown" },
+      ]);
+    }
+  });
+
   it("keeps fractional measurements from completed activities when resolving a review", () => {
     const measured = { date: week, basis: "measured", distanceM: 1512.5, seconds: 1250.3 };
     const history = [{ ref: "swim", weekStart: week, decision: { ...decision, modality: "swim", metric: "longestMetres" },
       logged: { status: "fulfilled", value: measured.distanceM }, evidence: [measured] }];
     expect(readDecisionReviews([{ ref: "swim", action: "continue", reason: "Comparable distance.", evidenceIndexes: [0] }], history))
       .toMatchObject([{ action: "continue", evidence: [measured] }]);
+    const progress = [{ ref: "swim", action: "progress", reason: "Pace improved.", evidenceIndexes: [0] }];
+    expect(readDecisionReviews(progress, history, true)[0]?.action).toBe("progress");
+    expect(readDecisionReviews(progress, [{ ...history[0], logged: { status: "partial", value: 45 } }], true)[0]?.action).toBe("unknown");
+    expect(readDecisionReviews(progress, [{ ...history[0], evidence: [{ date: week, basis: "stated", source: "session", rpe: 4 }] }], true)[0]?.action).toBe("unknown");
   });
 
   it("held out: isolates the named lift and day and keeps the latest unanswered review unknown", () => {
