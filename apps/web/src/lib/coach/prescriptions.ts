@@ -272,9 +272,12 @@ export function decisionSections(phases: readonly PhaseIntent[], entries: readon
       }
       if (decision.metric === "optional") group.triggers.add(decision.review);
       if (redundantFrequency(decision, due)) continue;
+      if (decision.metric === "minutes" && !decision.day && decision.timing === "weekly" &&
+        due.some((other) => sameMeasure(other, decision) && other.timing === "weekly" && other.minimum > decision.minimum)) continue;
       const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === weekStart && sameMeasure(gap.decision, decision) &&
         gap.decision.minimum === decision.minimum);
-      const target = `${short ? "Target not met: " : ""}${decisionTarget(decision)}.${decision.metric === "optional" ? ` ${decision.review}` : ""}`;
+      const milestone = decision.timing === "phaseEnd" ? "Milestone: " : "";
+      const target = `${short ? "Target not met: " : ""}${milestone}${decisionTarget(decision)}.${decision.metric === "optional" ? ` ${decision.review}` : ""}`;
       group.rows.set(target, [...new Set([...(group.rows.get(target) ?? []), weekStart])]);
     }
   }

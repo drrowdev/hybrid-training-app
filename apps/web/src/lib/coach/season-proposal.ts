@@ -619,7 +619,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
     const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
       basis === "calculated" && !decision.tradeoff && decision.from);
-    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription)) {
+    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription, stage ? head : undefined)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };
       continue;

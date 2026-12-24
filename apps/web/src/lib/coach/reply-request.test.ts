@@ -789,6 +789,30 @@ describe("requested assessments without changing goals", () => {
     expect((await applyRequest(deps, { proposalId: saved!.id })).body.kind).toBe("stale");
   });
 
+  it.each([true, false])("DC-K4: a general trade-off cannot hide a new calculated gap; retain the better plan (resolved: %s)", async (resolved) => {
+    const { start, deliver, deliveries, ask, replies, deps, store } = await background();
+    const scope = { from: "W1", until: "W3", check: { ...frequency, metric: "minutes", minimum: 90 }, slotMinutes: null };
+    const prescriptions = JSON.parse(page([scope]).text).prescriptions;
+    prescriptions[0].frequency = { metric: "trainingDays", minimum: 2, timing: "weekly", coverage: "fullBody",
+      slotMinutes: null, sets: null, day: null };
+    prescriptions[0].rationale.tradeoff = "Use fewer accessories to protect running.";
+    const draft = (strength: number, corrected: boolean) => answer(JSON.stringify({ id: "allocation",
+      phases: [{ ...change, targets: { ...change.targets, strength } }], doses: [], assumptions: [], tradeoffs: [],
+      ...(corrected ? { assessment: advice } : {}) }));
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(combined(page(), { prescriptions }))
+      .mockResolvedValueOnce(draft(85, false)).mockResolvedValueOnce(draft(resolved ? 95 : 80, true));
+    await start({ text });
+    for (let i = 0; i < 7 && deliveries[i]; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "programme_correction"]);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.phases[0]?.targets.strength).toBe(resolved ? 95 : 85);
+    expect(proposal?.preview.lines.some((line) => line.material && line.text.includes("85 of 90"))).toBe(!resolved);
+    expect((await applyRequest(deps, { proposalId: proposal!.id })).body.kind).toBe("applied");
+    const head = headOf((await store.state())!.roadmap!.roadmap);
+    expect(head.intents[0]?.commitments).toMatchObject([{ metric: "fullBodyDays", minimum: 2 }, { metric: "minutes", minimum: 90 }]);
+  });
+
   it("DC-K4: a minimum repair cannot skip a real allocation correction, and the strength promise reaches approval", async () => {
     const { start, deliver, deliveries, ask, replies, tables, deps, store } = await background();
     const check = { ...frequency, metric: "fullBodySessions" };

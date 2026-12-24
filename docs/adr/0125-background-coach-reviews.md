@@ -318,3 +318,13 @@ Unknown duration does not erase a known count. Older inline frequency
 checks still read as written. Combining assessment stages retains each
 writer's reference limit independently. Programme refusals log a fixed
 failure category, never the writer's text.
+
+**2026-12-24 — reconsider newly missed minimums (DC-K4).** A general
+trade-off written before the weeks are calculated is not proof that
+the Coach considered an allocation below its own minimum. Use the
+existing correction opportunity for a new or worsened calculated gap
+in a staged assessment. Compare against the same week and measure,
+not a change in rationale. Preserve deliberate compromises with warnings
+when a correction offers no improvement. Keep all checks for delivery,
+but show only the strongest simultaneous unqualified weekly minute
+floor, distinguishing milestones and fixed days.
