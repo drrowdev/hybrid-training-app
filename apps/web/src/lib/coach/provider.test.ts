@@ -75,7 +75,7 @@ describe("coach provider", () => {
     const groups = schema.$defs.prescription.anyOf;
     const firstKeys = new Set<string>();
     const sports = new Set<string>();
-    for (const { properties } of groups) {
+    for (const { properties, required } of groups) {
       firstKeys.add(Object.keys(properties)[0]!);
       if (properties.mode) continue;
       const metrics = new Set<string>();
@@ -92,9 +92,17 @@ describe("coach provider", () => {
         expect(sports.has(sport)).toBe(false);
         sports.add(sport);
         expect(metrics.has("longestMetres")).toBe(sport === "swim");
-        expect(frequencies).toEqual([sport === "strength" ? ["fullBody", "unrestricted"] : undefined]);
+        if (sport === "strength") {
+          expect(frequencies).toEqual([]);
+          expect(required).toContain("frequency");
+          expect(properties.frequency.anyOf[0].properties.coverage.enum).toEqual(["fullBody", "unrestricted"]);
+          expect(properties.frequency.anyOf[0].properties.metric.enum).toContain("trainingDays");
+          expect(properties.frequency.anyOf[1].required).toEqual(["defer"]);
+        } else {
+          expect(frequencies).toEqual([undefined]);
+          expect(metrics.has("trainingDays")).toBe(true);
+        }
         expect(metrics.has("longRide")).toBe(sport === "bike");
-        expect(metrics.has("trainingDays")).toBe(true);
       }
     }
     expect(firstKeys.size).toBe(groups.length);

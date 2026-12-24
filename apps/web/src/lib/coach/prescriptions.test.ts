@@ -20,6 +20,27 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: a lifting budget needs a separate frequency decision, not a count inferred from time", () => {
+    const minutes = { metric: "minutes", minimum: 85, timing: "weekly", day: null };
+    const frequency = { coverage: "fullBody", metric: "trainingDays", minimum: 3, timing: "weekly", sets: null, slotMinutes: null, day: null };
+    const work = { from, until, modality: "strength", rationale, checks: [minutes] };
+    const deferred = { defer: "Access dates are not yet known." };
+    expect(groupedPrescriptions.safeParse([work]).success).toBe(false);
+    const due = groupedPrescriptions.parse([{ ...work, frequency }]);
+    expect(due).toMatchObject([{ metric: "fullBodyDays", minimum: 3 }, { metric: "minutes", minimum: 85 }]);
+    expect(primaryDecisions(due, weeks, end)[0]?.metric).toBe("fullBodyDays");
+    expect(strengthDetailDue(due)).toBe("duration");
+    const unknown = groupedPrescriptions.parse([{ ...work, frequency: deferred }]);
+    expect(strengthDetailDue(unknown)).toBe("sessions");
+    expect(unknown[0]?.why).toContain(deferred.defer);
+    const split = groupedPrescriptions.parse([{ ...work, frequency: { ...frequency, coverage: "unrestricted" }, checks: [] }]);
+    expect(split).toMatchObject([{ metric: "trainingDays", minimum: 3 }]);
+    for (const invalid of [{ ...work, frequency: deferred, checks: [] }, { ...work, frequency, modality: "bike" },
+      { ...work, frequency, checks: [frequency] }, { ...work, frequency: { defer: " " } }]) {
+      expect(groupedPrescriptions.safeParse([invalid]).success).toBe(false);
+    }
+  });
+
   it("DC-K4: strength coverage and frequency are separate decisions, never inferred from the wording or minutes", () => {
     const group = (metric: string, coverage: string, sets: number | null = null, modality = "strength") => ({
       from, until, modality, rationale, checks: [{ metric, coverage, sets, day: null, minimum: 2, timing: "weekly", slotMinutes: 40 }],

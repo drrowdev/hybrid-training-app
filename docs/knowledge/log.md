@@ -7320,3 +7320,10 @@ committed only to generic days. Require separate frequency and coverage
 choices in the staged writer. Keep observations for unchanged sports
 through approval, event redraws and skipped weekly notes, without
 treating them as new workouts or measured outcomes.
+
+## [2026-12-24] fix | Keep strength frequency independent of minutes
+
+DC-K4, ADR 0125: the live review delivered sport-specific checks but
+still omitted lifting frequency. Require the decision even with a time
+budget. Separately reproduced an evidence limit across valid stages;
+the cause of the first live programme refusal was not logged.

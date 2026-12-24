@@ -146,6 +146,7 @@ describe("requested assessments without changing goals", () => {
     answer(JSON.stringify({ more, prescriptions: rows.map(({ from, until, check, slotMinutes }) => {
       const { modality, why, expected, review, metric, ...rest } = check;
       return { from, until, modality, rationale: { why, expected, review, tradeoff: null },
+        ...(modality === "strength" && metric === "minutes" ? { frequency: { defer: "Session count not agreed." } } : {}),
         checks: [{ ...rest, metric, slotMinutes }] };
     }) }), 0.03);
   const combined = (checks = page(), extra: object = {}) =>
@@ -227,7 +228,8 @@ describe("requested assessments without changing goals", () => {
     const bySport = [{ modality: "strength", explanation: "Preserve both lifts.", observe: null },
       { modality: "bike", explanation: "Keep riding time steady.", observe: { week: "W4", criterion } }];
     const prescriptions = JSON.parse(page([{ from: "W1", until: "W2", check: { ...frequency, metric: "trainingDays" }, slotMinutes: 30 }]).text).prescriptions;
-    prescriptions[0].checks[0].coverage = "fullBody";
+    prescriptions[0].frequency = { ...prescriptions[0].checks[0], coverage: "fullBody", sets: null, day: null };
+    prescriptions[0].checks = [{ metric: "minutes", minimum: 60, timing: "weekly", day: null }];
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
       .mockResolvedValueOnce(combined(page(), { bySport, prescriptions }))
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "monitor", phases: [change], doses: [], assumptions: [], tradeoffs: [] })));
@@ -238,7 +240,9 @@ describe("requested assessments without changing goals", () => {
     const followUp = { modality: "bike", weekStart: weeks[3]!.weekStart, criterion };
     expect(saved?.candidate.phases.flatMap((entry) => entry.followUps ?? [])).toEqual([followUp]);
     expect(message?.sections?.find(({ label }) => label === "When to reassess")?.text).toContain(criterion);
-    expect(saved?.candidate.phases[0]?.commitments).toMatchObject([{ metric: "fullBodyDays", minimum: 2, slotMinutes: 30 }]);
+    expect(saved?.candidate.phases[0]?.commitments).toMatchObject([
+      { metric: "fullBodyDays", minimum: 2, slotMinutes: 30 }, { metric: "minutes", minimum: 60 },
+    ]);
     expect(headOf((await store.state())!.roadmap!.roadmap).intents.flatMap((entry) => entry.followUps ?? [])).toEqual([]);
     const row = tables.coach_proposals![0]!;
     if (edit) {
@@ -249,6 +253,26 @@ describe("requested assessments without changing goals", () => {
     row.items = jsonbReordered(row.items);
     expect((await applyRequest(deps, { proposalId: saved!.id })).body.kind).toBe(edit ? "stale" : "applied");
     expect(headOf((await store.state())!.roadmap!.roadmap).intents.flatMap((entry) => entry.followUps ?? [])).toEqual(edit ? [] : [followUp]);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
+  it("DC-K4: combining valid evidence-heavy stages does not reject the programme or lose its sources", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    let refs: string[] = [];
+    ask.mockResolvedValueOnce(route()).mockImplementationOnce(async (_, call) => {
+      const { training, garmin, health } = JSON.parse(call.prepared.body).brief;
+      refs = [training, garmin, health].flatMap((tier) => Object.keys(tier?.figures ?? {})).map((key) => `{{${key}}}`);
+      return answer(JSON.stringify({ ...JSON.parse(observations), reasoning: refs.slice(0, 13).join("; ") }));
+    }).mockImplementationOnce(async () => combined(page(), { rationale: refs.slice(-13).join("; "),
+      bySport: [{ modality: "strength", explanation: "Keep the lifting routine." }] }))
+      .mockImplementationOnce(async () => answer(JSON.stringify({ ...JSON.parse(programme().text), assumptions: [refs[0]] })));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    expect(refs.length).toBeGreaterThanOrEqual(13);
+    const [message] = await replies.says("1970-01-01", 1);
+    expect(message?.evidence).toHaveLength(26);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.evidence).toHaveLength(27);
     expect(ask).toHaveBeenCalledTimes(4);
   });
 

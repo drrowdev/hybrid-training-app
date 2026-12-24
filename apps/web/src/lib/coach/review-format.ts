@@ -79,8 +79,10 @@ const week = choice(Array.from({ length: DETAIL_WEEKS }, (_, i) => `W${i + 1}`))
 const reason = { $ref: "#/$defs/rationale" };
 // Distinct leading keys for strict anyOf; select the sport before its checks.
 const prescription = { anyOf: [
-  object({ modality: choice(["strength"]), from: week, until: week, rationale: reason,
-    checks: checks(object({ ...strengthFrequency, slotMinutes: nullable(floor), ...measure }), true) }),
+  object({ modality: choice(["strength"]), from: week, until: week,
+    frequency: { anyOf: [object({ ...strengthFrequency, slotMinutes: nullable(floor), ...measure }),
+      object({ defer: { ...text, description: "Only when no count is requested or recommended. Explain what is missing." } })] },
+    rationale: reason, checks: checks(undefined, true) }),
   object({ from: week, modality: choice(["swim"]), until: week, rationale: reason,
     checks: checks(object({ minimum: floor, metric: choice(["longestMetres"]), timing: common.timing })) }),
   object({ until: week, modality: choice(["bike"]), from: week, rationale: reason,

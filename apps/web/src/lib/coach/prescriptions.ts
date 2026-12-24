@@ -1,7 +1,7 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFullBody, redundantFrequency, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFrequency, isFullBody, redundantFrequency, type Commitment, type DecisionCheck } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
@@ -28,10 +28,14 @@ export const prescriptions = z.array(z.union([work, exception]).transform((entry
 
 const words = z.string().trim().min(1);
 const rationale = z.object({ why: words, expected: words, review: words, tradeoff: words.nullable() }).strict();
+const strengthFrequency = z.union([
+  z.object({ coverage: z.enum(["fullBody", "unrestricted"]), metric: z.enum(["trainingDays", "sessions"]) }).passthrough(),
+  z.object({ defer: words }).strict(),
+]);
 const group = z.object({
   ...dates, modality: z.enum(decisionModalities),
-  rationale,
-  checks: z.array(z.record(z.string(), z.unknown())).nonempty(),
+  rationale, frequency: strengthFrequency.optional(),
+  checks: z.array(z.record(z.string(), z.unknown())),
 }).strict();
 
 // Expand once at the boundary. Every measurement still passes the same
@@ -43,8 +47,19 @@ export const groupedPrescriptions = z.array(z.union([group, exception])).transfo
       rows.push(entry);
       continue;
     }
-    const { from, until, modality, rationale } = entry;
-    for (const { slotMinutes = null, ...check } of entry.checks) {
+    const { from, until, modality, frequency } = entry;
+    // Older groups carried frequency inside checks. New strength groups
+    // decide it independently, even when the main change is time.
+    const known = frequency && "metric" in frequency;
+    const inline = entry.checks.some(({ metric }) => typeof metric === "string" && isFrequency(metric));
+    const missing = modality === "strength" && !frequency && !inline && entry.checks.some(({ metric }) => metric === "minutes");
+    if (missing || (!known && !entry.checks.length) || (frequency && (modality !== "strength" || inline))) {
+      ctx.addIssue({ code: "custom", message: "Invalid frequency or empty prescription" });
+      return z.NEVER;
+    }
+    const rationale = frequency && "defer" in frequency
+      ? { ...entry.rationale, why: `${entry.rationale.why} ${frequency.defer}` } : entry.rationale;
+    for (const { slotMinutes = null, ...check } of known ? [frequency, ...entry.checks] : entry.checks) {
       if (["modality", "from", "until", "rationale"].some((key) => Object.hasOwn(check, key))) {
         ctx.addIssue({ code: "custom", message: "Invalid grouped check" });
         return z.NEVER;

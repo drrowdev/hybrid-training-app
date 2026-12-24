@@ -212,7 +212,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
 export type CommitmentDraft = { candidate: RoadmapCandidate; assessment: Assessment; invalid: RepairItem[] };
 const omitNulls = (value: unknown) => isRow(value) ? Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
-export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest, hasStrategyChecks = false, planningStart?: string):
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest, hasStrategyChecks = false, planningStart?: string, mode: "single" | "staged" = "single"):
   { candidate: RoadmapCandidate; assessment?: Assessment } |
   { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"]; draft?: CommitmentDraft } {
   const failure = (issue: AssessmentIssue, errors: string[]) => request ? { errors, issue } : { errors };
@@ -222,7 +222,7 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   let raw: unknown;
   try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return failure("json", ["The reply is not valid JSON."]); }
   if (!isRow(raw)) return failure("json", ["The reply has no list of phases."]);
-  const { render, evidence, errors } = renderer(brief);
+  const { render, evidence, errors } = renderer(brief, mode);
   const result = request && readAssessment(raw.assessment, render);
   if (result?.issue) return failure(result.issue, ["Missing or inconsistent assessment."]);
   const assessment = result?.report;

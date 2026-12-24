@@ -24,6 +24,14 @@ export function rideRecordFigures(history?: Pick<import("./riding").RidingHistor
 }
 const MAX_REFERENCES = 24;
 export const storedEvidence = z.array(figure.extend({ field: z.string().min(1) })).max(MAX_REFERENCES);
+// The final review combines three independently authored responses.
+// Preserve the per-writer limit when validating them together.
+function sourceStage(field: string) {
+  if (["assessment.strengths", "assessment.priorities", "assessment.reasoning"].includes(field)) return "athlete";
+  return field.startsWith("assessment.") ? "strategy" : "programme";
+}
+export const storedSeasonEvidence = storedEvidence.element.array().max(3 * MAX_REFERENCES).refine((rows) =>
+  ["athlete", "strategy", "programme"].every((stage) => rows.filter((row) => sourceStage(row.field) === stage).length <= MAX_REFERENCES));
 
 /** Never slide an older baseline into the previous period when a week is missing. */
 export function workloadFigures(profile: ModalityProgress["athleteProfile"]): Figure[] {
@@ -117,20 +125,24 @@ export const figurePrompt = (fields: string) =>
 const row = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Resolve only application-built entries in the exact consent-filtered brief sent to this writer. */
-export function renderer(brief?: SpecialistBrief) {
+export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "single") {
   const training = brief?.training;
   const tables = [training, brief?.garmin, brief?.health, row(training) ? training.weekly : null]
     .flatMap((tier) => row(tier) && row(tier.figures) ? [tier.figures] : []);
   const evidence: Evidence[] = [];
+  const counts = new Map<string, number>();
   const errors: string[] = [];
   function render(text: string, field: string, limit = Infinity) {
     const expanded = text.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_, key: string) => {
       const entries = tables.filter((table) => Object.hasOwn(table, key));
       const parsed = figure.safeParse(entries.length === 1 ? entries[0]![key] : undefined);
-      if (!parsed.success || parsed.data.metric !== key || evidence.length >= MAX_REFERENCES) {
+      const stage = mode === "staged" ? sourceStage(field) : "single";
+      const count = counts.get(stage) ?? 0;
+      if (!parsed.success || parsed.data.metric !== key || count >= MAX_REFERENCES) {
         errors.push("Invalid figure reference.");
         return "";
       }
+      counts.set(stage, count + 1);
       evidence.push({ ...parsed.data, field });
       return parsed.data.phrase;
     });
