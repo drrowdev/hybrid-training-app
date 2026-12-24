@@ -227,3 +227,31 @@ Continue reading old private checkpoints with their original declared
 minimums and settled rows. Do not create new partial pages. An explicit
 provider cutoff still stops generation; free text alone cannot establish
 whether a promise was omitted. No change to approval or storage limits.
+
+**2026-12-24 — distinguish a decision from workout detail (DC-K4).**
+The analytical stage retains performance, recent work, feedback, goals,
+counterexamples and uncertainty. Dated workload figures come from the
+existing athlete-profile periods. A missing comparison is not replaced by
+an older period. The model still decides what the evidence means.
+
+For staged reviews, the application maps inclusive week IDs to the rolling
+calendar, ending the last week at the event if earlier. Keep valid groups
+on a shape retry. When only dates are wrong, retain the original measure,
+dose and reason and use only the corrected range. External ownership
+requires reconsidering the advice, never another prescription for that
+sport. An unresolved conflict or missing explicit promise cannot publish.
+Overlapping inherited decisions yield only for the affected measure and
+weeks; a pause or optional choice supersedes other work for those weeks.
+
+Return reductions are comparisons, not required prescriptions. Reconsider
+unexplained reductions against calculated weeks and warn if unresolved.
+An unusable advisory estimate cannot replace an accepted guide. Strength
+minutes reserve time without implying frequency. Keep explicit counts even
+without durations, disclose unknown fit, and let the weekly writer select
+work and check time including rests. Feed scheduled and observed counts back
+alongside effort and performance, keeping incomplete logs unknown.
+
+Material consequences are marked in saved preview lines, displayed before
+approval and included in the schedule key. Older keys remain valid for
+proposals without marked lines. This verifies what was shown, not a fresh
+assessment of training that happened after proposal creation.

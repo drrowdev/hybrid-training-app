@@ -66,6 +66,7 @@ function initial(scenario: Scenario): State {
         lines: i < 3 ? ["Total: 150 → 165 min", "Swimming: 60 → 75 min"] : ["Total: 150 → 140 min", "Swimming: 60 → 50 min"] })),
       lines: [
         { tone: "ok", text: "4 weeks change, through 2027-01-31." },
+        { tone: "warn", material: true, text: "2027-01-04: Only one of the two proposed swims is scheduled." },
         { tone: "warn", text: `2027-01-04: ${decisionWarning({ weekStart: "2027-01-04", status: "compromised", value: 1, basis: "scheduled",
           decision: { modality: "swim", metric: "sessions", minimum: 2, timing: "weekly", why: "Practise turns twice a week.",
             expected: "Hold your rhythm after turns.", tradeoff: "Friday’s ride takes the second pool slot.", review: "Revisit this after the next swim." } })}` },

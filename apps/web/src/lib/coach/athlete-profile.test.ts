@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { athleteProfile, decisionChecks } from "./athlete-profile";
+import { workloadFigures } from "./figure";
 import { rebuildReview } from "./rebuild-review";
 import { postRaceContext, returnReductions, returnWarnings } from "./post-race";
 import { scheduledStrength, strengthComparison } from "./strength-work";
@@ -231,6 +232,17 @@ describe("post-race comparisons", () => {
 });
 
 describe("revisable athlete evidence", () => {
+  it("DC-P4: binds adjacent workload comparisons to exact dates and never substitutes an older covered period", () => {
+    const history = Array.from({ length: 12 }, (_, i) => logged(i, i < 4 ? 120 : i < 8 ? 75 : 45));
+    const read = () => workloadFigures(athleteProfile(history, response, date(12)));
+    expect(read()).toMatchObject([
+      { metric: "runMean0", value: 45, period: `${date(8)} to ${addDaysToYmd(date(12), -1)}` },
+      { metric: "runMean1", value: 75, period: `${date(4)} to ${addDaysToYmd(date(8), -1)}` },
+      { metric: "runMean2", value: 120 },
+    ]);
+    history[6]!.unavailable = true;
+    expect(read().map((item) => item.metric)).toEqual(["runMean0", "runMean2"]);
+  });
   it("compares simultaneous sport loads, preserving unknown weeks and revising effort from new reports (DC-P4)", () => {
     const weeks = Array.from({ length: 8 }, (_, i) => logged(i, i < 4 ? 100 : 40, i < 4 ? 30 : 90));
     const profile = (rpe: number) => athleteProfile(weeks, {

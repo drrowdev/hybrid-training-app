@@ -25,6 +25,17 @@ export function rideRecordFigures(history?: Pick<import("./riding").RidingHistor
 const MAX_REFERENCES = 24;
 export const storedEvidence = z.array(figure.extend({ field: z.string().min(1) })).max(MAX_REFERENCES);
 
+/** Never slide an older baseline into the previous period when a week is missing. */
+export function workloadFigures(profile: ModalityProgress["athleteProfile"]): Figure[] {
+  if (!profile) return [];
+  return profile.periods.slice().reverse().flatMap(({ from, through, sports }, index) =>
+    sports.flatMap(({ modality, meanWeeklyMinutes }): Figure[] => meanWeeklyMinutes === null ? [] : [{
+      metric: `${modality}Mean${index}`, value: meanWeeklyMinutes, unit: "min", period: `${from} to ${through}`,
+      basis: "derived", premise: `mean logged ${KIND_WORD[modality]} minutes per week`,
+      phrase: `${meanWeeklyMinutes} min of ${KIND_WORD[modality]} per week (${from} to ${through})`,
+    }]));
+}
+
 export function plannedFigures(weeks: readonly { weekStart: string; minutes: Partial<ModalityMinutes> }[]) {
   return weeks.slice(0, 2).flatMap(({ weekStart, minutes }, index) =>
     Object.entries(KIND_WORD).flatMap(([key, sport]): Figure[] => {

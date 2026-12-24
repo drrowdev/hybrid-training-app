@@ -933,7 +933,7 @@ async function applySeason(deps: ApplyDeps, proposal: StoredSeasonProposal): Pro
   }
   const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10), facts);
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
-  if (scheduleKey(headOf(revised.roadmap)) !== proposal.scheduleKey) return stale();
+  if (scheduleKey(headOf(revised.roadmap), proposal.preview.lines) !== proposal.scheduleKey) return stale();
   const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
   const kept = await deps.replies.keepTold({ proposalId: proposal.id, intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.

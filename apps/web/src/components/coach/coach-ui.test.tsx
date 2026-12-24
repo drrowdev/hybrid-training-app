@@ -121,6 +121,14 @@ describe("CoachNote", () => {
 });
 
 describe("ChangePreview", () => {
+  it("shows material consequences before approval without publishing internal checks", () => {
+    const html = preview("travel", "open", { review: { changes: [] }, lines: [
+      { tone: "warn", text: "internal-check" }, { tone: "warn", material: true, text: "visible-consequence" },
+    ] });
+    expect(html).not.toContain("internal-check");
+    expect(html).toContain("visible-consequence");
+    expect(html.indexOf("visible-consequence")).toBeLessThan(html.indexOf('data-testid="coach-apply"'));
+  });
   it("offers to apply a change the plan can carry, and only to dismiss one it cannot", () => {
     expect(preview("travel")).toContain('data-testid="coach-apply"');
     expect(preview("travel")).toContain('data-testid="coach-not-now"');

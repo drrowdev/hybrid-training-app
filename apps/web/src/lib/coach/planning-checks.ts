@@ -4,7 +4,7 @@ import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { DAYS } from "./plan-eval";
 import { revisionForWeek } from "./lived-vs-roadmap";
 import { loggedSessionOf } from "./layout-lived";
-import { decisionsFor, loggedSession, phaseChecks, scheduledSessions, sessionCheck, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
+import { decisionsFor, loggedSession, phaseChecks, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { marksFromExport } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
@@ -75,7 +75,10 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
       const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
-      return { weekStart, decision, scheduled: planned ? { status: planned.status, value: planned.value } : null,
+      return { weekStart, decision, ...(decision.modality === "strength" && strengthDetailDue(decisions)
+        ? { strengthSessions: { scheduled: scheduled?.filter((s) => s.modality === "strength").length ?? null,
+          logged: end <= covered ? logged.filter((s) => s.modality === "strength").length : null } } : {}),
+        scheduled: planned ? { status: planned.status, value: planned.value } : null,
         logged: { status, value }, evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
     });
   });

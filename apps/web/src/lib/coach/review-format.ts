@@ -1,6 +1,7 @@
 import { decisionModalities } from "./coach-decisions";
 import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
+import { DETAIL_WEEKS } from "./planning-horizon";
 
 // Azure strict outputs require every property, including optional fields.
 // Null omits a field; only an explicit zero-minute swim implies zero distance.
@@ -60,16 +61,18 @@ const programme = {
 const measure = { minimum: floor, timing: common.timing };
 const movement = { day, sets: exercise.sets, reps: exercise.reps, restSeconds: exercise.restSeconds, ...measure };
 const checks = { anyOf: [
-  object({ metric: choice(["minutes", "longestMetres"]), day, ...measure }),
+  object({ metric: choice(["minutes"]), day, ...measure }),
+  object({ metric: choice(["longestMetres"]), ...measure }),
   object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
-  object({ sets: nullable(floor), metric: choice(["fullBodySessions"]), slotMinutes: floor, day, ...measure }),
+  object({ sets: nullable(floor), metric: choice(["fullBodySessions"]), slotMinutes: nullable(floor), day, ...measure }),
   object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
 ] };
+const week = choice(Array.from({ length: DETAIL_WEEKS }, (_, i) => `W${i + 1}`));
 const prescription = { anyOf: [
-  object({ checks: list(checks), modality, from: text, until: text, rationale }),
-  object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
+  object({ checks: list(checks), modality, from: week, until: week, rationale }),
+  object({ mode: choice(["pause", "optional"]), modality, from: week, until: week, why: text, review: text }),
 ] };
 const page = { prescriptions: list({ $ref: "#/$defs/prescription" }) };
 const schemas = {
@@ -79,7 +82,7 @@ const schemas = {
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
-  overlap_repair: object({ omit: list(object({ ref: integer, from: text, until: text })) }),
+  overlap_repair: object({ omit: list(object({ ref: integer, from: week, until: week })) }),
   minimum_repair: object({ repairs: list(object({ ref: text, minimum: nullable(floor) })) }),
   commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision })) }),
 };

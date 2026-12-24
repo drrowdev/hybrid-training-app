@@ -39,7 +39,7 @@ import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
-import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessionCheck, shortfall } from "./coach-decisions";
+import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
@@ -308,6 +308,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const checkLifting = decisions.some((item) => item.modality === "strength") &&
     !externalPrograms.some((program) => program.modality === "strength");
   const remaining = remainingPlan(week.minutes, soFar);
+  const planLifting = checkLifting && (remaining.strength ?? 0) > 0 && strengthDetailDue(decisions);
   const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. Check week.decisions against completed work and the sessions you write. Protect fixed workouts, external programming and limitations. Explain any remaining compromise and when to reassess in reasons." : "";
   const pool = swimmingForLayout?.sessions.map(({ day, date, metres }) => {
     const linked = swimProposalId && standingSwim?.plan?.preview.weeks.flatMap((entry) => entry.swims).find((entry) => entry.date === date);
@@ -318,7 +319,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     : "";
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, {
     system: postRace ? `${WEEK_LAYOUT_SYSTEM}\n${RETURN_GUIDANCE}` : WEEK_LAYOUT_SYSTEM,
-    task: `${task}${decisionTask}${rebuild ? " Fit accepted work, not old targets. No catch-up. For monitor keep the agreed response unless evidence changes. For review explain any shortfall and when to reassess." : ""}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
+    task: `${task}${decisionTask}${planLifting ? " Choose the remaining strength work from recent sets and feedback. Fit exercises and rests within each session; minutes alone imply no frequency." : ""}${rebuild ? " Fit accepted work, not old targets. No catch-up. For monitor keep the agreed response unless evidence changes. For review explain any shortfall and when to reassess." : ""}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
   }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
@@ -438,6 +439,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled" && check.decision.metric !== "optional").map(decisionWarning));
+    if (planLifting && judged.fit?.status === "unknown" && judged.fit.workouts.length) {
+      warnings.push("I couldn’t verify whether the strength exercises and rests fit the scheduled time.");
+    }
     if (judged.fit?.status === "short" && judged.fit.required > judged.fit.available) {
       warnings.push(`Strength work and rests need about ${judged.fit.required} min. The plan has ${judged.fit.available} min left for strength this week.`);
     } else if (judged.fit?.status === "short" && !judged.fit.repair) {

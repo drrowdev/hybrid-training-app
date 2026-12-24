@@ -40,7 +40,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
     }
   };
 
-  const lines = review ? preview.lines.filter((line) => line.tone === "ask") : preview.lines;
+  const lines = review ? preview.lines.filter((line) => line.tone === "ask" || line.material) : preview.lines;
   const notices = (
     <>
       {!!lines.length && <ul className={styles.lines}>

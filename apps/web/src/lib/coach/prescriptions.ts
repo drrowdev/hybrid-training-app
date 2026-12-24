@@ -108,9 +108,11 @@ export function distinctPrescriptions(items: readonly Commitment[], weeks: reado
     const { from, until, ...fields } = commitment.parse(item);
     // Never let a valid range absorb an invalid boundary before validation.
     if (!from || !until || !validRange(item, weeks, end)) { merged.push(item); continue; }
-    const key = JSON.stringify([fields, fields.timing === "phaseEnd" ? until : null]);
+    const { why, ...dose } = fields;
+    const key = JSON.stringify([dose, fields.timing === "phaseEnd" ? until : null]);
     const peers = ranges.get(key) ?? [];
-    const matches = peers.filter((peer) => peer.from <= until && peer.until >= from);
+    const matches = peers.filter((peer) => peer.from <= until && peer.until >= from &&
+      (peer.why === why || (peer.from === from && peer.until === until)));
     const first = matches[0];
     if (!first) {
       const copy = { ...item, from, until };
@@ -118,6 +120,7 @@ export function distinctPrescriptions(items: readonly Commitment[], weeks: reado
       ranges.set(key, [...peers, copy]);
       continue;
     }
+    if (first.why !== why) first.why = `${first.why} ${why}`;
     first.from = [from, ...matches.map((peer) => peer.from)].sort()[0]!;
     first.until = [until, ...matches.map((peer) => peer.until)].sort().at(-1)!;
     for (const duplicate of matches.slice(1)) {
@@ -200,7 +203,7 @@ export const weekDecision = z.object({
   if (metric === "longestMetres") return modality === "swim";
   if (metric === "supportMinutes" || metric === "longRide") return modality === "bike";
   if (metric === "trainingDays") return minimum <= 7;
-  return metric !== "minutes" || modality !== "strength";
+  return true;
 });
 type WeekDecision = z.infer<typeof weekDecision>;
 type Coverage = { modality: string; weekStart: string } | WeekDecision;
@@ -259,22 +262,15 @@ export function alignWeeklyDecisions(items: readonly Commitment[], weeks: readon
       (!item.minimum || !entry.minimum || (entry.metric === item.metric && !item.day)) && !matches(item, entry)));
 }
 
-export function missingCoverage(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
+export function missingCoverage(items: readonly Commitment[], end: string, external: readonly string[],
   returns: readonly Coverage[] = []) {
   const missing: { modality: string; weekStart: string; issue: string }[] = [];
   for (const entry of returns) {
     const { modality, weekStart } = entry;
     if (!external.includes(modality) && !items.some((item) => item.modality === modality && item.from && item.until &&
-      dueInWeek(item, weekStart, end) && ("metric" in entry ? matches(item, entry) : modality !== "strength" || item.metric !== "minutes"))) {
+      dueInWeek(item, weekStart, end) && (!("metric" in entry) || matches(item, entry)))) {
       if (!missing.some((gap) => gap.modality === modality && gap.weekStart === weekStart))
         missing.push({ modality, weekStart, issue: `return:${modality}` });
-    }
-  }
-  const lifting = items.filter((item) => item.modality === "strength");
-  for (const weekStart of weeks) {
-    const due = lifting.filter((item) => dueInWeek(item, weekStart, end));
-    if (due.some((item) => item.metric === "minutes") && !due.some((item) => item.minimum > 0 && item.metric !== "minutes")) {
-      missing.push({ modality: "strength", weekStart, issue: "strengthWork" });
     }
   }
   return missing;
@@ -282,11 +278,10 @@ export function missingCoverage(items: readonly Commitment[], weeks: readonly st
 
 export function strategyErrors(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
   returns: readonly Coverage[] = []) {
-  const errors = new Set(missingCoverage(items, weeks, end, external, returns).map((gap) => gap.issue));
+  const errors = new Set(missingCoverage(items, end, external, returns).map((gap) => gap.issue));
   for (const item of items) {
     if (!validRange(item, weeks, end)) errors.add("dates");
     if (external.includes(item.modality)) errors.add("external");
-    if (item.modality === "strength" && ["fullBodySessions", "sessions", "trainingDays"].includes(item.metric) && !item.slotMinutes) errors.add("slot");
     if (JSON.stringify(item).includes("{{")) errors.add("reference");
     if (item.metric === "longestMetres" && item.modality !== "swim") errors.add("distance");
     if (item.metric === "longestMetres" && item.day) errors.add("distanceDay");
@@ -297,13 +292,20 @@ export function strategyErrors(items: readonly Commitment[], weeks: readonly str
 
 /** The programme may add detail but cannot replace a strategy decision with
  * a weaker check or count the same prescription twice. */
-export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonly Commitment[]) {
+export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonly Commitment[], inherited: readonly PhaseIntent[] = []) {
   return phases.map((phase) => {
     const required = items.filter((item) => item.from && item.until && item.from <= phase.until && item.until >= phase.from &&
       (item.timing === "weekly" || item.until <= phase.until));
     if (!items.length) return phase;
     const checks = [...required];
-    for (const extra of phase.commitments ?? []) {
+    let extras = phase.commitments ?? [];
+    if (required.length && inherited.includes(phase) && extras.length) {
+      const weeks: string[] = [];
+      for (let week = phase.from; week <= phase.until; week = addDaysToYmd(week, 7)) weeks.push(week);
+      extras = omitWeeks(extras, weeks, phase.until, (extra, week) => required.some((item) =>
+        dueInWeek(item, week, phase.until) && (conflicts(item, extra) || sameMeasure(item, extra))));
+    }
+    for (const extra of extras) {
       const match = checks.find((item) => sameMeasure(item, extra) && item.timing === extra.timing &&
         item.minimum === extra.minimum && item.sets === extra.sets && item.reps === extra.reps &&
         item.restSeconds === extra.restSeconds &&

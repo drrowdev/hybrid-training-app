@@ -46,10 +46,11 @@ export const routineLoadComparison = (text: string): boolean =>
   || /\d+ min is \d+\.\d+ times the mean of the four weeks before \(\d+\); the [\d.]+ guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four\.$/.test(text);
 
 /** Keep routine volume comparisons in the revision audit, not the athlete's messages. */
-export function riseWarnings(now: Revision, options: { before?: Revision; until: string }): string[] {
+export function riseWarnings(now: Revision, options: { before?: Revision; until: string; includeRamps?: boolean }): string[] {
   return now.warnings.flatMap((finding) => {
     if (!isRiseWarning(finding) || options.before?.warnings.includes(finding)) return [];
-    if (/^(?:progression\/(?:(?:total|strength|run|hyrox|swim|bike)_ramp|acute_chronic)|audit\/week_ramp): /.test(finding)) return [];
+    if (/^(?:progression\/acute_chronic|audit\/week_ramp): /.test(finding)) return [];
+    if (!options.includeRamps && /^progression\/(?:total|strength|run|hyrox|swim|bike)_ramp: /.test(finding)) return [];
     const day = finding.match(/\d{4}-\d{2}-\d{2}/)?.[0];
     if (day ? day < now.facts.start || day >= options.until : !finding.startsWith("audit/load_jump_from_baseline:")) return [];
     let text = finding.replace(CHECK_REASON, "");

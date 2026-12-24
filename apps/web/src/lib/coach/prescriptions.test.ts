@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
+import { decisionsFor, phaseChecks, sessionCheck, strengthDetailDue } from "./coach-decisions";
 import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, primaryDecisions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
@@ -117,6 +117,10 @@ describe("strategy through prescription and delivery", () => {
     const merged = distinctPrescriptions(rows, weeks, end);
     expect(merged).toEqual(prescriptions.parse([swim, lift]));
     expect(rows).toEqual(snapshot);
+    const explained = distinctPrescriptions([rows[0]!, { ...rows[0]!, why: "Keep the pool booking." }], weeks, end);
+    expect(explained).toHaveLength(1);
+    expect(explained[0]?.why).toContain(rows[0]!.why);
+    expect(explained[0]?.why).toContain("Keep the pool booking.");
     for (const week of weeks.slice(0, 3)) {
       expect(decisionsFor(bindPrescriptions(original.intents, merged), week).map((item) => item.modality)).toEqual(["swim", "strength"]);
     }
@@ -154,7 +158,8 @@ describe("strategy through prescription and delivery", () => {
     expect(check([lift, { ...swim, from: weeks[1] }])).toEqual(["return:swim"]);
     expect(check([lift, swim, pause])).toContain("overlap");
     expect(check([lift, swim, { ...swim, check: { ...swim.check, minimum: 1500 } }])).toContain("overlap");
-    expect(check([{ ...lift, slotMinutes: null }, swim])).toContain("slot");
+    expect(check([{ ...lift, slotMinutes: null }, swim])).toEqual([]);
+    expect(strengthDetailDue(prescriptions.parse([{ ...lift, slotMinutes: null }]))).toBe("duration");
     expect(check([lift, { ...swim, until: "2027-01-29" }])).toContain("dates");
     expect(strategyErrors(prescriptions.parse([bike]), weeks, end, ["bike"])).toContain("external");
     expect(prescriptions.safeParse([{ ...lift, check: { ...lift.check, minimum: 0 } }]).success).toBe(false);
@@ -162,12 +167,28 @@ describe("strategy through prescription and delivery", () => {
 
   it("DC-K4: compares lifting work by weeks covered, not identical start and end dates", () => {
     const time = { ...lift, slotMinutes: null, check: { ...lift.check, metric: "minutes", minimum: 90 } };
-    const check = (items: object[]) => strategyErrors(prescriptions.parse([time, ...items]), weeks, end, []);
+    const check = (items: object[]) => {
+      const rows = prescriptions.parse([time, ...items]);
+      expect(strategyErrors(rows, weeks, end, [])).toEqual([]);
+      const bound = bindPrescriptions(original.intents, rows);
+      return weeks.slice(0, 3).filter((week) => strengthDetailDue(decisionsFor(bound, week)));
+    };
     const opening = { ...lift, until: "2027-01-24" };
     const rest = { ...lift, from: weeks[1] };
     expect(check([opening, rest])).toEqual([]);
-    expect(check([opening, { ...rest, from: weeks[2] }])).toContain("strengthWork");
-    expect(check([{ ...lift, check: { ...lift.check, timing: "phaseEnd" } }])).toContain("strengthWork");
+    expect(check([opening, { ...rest, from: weeks[2] }])).toEqual([weeks[1]]);
+    expect(check([{ ...lift, check: { ...lift.check, timing: "phaseEnd" } }])).toEqual(weeks.slice(0, 2));
+    expect(check([])).toEqual(weeks.slice(0, 3));
+  });
+
+  it("DC-K4: supersedes only the inherited sport and week, never a competing new decision", () => {
+    const inherited = [{ ...original.intents[0]!, commitments: prescriptions.parse([lift, swim]) }];
+    const change = prescriptions.parse([{ ...lift, from: weeks[1], until: "2027-01-31", check: { ...lift.check, minimum: 1 } }]);
+    const result = bindPrescriptions(inherited, change, inherited);
+    expect(weeks.slice(0, 3).map((week) => decisionsFor(result, week).filter((item) => item.modality === "strength").map((item) => item.minimum)))
+      .toEqual([[2], [1], [2]]);
+    expect(decisionsFor(result, weeks[1]!)).toContainEqual(inherited[0]!.commitments[1]);
+    expect(decisionSections(bindPrescriptions(inherited, change), primaryDecisions(change, weeks, end))).toBeNull();
   });
 
   it("DC-K4: a pause takes effect immediately, expires, and is not the same as optional work or a recovery label", () => {

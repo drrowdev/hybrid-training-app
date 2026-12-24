@@ -312,7 +312,7 @@ export type PreviewView = {
   activity?: { details: { label: string; value: string }[]; splits: { label: string; time: string }[] };
   title: string;
   /** ok: understood; ask: what the coach still needs to know; warn: not taken, or worth looking at before applying. */
-  lines: { tone: "ok" | "ask" | "warn"; text: string }[];
+  lines: { tone: "ok" | "ask" | "warn"; text: string; material?: true }[];
   /** Why the change cannot be applied, when it cannot. */
   blocked: string | null;
   ahead: AheadView | null;

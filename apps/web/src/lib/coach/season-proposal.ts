@@ -20,7 +20,7 @@ import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./
 import { planningChecks, scheduledChecks } from "./planning-checks";
 import { postRaceContext, raceDateConflict, returnReductions, returnWarnings } from "./post-race";
 import { rebuildReview } from "./rebuild-review";
-import { DECISION_GUIDANCE, decisionWarnings, missingDecisions, shortfall } from "./coach-decisions";
+import { DECISION_GUIDANCE, decisionTarget, decisionWarnings, decisionsFor, missingDecisions, shortfall, strengthDetailDue } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { providerFailureCode, type CoachResult } from "./provider";
@@ -188,7 +188,7 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-export function seasonPreview(before: Revision, after: Revision, input: { completed?: PreviewRecord["completed"]; suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[] }): PreviewRecord {
+export function seasonPreview(before: Revision, after: Revision, input: { completed?: PreviewRecord["completed"]; suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; material?: readonly string[]; direction: string[] }): PreviewRecord {
   const { completed } = input;
   const projected = (revision: Revision): Revision => !completed ? revision : { ...revision, skeleton: {
     ...revision.skeleton, weeks: revision.skeleton.weeks.map((week) => week.weekStart === completed.weekStart
@@ -203,6 +203,8 @@ export function seasonPreview(before: Revision, after: Revision, input: { comple
   const ahead = first ? aheadOf(head, now, first, differences.at(-1)?.weekStart, head.facts.start) : [];
   const scope = scopeLine(head, now, differences);
   const detail = detailedDifferences(now.facts.start, differences);
+  const material = new Set(input.material);
+  const warnings = new Set([...material, ...newFindings(head, now).map((text) => text.replace(CHECK_REASON, "")), ...(input.reviewed ?? [])]);
   return {
     title: "Proposed change",
     ...(input.completed && ahead.some((week) => week.weekStart === input.completed?.weekStart) ? { completed: input.completed } : {}),
@@ -212,9 +214,7 @@ export function seasonPreview(before: Revision, after: Revision, input: { comple
       ...input.tradeoffs.filter((text) => text.trim() !== input.suggestion?.trim()).map((text) => line("ok", text)),
       ...(scope ? [line("ok", scope)] : []),
       ...input.direction.map((text) => line("ok", text)),
-      // Without the name of the check.
-      ...newFindings(head, now).map((text) => line("warn", text.replace(/^[a-z_]+\/[a-z_]+: /, ""))),
-      ...(input.reviewed ?? []).map((text) => line("warn", text)),
+      ...[...warnings].map((text) => material.has(text) ? { ...line("warn", text), material: true as const } : line("warn", text)),
     ],
     blocked: null,
     ahead: ahead.length > 0 ? ahead : null,
@@ -512,7 +512,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
     const scoped = detailPhases(replacement, facts.start);
-    const written = overwritePhases(phasesFrom(head.intents, head.facts.start), scoped);
+    const inherited = phasesFrom(head.intents, head.facts.start);
+    const written = overwritePhases(inherited, scoped);
     if ("errors" in written) {
       if (!assessment) return { status: "refused", reasons: written.errors, costUsd };
       const failure = reject("boundaries");
@@ -526,7 +527,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         level.peakWeekMinutes !== undefined || level.sessionsPerWeek !== undefined || level.longestSessionMinutes !== undefined)) : [];
     const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start).map((dose) =>
       dose.basis !== "assumed" ? dose : guides.find((guide) => guide.event === dose.event && guide.modality === dose.modality) ?? dose);
-    const phases = bindPrescriptions(written.phases, required);
+    const phases = bindPrescriptions(written.phases, required, inherited);
     const candidate: RoadmapCandidate = { ...proposed, phases, ...(doses.length > 0 ? { doses } : {}) };
 
     const basis = basisOf(head.id, state.intake);
@@ -568,8 +569,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const reductions = returnWarnings(reduced, grounded);
     const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
       guides.some((guide) => !doses.includes(guide)));
-    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions, ...progression,
-      ...(ignoredGuide ? [{ weekStart: facts.start, warning: "An event estimate could not replace an existing assumption. Use only the existing event, sport and units." }] : [])]);
+    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions, ...progression]);
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { plan: { prescription, previous: read.candidate } } : {});
       if (failure) return failure;
@@ -587,8 +587,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // A field repair is not a review of the calculated weeks. If it ran
     // first, give the programme writer its one remaining correction.
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
-    const contradictory = ignoredGuide || (required.length && prescription?.commitments.some(({ basis, decision }) =>
-      basis === "calculated" && !decision.tradeoff && decision.from));
+    const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
+      basis === "calculated" && !decision.tradeoff && decision.from);
     if (prescription && (!repair || patchedFirst) && needsCorrection(prescription)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };
@@ -610,6 +610,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const direction = phaseChanges(head, now);
     const lost = missingDecisions(detailPhases([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], facts.start), now.intents);
     const tradeoffs = [
+      ...(ignoredGuide ? ["I couldn’t verify a proposed event estimate, so I left it out."] : []),
       ...(replacementSwims
         ? ["Review the replacement swims with your next weekly plan before approving them."] : []),
       ...progression.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
@@ -663,12 +664,28 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: nearChanges.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
       : undefined;
 
+    const liftingNotes = new Map<string, string[]>();
+    for (const { weekStart, minutes } of now.skeleton.weeks) {
+      if (weekStart > detailUntil || weekStart < facts.start || facts.externalPrograms?.some((item) => item.modality === "strength")) continue;
+      const due = decisionsFor(now.intents, weekStart);
+      const detail = strengthDetailDue(due);
+      const frequency = due.filter((item) => item.modality === "strength" && ["sessions", "trainingDays", "fullBodySessions"].includes(item.metric));
+      const retained = weeklyDecisions.some((item) => item.weekStart === weekStart && item.modality === "strength" && item.metric === "minutes");
+      const note = detail === "sessions" ? "The weekly plan will set the number of strength sessions."
+        : detail === "duration" || (retained && frequency.length)
+        ? `Strength: ${frequency.map(decisionTarget).join("; ")}. ${minutes.strength} min available.${detail ? " Session lengths still need checking." : ""}` : null;
+      if (note) liftingNotes.set(note, [...(liftingNotes.get(note) ?? []), weekStart]);
+    }
+    const consequences = [...tradeoffs, ...prescriptionWarnings(prescription), ...(reviewed?.lines ?? []),
+      ...introduced.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
+      ...[...liftingNotes].map(([note, dates]) => `${dates.join(", ")}: ${note}`)];
+    const preview = seasonPreview(head, now, { completed, suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion,
+      direction, tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day,
+      material: stage ? [...consequences, ...riseWarnings(now, { before: head, until: addDaysToYmd(detailUntil, 1), includeRamps: true })] : [],
+      reviewed: [...consequences, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`))] });
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced, [], decisions),
-      proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
-        preview: seasonPreview(head, now, { completed, suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion, direction,
-          tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),
-            ...tradeoffs, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
+      proposal: { basis, scheduleKey: scheduleKey(now, preview.lines), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}), preview },
     };
   }
 }
