@@ -43,13 +43,15 @@ export function eventProgressionGaps(after: Revision) {
 }
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
-export function scheduleKey(revision: Revision) {
+export function scheduleKey(revision: Revision, lines: readonly { text: string; material?: true }[] = []) {
   const swims = longestSwimByWeek(revision.intents, revision.skeleton.weeks, revision.facts.swimming);
   const weeks = revision.skeleton.weeks.map((week) =>
     [week.weekStart, week.kind, week.race, week.longRide, swims.get(week.weekStart), ...MODALITIES.map((key) => week.minutes[key])]);
   const direction = revision.intents.map(({ from, until, objective, raceFocus }) =>
     [from, until, objective, raceFocus?.source, raceFocus?.quote, raceFocus?.why]);
   const checks = revision.intents.map((phase) => commitments.parse(phase.commitments ?? []));
+  const material = lines.filter((line) => line.material).map((line) => line.text);
+  if (material.length) return stableId([weeks, direction, checks, material]);
   return stableId(checks.some((items) => items.length) ? [weeks, direction, checks] : [weeks, direction]);
 }
 

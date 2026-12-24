@@ -7282,3 +7282,7 @@ DC-K4, ADR 0125: after independent critique, new comparisons include the same co
 ## [2026-12-24] fix | Write season advice and dated checks together
 
 DC-K4, ADR 0125: two responses of 91 and 59 tokens signalled more work without hitting the provider limit. Removed routine translation and model-controlled pagination. The programme receives validated grouped decisions; summaries come from the resolved checks. Offline scenarios cover duplicate hints, unresolved coverage, explicit cutoffs, saved advice and legacy checkpoints. No live assessment was run for this change.
+
+## [2026-12-24] fix | Preserve analysis and defer workout detail to weekly planning
+
+DC-K4, DC-P4, ADR 0125: separate binding promises from return comparisons and unresolved strength detail. Preserve valid groups and lock the dose during calendar repair. Show material consequences before approval. Six offline comparisons against f522166b preserved every previous athlete-stage input and instruction while adding dated workload references. This checks evidence availability, not live model judgment.

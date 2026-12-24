@@ -122,6 +122,15 @@ describe("commitment verification", () => {
     expect(sessionCheck(swim, week, [{ ...scheduled, metres: 1600 }], "scheduled").status).toBe("partial");
   });
 
+  it("DC-K4: returns actual session frequency without assuming unobserved weeks were missed", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    head.intents[0]!.commitments = [{ ...decision, modality: "strength", metric: "minutes", minimum: 60 }];
+    const history = (covered: string) => decisionHistory({ revisions: [head] }, "2027-01-25", covered, [],
+      [25, 35].map((minutes) => ({ day: week, date: week, modality: "strength" as const, minutes })), {});
+    expect(history("2027-01-24")[0]).toMatchObject({ strengthSessions: { scheduled: null, logged: 2 }, logged: { status: "fulfilled" } });
+    expect(history(week)[0]).toMatchObject({ strengthSessions: { logged: null }, logged: { status: "unknown" } });
+  });
+
   it("uses the decision in force for each week, separates delivery from exposure and respects sync gaps", () => {
     const before = structuredClone(headOf(roadmap.roadmap));
     before.intents[0]!.commitments = [decision];

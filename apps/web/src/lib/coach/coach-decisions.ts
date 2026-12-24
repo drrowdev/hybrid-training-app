@@ -126,6 +126,16 @@ export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) 
   return phase?.commitments?.filter((item) => dueInWeek(item, weekStart, phase.until)) ?? [];
 }
 
+/** A time allocation is not a session count. Resolve the missing detail
+ * when writing the actual week, without inferring a split from minutes. */
+export function strengthDetailDue(decisions: readonly Commitment[]) {
+  const work = decisions.filter((item) => item.modality === "strength" && item.minimum > 0);
+  if (!work.length) return null;
+  if (work.every((item) => item.metric === "minutes")) return "sessions" as const;
+  return work.some((item) => ["trainingDays", "sessions", "fullBodySessions"].includes(item.metric) && !item.slotMinutes)
+    ? "duration" as const : null;
+}
+
 export function missingDecisions(previous: readonly PhaseIntent[], next: readonly PhaseIntent[]) {
   return previous.flatMap((phase) => (phase.commitments ?? []).filter((item) => {
     const from = item.from && item.from > phase.from ? item.from : phase.from;

@@ -78,6 +78,22 @@ it("DC-K4: gives the layout writer a sport-specific gap alongside the accepted w
   expect((await context.store.state())!.roadmap).toEqual(roadmap);
 });
 
+it("DC-K4: leaves session count to the weekly writer for a time-only strength decision and checks the delivered time", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const decision = { metric: "minutes", modality: "strength", minimum: 90, timing: "weekly",
+    why: "Restore time for lifting.", expected: "Maintain strength.", review: "Compare working loads." } as const;
+  headOf(accepted.roadmap).intents[0]!.commitments = [decision];
+  await context.store.saveState({ roadmap: accepted });
+  let attempt = 0;
+  context.answer(async () => result(++attempt === 1 ? answer({ Thu: [] }) : answer()));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.briefOf().training.week).toMatchObject({ strengthDetailDue: "sessions", decisions: [decision] });
+  expect(context.calls).toHaveLength(2);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(saved?.layout.days.Thu[0]?.modality).toBe("strength");
+});
+
 it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {
   const context = await setup();
   const accepted = structuredClone(roadmap);

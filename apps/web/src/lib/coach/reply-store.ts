@@ -251,7 +251,9 @@ function statementOf(row: unknown): StoredReply | null {
 }
 
 function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
-  return isRow(value) && (value["tone"] === "ok" || value["tone"] === "ask" || value["tone"] === "warn") && typeof value["text"] === "string" ? { tone: value["tone"], text: value["text"] } : null;
+  if (!isRow(value) || typeof value.text !== "string") return null;
+  if (value.tone === "warn") return { tone: "warn", text: value.text, ...(value.material === true ? { material: true as const } : {}) };
+  return value.tone === "ok" || value.tone === "ask" ? { tone: value.tone, text: value.text } : null;
 }
 const linesOf = (value: unknown): PreviewRecord["lines"] => (Array.isArray(value) ? value.flatMap((entry) => { const line = lineOf(entry); return line ? [line] : []; }) : []);
 

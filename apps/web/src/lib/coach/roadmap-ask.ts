@@ -19,14 +19,14 @@ import { RISE_EVIDENCE } from "./rise";
 import { currentInterruption, interruptionForBrief, recentAsRead } from "./interruption";
 import { eventPreparation } from "./season-account";
 import type { Skeleton } from "./progression-skeleton";
-import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, type Figure } from "./figure";
+import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, workloadFigures, type Figure } from "./figure";
 import { KIND_WORD } from "./week-words";
 import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
 import { detailPhases, HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
-import { DECISION_GUIDANCE } from "./coach-decisions";
+import { CHECK_GUIDANCE, DECISION_GUIDANCE } from "./coach-decisions";
 import { splitCommitments, type RepairItem } from "./commitment-repair";
 import { RETURN_GUIDANCE, type PostRace } from "./post-race";
 import { REBUILD_GUIDANCE, type rebuildReview } from "./rebuild-review";
@@ -37,7 +37,8 @@ import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
  * week is at its end. It names no sport, event or program: what an event asks of this athlete is for the coach to say from their data. What the
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
-export const ROADMAP_SYSTEM = [
+function roadmapSystem(staged: boolean) {
+  return [
   REBUILD_GUIDANCE,
   EXERCISE_AUTHORITY_RULE,
   PLAN_FROM_EVIDENCE,
@@ -57,7 +58,9 @@ export const ROADMAP_SYSTEM = [
   `The application works the weeks out from your targets and says what it changed: each phase's weeks step in a straight line from where the athlete is to the phase's targets. How fast a week rises is yours to propose from the athlete's own record, the doses and what each modality asks, running and impact work carrying more risk per minute than riding. The application never cuts or refuses a week for rising fast: it warns the athlete of a rise above 15% (10% for running) on the larger of the two weeks before it, and of a week above ${RISE_EVIDENCE.acuteChronic.ratio} times the mean of the four weeks before it: guidelines with little support for this athlete, so a phase that climbs faster says why in its objective, in terms of this athlete's weeks. A week also never goes over roadmap.weeklyTime.limitMinutes when the athlete gave one, never below what is held, and a ride is never longer than roadmap.longestSessionMinutes.bike when it is given or than roadmap.longestRideShareOfWeek.share of that week's bike minutes, so a long ride needs weeks of riding that much longer than it. A phase too short for its targets climbs faster than it should: make the phases long enough to arrive, and say in the objective what the phase reaches. When the athlete gave no weekly limit (roadmap.weeklyTime.limit says none set) nothing caps a week but your targets: how big the weeks get is yours to propose from their history and the doses, and weeklyTime.bestFourWeeksInARowMinutes is what they have sustained so far, not a ceiling. Say in assumptions how much time a week you planned for and where that comes from. Dates in roadmap.unavailable are taken out of the weeks they fall in by the application; do not plan around them.`,
   "protect names the modalities a phase must not give up first when the athlete's time turns out to be shorter than roadmap.weeklyTime, as it may when they say so later: the application then takes minutes from the other modalities, in proportion, before it touches these. Name what the phase is for and not everything; leave it out when the phase has no priority.",
   "roadmap.focus, when present, is what the athlete said they want of a sport across the season (stated): build is for the sport's typical week to rise across the phases as far as their time and the weekly steps allow, maintain is for it to stay where it is now, and pause is for it to go down to what is held and stay there. Plan the phases from it, and say in tradeoffs where a sport they asked to build cannot rise and why. When a maintain or a pause has an until, it holds up to and including that day: from the week after it the sport is yours to decide again, so plan how it comes back, in steps the weeks allow. The application holds a paused sport to what is held and a maintained one to where it is now for the days it covers, and tells the athlete when a sport they asked to build does not rise. A sport that is not in roadmap.focus is yours to decide from their events and record.",
-  "doses: for each event with priority A or B, say what it asks of this athlete in the modality it is done in (an event done in more than one, which its legs list, gets a dose for each), as a minimum (the least it is reasonable to arrive prepared with) and a recommended level, each as longestSessionMinutes (the longest single session), peakWeekMinutes (the busiest week before the event) and sessionsPerWeek (in that week), whichever of these apply, with basis and a sentence or two of why in plain words for the athlete. An event that has a course in roadmap.events carries its lengths and where each comes from, or says it is not known, in which case you do not assume one; how long it takes this athlete is unknown unless expectedMinutes is given. Give no verdict on whether the athlete can do the event. The application measures the weeks against your doses and tells the athlete where they fall short; the weeks are not worked out from them, so set the phases by what you judge this athlete can fit and not to make the doses come out.",
+  (staged ? "Review existing event estimates; return only justified replacements for assumed guides, with their premises. " :
+    "doses: for each event with priority A or B, say what it asks of this athlete in the modality it is done in (an event done in more than one, which its legs list, gets a dose for each), as a minimum (the least it is reasonable to arrive prepared with) and a recommended level, each as longestSessionMinutes (the longest single session), peakWeekMinutes (the busiest week before the event) and sessionsPerWeek (in that week), whichever of these apply, with basis and a sentence or two of why in plain words for the athlete. ") +
+    "An event that has a course in roadmap.events carries its lengths and where each comes from, or says it is not known, in which case you do not assume one; how long it takes this athlete is unknown unless expectedMinutes is given. Give no verdict on whether the athlete can do the event. The application measures the weeks against your doses and tells the athlete where they fall short; the weeks are not worked out from them, so set the phases by what you judge this athlete can fit and not to make the doses come out.",
   "An event with buildTo in roadmap.events is one the athlete has chosen to be built towards your minimum or your recommended dose for it: set the weeks before it so that they reach that level as far as the athlete's time and what they have told you allow, and say in the tradeoffs where they cannot and why. roadmap.earlierDoses are the doses you gave before: keep each unless the athlete's record or words have changed, and when you change one say why in it.",
   "Compare recentWeeksMinutes with history by sport. Gaps mean no logged work, not confirmed inactivity or detraining. interruption is an assumed restart, not a limit. Check preparation in the accepted weeks against the new goal, recent work and prior sustained training. If proposing a build, make it visible in the phase targets; otherwise state the constraint and tradeoff. Missing routine feedback alone is not a constraint. Respect open symptoms, declining performance, limits and tapers.",
   `roadmap.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
@@ -68,9 +71,12 @@ export const ROADMAP_SYSTEM = [
   "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. Otherwise replace only affected whole phases, preserving their outer dates even when splitting or combining them. Omit unchanged phases. Compare revising.lived with current, athleteSaid, coachSuggested and yourEarlierTradeoffs. In revising.conversation the athlete’s latest statement on each issue wins; symptoms stay open until they say otherwise. Your own questions are not symptoms. Do not extrapolate a temporary reduction across the season without supporting evidence. Address new event demands from startsOn or the first remaining week, preserving other events and tapers. Explain changes, evidence duration and compromises in tradeoffs, including any gap between progression and event demands. Do not infer recovery or change earlierDoses to fit.",
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
   HORIZON_GUIDANCE,
-  DECISION_GUIDANCE,
+  staged ? `Existing strategy decisions carry forward. Only additional promises need new phase commitments. ${CHECK_GUIDANCE}` : DECISION_GUIDANCE,
   "Commitments are positive minimums only. For recovery, optional work or a temporary omission with no minimum, leave that check out and explain the decision and review trigger in the objective or tradeoffs. A zero phase target is distinct from a commitment. Never add a session to satisfy the format.",
 ].join("\n");
+}
+export const ROADMAP_SYSTEM = roadmapSystem(false);
+export const PROGRAMME_SYSTEM = roadmapSystem(true);
 
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>
   `Write the roadmap from ${task.start} to ${task.to} as the system instructions describe. Today is ${task.today}.`;
@@ -188,7 +194,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     },
     ...(shownProgress.garmin || response.garmin || input.rideHistory?.longestOnRecord ? { garmin: {
       ...(input.rideHistory?.longestOnRecord ? { rideHistory: { ...input.rideHistory, windowDays: RIDING_DAYS, basis: "measured" } } : {}),
-      progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...rideRecordFigures(input.rideHistory), ...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]),
+      progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...rideRecordFigures(input.rideHistory), ...performance.garmin, ...swimFigures(input.progress?.swim?.weeks),
+        ...workloadFigures(input.progress?.athleteProfile)]),
     } } : {}),
     ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health }, ...figures(performance.health) } } : {}),
   };

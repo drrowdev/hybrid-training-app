@@ -186,7 +186,7 @@ export function previewViewOf(record: PreviewRecord, status: PreviewView["status
   const lines: PreviewView["lines"] = [];
   const changes: NonNullable<PreviewView["phaseChanges"]> = [];
   for (const line of record.lines) {
-    if (line.tone === "warn" && routineLoadComparison(line.text)) continue;
+    if (line.tone === "warn" && !line.material && routineLoadComparison(line.text)) continue;
     const text = dated(line.text);
     // Old proposals stored their phase descriptions as dated lines. Keep
     // unrecognised lines, questions and actionable warnings in the main card.

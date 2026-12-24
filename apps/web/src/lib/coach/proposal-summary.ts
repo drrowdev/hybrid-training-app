@@ -160,7 +160,7 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
 
 /** Keep planning checks in the saved proposal, not in the athlete's review. */
 export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel) {
-  const lines = record.lines.filter((line) => line.tone !== "warn").map((line) => ({ ...line }));
+  const lines = record.lines.filter((line) => line.tone !== "warn" || line.material).map((line) => ({ ...line }));
   const cleaned = { ...record, lines };
   const parsed = phasesOf(proposal.candidate.phases);
   if (!parsed || (!proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };
