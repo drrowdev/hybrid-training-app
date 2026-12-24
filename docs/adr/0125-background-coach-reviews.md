@@ -282,3 +282,17 @@ select the sport before its measures, restricting swim distance, long rides
 and full-body work to the corresponding sports. Preserve runtime validation
 for older responses and unstructured fallbacks. An overlap choice receives
 the recommendation and only the relevant sport explanations.
+
+**2026-12-24 — distinguish optional exposure from delivery (DC-K4).**
+Resolve commitments against the week and revision they govern. Optional
+time remains visible but does not create a deficit, an event frequency
+requirement or a reason to displace a required workout. Preserve issued
+swims and externally set sessions. Keep event guidance for the legs still
+being coached. Flag a build objective that depends on optional or paused
+practice for review, without inventing a required dose.
+
+Review the latest week for each measure, retaining concurrent doses.
+Separate incomplete coverage, no log, stated absence and logged exposure.
+An optional session can support an adjustment without proving compliance.
+Progression needs a fulfilled commitment and measured evidence; judging
+comparability and the response remains the Coach's responsibility.

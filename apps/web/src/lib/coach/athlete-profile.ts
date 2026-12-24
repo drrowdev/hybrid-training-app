@@ -3,7 +3,8 @@ import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS } from "./effort-facts";
 import { EFFORT_MIN_SESSIONS, medianRating } from "./effort-ratings";
 import { eventLegs } from "./events";
-import { AHEAD_WEEKS, prescribedFor } from "./lived-vs-roadmap";
+import { AHEAD_WEEKS, revisionForWeek } from "./lived-vs-roadmap";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
 import type { LoadWeek } from "./load-fusion";
 import type { ModalityProgress } from "./modality-progress";
 import { MODALITIES } from "./progression-eval";
@@ -57,10 +58,11 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
   const from = addDaysToYmd(next[0]!.weekStart, -7 * AHEAD_WEEKS);
   const recent = Array.from({ length: AHEAD_WEEKS }, (_, i) => {
     const date = addDaysToYmd(from, i * 7);
-    const planned = prescribedFor(roadmap, date);
+    const revision = revisionForWeek(roadmap, date);
+    const planned = revision?.skeleton.weeks.find((week) => week.weekStart === date);
     const logged = historyByDate.get(date);
-    return planned && logged && !planned.race && (planned.kind === "build" || planned.kind === "return")
-      ? { date, planned, logged } : null;
+    return revision && planned && logged && !planned.race && (planned.kind === "build" || planned.kind === "return")
+      ? { date, planned, logged, discretionary: discretionarySports(decisionsFor(revision.intents, date)), unavailable: revision.unavailable } : null;
   });
   if (recent.some((row) => !row)) return [];
   const covered = recent.filter((row) => row !== null);
@@ -77,7 +79,9 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
     const future = builds.map((week) => week.minutes[modality]);
     const objectives = priorities.filter((event) => eventLegs(event).some((leg) => leg === modality));
     const relevant = focus === "build" || objectives.length > 0;
-    const missed = planned.every((minutes, i) => logged[i]! < minutes && materialWeekGap(logged[i]!, minutes));
+    const missed = planned.every((minutes, i) => !covered[i]!.discretionary.has(modality) &&
+      !unavailableShare(covered[i]!.unavailable, modality, covered[i]!.date) &&
+      logged[i]! < minutes && materialWeekGap(logged[i]!, minutes));
     const met = planned.every((minutes, i) => minutes > 0 && logged[i]! >= minutes);
     const flat = future.every((minutes) => minutes <= logged.at(-1)!);
     const noExposure = relevant && !future.some(Boolean);

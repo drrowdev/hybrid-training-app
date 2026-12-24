@@ -36,13 +36,15 @@ export function workloadFigures(profile: ModalityProgress["athleteProfile"]): Fi
     }]));
 }
 
-export function plannedFigures(weeks: readonly { weekStart: string; minutes: Partial<ModalityMinutes> }[]) {
-  return weeks.slice(0, 2).flatMap(({ weekStart, minutes }, index) =>
+export function plannedFigures(weeks: readonly { weekStart: string; minutes: Partial<ModalityMinutes>; optional?: readonly (keyof ModalityMinutes)[] }[]) {
+  return weeks.slice(0, 2).flatMap(({ weekStart, minutes, optional: sports }, index) =>
     Object.entries(KIND_WORD).flatMap(([key, sport]): Figure[] => {
-      const value = minutes[key as keyof ModalityMinutes];
+      const modality = key as keyof ModalityMinutes;
+      const value = minutes[modality];
+      const optional = sports?.includes(modality);
       return value && value > 0 ? [{
-        metric: `${key}Plan${index}`, value, unit: "min", period: weekStart, basis: "derived", premise: `accepted ${sport} week`,
-        phrase: `${minutesText(value)} of ${sport} planned for the week of ${weekStart}`,
+        metric: `${key}Plan${index}`, value, unit: "min", period: weekStart, basis: "derived", premise: `accepted ${sport} ${optional ? "option" : "week"}`,
+        phrase: `${minutesText(value)} ${optional ? `available for optional ${sport}` : `of ${sport} planned`} for the week of ${weekStart}`,
       }] : [];
     }));
 }

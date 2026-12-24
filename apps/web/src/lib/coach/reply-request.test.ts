@@ -708,7 +708,7 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_proposals).toHaveLength(1);
   });
 
-  it("DC-K4: keeps frequency without inventing a duration and discards an unusable event estimate", async () => {
+  it.each(["warning", "decision", "removed warnings"])("DC-K4: keeps frequency without inventing duration and refuses changed approval content: %s", async (edit) => {
     const { start, deliver, deliveries, ask, replies, status, tables, deps } = await background();
     const scope = { from: first.from, until: first.until, check: { ...frequency, metric: "fullBodySessions" } };
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
@@ -727,7 +727,9 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
     const row = tables.coach_proposals![0]!;
     const items = JSON.parse(JSON.stringify(row.items));
-    items[0].preview.lines = items[0].preview.lines.filter((line: { material?: boolean }) => !line.material);
+    if (edit === "removed warnings") items[0].preview.lines = items[0].preview.lines.filter((line: { material?: boolean }) => !line.material);
+    else if (edit === "warning") items[0].preview.lines.find((line: { material?: boolean }) => line.material).text = "Changed trade-off.";
+    else items[0].candidate.phases[0].commitments[0].minimum = 1;
     row.items = items;
     expect((await applyRequest(deps, { proposalId: saved!.id })).body.kind).toBe("stale");
   });

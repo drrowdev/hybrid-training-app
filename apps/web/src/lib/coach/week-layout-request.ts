@@ -39,7 +39,7 @@ import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
-import { decisionWarning, decisionsFor, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
+import { decisionWarning, decisionsFor, discretionarySports, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
@@ -170,6 +170,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
   }
   const raw = exported.payload;
+  const decisions = decisionsFor(head.intents, weekStart);
+  const noPractice = discretionarySports(decisions);
+  for (const decision of decisions) if (decision.metric === "pause") noPractice.add(decision.modality);
   const needsSwims = writable && !isExternallyProgrammed(state.intake, "swim");
   let swimPlan = swimPlanWeek(raw, weekStart, today);
   const pendingSwim = (entries: Awaited<ReturnType<typeof readSwim>>) => entries.filter((entry) =>
@@ -180,7 +183,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   };
   let standingSwim = pendingSwim(proposed ?? []);
   const reviseSwim = needsSwims && swimPlan && swimRevisionOf(state.roadmap.roadmap, raw, weekStart, today);
-  if ((!swimPlan || reviseSwim) && needsSwims) {
+  if ((!swimPlan || reviseSwim) && needsSwims && !noPractice.has("swim")) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
     if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
     if (!standingSwim && (deps.scheduled || reviseSwim) && deps.scheduledSwim && (week.minutes.swim ?? 0) > 0) {
@@ -261,7 +264,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // the record clearly says its runs are not (`runsUsuallyHard`).
   const runsByDay = externalRuns ? observedRunsByDay(raw, { asOf: today, rules: watchRulesFromIntake(state.intake) }) : {};
   // What the week owes the events it trains for, once: the coach is told it and every layout is read against it. A quality run someone else sets counts as one of the week's hard sessions on its day.
-  const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, external: externalPrograms.map((program) => program.modality), race: week.race, planned: week.minutes });
+  const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, external: externalPrograms.map((program) => program.modality), race: week.race, planned: week.minutes, discretionary: noPractice });
   const heldQualityDays = externalRuns ? statedRuns.filter((run) => run.kind === "quality" && runsUsuallyHard(runsByDay[run.day]) !== false).map((run) => run.day) : [];
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
@@ -304,7 +307,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   let billed = 0;
   const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
   const billing = billingReplies(deps.replies, ledger);
-  const decisions = decisionsFor(head.intents, weekStart);
   const checkLifting = decisions.some((item) => item.modality === "strength") &&
     !externalPrograms.some((program) => program.modality === "strength");
   const remaining = remainingPlan(week.minutes, soFar);
@@ -327,7 +329,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remaining, avoid: athlete.avoid,
-      ...(week.longRide !== undefined ? { longRide: week.longRide } : {}),
+      ...(week.longRide !== undefined && !noPractice.has("bike") ? { longRide: week.longRide } : {}),
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       doneMinutes: Object.fromEntries(MODALITIES.map((kind) => [kind, soFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)])),
       commitments: commitmentsFromIntake(state.intake),
@@ -354,7 +356,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         (isFullBody(check.decision.metric) ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
     let fewerSets = false;
-    if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
+    if ((postRace || checkLifting) && !noPractice.has("strength") && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
       week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {
       const comparison = strengthComparison(postRace?.baseline.work ?? recentWork, scheduledStrength(Object.values(checked.layout.days).flat()));
       if (comparison && comparison.weeks.length >= MIN_LIFT_WEEKS && comparison.comparisons.some((item) => item.fewer)) {
@@ -375,7 +377,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       { key: "unresolved", amount: missed.length },
       { key: "liftingTime", amount: fit?.excess ?? 0 },
       { key: "workingSets", amount: Number(fewerSets) },
-      ...MODALITIES.filter((modality) => (remaining[modality] ?? 0) > 0 && !actual.some((session) => session.modality === modality))
+      ...MODALITIES.filter((modality) => !noPractice.has(modality) && (remaining[modality] ?? 0) > 0 && !actual.some((session) => session.modality === modality))
         .map((modality) => ({ key: `absent:${modality}`, amount: 1 })),
     ];
     return { ok: true as const, draft: read.draft, checked, checks, missed, fit, gaps };
@@ -436,7 +438,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
-    const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
+    const warnings = swimsMissing && !noPractice.has("swim") && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled" && check.decision.metric !== "optional").map(decisionWarning));
     if (planLifting && judged.fit?.status === "unknown" && judged.fit.workouts.length) {

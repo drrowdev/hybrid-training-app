@@ -81,6 +81,7 @@ export type DecisionEvidence = z.infer<typeof response>;
 const observation = z.object({
   weekStart: date, decision: commitment,
   logged: z.object({ status: z.enum(["fulfilled", "partial", "compromised", "unknown"]), value: z.number().nullable() }),
+  delivery: z.enum(["coverage unknown", "none logged", "logged", "stated absence"]).optional(),
   evidence: response.array().optional(),
 });
 const nextCheck = z.object({ weekStart: date, criterion: words });
@@ -92,25 +93,39 @@ export type DecisionReview = z.infer<typeof decisionReviews>[number];
 export function readDecisionReviews(value: unknown, history: unknown, includeUnknown = false, upcoming: readonly string[] = []): DecisionReview[] {
   if (!Array.isArray(history)) return [];
   const shared = observation.extend({ ref: words });
-  const latest = new Map<string, z.infer<typeof shared>>();
+  const latest = new Map<string, { week: string; rows: Map<string, z.infer<typeof shared>> }>();
   for (const item of history) {
     const row = shared.safeParse(item);
     if (!row.success) continue;
-    const key = JSON.stringify(row.data.decision);
-    if ((latest.get(key)?.weekStart ?? "") < row.data.weekStart) latest.set(key, row.data);
+    const { modality, metric, timing, day, slug, then } = row.data.decision;
+    const key = JSON.stringify([modality, metric, timing, day, slug, then]);
+    // A new dose replaces the previous week's, but two doses can coexist.
+    const current = latest.get(key);
+    if (current && current.week > row.data.weekStart) continue;
+    const rows = current?.week === row.data.weekStart ? current.rows : new Map<string, z.infer<typeof shared>>();
+    const id = JSON.stringify(row.data.decision);
+    if (!rows.has(id)) rows.set(id, row.data);
+    latest.set(key, { week: row.data.weekStart, rows });
   }
   const opinion = advice.extend({ ref: words, evidenceIndexes: z.number().int().nonnegative().array().max(8).optional(), nextCheck: z.unknown().optional() });
   const priority = new Map<string, number>();
   if (Array.isArray(value)) value.forEach((entry, index) => { if (typeof entry?.ref === "string") priority.set(entry.ref, index); });
-  const ordered = [...latest.values()].sort((a, b) => (priority.get(a.ref) ?? Infinity) - (priority.get(b.ref) ?? Infinity));
+  const ordered = [...latest.values()].flatMap(({ rows }) => [...rows.values()])
+    .sort((a, b) => (priority.get(a.ref) ?? Infinity) - (priority.get(b.ref) ?? Infinity));
   return ordered.flatMap<DecisionReview>(({ ref, evidence, ...source }) => {
     const rows = Array.isArray(value) ? value.filter((row) => row?.ref === ref) : [];
     const parsed = opinion.safeParse(rows.length === 1 ? rows[0] : undefined);
     if (parsed.success) {
       const { action, reason, evidenceIndexes = [] } = parsed.data;
       const selected = [...new Set(evidenceIndexes)].map((index) => evidence?.[index]);
+      const observed = source.delivery === "logged" && source.decision.metric === "optional";
+      const supported = source.logged.value !== null && source.logged.status !== "unknown";
+      // An optional session can inform an adjustment without becoming a
+      // fulfilled promise. A partial dose does not establish progression.
+      const progress = source.logged.status === "fulfilled" && source.decision.minimum > 0 &&
+        selected.some((item) => item?.basis === "measured");
       if (selected.every((item) => item !== undefined) && (action === "unknown" ||
-        (source.logged.status !== "unknown" && source.logged.value !== null && selected.length))) {
+        ((supported || observed) && selected.length && (action !== "progress" || progress)))) {
         const next = nextCheck.safeParse(parsed.data.nextCheck);
         return [{ ...source, action, reason, ...(selected.length ? { evidence: selected } : {}),
           ...(next.success && upcoming.includes(next.data.weekStart) && next.data.weekStart > source.weekStart ? { nextCheck: next.data } : {}) }];
@@ -127,6 +142,18 @@ export const DECISION_GUIDANCE = `For each substantive training recommendation p
 export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) {
   const phase = phases.find((entry) => entry.from <= weekStart && weekStart <= entry.until);
   return phase?.commitments?.filter((item) => dueInWeek(item, weekStart, phase.until)) ?? [];
+}
+
+/** A budget is still available, but skipping it cannot be a shortfall.
+ * A separate commitment or fixed workout is never cancelled by this. */
+export function discretionarySports(decisions: readonly Commitment[]) {
+  return new Set(decisions.filter((item) => item.metric === "optional" &&
+    !decisions.some((other) => other.modality === item.modality && other.metric !== "optional")).map((item) => item.modality));
+}
+
+export function optionalForWeek(phases: readonly PhaseIntent[], weekStart: string) {
+  const optional = [...discretionarySports(decisionsFor(phases, weekStart))];
+  return optional.length ? { optional } : {};
 }
 
 /** A time allocation is not a session count. Resolve the missing detail
@@ -301,7 +328,7 @@ export function scheduledSessions(days: Record<Day, LayoutSession[]>, swims: rea
     const pool = swims.filter((swim) => swim.day === day);
     return days[day].map((session) => ({
       day, modality: session.modality, minutes: session.minutes, parts: session.parts,
-      metres: session.setBy === "swim_plan" ? pool.shift()?.metres : undefined,
+      metres: session.setBy === "swim_plan" ? pool.shift()?.metres ?? session.metres : undefined,
     }));
   });
 }
@@ -321,7 +348,7 @@ export function decisionTarget(decision: Commitment) {
   if (decision.metric === "pause") return "No further sessions";
   if (decision.metric === "optional") return "Optional";
   const slot = decision.slotMinutes ? ` (about ${decision.slotMinutes} min${decision.minimum > 1 ? " each" : ""})` : "";
-  const unit = decision.metric === "longestMetres" ? "m in one swim" : decisionUnit(decision);
+  const unit = decision.metric === "longestMetres" ? "m total in one swim workout" : decisionUnit(decision);
   return `At least ${decision.minimum} ${unit}${slot}${decision.day ? ` on ${decision.day}` : ""}`;
 }
 

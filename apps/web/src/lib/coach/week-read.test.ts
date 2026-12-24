@@ -6,6 +6,8 @@ import type { LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
 import { RISE_EVIDENCE } from "./rise";
 import { weekRead, type WeekRead } from "./week-read";
+import { headOf } from "./accepted-roadmap";
+import { roadmap } from "./reply-fixtures";
 
 const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
 const sum = (minutes: ModalityMinutes) => Object.values(minutes).reduce((total, value) => total + value, 0);
@@ -31,6 +33,21 @@ const read = (over: { planned?: Partial<ModalityMinutes>; did?: Partial<Modality
 };
 
 describe("what the week gone by was", () => {
+  it("DC-K4: an omitted optional ride is not a sport or total deficit, and a missed lift remains visible", () => {
+    const before = structuredClone(headOf(roadmap.roadmap));
+    const phase = before.intents[0]!;
+    phase.from = MONDAYS[4]!;
+    phase.commitments = [{ modality: "bike", metric: "optional", timing: "weekly", minimum: 0, from: phase.from, until: AS_OF,
+      why: "Travel.", expected: "Keep flexibility.", review: "Check access." }];
+    const compare = () => weekRead({ lived: livedOf({ bike: 90, strength: 120 }, { strength: 60 }), history: record([{ strength: 60 }]),
+      events: [ride], before, head: before, asOf: AS_OF })!;
+    expect(compare().load).toMatchObject({ did: 60, planned: 210, optionalMinutes: 90, vsPlanPct: null });
+    expect(compare().gaps.map((gap) => gap.modality)).toEqual(["strength"]);
+    phase.commitments[0]!.from = "2026-11-23";
+    phase.commitments[0]!.until = "2026-11-29";
+    expect(compare().gaps.map((gap) => gap.modality)).toEqual(["bike", "strength"]);
+  });
+
   it("is nothing when no complete week has gone by", () => {
     expect(weekRead({ lived: { asOf: AS_OF, weeks: [], plannedTotal: 0, livedTotal: 0 }, history: [], events: [], before: skeleton({}), head: skeleton({}), asOf: AS_OF })).toBeNull();
   });

@@ -7303,3 +7303,12 @@ headline promised more than the selected weekly checks. Use calculated
 allocation changes for the headline. Two incompatible distance groups
 prompted a repair; the strict response contract now scopes those measures
 by sport. Offline validation does not establish live provider acceptance.
+
+## [2026-12-24] fix | Keep optional practice separate from missed training
+
+DC-K4, ADR 0125: scope optional work to the accepted week, preserve
+concurrent prescriptions and review event dependencies separately. An
+offline four-week replay covers external runs, variable pool access,
+skipped optional work, a missed lift, athlete feedback and a later
+measured result. It checks the evidence reaching the Coach, not the
+quality of a live model's analysis.

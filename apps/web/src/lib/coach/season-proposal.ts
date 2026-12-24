@@ -708,7 +708,16 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         ? `Strength: ${frequency.map(decisionTarget).join("; ")}. ${minutes.strength} min available.${detail ? " Session lengths still need checking." : ""}` : null;
       if (note) liftingNotes.set(note, [...(liftingNotes.get(note) ?? []), weekStart]);
     }
+    const priorityNotes = new Map<string, string[]>();
+    for (const { weekStart, optionalPriorities } of finalChecks) {
+      for (const { modality, mode, events } of optionalPriorities ?? []) {
+        const goal = events.length ? `preparation for ${events.join(", ")}` : `your goal to build ${SPORT[modality]}`;
+        const note = `${sportLabel(modality)} is ${mode}. Review ${goal}${mode === "optional" ? " if you skip it" : ""}.`;
+        priorityNotes.set(note, [...(priorityNotes.get(note) ?? []), weekStart]);
+      }
+    }
     const consequences = [...tradeoffs, ...prescriptionWarnings(prescription), ...(reviewed?.lines ?? []),
+      ...[...priorityNotes].map(([note, dates]) => `${dates.join(", ")}: ${note}`),
       ...introduced.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
       ...[...liftingNotes].map(([note, dates]) => `${dates.join(", ")}: ${note}`)];
     const preview = seasonPreview(head, now, { completed, suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion,
