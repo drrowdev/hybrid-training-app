@@ -10,7 +10,7 @@ import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
 import { savedComparisons, seasonSummary } from "./proposal-summary";
-import { seasonPreview } from "./season-proposal";
+import { allocationLead, seasonPreview } from "./season-proposal";
 import { decisionWarning } from "./coach-decisions";
 import { addDaysToYmd } from "../dates";
 
@@ -31,6 +31,18 @@ describe("rolling planning decisions", () => {
   const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
     why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
   const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
+
+  it("DC-K4: the headline reflects remaining work, not completed minutes or distant simulations", () => {
+    const next = structuredClone(head);
+    next.skeleton.weeks[0]!.minutes.strength = 0;
+    next.skeleton.weeks[4]!.minutes.bike += 100;
+    const completed = { weekStart: weeks[0]!.weekStart, minutes: { strength: weeks[0]!.minutes.strength } };
+    expect(allocationLead(head, next, completed)).toBeNull();
+    next.skeleton.weeks[1]!.minutes.swim += 25;
+    next.skeleton.weeks[1]!.minutes.run -= 10;
+    expect(allocationLead(head, next, completed)).toMatch(/more.*swimming.*less.*running/i);
+    expect(allocationLead(head, next, completed)).not.toMatch(/strength|cycling/i);
+  });
 
   it("DC-K4: distinguishes an optional allocation from a minimum, excluding completed and externally managed work", () => {
     const [first, second] = weeks;

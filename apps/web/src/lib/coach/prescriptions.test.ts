@@ -50,6 +50,12 @@ describe("strategy through prescription and delivery", () => {
     expect(strength?.targets).toContain(`${dates[0]}, ${dates[3]}: Optional`);
     expect(strength?.targets).not.toContain("full-body");
   });
+  it("keeps a shared trade-off once with the weeks it applies to", () => {
+    const work = prescriptions.parse([lift]).map((item) => ({ ...item, tradeoff: "Shorten the warm-up ride." }));
+    const sections = decisionSections(bindPrescriptions(original.intents, work), primaryDecisions(work, weeks, end));
+    expect(sections?.[0]?.reason.split(work[0]!.tradeoff)).toHaveLength(2);
+    expect(sections?.[0]?.reason).toContain(weeks.slice(0, 3).join(", "));
+  });
   it("DC-K4: summarises the weekly target without losing a fixed day, swim milestone or station sequence", () => {
     const items = groupedPrescriptions.parse([
       { from, until, modality: "swim", rationale, checks: [

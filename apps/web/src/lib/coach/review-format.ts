@@ -60,25 +60,37 @@ const programme = {
 // Dates, sport and rationale belong to the decision, not every measurement.
 const measure = { minimum: floor, timing: common.timing };
 const movement = { day, sets: exercise.sets, reps: exercise.reps, restSeconds: exercise.restSeconds, ...measure };
-const checks = { anyOf: [
-  object({ metric: choice(["minutes"]), day, ...measure }),
-  object({ metric: choice(["longestMetres"]), ...measure }),
-  object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
-  object({ sets: nullable(floor), metric: choice(fullBodyMetrics), slotMinutes: nullable(floor), day, ...measure }),
-  object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor }),
-  object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
-  object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
-] };
+const checkTypes = {
+  minutes: object({ metric: choice(["minutes"]), day, ...measure }),
+  frequency: object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
+  movement: object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
+  sequence: object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
+};
+const checks = (...extra: Schema[]) => list({ anyOf: [
+  ...extra, ...Object.keys(checkTypes).map((key) => ({ $ref: `#/$defs/${key}` })),
+] });
 const week = choice(Array.from({ length: DETAIL_WEEKS }, (_, i) => `W${i + 1}`));
+const reason = { $ref: "#/$defs/rationale" };
+// Distinct leading keys for strict anyOf; select the sport before its checks.
 const prescription = { anyOf: [
-  object({ checks: list(checks), modality, from: week, until: week, rationale }),
+  object({ modality: choice(["strength"]), from: week, until: week, rationale: reason,
+    checks: checks(object({ sets: nullable(floor), metric: { ...choice(fullBodyMetrics),
+      description: "Use fullBodyDays for separate full-body days. Generic trainingDays does not guarantee full-body work." },
+      slotMinutes: nullable(floor), day, ...measure })) }),
+  object({ from: week, modality: choice(["swim"]), until: week, rationale: reason,
+    checks: checks(object({ minimum: floor, metric: choice(["longestMetres"]), timing: common.timing })) }),
+  object({ until: week, modality: choice(["bike"]), from: week, rationale: reason,
+    checks: checks(object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor })) }),
+  object({ rationale: reason, modality: choice(decisionModalities.filter((key) => !["strength", "swim", "bike"].includes(key))),
+    from: week, until: week, checks: checks() }),
   object({ mode: choice(["pause", "optional"]), modality, from: week, until: week, why: text, review: text }),
 ] };
 const page = { prescriptions: list({ $ref: "#/$defs/prescription" }) };
+const { decision: choiceOfAction, ...explanation } = advice;
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice, ...page }),
+  strategy: object({ decision: choiceOfAction, direction: text, ...page, ...explanation }),
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
@@ -90,7 +102,7 @@ export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
   const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
-    { ...schemas[name], $defs: name === "strategy_page" || name === "strategy" ? { prescription }
+    { ...schemas[name], $defs: name === "strategy_page" || name === "strategy" ? { prescription, rationale, ...checkTypes }
       : name === "commitment_repair" ? { rationale } : { rationale, dose } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

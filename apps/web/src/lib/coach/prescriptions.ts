@@ -238,17 +238,23 @@ export function decisionSections(phases: readonly PhaseIntent[], entries: readon
     const required = due.find((item) => matches(item, entry));
     if (!required || due.some((item) => item !== required && conflicts(item, required))) return null;
   }
-  const groups = new Map<Commitment["modality"], { rows: Map<string, string[]>; reasons: Set<string>; triggers: Set<string> }>();
+  const groups = new Map<Commitment["modality"], {
+    rows: Map<string, string[]>; reasons: Set<string>; triggers: Set<string>; tradeoffs: Map<string, Set<string>>;
+  }>();
   const dates = [...new Set([...weeks, ...entries.map((entry) => entry.weekStart)])].sort();
   for (const weekStart of dates) {
     const due = decisionsFor(phases, weekStart);
     for (const decision of due) {
       if (external.includes(decision.modality) || decision.metric === "sequence" || decision.metric === "movement") continue;
       if (!weeks.length && !entries.some((entry) => entry.weekStart === weekStart && entry.modality === decision.modality && matches(decision, entry))) continue;
-      const group = groups.get(decision.modality) ?? { rows: new Map<string, string[]>(), reasons: new Set<string>(), triggers: new Set<string>() };
+      const group = groups.get(decision.modality) ?? { rows: new Map<string, string[]>(), reasons: new Set<string>(),
+        triggers: new Set<string>(), tradeoffs: new Map<string, Set<string>>() };
       groups.set(decision.modality, group);
       group.reasons.add(decision.why);
-      if (decision.tradeoff) group.reasons.add(`${weekStart}: ${decision.tradeoff}`);
+      if (decision.tradeoff) {
+        const dates = group.tradeoffs.get(decision.tradeoff) ?? new Set<string>();
+        group.tradeoffs.set(decision.tradeoff, dates.add(weekStart));
+      }
       if (decision.metric === "optional") group.triggers.add(decision.review);
       if (redundantFrequency(decision, due)) continue;
       const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === weekStart && sameMeasure(gap.decision, decision) &&
@@ -257,8 +263,9 @@ export function decisionSections(phases: readonly PhaseIntent[], entries: readon
       group.rows.set(target, [...new Set([...(group.rows.get(target) ?? []), weekStart])]);
     }
   }
-  return [...groups].map(([modality, { rows, reasons, triggers }]) => ({
-    modality, label: sportLabel(modality), reason: [...reasons].join(" "), triggers: [...triggers],
+  return [...groups].map(([modality, { rows, reasons, triggers, tradeoffs }]) => ({
+    modality, label: sportLabel(modality), reason: [[...reasons].join(" "),
+      ...[...tradeoffs].map(([text, dates]) => `${[...dates].join(", ")}: ${text}`)].join("\n\n"), triggers: [...triggers],
     targets: [...rows].map(([target, dates]) =>
       `${dates.length === 1 ? "Week" : "Weeks"} of ${dates.join(", ")}: ${target}`).join("\n"),
   }));

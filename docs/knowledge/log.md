@@ -7295,3 +7295,11 @@ conditions and carry independent evidence through a successful assessment.
 Verify distinct full-body days without upgrading existing split routines.
 Offline checks cover mixed weeks, approval, weekly correction and missing
 exercise evidence.
+
+## [2026-12-24] fix | Ground proposal headlines and scope measures by sport
+
+DC-K4, ADR 0125: the live review preserved independent analysis but the
+headline promised more than the selected weekly checks. Use calculated
+allocation changes for the headline. Two incompatible distance groups
+prompted a repair; the strict response contract now scopes those measures
+by sport. Offline validation does not establish live provider acceptance.

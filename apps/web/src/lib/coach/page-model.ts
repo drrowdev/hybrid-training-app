@@ -18,7 +18,7 @@ import { factOf, NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
 import { changeScope, phasesOf, routineLoadComparison } from "./season-state";
 import { phaseDirection, planningHorizon, planningWindow } from "./planning-horizon";
 import { decisionSections } from "./prescriptions";
-import { savedComparisons, seasonSummary } from "./proposal-summary";
+import { savedAllocationLead, savedComparisons, seasonSummary } from "./proposal-summary";
 import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { currentSwimDraft, usableLinkedSwim } from "./swim-plan";
@@ -576,7 +576,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
       }
     }
     if (reason && recommendation) {
-      review.lead = recommendation;
+      review.lead = head && card.preview.status === "open" && analysis.length
+        ? savedAllocationLead(review, head) ?? recommendation : recommendation;
       if (!comparisons.length || !review.reason) review.reason = reason;
     } else if (!review.lead) {
       review.lead = proposal.because.coachSuggested ?? (recommendation && !recommendation.includes("\n") ? recommendation : undefined);

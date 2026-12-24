@@ -535,15 +535,22 @@ describe("a change the coach proposed in its note", () => {
   });
 
   it("keeps independent findings separate from weekly decisions on a saved staged assessment", () => {
+    const state = roadmap();
+    const head = headOf(state.roadmap);
+    const week = head.skeleton.weeks[0]!;
     const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review.", noteId: null, questionId: null, quote: null };
     const sections = [{ label: "Recommendation", text: "Protect the swim." }, { label: "Why", text: "Limited pool access." },
       { label: "Current strengths", text: "Pace was steady." }, { label: "Priorities", text: "Practise turns." },
       { label: "Trade-offs", text: "The long ride competes with pool time." }, { label: "Swimming", text: "Two swims." }];
     const answer = { id: "answer", statementId: request.id, recordedAt: request.recordedAt, sections, text: sections.map((s) => s.text).join("\n\n") };
-    const model = page([], { conversation: { replies: [request], proposals: [], nothings: [], says: [answer],
-      seasonProposals: [season({ noteId: request.id, assessment: { scope: "season", propose: true } })] } });
+    const saved = season({ noteId: request.id, assessment: { scope: "season", propose: true },
+      candidate: { id: "staged", phases: head.intents },
+      preview: { ...preview, ahead: [{ ...week, was: week.total, total: week.total + 15,
+        minutes: { ...week.minutes, swim: week.minutes.swim + 15 } }] } });
+    const model = page([], { state: { shared: true, roadmap: state },
+      conversation: { replies: [request], proposals: [], nothings: [], says: [answer], seasonProposals: [saved] } });
     expect(model.thread.find((item) => item.kind === "preview")).toMatchObject({
-      preview: { review: { analysis: sections.slice(2, 5), findings: sections.slice(5) } },
+      preview: { review: { lead: expect.stringMatching(/more.*swimming/i), analysis: sections.slice(2, 5), findings: sections.slice(5) } },
     });
   });
 

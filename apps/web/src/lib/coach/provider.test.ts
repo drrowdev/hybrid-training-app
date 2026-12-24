@@ -72,10 +72,37 @@ describe("coach provider", () => {
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const { schema } = JSON.parse(JSON.stringify(seen[0]!.body.text)).format;
     expect(schema.properties.prescriptions.items.$ref).toBe("#/$defs/prescription");
-    expect(schema.$defs.prescription.anyOf).toHaveLength(2);
+    const groups = schema.$defs.prescription.anyOf;
+    const firstKeys = new Set<string>();
+    const sports = new Set<string>();
+    for (const { properties } of groups) {
+      firstKeys.add(Object.keys(properties)[0]!);
+      if (properties.mode) continue;
+      const metrics = new Set<string>();
+      const leading = new Set<string>();
+      for (const variant of properties.checks.items.anyOf) {
+        const fields = (variant.$ref ? schema.$defs[variant.$ref.split("/").at(-1)] : variant).properties;
+        leading.add(Object.keys(fields)[0]!);
+        for (const metric of fields.metric.enum) metrics.add(metric);
+      }
+      expect(leading.size).toBe(properties.checks.items.anyOf.length);
+      for (const sport of properties.modality.enum) {
+        expect(sports.has(sport)).toBe(false);
+        sports.add(sport);
+        expect(metrics.has("longestMetres")).toBe(sport === "swim");
+        expect(metrics.has("fullBodyDays")).toBe(sport === "strength");
+        expect(metrics.has("longRide")).toBe(sport === "bike");
+        expect(metrics.has("trainingDays")).toBe(true);
+      }
+    }
+    expect(firstKeys.size).toBe(groups.length);
+    expect(sports.size).toBe(6);
     expect(schema.properties).not.toHaveProperty("more");
     expect(schema.properties).not.toHaveProperty("weeklyDecisions");
-    if (format === "strategy") expect(schema.required).toEqual(expect.arrayContaining(["bySport", "prescriptions"]));
+    if (format === "strategy") {
+      expect(schema.required).toEqual(expect.arrayContaining(["bySport", "prescriptions"]));
+      expect(schema.required.indexOf("prescriptions")).toBeLessThan(schema.required.indexOf("recommendation"));
+    }
   });
 
   it.each(["assessment", "strategy", "strategy_page", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
