@@ -183,6 +183,14 @@ export function redundantFrequency(item: Commitment, due: readonly Commitment[])
       ((item.metric === "trainingDays" || item.metric === "fullBodySessions") && other.metric === "fullBodyDays")));
 }
 
+/** A weekly floor already covers a lesser milestone due in the same week.
+ * An allocation alone, or a minimum for a particular day, does not. */
+export function redundantMinutes(item: Commitment, due: readonly Commitment[]) {
+  return item.metric === "minutes" && !item.day && due.some((other) =>
+    other.modality === item.modality && other.metric === "minutes" && !other.day && other.timing === "weekly" &&
+    (other.minimum > item.minimum || (item.timing === "phaseEnd" && other.minimum === item.minimum)));
+}
+
 export function missingDecisions(previous: readonly PhaseIntent[], next: readonly PhaseIntent[]) {
   return previous.flatMap((phase) => (phase.commitments ?? []).filter((item) => {
     const from = item.from && item.from > phase.from ? item.from : phase.from;

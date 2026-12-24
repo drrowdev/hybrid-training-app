@@ -64,13 +64,40 @@ describe("strategy through prescription and delivery", () => {
     expect(strengthDetailDue(due)).toBe("duration");
     const unknown = groupedPrescriptions.parse([{ ...work, frequency: deferred }]);
     expect(strengthDetailDue(unknown)).toBe("sessions");
-    expect(unknown[0]?.why).toContain(deferred.defer);
+    expect(unknown[0]?.why).toBe(rationale.why);
     const split = groupedPrescriptions.parse([{ ...work, frequency: { ...frequency, coverage: "unrestricted" }, checks: [] }]);
     expect(split).toMatchObject([{ metric: "trainingDays", minimum: 3 }]);
     for (const invalid of [{ ...work, frequency: deferred, checks: [] }, { ...work, frequency, modality: "bike" },
       { ...work, frequency, checks: [frequency] }, { ...work, frequency: { defer: " " } }]) {
       expect(groupedPrescriptions.safeParse([invalid]).success).toBe(false);
     }
+  });
+
+  it.each([30, 85, 110])("DC-K4: only a weekly commitment can cover a concurrent %i minute milestone", (minimum) => {
+    const weekly = prescriptions.parse([{ ...lift, slotMinutes: null, check: { ...lift.check, metric: "minutes", minimum: 85 } }])[0]!;
+    const milestone = { ...weekly, timing: "phaseEnd" as const, minimum, tradeoff: "Protect the ride." };
+    const last = weeks.filter((week) => week <= until).at(-1)!;
+    const sections = (checks: typeof weekly[]) => decisionSections([{ ...original.intents[0]!, commitments: checks }], [], [], [last])!
+      .find(({ modality }) => modality === "strength")!;
+    const summary = sections([weekly, milestone]);
+    expect(summary.targets.split("\n")).toHaveLength(minimum > weekly.minimum ? 2 : 1);
+    expect(summary.reason).toContain(milestone.tradeoff);
+    expect(sections([milestone]).targets).toContain(`${minimum} min`);
+    expect(sections([{ ...weekly, day: "Thu" }, milestone]).targets.split("\n")).toHaveLength(2);
+    expect(sections([{ ...weekly, modality: "run" }, milestone]).targets).toContain(`${minimum} min`);
+  });
+
+  it("DC-K4: a time-only addition does not narrate how another group supplies the count", () => {
+    const group = { from, until, modality: "strength", rationale };
+    const frequency = { metric: "trainingDays", minimum: 2, coverage: "fullBody", timing: "weekly" };
+    const defer = "The earlier group already supplies the count.";
+    const checks = groupedPrescriptions.parse([{ ...group, frequency, checks: [] }, {
+      ...group, frequency: { defer }, checks: [{ metric: "minutes", minimum: 75, timing: "weekly" }],
+    }]);
+    const section = decisionSections(bindPrescriptions(original.intents, checks), [], [], [from])![0]!;
+    expect(section.reason).toBe(rationale.why);
+    expect(section.targets).toContain("2 full-body days");
+    expect(section.targets).toContain("75 min");
   });
 
   it("DC-K4: strength coverage and frequency are separate decisions, never inferred from the wording or minutes", () => {

@@ -1,7 +1,7 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFrequency, isFullBody, redundantFrequency, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFrequency, isFullBody, redundantFrequency, redundantMinutes, type Commitment, type DecisionCheck } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
@@ -47,7 +47,7 @@ export const groupedPrescriptions = z.array(z.union([group, exception])).transfo
       rows.push(entry);
       continue;
     }
-    const { from, until, modality, frequency } = entry;
+    const { from, until, modality, frequency, rationale } = entry;
     // Older groups carried frequency inside checks. New strength groups
     // decide it independently, even when the main change is time.
     const known = frequency && "metric" in frequency;
@@ -57,8 +57,6 @@ export const groupedPrescriptions = z.array(z.union([group, exception])).transfo
       ctx.addIssue({ code: "custom", message: "Invalid frequency or empty prescription" });
       return z.NEVER;
     }
-    const rationale = frequency && "defer" in frequency
-      ? { ...entry.rationale, why: `${entry.rationale.why} ${frequency.defer}` } : entry.rationale;
     for (const { slotMinutes = null, ...check } of known ? [frequency, ...entry.checks] : entry.checks) {
       if (["modality", "from", "until", "rationale"].some((key) => Object.hasOwn(check, key))) {
         ctx.addIssue({ code: "custom", message: "Invalid grouped check" });
@@ -271,9 +269,7 @@ export function decisionSections(phases: readonly PhaseIntent[], entries: readon
         group.tradeoffs.set(decision.tradeoff, dates.add(weekStart));
       }
       if (decision.metric === "optional") group.triggers.add(decision.review);
-      if (redundantFrequency(decision, due)) continue;
-      if (decision.metric === "minutes" && !decision.day && decision.timing === "weekly" &&
-        due.some((other) => sameMeasure(other, decision) && other.timing === "weekly" && other.minimum > decision.minimum)) continue;
+      if (redundantFrequency(decision, due) || redundantMinutes(decision, due)) continue;
       const short = gaps.some((gap) => gap.basis === "calculated" && gap.weekStart === weekStart && sameMeasure(gap.decision, decision) &&
         gap.decision.minimum === decision.minimum);
       const milestone = decision.timing === "phaseEnd" ? "Milestone: " : "";

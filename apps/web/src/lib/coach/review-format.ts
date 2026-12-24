@@ -81,7 +81,7 @@ const reason = { $ref: "#/$defs/rationale" };
 const prescription = { anyOf: [
   object({ modality: choice(["strength"]), from: week, until: week,
     frequency: { anyOf: [object({ ...strengthFrequency, slotMinutes: nullable(floor), ...measure }),
-      object({ defer: { ...text, description: "Only when no count is requested or recommended. Explain what is missing." } })] },
+      object({ defer: { ...text, description: "Explain why the count is unknown or identify the group already setting it for these weeks. Not shown to the athlete." } })] },
     rationale: reason, checks: checks(undefined, true) }),
   object({ from: week, modality: choice(["swim"]), until: week, rationale: reason,
     checks: checks(object({ minimum: floor, metric: choice(["longestMetres"]), timing: common.timing })) }),
