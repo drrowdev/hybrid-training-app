@@ -26,6 +26,18 @@ const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
 
 describe("drawing the season again for events that changed", () => {
+  it("DC-K4: moving an event preserves a dated review even if the writer replaces the phase and supplies its own criterion", async () => {
+    const accepted = structuredClone(state);
+    const first = headOf(accepted.roadmap.roadmap).intents[0]!;
+    const review = { modality: "bike" as const, weekStart: first.from, criterion: "Compare effort at the same power." };
+    first.followUps = [review];
+    const reply = JSON.parse(hyroxRedraw());
+    reply.phases.unshift({ ...first, id: "replacement", followUps: [{ ...review, criterion: "Invented." }] });
+    const result = await redraw(asking(JSON.stringify(reply)), { state: accepted });
+    if (result.status !== "redrawn") throw new Error(result.status);
+    expect(result.redraw.candidate.phases[0]).toMatchObject({ id: "replacement", followUps: [review] });
+  });
+
   it("includes performance, efficiency and rated effort when a changed event triggers a redraw", async () => {
     const ask = asking(hyroxRedraw());
     await redraw(ask, { raw: withResponse(raw, 4) });

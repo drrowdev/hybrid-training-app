@@ -105,7 +105,7 @@ export function withoutCoachsWords(body: string): string {
     // Only the measured/scheduled comparison is evidence, not the Coach's
     // own explanation or the minimum it hoped to reach.
     return JSON.stringify(payload, (key, value: unknown) => {
-      if (key === "decisionReviews") return undefined;
+      if (key === "decisionReviews" || key === "followUps") return undefined;
       if (key === "decisions" && Array.isArray(value) && value.some((entry) => entry?.metric && entry?.expected)) return undefined;
       if (key === "commitments" && Array.isArray(value) && value.some((entry) => entry?.expected || entry?.decision?.metric)) return undefined;
       if (key === "decision" && value && typeof value === "object" && "metric" in value) return undefined;

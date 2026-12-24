@@ -28,7 +28,7 @@ import { MODALITIES } from "./progression-eval";
 import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
-import { decisionsFor, discretionarySports, optionalForWeek, strengthDetailDue } from "./coach-decisions";
+import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, strengthDetailDue } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
 import type { Trigger } from "./triggers";
@@ -238,6 +238,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
   const decisions = decisionsFor(head.intents, weekStart);
   const discretionary = discretionarySports(decisions);
+  const followUps = followUpsFor(head.intents, weekStart);
   const strengthDetail = !head.facts.externalPrograms?.some((entry) => entry.modality === "strength") && strengthDetailDue(decisions);
   const last = input.lastWeek;
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
@@ -259,6 +260,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
         ...(decisions.length ? { decisions } : {}),
+        ...(followUps.length ? { followUps: { observeDuringPlannedWork: followUps } } : {}),
         ...(strengthDetail ? { strengthDetailDue: strengthDetail } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),

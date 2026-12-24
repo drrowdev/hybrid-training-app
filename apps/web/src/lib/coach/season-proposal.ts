@@ -4,7 +4,7 @@ import { ASSESSMENT_SYSTEM, assessmentIssues, findingSections, type AssessmentIn
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import { renderer, type Evidence } from "./figure";
-import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
+import { bindFollowUps, headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, correctedPlanningFacts } from "./athlete-skeleton";
 import { bindRaceFocus, phaseRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { assembleCoachContext } from "./context";
@@ -333,6 +333,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const stage = background?.stage;
   const required = stage && "strategy" in stage ? detailCommitments(stage.strategy.prescriptions ?? [], facts.start) : [];
   const weeklyDecisions = stage && "strategy" in stage ? stage.strategy.weeklyDecisions ?? [] : [];
+  const followUps = stage && "strategy" in stage ? (stage.strategy.bySport ?? []).flatMap(({ modality, observe }) =>
+    observe ? [{ modality, weekStart: observe.week, criterion: observe.criterion }] : []) : [];
   const original = stage ? prepareModelPayload({ ...base, brief: evidence }, consent) : undefined;
   if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
@@ -506,8 +508,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       ] : advice.sections;
       const sections = visible.flatMap((section) => section.label === "Recommendation" && lead
         ? [{ ...section, text: lead }]
-        : section.label === "When to reassess" && firstReview && stage && advice.decision === "revise"
-        ? [{ ...section, text: `${firstReview} · ${section.text}` }]
+        : section.label === "When to reassess" && stage && advice.decision === "revise"
+        ? [{ ...section, text: [firstReview ? `${firstReview} · ${section.text}` : section.text,
+          ...followUps.map(({ modality, weekStart, criterion }) => `${sportLabel(modality)} · Week of ${weekStart}: ${criterion}`)].join("\n\n") }]
         : section.label === explanation
         ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
@@ -554,7 +557,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         level.peakWeekMinutes !== undefined || level.sessionsPerWeek !== undefined || level.longestSessionMinutes !== undefined)) : [];
     const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start).map((dose) =>
       dose.basis !== "assumed" ? dose : guides.find((guide) => guide.event === dose.event && guide.modality === dose.modality) ?? dose);
-    const phases = bindPrescriptions(written.phases, required, inherited);
+    const phases = bindFollowUps(bindPrescriptions(written.phases, required, inherited), inherited, followUps);
     const candidate: RoadmapCandidate = { ...proposed, phases, ...(doses.length > 0 ? { doses } : {}) };
 
     const basis = basisOf(head.id, state.intake);

@@ -71,6 +71,7 @@ export function replyContextOf(
   const progress = measured && progressForBrief(measured);
   const plannedWeeks = head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
     .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes, ...optionalForWeek(head.intents, weekStart) }));
+  const followUps = head.intents.flatMap((phase) => phase.followUps ?? []).filter((item) => !ended && item.weekStart >= current);
   const weeklyVolume = historyWeeks.slice(-12);
   const logged = weeklyVolume.slice(-3).flatMap(({ unavailable, weekStart, minutes, sessions }, i): Figure[] =>
     unavailable || !sessions ? [] : [{ metric: `logged${i}`, value: minutes, unit: "min", period: weekStart, basis: "measured",
@@ -110,6 +111,7 @@ export function replyContextOf(
       plannedWeeks,
       ...figures([...plannedFigures(plannedWeeks), ...liftFigures(measured), ...distanceFigures(workoutEvidence.training.sessions, "app")]),
       plan: {
+        ...(followUps.length ? { followUps } : {}),
         ...(decisions.length ? { decisionHistory: decisions } : {}),
         ...(!ended ? { planningWindow: planningHorizon(head.facts.start) } : {}),
         layoutHistoryAvailable: layouts != null,

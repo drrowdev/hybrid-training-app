@@ -221,6 +221,37 @@ describe("requested assessments without changing goals", () => {
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
+  it.each([false, true])("DC-K4: carries a dated observation for unchanged work across approval, rejects an edited criterion (%s)", async (edit) => {
+    const { start, deliver, deliveries, ask, replies, deps, store, tables } = await background();
+    const criterion = "Compare effort on the same climb and hold duration if it feels harder.";
+    const bySport = [{ modality: "strength", explanation: "Preserve both lifts.", observe: null },
+      { modality: "bike", explanation: "Keep riding time steady.", observe: { week: "W4", criterion } }];
+    const prescriptions = JSON.parse(page([{ from: "W1", until: "W2", check: { ...frequency, metric: "trainingDays" }, slotMinutes: 30 }]).text).prescriptions;
+    prescriptions[0].checks[0].coverage = "fullBody";
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(combined(page(), { bySport, prescriptions }))
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "monitor", phases: [change], doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    const [message] = await replies.says("1970-01-01", 1);
+    const followUp = { modality: "bike", weekStart: weeks[3]!.weekStart, criterion };
+    expect(saved?.candidate.phases.flatMap((entry) => entry.followUps ?? [])).toEqual([followUp]);
+    expect(message?.sections?.find(({ label }) => label === "When to reassess")?.text).toContain(criterion);
+    expect(saved?.candidate.phases[0]?.commitments).toMatchObject([{ metric: "fullBodyDays", minimum: 2, slotMinutes: 30 }]);
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents.flatMap((entry) => entry.followUps ?? [])).toEqual([]);
+    const row = tables.coach_proposals![0]!;
+    if (edit) {
+      const items = JSON.parse(JSON.stringify(row.items));
+      items[0].candidate.phases.find((phase: { followUps?: unknown[] }) => phase.followUps?.length).followUps[0].criterion = "Changed.";
+      row.items = items;
+    }
+    row.items = jsonbReordered(row.items);
+    expect((await applyRequest(deps, { proposalId: saved!.id })).body.kind).toBe(edit ? "stale" : "applied");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents.flatMap((entry) => entry.followUps ?? [])).toEqual(edit ? [] : [followUp]);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
   it("DC-K4: resumes only the interrupted season stage and validates the saved programme without another model call", async () => {
     const { start, deliver, deliveries, ask, replies, tables, status, jobs, store } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations, 0.05))
@@ -745,8 +776,11 @@ describe("requested assessments without changing goals", () => {
     const correction = JSON.parse(programme({ ...change, targets: { ...change.targets, strength: 100 } }, accessory, true).text);
     const stale = "All lifting is optional.";
     correction.assessment.bySport = [{ modality: "strength", explanation: stale }];
+    const criterion = "Compare transition pace at similar effort before extending the station work.";
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
-      .mockResolvedValueOnce(combined(page([scope])))
+      .mockResolvedValueOnce(combined(page([scope]), { bySport: [
+        { modality: "hyrox", explanation: "Keep the current station dose.", observe: { week: "W2", criterion } },
+      ] }))
       .mockResolvedValueOnce(programme(change, { ...accessory, minimum: 0 }))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: 1 }] })))
       .mockResolvedValueOnce(answer(JSON.stringify(correction)));
@@ -761,6 +795,7 @@ describe("requested assessments without changing goals", () => {
     });
     const [proposal] = await replies.seasonProposals("1970-01-01", 1);
     expect(proposal?.candidate.phases[0]?.commitments).toMatchObject([{ ...check, slotMinutes: 45 }, accessory]);
+    expect(proposal?.candidate.phases[0]?.followUps).toEqual([{ modality: "hyrox", weekStart: weeks[1]!.weekStart, criterion }]);
     const sections = (await replies.says("1970-01-01", 1))[0]?.sections;
     const strength = sections?.filter((entry) => entry.label === "Strength");
     expect(strength).toHaveLength(1);

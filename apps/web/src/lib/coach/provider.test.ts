@@ -80,9 +80,11 @@ describe("coach provider", () => {
       if (properties.mode) continue;
       const metrics = new Set<string>();
       const leading = new Set<string>();
+      const frequencies: (string[] | undefined)[] = [];
       for (const variant of properties.checks.items.anyOf) {
         const fields = (variant.$ref ? schema.$defs[variant.$ref.split("/").at(-1)] : variant).properties;
         leading.add(Object.keys(fields)[0]!);
+        if (fields.metric.enum.includes("trainingDays") || fields.metric.enum.includes("sessions")) frequencies.push(fields.coverage?.enum);
         for (const metric of fields.metric.enum) metrics.add(metric);
       }
       expect(leading.size).toBe(properties.checks.items.anyOf.length);
@@ -90,7 +92,7 @@ describe("coach provider", () => {
         expect(sports.has(sport)).toBe(false);
         sports.add(sport);
         expect(metrics.has("longestMetres")).toBe(sport === "swim");
-        expect(metrics.has("fullBodyDays")).toBe(sport === "strength");
+        expect(frequencies).toEqual([sport === "strength" ? ["fullBody", "unrestricted"] : undefined]);
         expect(metrics.has("longRide")).toBe(sport === "bike");
         expect(metrics.has("trainingDays")).toBe(true);
       }

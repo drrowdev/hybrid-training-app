@@ -54,6 +54,27 @@ const asking = (text = note(), costUsd = 0.3) => vi.fn<Ask>(async () => answer(t
 const state = (extra: Partial<CoachState> = {}): CoachState => ({ intake, roadmap: kept(FIRST), shared: true, ...extra });
 const week = (asOf: string, ask: Ask, s: CoachState = state()) => writeWeekNote({ raw: syntheticExport({ asOf }), state: s, ask });
 
+it("DC-K4: reviews a held sport when due, including a skipped note, without treating a prior hypothesis as evidence", async () => {
+  const current = state();
+  const head = headOf(current.roadmap!.roadmap);
+  const review = { modality: "hyrox" as const, weekStart: "2027-01-25", criterion: "Compare the run after stations with fresh running." };
+  head.intents[0]!.followUps = [review];
+  const check = async (date: string, input: CoachState) => {
+    const ask = asking();
+    const result = await week(date, ask, input);
+    if (result.status !== "done") throw new Error(result.status);
+    const body = ask.mock.calls[0]![0].prepared.body;
+    expect(withoutCoachsWords(body)).not.toContain(review.criterion);
+    return { due: JSON.parse(body).brief.training.weekly.followUps, next: { ...input, roadmap: result.roadmap } };
+  };
+  const early = await check(SECOND, current);
+  expect(early.due).toBeUndefined();
+  const due = await check("2027-01-31", early.next);
+  expect(due.due).toEqual([review]);
+  expect((await check("2027-02-07", due.next)).due).toBeUndefined();
+  expect((await check("2027-02-07", current)).due).toEqual([review]);
+});
+
 it("DC-K4: carries the same return evidence from a weekly note into a proposed season change without applying it", async () => {
   const before = state();
   const raw = syntheticExport({ asOf: SECOND, noRunsFrom: "2027-01-18" });

@@ -12,6 +12,13 @@ const keys = decisionFields.keyof().options;
 function flatDecision(value: unknown) {
   if (!row(value)) return value;
   const { rationale, ...fields } = value;
+  // Resolve the two independent choices before validation and repair.
+  // A generic day count in an older plan never implies whole-body work.
+  if (fields.modality === "strength" && (fields.metric === "trainingDays" || fields.metric === "sessions") &&
+    (fields.coverage === "fullBody" || fields.coverage === "unrestricted")) {
+    if (fields.coverage === "fullBody") fields.metric = fields.metric === "trainingDays" ? "fullBodyDays" : "fullBodySessions";
+    delete fields.coverage;
+  }
   if (typeof fields.reps === "string" && /^[1-9]\d*$/.test(fields.reps)) fields.reps = Number(fields.reps);
   if (rationale === undefined) return fields;
   if (!row(rationale) || Object.keys(rationale).some((key) => !["why", "expected", "review", "tradeoff"].includes(key) || key in fields)) return value;

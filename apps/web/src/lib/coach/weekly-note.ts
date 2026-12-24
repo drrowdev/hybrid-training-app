@@ -3,7 +3,7 @@ import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
 import type { decisionHistory, planningChecks } from "./planning-checks";
-import { decisionsFor, discretionarySports, optionalForWeek, readDecisionReviews, type DecisionReview } from "./coach-decisions";
+import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readDecisionReviews, type DecisionReview } from "./coach-decisions";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
@@ -14,7 +14,7 @@ import { eventPreparation } from "./season-account";
 import { eventProgressionGaps } from "./prescription-review";
 import type { LongHistory } from "./history-brief";
 import type { LayoutVsLived } from "./layout-lived";
-import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
+import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, completeWeeks, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, responseEvidence, WATCH_EFFORT_PROMPT, WORK_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import type { completedWork } from "./strength-work";
 import type { SpecialistBrief } from "./outbound";
@@ -80,6 +80,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. None logged is not proof of inactivity. Respect travel and feedback across sports. Optional work can inform adjustments, never a missed obligation. Progress requires a fulfilled dose and comparable measured performance, not completion or a single rating. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "Use weekly.reassess and planningChecks. For weeks entering detail, develop the block objective from completed training, comparable performances, feedback and fixed commitments. A simulated target is not a promise. Propose adjustments for approval only when warranted; otherwise keep the plan. Do not infer recovery or session frequency from minutes.",
     weekly.optionalPriorities && "Optional or paused work is not a missed obligation. Check whether upcoming objectives still have enough practice without it. Use logged work, feedback, access and competing priorities to keep the choice or propose a change; never prescribe catch-up.",
+    weekly.followUps && "Address each weekly.followUps criterion in the summary using comparable dated work and athlete feedback. These are prior intentions, not evidence or extra workouts. State what changed and whether to hold or adjust. If the record cannot answer, name the missing comparison and when to check again.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
     weekly.decisions && "Review weekly.decisions before writing. Compare repeated shortfalls, stalled builds and the current distribution with accepted sessions, performance and stated priorities. Check shared benefits and interference across active objectives, including all legs of multisport goals. A flat workload is not proof of a plateau. If a goal or previous race priority is genuinely underserved, compare feasible substitutions within the athlete's time. Propose a concrete change now or explain what protects the current plan and when to reassess. Never raise work solely to fill a gap. Respect rejected proposals and external ownership.",
@@ -169,7 +170,9 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const enteringDetail = ahead.map((week) => week.weekStart).filter((date) => !priorDetail.has(date));
   const newlyDue = enteringDetail.length ? eventProgressionGaps(head).filter((item) => enteringDetail.includes(item.weekStart)) : [];
   const optionalPriorities = input.planningChecks?.some((week) => week.optionalPriorities?.length);
-  const reassess = optionalPriorities || enteringDetail.length > 0 || input.rebuildReview?.sports.some((sport) => sport.mode === "review") || input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
+  const followUps = completeWeeks(before, lived.asOf)
+    .flatMap(({ weekStart }) => followUpsFor(before.intents, weekStart));
+  const reassess = followUps.length || optionalPriorities || enteringDetail.length > 0 || input.rebuildReview?.sports.some((sport) => sport.mode === "review") || input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
     input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
@@ -197,6 +200,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
         ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
         ...(optionalPriorities ? { optionalPriorities: true } : {}),
+        ...(followUps.length ? { followUps } : {}),
         ...(reassess ? { reassess: { phaseBoundary: boundary, enteringDetail, objective: phase?.objective, reviewBy: phase?.until,
           ...(newlyDue.length ? { preparationToReview: newlyDue } : {}),
           raceReported: !!input.races?.length, blockReview: !!input.block, changedResponse: !!input.decisions?.length } } : {}),

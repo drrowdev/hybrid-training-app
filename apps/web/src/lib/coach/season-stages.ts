@@ -166,11 +166,13 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
       : missing ? "Add only missing sport-weeks from each weekStart to Sunday or the final event. Do not repeat existing work."
       : "Correct prescriptions only. Keep savedStrategy advice and any weeklyDecisions measures and minima. Replace only invalid groups, one per repairs entry in order when supplied. For locked checks correct only the calendar IDs. Never repeat settled groups.";
     const result = await ask({ day, prepared, stage: "strategy", format: saved ? "strategy_page" : "strategy",
-      system: [...shared, HORIZON_GUIDANCE, REBUILD_GUIDANCE, MEASURE_GUIDANCE, ...(saved ? [] :
+      system: [...shared, HORIZON_GUIDANCE, REBUILD_GUIDANCE, MEASURE_GUIDANCE,
+        "For strength frequency, use metric trainingDays or sessions and explicitly select coverage. fullBodyDays means trainingDays with coverage fullBody; fullBodySessions means sessions with coverage fullBody. Use unrestricted only when no whole-body pattern is promised. For generic frequency sets must be null.", ...(saved ? [] :
         [STRATEGY_GUIDANCE, grounding, checkpoint, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")])].join("\n"),
       task: `${task}
 Group related measures by sport. Use calendar IDs for from and until, inclusive, even for one week. Put the main measure first. Consider returnWeeks against actual work and feedback; explain a reduced return, do not invent a dose. Give slotMinutes including rests when known. Minutes alone reserve time, not a frequency. Leave exercise detail to the workout writer unless specifically promised.
-Optional means skipping all of this sport would still fulfil your advice. Omit unchanged work instead of making it optional. For a build or a protected routine, give the smallest supported commitment for each affected week. If progression depends on feedback, keep the supported work and put the condition for increasing it in review. If no work can be promised, explain why and what would change that. Match the recommendation to the actual weeks and measures, including fullBodyDays when promising distinct full-body days.
+Optional means skipping all of this sport would still fulfil your advice. Omit unchanged work instead of making it optional. For a build or a protected routine, give the smallest supported commitment for each affected week. If progression depends on feedback, keep the supported work and put the condition for increasing it in review. If no work can be promised, explain why and what would change that. Match the recommendation to the actual weeks and measures.
+${saved ? "" : "For each priority that needs monitoring, including a deliberate hold, put observe:{week,criterion} in bySport. Choose a calendar week ID for the first useful review. In one short sentence give an observable outcome, comparable baseline and what would change the plan. If no comparison exists, say how to establish it. Check the actual limiter in ordinary training, not a proxy or an extra test. Use null for no follow-up. No dates or figure placeholders in criterion."}
 The athlete sees why and tradeoff beside the target. Give one short reason per group based on the record or a stated assumption. No figure placeholders in prescriptions. No external sport or prescriptions beyond detailUntil. Correct invalidFields.${compact}` });
     const parsed = (saved ? repairChecks : combinedStrategy).safeParse(json(result.text));
     let original = savedDecision;
@@ -187,6 +189,14 @@ The athlete sees why and tradeoff beside the target. Give one short reason per g
     const { prescriptions: rawChecks, decision } = parsed.data;
     if (decision) {
       if (!request.propose && decision.decision === "revise") return failed(result.costUsd);
+      // Bind relative IDs once. Programme corrections and split phases
+      // must not shift the week the strategy chose to review.
+      for (const sport of decision.bySport ?? []) {
+        if (!sport.observe) continue;
+        const date = calendar.find(({ id }) => id === sport.observe?.week);
+        if (!date || /[{}]/.test(sport.observe.criterion)) return retry(["observe"]);
+        sport.observe.week = date.from;
+      }
       const check = renderer(prepared.payload.brief);
       const advice = readAssessment({ ...findings, ...decision }, check.render);
       if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
