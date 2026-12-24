@@ -15,6 +15,25 @@ import { phasesOf } from "./season-state";
 
 type Review = NonNullable<PreviewView["review"]>;
 
+export function allocationSummary(budgets: readonly { sport: string; delta: number }[]) {
+  const list = new Intl.ListFormat("en-GB");
+  const more = list.format(budgets.filter((item) => item.delta > 0).map((item) => item.sport));
+  const less = list.format(budgets.filter((item) => item.delta < 0).map((item) => item.sport));
+  if (more && less) return `Set aside more time for ${more} and less for ${less}.`;
+  if (more) return `Set aside more time for ${more}.`;
+  if (less) return `Reduce the time set aside for ${less}.`;
+  if (budgets.length) return `Redistribute ${list.format(budgets.map((item) => item.sport))} across the weeks.`;
+  return null;
+}
+
+export function savedAllocationLead(review: Review, head: Revision) {
+  return allocationSummary(MODALITIES.flatMap((key) => {
+    const row = review.changes.find((entry) => entry.label === sportLabel(key));
+    if (!row || row.before === undefined || row.after === undefined || head.facts.externalPrograms?.some((entry) => entry.modality === key)) return [];
+    return [{ sport: SPORT[key], delta: row.after - row.before }];
+  }));
+}
+
 function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseIntent[]): Review {
   const weeks = (record.ahead ?? []).filter((week) => !week.outline);
   const first = weeks[0];

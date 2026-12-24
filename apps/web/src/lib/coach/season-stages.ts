@@ -132,9 +132,11 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
       const overlaps = overlappingWeeks(prescriptions, input.weeks, input.end);
       const refs = new Set(overlaps.flatMap((entry) => entry.refs));
       const disputed = prescriptions.flatMap((item, ref) => refs.has(ref) ? [{ ref, ...item }] : []);
-      const prepared = repairBrief({ direction: advice.direction, weeklyDecisions, disputed, overlaps, end: input.end });
+      const prepared = repairBrief({ direction: advice.direction, recommendation: advice.recommendation,
+        bySport: advice.bySport?.filter((sport) => disputed.some((row) => row.modality === sport.modality)),
+        weeklyDecisions, disputed, overlaps, end: input.end });
       const result = await ask({ day, prepared, stage: "strategy", format: "overlap_repair", system: shared.join("\n"),
-        task: `Resolve only the listed overlapping prescriptions. Return omit:[{ref,from,until}] using numeric refs and inclusive calendar week IDs. Group consecutive weeks for the same ref. In each disputed week keep one check per measure and timing. A pause or optional decision conflicts with all other work for its sport that week. Keep either that decision or the applicable work. Omit only competing rows in disputed weeks. Never rewrite the strategy. If no selection preserves the recommendation return omit:[].` });
+        task: `Resolve only the listed overlapping prescriptions. Return omit:[{ref,from,until}] using numeric refs and inclusive calendar week IDs. Group consecutive weeks for the same ref. In each disputed week keep one check per measure and timing. A pause or optional decision conflicts with all other work for its sport that week. Retain supported work the recommendation depends on unless the advice explicitly pauses it or permits skipping it that week. Omit only competing rows in disputed weeks. Never rewrite the strategy. If no selection preserves the recommendation return omit:[].` });
       const selection = json(result.text);
       const selected = resolveOverlap(prescriptions, input.weeks, input.end,
         selection && typeof selection === "object" && "omit" in selection && Array.isArray(selection.omit)

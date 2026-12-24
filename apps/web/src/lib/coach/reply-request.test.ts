@@ -169,10 +169,33 @@ describe("requested assessments without changing goals", () => {
     expect(saved?.candidate.phases[0]?.commitments).toContainEqual(expect.objectContaining(check));
     const [message] = await replies.says("1970-01-01", 1);
     expect(message?.sections?.map(({ text }) => text)).toEqual([
-      advice.recommendation, advice.rationale, advice.reassess, findings.strengths, findings.priorities, findings.reasoning,
+      saved?.suggestion, advice.rationale, advice.reassess, findings.strengths, findings.priorities, findings.reasoning,
       ...bySport.map((entry) => entry.explanation),
     ]);
     expect(message?.sections?.slice(-2).map(({ label }) => label)).toEqual(["Strength", "Swimming"]);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
+  it("DC-K4: the saved headline cannot promote optional rides or general lifting days into promised work", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    const recommendation = "Do two full-body days and ride regularly.";
+    const days = { from: "W1", until: "W3", check: { ...frequency, metric: "trainingDays" }, slotMinutes: null };
+    const optional = { from: "W1", until: "W3", modality: "bike", mode: "optional", why: "Limited access.", review: "Check bike access." };
+    const prescriptions = [...JSON.parse(page([days]).text).prescriptions, optional];
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(combined(page(), { recommendation, prescriptions }))
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "mixed", phases: [change], doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    const [message] = await replies.says("1970-01-01", 1);
+    const lead = message?.sections?.find((section) => section.label === "Recommendation")?.text;
+    expect(lead).toMatch(/strength/i);
+    expect(lead).not.toMatch(/full-body|ride regularly/i);
+    expect(proposal?.suggestion).toBe(lead);
+    expect(proposal?.because.coachSuggested).toBe(lead);
+    expect(message?.text).toContain("2 days");
+    expect(message?.text).toContain(optional.review);
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
@@ -436,7 +459,7 @@ describe("requested assessments without changing goals", () => {
     expect(ask.mock.calls[5]![1].prepared.payload.brief?.training).toMatchObject({
       seasonStrategy: { weeklyDecisions: expect.arrayContaining([expect.objectContaining({ modality: "run", minimum: 2 })]) },
     });
-    expect(overlap.payload.brief?.training).toMatchObject({ disputed: [{ ref: 0 }, { ref: 1 }] });
+    expect(overlap.payload.brief?.training).toMatchObject({ recommendation: advice.recommendation, disputed: [{ ref: 0 }, { ref: 1 }] });
     expect(overlap.body).not.toContain(valid.check.why);
     expect(overlap.payload.brief).not.toHaveProperty("garmin");
     const [saved] = await replies.seasonProposals("1970-01-01", 1);

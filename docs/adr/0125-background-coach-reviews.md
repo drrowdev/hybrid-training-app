@@ -271,3 +271,14 @@ Preserve those older measures and never infer a different commitment from
 the headline. Positive allocations can be optional; they are not evidence
 of scheduled or completed work. Older open assessments can show saved
 decisions, but findings that were not stored cannot be recreated.
+
+**2026-12-24 — ground the recommendation in the selected allocation.**
+For staged revisions with detailed allocation changes, use the same
+completed-work basis as the comparison for the headline, saved suggestion
+and approval history. This describes time set aside, not guaranteed sessions.
+Keep the athlete findings and rationale separate. Group repeated trade-offs
+by their exact text and dates. In the strategy and check repair schemas,
+select the sport before its measures, restricting swim distance, long rides
+and full-body work to the corresponding sports. Preserve runtime validation
+for older responses and unstructured fallbacks. An overlap choice receives
+the recommendation and only the relevant sport explanations.

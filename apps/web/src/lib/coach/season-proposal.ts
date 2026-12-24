@@ -34,6 +34,8 @@ import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repa
 import { reviewRevision } from "./revision-review";
 import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
 import { SPORT, sportLabel } from "./focus";
+import { MODALITIES } from "./progression-eval";
+import { allocationSummary } from "./proposal-summary";
 import { accountedWeek, detailCommitments, detailPhases, phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import { advanceSeason, type SeasonStage } from "./season-stages";
@@ -188,14 +190,30 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-export function seasonPreview(before: Revision, after: Revision, input: { completed?: PreviewRecord["completed"]; suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; material?: readonly string[]; direction: string[] }): PreviewRecord {
-  const { completed } = input;
-  const projected = (revision: Revision): Revision => !completed ? revision : { ...revision, skeleton: {
+function projected(revision: Revision, completed?: PreviewRecord["completed"]): Revision {
+  return !completed ? revision : { ...revision, skeleton: {
     ...revision.skeleton, weeks: revision.skeleton.weeks.map((week) => week.weekStart === completed.weekStart
       ? { ...week, ...accountedWeek(week.minutes, completed.minutes) } : week),
   } };
-  const head = projected(before);
-  const now = projected(after);
+}
+
+/** A headline describes what the selected allocation changes, never the
+ * unverified frequency or workout content in an earlier recommendation. */
+export function allocationLead(before: Revision, after: Revision, completed?: PreviewRecord["completed"]) {
+  const { start, detailUntil } = planningHorizon(after.facts.start);
+  const changes = weekChanges(projected(before, completed).skeleton, projected(after, completed).skeleton, start)
+    .filter((week) => week.weekStart <= detailUntil);
+  const budgets = MODALITIES.flatMap((key) => {
+    const pairs = changes.flatMap((week) => week.minutes[key] ? [week.minutes[key]] : []);
+    if (!pairs.length || after.facts.externalPrograms?.some((item) => item.modality === key)) return [];
+    return [{ sport: SPORT[key], delta: pairs.reduce((sum, [old, next]) => sum + next - old, 0) }];
+  });
+  return allocationSummary(budgets);
+}
+
+export function seasonPreview(before: Revision, after: Revision, input: { completed?: PreviewRecord["completed"]; suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; material?: readonly string[]; direction: string[] }): PreviewRecord {
+  const head = projected(before, input.completed);
+  const now = projected(after, input.completed);
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
   const volumes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const differences = weeklyDifferences(before, after, volumes);
@@ -466,7 +484,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     ]) ? [`You reported the race on ${input.day(postRace.event.date)}. The earlier date is the start of that week.`] : [];
     const grounded = advice?.returnReasons?.filter(({ baselineWeek, reason, alternative, reassess }) =>
       postRace?.baseline.weeks.includes(baselineWeek) && new Set([reason, alternative, reassess]).size === 3);
-    const report = (reductions: typeof returnReview = [], warnings: string[] = [], decisions: NonNullable<ReturnType<typeof decisionSections>> = []) => {
+    const report = (reductions: typeof returnReview = [], warnings: string[] = [], decisions: NonNullable<ReturnType<typeof decisionSections>> = [], lead?: string) => {
       if (!advice) return {};
       const sports = [...decisions.map(({ label, reason, targets }) => ({ label, text: `${reason}\n\n${targets}` })),
         ...(advice.sports ?? []).filter((sport) => !decisions.some((row) => row.label === sport.label))];
@@ -486,7 +504,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         ...independent,
         ...sports,
       ] : advice.sections;
-      const sections = visible.flatMap((section) => section.label === "When to reassess" && firstReview && stage && advice.decision === "revise"
+      const sections = visible.flatMap((section) => section.label === "Recommendation" && lead
+        ? [{ ...section, text: lead }]
+        : section.label === "When to reassess" && firstReview && stage && advice.decision === "revise"
         ? [{ ...section, text: `${firstReview} · ${section.text}` }]
         : section.label === explanation
         ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
@@ -496,12 +516,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         return row ? [row.reason, ...row.triggers].join(" ") : section.text;
       }).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
-        evidence: evidenceRows?.filter(({ field }) => sports?.length
+        evidence: evidenceRows?.filter(({ field }) => !(lead && field === "assessment.recommendation") && (sports?.length
           ? (field.startsWith("assessment.bySport.") && !decisions.some((entry) => field === `assessment.bySport.${entry.modality}`)) ||
             (independent.length > 0 && ["assessment.strengths", "assessment.priorities", "assessment.reasoning"].includes(field)) ||
             ["assessment.recommendation", "assessment.rationale", "assessment.reassess"].includes(field)
-          : field.startsWith("assessment.")),
-        unmatched: numbersNotGiven({ summary: authored, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
+          : field.startsWith("assessment."))),
+        unmatched: numbersNotGiven({ summary: authored, questions: [], suggestion: lead ?? suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
     };
     if (read.candidate.phases.length === 0) {
       const held = advice?.decision === "keep" ? returnReview : [];
@@ -668,8 +688,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
     const { detailUntil } = planningHorizon(facts.start);
     const nearChanges = changes.filter((week) => week.weekStart <= detailUntil);
+    const lead = stage ? allocationLead(head, now, completed) ?? (decisions.length
+      ? `Update the weekly plan for ${new Intl.ListFormat("en-GB").format(decisions.map((entry) => SPORT[entry.modality]))}.`
+      : undefined) : undefined;
+    const selectedBecause = lead ? { ...request, coachSuggested: lead } : because;
     const reviewed = input.review && !repair && (nearChanges.length || direction.length)
-      ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: nearChanges.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
+      ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: nearChanges.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because: selectedBecause, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
       : undefined;
 
     const liftingNotes = new Map<string, string[]>();
@@ -692,8 +716,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       material: stage ? [...consequences, ...riseWarnings(now, { before: head, until: addDaysToYmd(detailUntil, 1), includeRamps: true })] : [],
       reviewed: [...consequences, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`))] });
     return {
-      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced, [], decisions),
-      proposal: { basis, scheduleKey: scheduleKey(now, preview.lines), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}), preview },
+      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced, [], decisions, lead),
+      proposal: { basis, scheduleKey: scheduleKey(now, preview.lines), suggestion: lead ?? suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because: selectedBecause, candidate, ...(assessment ? { assessment: assessment.request } : {}), preview },
     };
   }
 }
