@@ -7286,3 +7286,12 @@ DC-K4, ADR 0125: two responses of 91 and 59 tokens signalled more work without h
 ## [2026-12-24] fix | Preserve analysis and defer workout detail to weekly planning
 
 DC-K4, DC-P4, ADR 0125: separate binding promises from return comparisons and unresolved strength detail. Preserve valid groups and lock the dose during calendar repair. Show material consequences before approval. Six offline comparisons against f522166b preserved every previous athlete-stage input and instruction while adding dated workload references. This checks evidence availability, not live model judgment.
+
+## [2026-12-24] fix | Show final weekly decisions alongside independent analysis
+
+DC-K4, ADR 0125: the saved programme contained positive decisions omitted
+by the strategy-only summary. Read the final weeks, retain optional review
+conditions and carry independent evidence through a successful assessment.
+Verify distinct full-body days without upgrading existing split routines.
+Offline checks cover mixed weeks, approval, weekly correction and missing
+exercise evidence.

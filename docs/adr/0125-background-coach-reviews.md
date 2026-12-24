@@ -255,3 +255,19 @@ Material consequences are marked in saved preview lines, displayed before
 approval and included in the schedule key. Older keys remain valid for
 proposals without marked lines. This verifies what was shown, not a fresh
 assessment of training that happened after proposal creation.
+
+**2026-12-24 — distinguish findings, commitments and time set aside.**
+Keep the independent athlete assessment and its evidence on a successful
+staged revision, separately from the selected programme. Read the detailed
+weeks back from the bound commitments, not only the strategy's primary
+rows. A programme-only commitment is visible even if the strategy recorded
+only exceptions for that sport. Show the review condition for optional
+work. Omit a broad programme addition in a dated optional or paused week;
+do not discard a directly conflicting promise in its entirety.
+
+`fullBodyDays` counts distinct days with at least one qualifying full-body
+session. A session count and a generic lifting-day count do not prove that.
+Preserve those older measures and never infer a different commitment from
+the headline. Positive allocations can be optional; they are not evidence
+of scheduled or completed work. Older open assessments can show saved
+decisions, but findings that were not stored cannot be recreated.

@@ -32,6 +32,21 @@ describe("rolling planning decisions", () => {
     why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
   const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
 
+  it("DC-K4: distinguishes an optional allocation from a minimum, excluding completed and externally managed work", () => {
+    const [first, second] = weeks;
+    const phase = { ...phases[0]!, from: first!.weekStart, until: addDaysToYmd(second!.weekStart, 6) };
+    const optional = { ...decision, from: phase.from, until: phase.until, metric: "optional" as const, minimum: 0 };
+    const preview = { title: "Change", lines: [], blocked: null, fact: null, ahead: null,
+      completed: { weekStart: first!.weekStart, minutes: first!.minutes } };
+    const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: phase.from, because: {},
+      suggestion: "Adjust training.", candidate: { id: "c", phases: [{ ...phase, commitments: [optional, { ...optional, modality: "run" as const }] }] }, preview };
+    const current = { ...head, facts: { ...head.facts, externalPrograms: [{ modality: "run" as const, basis: "unknown" as const }] } };
+    const content = seasonSummary(proposal, preview, current, (day) => day).review?.content;
+    expect(content?.find((entry) => entry.label === "Strength")?.text).toContain(second!.weekStart);
+    expect(content?.find((entry) => entry.label === "Strength")?.text).not.toContain(first!.weekStart);
+    expect(content?.some((entry) => entry.label === "Running")).toBe(false);
+  });
+
   it("summarises old cards from changed minutes and a matching rationale while keeping questions separate from checks", () => {
     const day = coachLabels(null).day;
     const phase = phases[0]!;

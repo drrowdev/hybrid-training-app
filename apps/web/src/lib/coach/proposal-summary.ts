@@ -3,8 +3,8 @@ import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import type { Revision } from "./accepted-roadmap";
 import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
-import { accountedWeek, detailPhases, phaseDirection } from "./planning-horizon";
-import { decisionsFor } from "./coach-decisions";
+import { accountedWeek, detailPhases, phaseDirection, planningHorizon } from "./planning-horizon";
+import { decisionsFor, isFrequency, isFullBody } from "./coach-decisions";
 import { loggedMinutesByModality } from "./skeleton-plan";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES } from "./progression-eval";
@@ -58,7 +58,7 @@ function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseI
   const date = focus.dates[0]!;
   const change = pairs.find(({ week }) => week.weekStart === date);
   const matching = decisionsFor(phases, date).filter((item) => item.modality === focus.key && !item.day);
-  const fullBody = matching.find((item) => item.metric === "fullBodySessions");
+  const fullBody = matching.find((item) => isFullBody(item.metric));
   if (change && fullBody?.slotMinutes && change.accepted.minutes[focus.key] < fullBody.minimum * fullBody.slotMinutes && (change.week.minutes[focus.key] ?? 0) >= fullBody.minimum * fullBody.slotMinutes) {
     const sessions = fullBody.minimum === 1 ? "session" : "sessions";
     return { period, weekly, changes, lead, reason: `Your current plan allows ${change.accepted.minutes[focus.key]} min for ${sport} in the week of ${shortDay(date)}. The proposal makes room for ${fullBody.minimum} full-body ${sessions} at an estimated ${fullBody.slotMinutes} min${fullBody.minimum > 1 ? " each" : ""}.` };
@@ -145,7 +145,7 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
       changes.set("Cycling", `Long ride duration changes from ${shortDay(phase.from)}.`);
     }
     for (const item of phase.commitments ?? []) {
-      if (!["sequence", "movement", "fullBodySessions", "trainingDays", "sessions"].includes(item.metric)) continue;
+      if (!isFrequency(item.metric) && item.metric !== "sequence" && item.metric !== "movement") continue;
       const label = sportLabel(item.modality);
       // A newly recorded check alone cannot establish a change in an older workout.
       if (changes.has(label) || !old.commitments?.length || old.commitments.some((other) =>
@@ -154,6 +154,27 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
         other.restSeconds === item.restSeconds && other.timing === item.timing)) continue;
       changes.set(label, withDays(phase.objective, day));
     }
+  }
+  // A positive allocation is not a commitment. Include unchanged weeks,
+  // not just the weeks whose totals moved in the comparison.
+  const { detailUntil } = planningHorizon(head.facts.start);
+  const optional = new Map<string, Set<string>>();
+  for (const week of head.skeleton.weeks) {
+    if (week.weekStart < head.facts.start || week.weekStart > detailUntil) continue;
+    const proposed = record.ahead?.find((item) => item.weekStart === week.weekStart && !item.outline);
+    for (const { modality, metric } of decisionsFor(phases, week.weekStart)) {
+      if (metric !== "optional" || head.facts.externalPrograms?.some((entry) => entry.modality === modality)) continue;
+      const minutes = (proposed ?? week).minutes[modality] ?? 0;
+      if (minutes <= (record.completed?.weekStart === week.weekStart ? record.completed.minutes[modality] ?? 0 : 0)) continue;
+      const label = sportLabel(modality);
+      const weeks = optional.get(label) ?? new Set<string>();
+      weeks.add(week.weekStart);
+      optional.set(label, weeks);
+    }
+  }
+  for (const [label, weeks] of optional) {
+    const note = `Optional in the ${weeks.size === 1 ? "week" : "weeks"} of ${[...weeks].map(day).join(", ")}.`;
+    changes.set(label, [changes.get(label), note].filter(Boolean).join(" "));
   }
   return [...changes].map(([label, text]) => ({ label, text }));
 }

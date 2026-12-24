@@ -16,7 +16,8 @@ import { overviewOf, RECORD_WEEKS, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { factOf, NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
 import { changeScope, phasesOf, routineLoadComparison } from "./season-state";
-import { phaseDirection, planningHorizon } from "./planning-horizon";
+import { phaseDirection, planningHorizon, planningWindow } from "./planning-horizon";
+import { decisionSections } from "./prescriptions";
 import { savedComparisons, seasonSummary } from "./proposal-summary";
 import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
@@ -545,8 +546,13 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const parts = new Map(answer.sections.map(({ label, text }) => [label, withDays(text, labels.day)]));
     const reason = parts.get("Why");
     const recommendation = parts.get("Recommendation");
+    const analysis = parts.has("Current strengths") ? ["Current strengths", "Priorities", "Trade-offs"] : [];
+    if (analysis.length) review.analysis = analysis.flatMap((label) => {
+      const text = parts.get(label);
+      return text ? [{ label, text }] : [];
+    });
     const findings = [...parts].flatMap(([label, text]) =>
-      ["Recommendation", "Why", "When to reassess", "Question"].includes(label) ? [] : [{ label, text }]);
+      ["Recommendation", "Why", "When to reassess", "Question", ...analysis].includes(label) ? [] : [{ label, text }]);
     const legacy = parts.has("Strengths") && phasesOf(proposal.candidate.phases)?.some((phase) => phase.commitments?.some((item) => item.from));
     const record = enabled && input.overview?.record;
     const history = legacy && review.weekly && record
@@ -554,6 +560,21 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const comparisons = legacy ? savedComparisons(review, history, input.today) : [];
     review.findings = comparisons.length ? comparisons : findings.filter(({ label }) =>
       !MODALITIES.some((sport) => label.startsWith(`${sport.label} · week of `)));
+    // Earlier advice could list only the optional weeks, omitting positive
+    // commitments added by the programme. Read the saved plan, not prose.
+    if (head && card.preview.status === "open" && !analysis.length && !parts.has("Strengths")) {
+      const phases = phasesOf(proposal.candidate.phases);
+      if (phases?.some((phase) => phase.commitments?.some((item) => item.metric === "optional"))) {
+        const dates = planningWindow(head.facts.start, head.skeleton.weeks).weeks.map((week) => week.weekStart);
+        const rows = decisionSections(phases, [], [], dates, head.facts.externalPrograms?.map((item) => item.modality));
+        for (const { label, reason, targets } of rows ?? []) {
+          const existing = review.findings.find((item) => item.label === label);
+          const text = withDays(`${reason}\n\n${targets}`, labels.day);
+          if (existing) existing.text = text;
+          else review.findings.push({ label, text });
+        }
+      }
+    }
     if (reason && recommendation) {
       review.lead = recommendation;
       if (!comparisons.length || !review.reason) review.reason = reason;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck, strengthDetailDue } from "./coach-decisions";
 import { bindPrescriptions, decisionSections, distinctPrescriptions, groupedPrescriptions, prescriptions, primaryDecisions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
@@ -19,6 +20,36 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it.each(["pause", "optional"])("DC-K4: limits broad programme additions to the weeks outside a dated %s", (mode) => {
+    const off = prescriptions.parse([{ ...pause, from: weeks[1], until: "2027-01-31", modality: "strength", mode }]);
+    const work = prescriptions.parse([lift]).map((item) => ({ ...item, from: undefined, until: undefined }));
+    const phases = bindPrescriptions([{ ...original.intents[0]!, commitments: work }], off);
+    expect(weeks.slice(0, 3).map((week) => decisionsFor(phases, week).map((item) => item.metric)))
+      .toEqual([["fullBodySessions"], [mode], ["fullBodySessions"]]);
+    const sections = decisionSections(phases, primaryDecisions(off, weeks, end), [], weeks.slice(0, 3));
+    expect(sections?.[0]?.targets).toContain("2 full-body sessions");
+    for (const week of weeks.slice(0, 3)) expect(sections?.[0]?.targets).toContain(week);
+    if (mode === "optional") expect(sections?.[0]?.targets).toContain(pause.review);
+    expect(decisionSections(phases, [], [], weeks.slice(0, 3), ["strength"])).toEqual([]);
+    const direct = bindPrescriptions([{ ...original.intents[0]!, from: weeks[1]!, until: "2027-01-31", commitments: work }], off);
+    expect(decisionSections(direct, primaryDecisions(off, weeks, end))).toBeNull();
+  });
+
+  it("DC-K4: distinguishes programme-only days between optional weeks from a full-body promise", () => {
+    const dates = weeks.slice(0, 4);
+    const phases = dates.map((week, index) => {
+      const range = { from: week, until: addDaysToYmd(week, 6) };
+      const checks = index === 0 || index === 3
+        ? prescriptions.parse([{ ...pause, ...range, modality: "strength", mode: "optional" }])
+        : prescriptions.parse([lift]).map((item) => ({ ...item, metric: "trainingDays" as const, slotMinutes: undefined, from: undefined, until: undefined }));
+      return { ...original.intents[0]!, ...range, commitments: checks };
+    });
+    const strategy = primaryDecisions([phases[0]!.commitments[0]!, phases[3]!.commitments[0]!], dates, end);
+    const strength = decisionSections(phases, strategy, [], dates)?.[0];
+    expect(strength?.targets).toContain(`${dates[1]}, ${dates[2]}: At least 2 days`);
+    expect(strength?.targets).toContain(`${dates[0]}, ${dates[3]}: Optional`);
+    expect(strength?.targets).not.toContain("full-body");
+  });
   it("DC-K4: summarises the weekly target without losing a fixed day, swim milestone or station sequence", () => {
     const items = groupedPrescriptions.parse([
       { from, until, modality: "swim", rationale, checks: [

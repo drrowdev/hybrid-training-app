@@ -169,9 +169,32 @@ describe("requested assessments without changing goals", () => {
     expect(saved?.candidate.phases[0]?.commitments).toContainEqual(expect.objectContaining(check));
     const [message] = await replies.says("1970-01-01", 1);
     expect(message?.sections?.map(({ text }) => text)).toEqual([
-      advice.recommendation, advice.rationale, advice.reassess, ...bySport.map((entry) => entry.explanation),
+      advice.recommendation, advice.rationale, advice.reassess, findings.strengths, findings.priorities, findings.reasoning,
+      ...bySport.map((entry) => entry.explanation),
     ]);
     expect(message?.sections?.slice(-2).map(({ label }) => label)).toEqual(["Strength", "Swimming"]);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
+  it("DC-K4: preserves independent evidence and a full-body day requirement through approval without another model call", async () => {
+    const { start, deliver, deliveries, ask, replies, deps, store } = await background();
+    const row = { from: "W1", until: "W2", check: { ...frequency, metric: "fullBodyDays" }, slotMinutes: null };
+    ask.mockResolvedValueOnce(route()).mockImplementationOnce(async (_, call) => {
+      const key = Object.keys(JSON.parse(call.prepared.body).brief.training.figures)[0];
+      return answer(JSON.stringify({ ...JSON.parse(observations), priorities: `Compare {{${key}}}.` }));
+    }).mockResolvedValueOnce(combined(page([row]), { bySport: [{ modality: "strength", explanation: "Superseded estimate." }] }))
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "days", phases: [change], doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    const [message] = await replies.says("1970-01-01", 1);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    const evidence = message?.evidence?.find((item) => item.field === "assessment.priorities");
+    expect(evidence).toBeDefined();
+    expect(message?.text).toContain(evidence!.phrase);
+    expect(message?.text).not.toContain("Superseded estimate.");
+    expect(message?.text).toContain("2 full-body days");
+    expect((await applyRequest(deps, { proposalId: proposal!.id })).body.kind).toBe("applied");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toMatchObject([{ metric: "fullBodyDays", minimum: 2 }]);
     expect(ask).toHaveBeenCalledTimes(4);
   });
 

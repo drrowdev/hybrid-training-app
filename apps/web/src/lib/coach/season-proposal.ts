@@ -20,7 +20,7 @@ import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./
 import { planningChecks, scheduledChecks } from "./planning-checks";
 import { postRaceContext, raceDateConflict, returnReductions, returnWarnings } from "./post-race";
 import { rebuildReview } from "./rebuild-review";
-import { DECISION_GUIDANCE, decisionTarget, decisionWarnings, decisionsFor, missingDecisions, shortfall, strengthDetailDue } from "./coach-decisions";
+import { DECISION_GUIDANCE, decisionTarget, decisionWarnings, decisionsFor, isFrequency, missingDecisions, redundantFrequency, shortfall, strengthDetailDue } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { providerFailureCode, type CoachResult } from "./provider";
@@ -477,10 +477,13 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         return [{ label: `${sportLabel(modality)} · week of ${input.day(baselineWeek)}`, text: [reason, alternative, reassess].join("\n\n") }];
       });
       const explanation = advice.sections.some((section) => section.label === "Why") ? "Why" : "Trade-offs";
-      // Keep the independent findings available for repair. A successful
-      // revision publishes only the explanation paired with the selected plan.
+      // Only staged findings predate every draft. A single-pass writer may
+      // have discussed a discarded proposal in the same fields.
+      const independent = stage && sports.length ? findings?.sections.map((section) =>
+        section.label === "Strengths" ? { ...section, label: "Current strengths" } : section) ?? [] : [];
       const visible = sports?.length ? [
         ...advice.sections.filter(({ label }) => ["Recommendation", "Why", "When to reassess"].includes(label)),
+        ...independent,
         ...sports,
       ] : advice.sections;
       const sections = visible.flatMap((section) => section.label === "When to reassess" && firstReview && stage && advice.decision === "revise"
@@ -488,10 +491,14 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         : section.label === explanation
         ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
-      const authored = sections.map((section) => decisions.find((row) => row.label === section.label)?.reason ?? section.text).join("\n\n");
+      const authored = sections.map((section) => {
+        const row = decisions.find((item) => item.label === section.label);
+        return row ? [row.reason, ...row.triggers].join(" ") : section.text;
+      }).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
         evidence: evidenceRows?.filter(({ field }) => sports?.length
-          ? (field.startsWith("assessment.bySport.") && !weeklyDecisions.some((entry) => field === `assessment.bySport.${entry.modality}`)) ||
+          ? (field.startsWith("assessment.bySport.") && !decisions.some((entry) => field === `assessment.bySport.${entry.modality}`)) ||
+            (independent.length > 0 && ["assessment.strengths", "assessment.priorities", "assessment.reasoning"].includes(field)) ||
             ["assessment.recommendation", "assessment.rationale", "assessment.reassess"].includes(field)
           : field.startsWith("assessment.")),
         unmatched: numbersNotGiven({ summary: authored, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
@@ -651,7 +658,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
 
-    const decisions = decisionSections(now.intents, weeklyDecisions, prescription?.commitments);
+    const decisions = decisionSections(now.intents, weeklyDecisions, prescription?.commitments,
+      stage ? finalChecks.map((week) => week.weekStart) : [], facts.externalPrograms?.map((entry) => entry.modality));
     if (!decisions) {
       const failure = reject("commitments");
       if (failure) return failure;
@@ -669,7 +677,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (weekStart > detailUntil || weekStart < facts.start || facts.externalPrograms?.some((item) => item.modality === "strength")) continue;
       const due = decisionsFor(now.intents, weekStart);
       const detail = strengthDetailDue(due);
-      const frequency = due.filter((item) => item.modality === "strength" && ["sessions", "trainingDays", "fullBodySessions"].includes(item.metric));
+      const frequency = due.filter((item) => item.modality === "strength" && isFrequency(item.metric) && !redundantFrequency(item, due));
       const retained = weeklyDecisions.some((item) => item.weekStart === weekStart && item.modality === "strength" && item.metric === "minutes");
       const note = detail === "sessions" ? "The weekly plan will set the number of strength sessions."
         : detail === "duration" || (retained && frequency.length)

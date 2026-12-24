@@ -1,4 +1,4 @@
-import { decisionModalities } from "./coach-decisions";
+import { decisionModalities, fullBodyMetrics } from "./coach-decisions";
 import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
 import { DETAIL_WEEKS } from "./planning-horizon";
@@ -28,7 +28,7 @@ const exercise = { modality, day, sets: nullable(floor), reps: { anyOf: [floor, 
 // fields entirely: a weekly frequency cannot carry a rest prescription.
 const decision = { anyOf: [
   object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality, day, ...common }),
-  object({ day, metric: choice(["fullBodySessions"]), modality: choice(["strength"]), sets: nullable(floor), ...common }),
+  object({ day, metric: choice(fullBodyMetrics), modality: choice(["strength"]), sets: nullable(floor), ...common }),
   object({ modality: choice(["bike"]), metric: choice(["supportMinutes", "longRide"]), ...common }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
@@ -64,7 +64,7 @@ const checks = { anyOf: [
   object({ metric: choice(["minutes"]), day, ...measure }),
   object({ metric: choice(["longestMetres"]), ...measure }),
   object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
-  object({ sets: nullable(floor), metric: choice(["fullBodySessions"]), slotMinutes: nullable(floor), day, ...measure }),
+  object({ sets: nullable(floor), metric: choice(fullBodyMetrics), slotMinutes: nullable(floor), day, ...measure }),
   object({ timing: common.timing, metric: choice(["supportMinutes", "longRide"]), minimum: floor }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),

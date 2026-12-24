@@ -27,6 +27,22 @@ describe("commitment verification", () => {
     expect(sessionCheck(check, week, [{ ...upper, parts }, { ...lower, parts }], "scheduled", catalog).status).toBe("fulfilled");
   });
 
+  it("DC-K4: a full-body day requires complete work on that day, not two sessions together or an unrelated second day", () => {
+    const catalog = sharedSeedCatalog();
+    const parts = ["hinge", "press", "pull"].map((pattern) => ({ kind: "movement" as const,
+      slug: catalog.find((entry) => entry.pattern === pattern)!.slug }));
+    const lift: DecisionSession = { modality: "strength", day: "Tue", minutes: 40, parts };
+    const check: Commitment = { ...decision, modality: "strength", metric: "fullBodyDays", minimum: 2 };
+    const sessions = [lift, lift, { ...lift, day: "Fri" as const, parts: parts.slice(1) }];
+    expect(sessionCheck(check, week, sessions, "scheduled", catalog)).toMatchObject({ value: 1, status: "partial" });
+    expect(sessionCheck({ ...check, metric: "trainingDays" }, week, sessions, "scheduled", catalog).status).toBe("fulfilled");
+    expect(sessionCheck({ ...check, metric: "fullBodySessions" }, week, sessions, "scheduled", catalog).status).toBe("fulfilled");
+    expect(sessionCheck(check, week, [...sessions, { ...lift, day: "Fri" }], "scheduled", catalog).status).toBe("fulfilled");
+    expect(sessionCheck(check, week, [lift, { ...lift, day: "Fri", logged: true, parts: undefined }], "mixed", catalog).status).toBe("unknown");
+    expect(commitments.safeParse([{ ...check, modality: "swim" }]).success).toBe(false);
+    expect(commitments.safeParse([{ ...check, day: "Mon" }]).success).toBe(false);
+  });
+
   it("DC-K4: each full-body lift must deliver its own working sets, excluding warm-ups", () => {
     const catalog = sharedSeedCatalog();
     const slugs = ["squat", "press", "pull"].map((pattern) => catalog.find((move) => move.pattern === pattern)!.slug);

@@ -13,7 +13,10 @@ const words = z.string().trim().min(1);
 const slug = words.regex(/^[a-z0-9][a-z0-9_-]*$/);
 const positive = z.number().int().positive().safe();
 export const decisionModalities = ["strength", "run", "hyrox", "swim", "bike", "mobility"] as const;
-export const decisionMetrics = ["minutes", "sessions", "trainingDays", "fullBodySessions", "supportMinutes", "longRide", "longestMetres", "movement", "sequence"] as const;
+export const fullBodyMetrics = ["fullBodySessions", "fullBodyDays"] as const;
+export const decisionMetrics = ["minutes", "sessions", "trainingDays", ...fullBodyMetrics, "supportMinutes", "longRide", "longestMetres", "movement", "sequence"] as const;
+export const isFullBody = (metric: string) => fullBodyMetrics.some((name) => name === metric);
+export const isFrequency = (metric: string) => metric === "trainingDays" || metric === "sessions" || isFullBody(metric);
 const calendarDay = z.string().refine(isISODate);
 export const strengthCoverage = [["lower body", ["squat", "hinge"]], ["a press", ["press"]], ["a pull", ["pull"]]] as const;
 const repRange = z.string().regex(/^[1-9]\d*\s*[-–]\s*[1-9]\d*$/).refine((value) => {
@@ -38,16 +41,16 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
   if (omission !== (item.minimum === 0)) invalid("minimum");
   if (!!item.from !== !!item.until || (item.from && item.until && item.from > item.until)) invalid("until");
   if (omission && (!item.from || item.day || item.timing !== "weekly")) invalid("from");
-  if (item.slotMinutes && !["sessions", "trainingDays", "fullBodySessions"].includes(item.metric)) invalid("slotMinutes");
-  if (item.metric === "trainingDays" && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
+  if (item.slotMinutes && !isFrequency(item.metric)) invalid("slotMinutes");
+  if ((item.metric === "trainingDays" || item.metric === "fullBodyDays") && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
   if (item.metric === "movement" || item.metric === "sequence") {
     if (!item.slug) invalid("slug");
     if (item.metric === "sequence" && !item.then) invalid("then");
     return;
   }
-  if (item.metric === "fullBodySessions" && item.modality !== "strength") invalid("modality");
+  if (isFullBody(item.metric) && item.modality !== "strength") invalid("modality");
   for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) {
-    if (item.metric === "fullBodySessions" && field === "sets") continue;
+    if (isFullBody(item.metric) && field === "sets") continue;
     if (item[field] !== undefined) invalid(field);
   }
   if (item.metric === "supportMinutes" || item.metric === "longRide") {
@@ -117,7 +120,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   });
 }
 
-export const MEASURE_GUIDANCE = `fullBodySessions is strength only: lower body, press and pull each session; sets is the promised minimum working sets per session, null if unspecified. For frequency use trainingDays (distinct days, at most seven, one with a fixed day) or sessions. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const MEASURE_GUIDANCE = `For full-body strength use fullBodyDays for distinct days or fullBodySessions for sessions: lower body, press and pull in each qualifying session; sets is the promised minimum working sets per session, null if unspecified. Otherwise use trainingDays or sessions. Day counts are at most seven, one with a fixed day. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. ${MEASURE_GUIDANCE}`;
 export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. ${CHECK_GUIDANCE}`;
 
@@ -132,8 +135,17 @@ export function strengthDetailDue(decisions: readonly Commitment[]) {
   const work = decisions.filter((item) => item.modality === "strength" && item.minimum > 0);
   if (!work.length) return null;
   if (work.every((item) => item.metric === "minutes")) return "sessions" as const;
-  return work.some((item) => ["trainingDays", "sessions", "fullBodySessions"].includes(item.metric) && !item.slotMinutes)
+  return work.some((item) => isFrequency(item.metric) && !item.slotMinutes)
     ? "duration" as const : null;
+}
+
+/** A distinct day implies a session, not the other way round. Keep
+ * additional qualifiers such as a fixed day or a longer slot visible. */
+export function redundantFrequency(item: Commitment, due: readonly Commitment[]) {
+  if (!isFrequency(item.metric) || item.slotMinutes || item.day || item.sets) return false;
+  return due.some((other) => other.modality === item.modality && other.minimum >= item.minimum &&
+    ((item.metric === "sessions" && (other.metric === "trainingDays" || isFullBody(other.metric))) ||
+      ((item.metric === "trainingDays" || item.metric === "fullBodySessions") && other.metric === "fullBodyDays")));
 }
 
 export function missingDecisions(previous: readonly PhaseIntent[], next: readonly PhaseIntent[]) {
@@ -256,12 +268,19 @@ export function sessionCheck(decision: Commitment, weekStart: string, sessions: 
       if (value < decision.minimum && mine.some((session) => session.metres === undefined)) value = null;
       break;
     }
+    case "fullBodyDays":
     case "fullBodySessions":
     case "sequence":
     case "movement": {
-      const matches = mine.map((session) => decision.metric === "fullBodySessions" ? fullBody(session, catalog, decision.sets) : hasMovement(session, decision));
-      value = matches.filter(Boolean).length;
-      if (value < decision.minimum && matches.includes(null)) value = null;
+      const matches = mine.map((session) => isFullBody(decision.metric) ? fullBody(session, catalog, decision.sets) : hasMovement(session, decision));
+      if (decision.metric === "fullBodyDays") {
+        const days = (possible: boolean) => new Set(mine.filter((_, i) => matches[i] || (possible && matches[i] === null)).map((item) => item.day)).size;
+        value = days(false);
+        if (value < decision.minimum && days(true) > value) value = null;
+      } else {
+        value = matches.filter(Boolean).length;
+        if (value < decision.minimum && matches.includes(null)) value = null;
+      }
       break;
     }
   }
@@ -294,6 +313,7 @@ export function shortfall(check: DecisionCheck) {
 function decisionUnit(decision: Commitment) {
   const sessions = decision.minimum === 1 ? "session" : "sessions";
   return { pause: "pause", optional: "optional", minutes: "min", sessions, trainingDays: decision.minimum === 1 ? "day" : "days", fullBodySessions: `full-body ${sessions}`,
+    fullBodyDays: decision.minimum === 1 ? "full-body day" : "full-body days",
     longestMetres: "m", longRide: "min on the longest ride", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
 }
 
