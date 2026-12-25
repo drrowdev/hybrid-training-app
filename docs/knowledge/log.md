@@ -7349,3 +7349,14 @@ and a manual retry caused by evidence expansion. Replaying the recorded
 outputs after the fix yielded eight reviewable changes rather than three.
 Tested the new dated adjustment format separately with controlled responses;
 the original model outputs predate it. A fresh model run is not implied.
+
+## [2026-12-25] fix | Plan the stimulus before estimating time
+
+DC-K4, DC-SW9, ADR 0125: separate weekly estimates from explicit limits,
+review repeated easy practice, check ordered sets, retain dated decisions,
+and reconcile issued swims with actual availability. In offline replay the
+last swim reserved 46 rather than 30 minutes at the simulated elapsed pace.
+The recorded timeout retained a checked proposal; the unsupported race
+reference still needed a corrected answer. In two synthetic 26-week runs
+saved preferences and the early decline reached the final review. These
+are input and execution checks, not fresh model judgments.

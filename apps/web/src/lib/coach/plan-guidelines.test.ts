@@ -374,7 +374,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts", "working-sets"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts", "event-practice", "working-sets"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 

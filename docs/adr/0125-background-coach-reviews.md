@@ -355,3 +355,27 @@ previous advice or forecasts can refer to an observation or phase already
 in the brief. Outcomes, effort and evidence stay separate. Use the training
 plan's long-text allowance for expanded explanations and keep the existing
 figure validation, reference counts and total payload limits.
+
+**2026-12-25 — distinguish the work from the time estimate (DC-K4).**
+Read elapsed time alongside dated session effort by sport, sets, intervals,
+spacing and response. Missing ratings are not easy sessions. A small excess
+over an allocation does not require less work elsewhere. Keep actual athlete
+limits and external commitments. Ask once about a material unplanned rise
+above recent volume; like a repeated easy drill during specific preparation,
+this is a reason to reconsider or explain, never a new refusal.
+
+An exact strength change can name the entire ordered working-set sequence,
+including unchanged sets. Use the saved loading wave by default. An approved
+matching exception takes precedence with a warning when it exceeds that
+week's prescription. Do not report a lone final set as the full sequence.
+Pool time includes rests at recent elapsed pace. A genuine availability
+conflict goes through the existing swim replacement preview, not a second
+calendar workout. Infeasible bookings do not count as delivered practice.
+
+Standing preferences and their corrections remain in intake. In addition to
+recent conversation, retrieve dated season choices independently by outcome,
+retaining the latest six choices and up to twelve declines. Treat earlier
+coach explanations as history, not athlete evidence or reasons for rejection.
+Never apply a suggestion automatically. Retry an unsupported race attribution
+once. If an optional correction is unavailable, recheck the complete first
+draft and surface its tradeoffs; a contradictory commitment cannot fall back.

@@ -3,7 +3,7 @@ import { MODALITY_REGION } from "../cardio/modality-region";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { stationKeyForSlug } from "../hyrox/materialize-actuals";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, profileTimeZone } from "./effort-facts";
-import { EFFORT_DIFFERENCE, EFFORT_MIN_SESSIONS, medianRating, type EffortRatings } from "./effort-ratings";
+import { EFFORT_DIFFERENCE, EFFORT_MIN_SESSIONS, marksFromExport, medianRating, statedEffort, type EffortRatings } from "./effort-ratings";
 import { isLeftOut, type WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { efficiencyTrend, steadyEfficiency } from "./response-facts";
@@ -37,7 +37,10 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
   const cardio = bySession(raw.cardio_logs);
   const catalog = new Map(sharedSeedCatalog().map((move) => [move.slug, move]));
   const lastDay = new Map<string, string>();
-  return ({ day, modality, minutes, activity, session }: FusedSource) => {
+  const marks = marksFromExport(raw).toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  return (source: FusedSource) => {
+    const { day, modality, minutes, activity, session } = source;
+    const effort = statedEffort(source, marks);
     const id = session?.id;
     const setRegions = new Set<string>();
     const primarySets = new Map<string, number>();
@@ -93,6 +96,7 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
     const detail = {
       ...(competition ? { competition: true, competitionBasis: "stated" } : {}),
       day, modality, ...(minutes > 0 ? { minutes: Math.round(minutes) } : {}),
+      ...(effort && { sessionRpe: effort.rpe, ratingSource: effort.source }),
       ...(previous && daysBetweenYmd(previous, day) > GAP_DAYS ? { previousLoggedDay: previous } : {}),
       ...(distance ? { metres: distance } : {}), ...(intervals ? { intervals } : {}),
       ...(workingSets ? { workingSets } : {}), ...(peakSetRpe ? { peakSetRpe } : {}),
@@ -203,7 +207,12 @@ export function trainingExposure(raw: Row, rules?: readonly WatchRule[], ratings
   const weeks = Array.from({ length: EFFORT_RECENT_WEEKS + 1 }, (_, i) => addDaysToYmd(monday, (i - EFFORT_RECENT_WEEKS) * 7)).flatMap((weekStart) => {
     const entries = all.filter((e) => mondayOfYmd(e.day) === weekStart);
     if (!entries.length) return [];
-    return [{ weekStart, ...totals(entries), intervalSessions: entries.filter((e) => e.detail.intervals).length,
+    const bySport = [...new Set(entries.map((e) => e.modality))].map((modality) => {
+      const sport = entries.filter((e) => e.modality === modality);
+      const rated = sport.flatMap((e) => e.detail.sessionRpe === undefined ? [] : [e.detail.sessionRpe]);
+      return { modality, sessions: sport.length, ...totals(sport), statedSessionRpe: rated };
+    });
+    return [{ weekStart, ...totals(entries), bySport, intervalSessions: entries.filter((e) => e.detail.intervals).length,
       workingSets: entries.reduce((n, e) => n + (e.detail.workingSets ?? 0), 0), stationSessions: entries.filter((e) => e.detail.stations).length,
       swims: entries.filter((e) => e.detail.swimRegions).length }];
   });
@@ -217,4 +226,4 @@ export function trainingExposure(raw: Row, rules?: readonly WatchRule[], ratings
     ...(competitionHeart.length ? { competitionHeart } : {}), ...(patterns.length ? { patterns } : {}) };
 }
 
-export const EXPOSURE_GUIDANCE = "If exposure is present, check adjacent days across weeks for overlapping regions, intervals, stations and swims. Weigh spacing and progression against tentative patterns (efficiency or rated effort vs other logged days), including counterexamples. Gaps are unknown, not rest. Explain tradeoffs; never infer recovery, causation or a cap.";
+export const EXPOSURE_GUIDANCE = "Compare exposure.weeks.bySport including statedSessionRpe (unrated sessions unknown), working sets, hard efforts and performance before duration. Weekly minutes measure time, not strain or availability. Protect normal rests. Check adjacent days across weeks for overlapping regions, intervals, stations and swims. Weigh spacing and progression against tentative patterns (efficiency or rated effort vs other logged days), including counterexamples. Gaps are unknown, not rest. Explain tradeoffs; never infer recovery, causation or a cap.";

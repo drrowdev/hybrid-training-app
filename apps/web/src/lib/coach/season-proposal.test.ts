@@ -43,6 +43,44 @@ function reply(state: CoachState, extra: Record<string, unknown> = {}, change: (
 const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
 
+describe("weekly adjustment recovery", () => {
+  const adjustment = { summary: CHANGE, commitments: [], followUps: [
+    { modality: "strength" as const, weekStart: "2027-01-25", criterion: "Compare matched work before adding sets." },
+  ] };
+
+  it("DC-K4: asks once to repair unsupported race evidence without accepting it on a repeated failure", async () => {
+    const state = await carried();
+    const invalid = reply(state, {}, (phase) => ({ ...phase, raceFocus: { source: "12345678", why: "Unsupported." } }));
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(answer(invalid)).mockResolvedValueOnce(answer(reply(state)));
+    const input = { raw, state, suggestion: CHANGE, adjustment, day: dayLabel };
+    const made = await proposeSeason({ ...input, ask });
+    expect(ask.mock.calls[1]?.[0].correction).toBe("focus");
+    expect(made.status).toBe("proposed");
+    const repeated = askWith(invalid);
+    expect((await proposeSeason({ ...input, ask: repeated })).status).toBe("failed");
+    expect(repeated).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["late", "timeout", "invalid", "focus"])("DC-K4: rechecks a usable weekly draft after an optional correction fails (%s)", async (failure) => {
+    const state = await carried();
+    const proposed = reply(state, {}, (phase) => ({ ...phase, targets: { ...phase.targets, strength: 65 },
+      commitments: [{ modality: "strength", metric: "minutes", minimum: 120, timing: "weekly",
+        why: "Keep the lifts.", expected: "Hold working load.", review: "Compare sets." }] }));
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(answer(proposed));
+    if (failure === "invalid") ask.mockResolvedValueOnce(answer("not JSON"));
+    else if (failure === "focus") ask.mockResolvedValueOnce(answer(reply(state, {}, (phase) => ({
+      ...phase, raceFocus: { source: "12345678", why: "Unsupported." },
+    }))));
+    else ask.mockRejectedValueOnce(new CoachProviderError("timeout", "No time"));
+    const late = failure === "late";
+    const made = await proposeSeason({ raw, state, suggestion: CHANGE, adjustment, day: dayLabel, ask,
+      correctionDeadline: Date.now() + (late ? 40_000 : 120_000) });
+    expect(ask).toHaveBeenCalledTimes(late ? 1 : 2);
+    expect(made.status).toBe("proposed");
+    if (made.status === "proposed") expect(made.proposal.preview.lines.some((line) => line.material && line.text.includes("120"))).toBe(true);
+  });
+});
+
 describe("assessment advice", () => {
   it("distinguishes a reported competition date from a weekly total, including across years", () => {
     const event = { date: "2027-01-02", modality: "hyrox" as const, basis: "reported" };

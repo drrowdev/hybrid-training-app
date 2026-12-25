@@ -42,6 +42,9 @@ import { advanceSeason, type SeasonStage } from "./season-stages";
 import { bindPrescriptions, decisionSections, primaryDecisions, strategyErrors } from "./prescriptions";
 import type { DayLabel } from "@/components/coach/coach-view";
 
+// Keep enough time for a full rewrite, not just the start of one.
+const MIN_WEEKLY_CORRECTION_MS = 75_000;
+
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
   adjustment?: WeeklyAdjustment;
@@ -247,6 +250,7 @@ export function seasonPreview(before: Revision, after: Revision, input: { comple
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
 type SeasonInput = {
+  correctionDeadline?: number;
   raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"]; refreshing?: boolean;
   ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
 } & ({ suggestion: string; athleteSaid?: string; assessment?: never; adjustment?: WeeklyAdjustment } |
@@ -351,6 +355,14 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
   let retained: { candidate: RoadmapCandidate; assessment?: CommitmentDraft["assessment"] } | undefined;
+  function recoverWeeklyDraft(code: string) {
+    if (!adjustment || !repair?.original || !repair.plan || retained) return false;
+    // The first draft passed validation without a contradictory dated commitment.
+    // Run those checks again and surface its remaining tradeoffs for approval.
+    console.warn(JSON.stringify({ event: "coach_weekly_correction_unusable", code }));
+    retained = { candidate: repair.plan.previous };
+    return true;
+  }
   let costUsd = 0;
   let findings = repair?.findings;
   let shared: ReturnType<typeof roadmapBrief> | undefined;
@@ -374,7 +386,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   // cannot ask for another rewrite or alter a previously valid commitment.
   // Never log model output, phase IDs, source references or athlete text.
   const reject = (issue: AssessmentIssue, details: Pick<AssessmentRepair, "plan" | "draft" | "invalidPhases"> = {}): Proposed | undefined => {
-    if (!assessment) return failed("not_read");
+    if (!assessment) return recoverWeeklyDraft(issue) ? undefined : failed("not_read");
     const retry = issue !== "read_only" && (!repair || (!!details.draft && !repair.draft && !repair.afterPatch));
     console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment.request.scope,
       issue, attempt: repair ? 2 : 1, retry }));
@@ -431,7 +443,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
           costUsd += advanced.costUsd;
           return failed(advanced.code);
         }
-        const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
+        const fix = repair?.issue && (assessment || repair.issue !== "focus"
+          ? `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`
+          : "Return corrected phases without unsupported raceFocus. Base changes on the dated weekly evidence, not an unresolved race finding.");
         const weekly = adjustment ? " Implement training.weeklyAdjustment in the dated weeks, not only at the phase endpoint. Its commitments and followUps carry forward. Do not duplicate or weaken them. Split phases as needed. Preserve external scheduling. Proposed changes are not evidence." : "";
         result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"),
           task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${weekly}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
@@ -440,7 +454,10 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
           correction: repair?.issue ?? (repair?.plan && correctionCause(repair.plan)) });
       }
     } catch (error) {
-      return failed(providerFailureCode(error));
+      const code = providerFailureCode(error);
+      if (["timeout", "output_limit", "connection", "rate_limited", "unavailable", "empty", "malformed", "incomplete"].includes(code)
+        && recoverWeeklyDraft(code)) continue;
+      return failed(code);
     }
     costUsd += result?.costUsd ?? 0;
     let read: ReturnType<typeof parseCandidateReply>;
@@ -550,6 +567,10 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
     const replacement = phasesOf(read.candidate.phases);
     if (!replacement || !bindRaceFocus(replacement, raceReviews)) {
+      if (replacement && adjustment && !repair && !retained) {
+        repair = { issue: "focus" };
+        continue;
+      }
       const failure = reject(replacement ? "focus" : "phases");
       if (failure) return failure;
       continue;
@@ -558,6 +579,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const inherited = phasesFrom(head.intents, head.facts.start);
     const written = overwritePhases(inherited, scoped);
     if ("errors" in written) {
+      if (recoverWeeklyDraft("boundaries")) continue;
       if (!assessment) return { status: "refused", reasons: written.errors, costUsd };
       const failure = reject("boundaries");
       if (failure) return failure;
@@ -576,6 +598,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const basis = basisOf(head.id, state.intake);
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
     if (!revised.committed) {
+      if (recoverWeeklyDraft("constraints")) continue;
       const proposal = refusedProposal({ basis, suggestion: suggestion ?? replacement[0]!.objective, because, candidate, reasons: revised.detail, day: input.day });
       if ((!proposal || partial) && assessment) {
         const failure = reject("constraints", { invalidPhases: invalidPhases(revised.detail, candidate, facts) });
@@ -595,7 +618,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
       return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
     }) : [];
-    const replacementSwims = assessment && swimRevisionOf(revised.roadmap, raw, swimStartOf(today), today);
+    const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimStartOf(today), today, state.intake);
     const replacing = new Set(replacementSwims ? [replacementSwims, ...replacementSwims.changes].map((item) => item.weekStart) : []);
     // A season proposal cannot edit issued sets. Leave eligible bookings to
     // the linked swim writer, but still check the new budget and pool pace.
@@ -632,7 +655,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
     const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
       basis === "calculated" && !decision.tradeoff && decision.from);
-    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription, stage || adjustment ? head : undefined)) {
+    const timeForCorrection = input.correctionDeadline === undefined || input.correctionDeadline - Date.now() >= MIN_WEEKLY_CORRECTION_MS;
+    if (prescription && (!repair || patchedFirst) && (timeForCorrection || contradictory) && needsCorrection(prescription, stage || adjustment ? head : undefined)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };
       continue;
@@ -723,7 +747,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       const retained = weeklyDecisions.some((item) => item.weekStart === weekStart && item.modality === "strength" && item.metric === "minutes");
       const note = detail === "sessions" ? "The weekly plan will set the number of strength sessions."
         : detail === "duration" || (retained && frequency.length)
-        ? `Strength: ${frequency.map(decisionTarget).join("; ")}. ${minutes.strength} min available.${detail ? " Session lengths still need checking." : ""}` : null;
+        ? `Strength: ${frequency.map(decisionTarget).join("; ")}. ${minutes.strength} min planned.${detail ? " Session lengths still need checking." : ""}` : null;
       if (note) liftingNotes.set(note, [...(liftingNotes.get(note) ?? []), weekStart]);
     }
     const priorityNotes = new Map<string, string[]>();

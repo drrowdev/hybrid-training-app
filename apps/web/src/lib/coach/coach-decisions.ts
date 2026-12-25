@@ -44,6 +44,7 @@ export const decisionFields = z.object({
   slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: z.union([positive, repRange]).optional(),
   restSeconds: z.number().int().nonnegative().safe().optional(),
   loadKg: z.number().finite().positive().optional(),
+  setPlan: z.array(z.object({ reps: positive, loadKg: z.number().finite().positive().optional() }).strict()).min(1).optional(),
   trainingDay: positive.max(7).optional(),
 }).strict();
 export const commitment = decisionFields.superRefine((item, ctx) => {
@@ -54,6 +55,8 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
   if (omission && (!item.from || item.day || item.timing !== "weekly")) invalid("from");
   if (item.slotMinutes && !isFrequency(item.metric)) invalid("slotMinutes");
   if (item.loadKg !== undefined && (item.metric !== "movement" || item.modality !== "strength")) invalid("loadKg");
+  if (item.setPlan && (item.metric !== "movement" || item.modality !== "strength" || item.sets !== undefined ||
+    item.reps !== undefined || item.loadKg !== undefined || item.then)) invalid("setPlan");
   if (item.trainingDay !== undefined && (item.metric !== "movement" || item.day || item.minimum !== 1)) invalid("trainingDay");
   if ((item.metric === "trainingDays" || item.metric === "fullBodyDays") && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
   if (item.metric === "movement" || item.metric === "sequence") {
@@ -225,6 +228,7 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
       (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0) &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
       other.trainingDay === item.trainingDay && (item.loadKg === undefined || other.loadKg === item.loadKg) &&
+      (!item.setPlan || JSON.stringify(item.setPlan) === JSON.stringify(other.setPlan)) &&
       (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
       (item.restSeconds === undefined || other.restSeconds === item.restSeconds) &&
       (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until))));
@@ -279,7 +283,46 @@ function matchesReps(actual: Commitment["reps"], wanted: NonNullable<Commitment[
   return min === from && max === to;
 }
 
-function hasMovement(session: DecisionSession, decision: Commitment): boolean | null {
+type MovementWork = Pick<DecisionSession, "logged" | "exercises" | "parts">;
+
+function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNullable<Commitment["setPlan"]>): boolean | null {
+  let index = 0;
+  let unknown = false;
+  function group(count: number, reps?: number | string, kg?: number | null) {
+    if (!Number.isSafeInteger(count) || count < 1 || index + count > plan.length) return false;
+    for (let n = 0; n < count; n++) {
+      const wanted = plan[index++]!;
+      if (reps === undefined && session.logged) unknown = true;
+      else if (Number(reps) !== wanted.reps) return false;
+      if (wanted.loadKg !== undefined) {
+        if (kg == null && session.logged) unknown = true;
+        else if (kg !== wanted.loadKg) return false;
+      }
+    }
+    return true;
+  }
+  if (session.logged) {
+    if (!session.exercises?.length || decision.restSeconds !== undefined) return null;
+    for (const exercise of session.exercises) {
+      if (exercise.slug !== decision.slug) continue;
+      for (const set of exercise.sets) if (!group(set.n ?? 1, set.reps, set.kg)) return false;
+    }
+  } else {
+    if (!session.parts?.length) return null;
+    for (const part of session.parts) {
+      if (part.kind === "cardio") continue;
+      for (const move of part.kind === "circuit" ? part.movements : [part]) {
+        if (move.role === "warmup" || move.slug !== decision.slug) continue;
+        if (decision.restSeconds !== undefined && move.restSeconds !== decision.restSeconds) return false;
+        if (!group(Number(part.kind === "circuit" ? part.rounds : move.sets), move.reps, loadKg(move.load))) return false;
+      }
+    }
+  }
+  return index !== plan.length ? false : unknown ? null : true;
+}
+
+export function hasMovement(session: MovementWork, decision: Commitment): boolean | null {
+  if (decision.setPlan) return matchesSetPlan(session, decision, decision.setPlan);
   if (session.logged) {
     // Logged sets are grouped by movement. They don't prove order or rest.
     if (!session.exercises?.length || decision.then || decision.restSeconds !== undefined) return null;

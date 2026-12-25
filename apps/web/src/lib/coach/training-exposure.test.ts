@@ -33,6 +33,13 @@ function record(speed: number) {
 }
 
 describe("personal exposure comparisons", () => {
+  it("DC-K4: distinguishes equal time at different efforts and keeps missing ratings unknown", () => {
+    const evidence = (rpe: number) => trainingExposure({ exported_at, sessions: [{ ...session(today), session_rpe: rpe }],
+      set_logs: [squat(today)], garmin_activities: [run("2027-01-16", 3)] })!.exposure.weeks.at(-1)!.bySport;
+    expect(evidence(4)).toContainEqual(expect.objectContaining({ modality: "strength", minutes: 60, statedSessionRpe: [4] }));
+    expect(evidence(9)).toContainEqual(expect.objectContaining({ modality: "strength", minutes: 60, statedSessionRpe: [9] }));
+    expect(evidence(9)).toContainEqual(expect.objectContaining({ modality: "run", statedSessionRpe: [] }));
+  });
   it("revises a Sunday/Monday pattern when only measured response changes, retaining a counterexample (DC-P4, DC-K4)", () => {
     const lower = trainingExposure(record(2.5))!;
     const higher = trainingExposure(record(3.5))!;
@@ -99,7 +106,8 @@ describe("personal exposure comparisons", () => {
       { day: swim, swimRegions: "logged snapshot", metres: 800, regions: expect.arrayContaining(["elbow_forearm"]) },
       { day: today, intervals: { source: "splits", detail: expect.stringContaining("4 work splits") } },
     ]);
-    expect(result.exposure.weeks).toEqual([{ weekStart: "2027-01-11", days: 3, minutes: 120, intervalSessions: 1, workingSets: 2, swims: 1, stationSessions: 1 }]);
+    expect(result.exposure.weeks).toEqual([{ weekStart: "2027-01-11", days: 3, minutes: 120, intervalSessions: 1, workingSets: 2, swims: 1, stationSessions: 1,
+      bySport: ["strength", "swim", "run"].map((modality) => ({ modality, sessions: 1, days: 1, minutes: modality === "strength" ? 60 : 30, statedSessionRpe: [] })) }]);
   });
 
   it("keeps fused history and heart-derived patterns in separate consent tiers for all three prescribers", () => {

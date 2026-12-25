@@ -22,7 +22,9 @@ const lift = {
 const mock = (bodies: string[], minutes = 45): typeof askCoach => async (_, call) => {
   bodies.push(call.prepared.body);
   const reply = call.system === WEEK_LAYOUT_SYSTEM
-    ? { days: { Mon: [lift], Tue: [], Wed: [run(minutes)], Thu: [lift], Fri: [run(minutes)], Sat: [], Sun: [] }, reasons: ["Repeat."] }
+    ? { days: { Mon: [lift], Tue: [], Wed: [run(minutes)], Thu: [lift], Fri: [run(minutes)], Sat: [], Sun: [] }, reasons: ["Repeat."],
+        ...(JSON.parse(call.prepared.body).brief.training.week.practice?.revisit ?
+          { departures: [{ guideline: "event-practice", why: "Repeat easy runs for comparison. Review pace at the end of the week." }] } : {}) }
     : { summary: "Review.", suggestion: null, questions: [], change: null };
   const text = JSON.stringify({ ...reply, ...syntheticRaceReply(call.prepared.body) });
   return { text, manifest: call.prepared.manifest, costUsd: 0, requestId: null, inputTokens: 1, outputTokens: 1 };

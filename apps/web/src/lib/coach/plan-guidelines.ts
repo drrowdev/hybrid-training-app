@@ -14,7 +14,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -85,6 +85,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "block-lifts", basis: "practice",
     rule: "The main lifts of a block's strength sessions stay the same through the block.",
     source: "Wendler (5/3/1) and Tactical Barbell keep a block's main lifts so that their loads can be compared from week to week; Westside rotates its max-effort lifts every week or two, so this is a default and not a rule.",
+  },
+  {
+    id: "event-practice", basis: "convention",
+    rule: "For practice.revisit, compare recent work and feedback to the event demand. If supported, try a small familiar step before adding volume. Otherwise explain the hold, what to observe and when to reassess. Never assume recovery.",
+    source: "Review convention for consecutive easy prescriptions during specific preparation.",
   },
   {
     id: "working-sets", basis: "convention",
@@ -292,21 +297,30 @@ function fallingLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding
   return lines.length === 0 ? [] : [{ id: "falling-lift", held: false, text: `${lines.join(" ")} I usually hold a lift where it is while it's dropping.` }];
 }
 
-function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
-  const { history, today } = input;
-  if (history.length === 0) return [];
-  const out: Finding[] = [];
+export function weekComparison(layout: WeekLayout, history: readonly HistorySession[], today: string) {
+  if (!history.length) return null;
   const from = startOf(layout.weekStart, today);
-  const sessions = DAYS.flatMap((day, index) => layout.days[day].map((session) => ({ day, date: addDaysToYmd(layout.weekStart, index), session })));
-
-  const laid = sessions.reduce((sum, { session }) => (session.modality === "mobility" ? sum : sum + session.minutes), 0);
+  const laid = Object.values(layout.days).flat().reduce((sum, session) => session.modality === "mobility" ? sum : sum + session.minutes, 0);
   const total = minutesIn(history, layout.weekStart, from) + laid;
   const before = priorWeeks(history, layout.weekStart, WEEK_RISE_WEEKS);
   const biggest = Math.max(...before);
   const first = history.reduce((earliest, entry) => (entry.day < earliest ? entry.day : earliest), history[0]!.day);
-  if (laid > 0 && first <= addDaysToYmd(layout.weekStart, -7 * WEEK_RISE_MIN_RECORD_WEEKS)) {
+  const rise = laid > 0 && first <= addDaysToYmd(layout.weekStart, -7 * WEEK_RISE_MIN_RECORD_WEEKS) &&
+    total > WEEK_RISE_RATIO * biggest;
+  return { total, biggest, before, rise };
+}
+
+function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const { history, today } = input;
+  const comparison = weekComparison(layout, history, today);
+  if (!comparison) return [];
+  const out: Finding[] = [];
+  const from = startOf(layout.weekStart, today);
+  const sessions = DAYS.flatMap((day, index) => layout.days[day].map((session) => ({ day, date: addDaysToYmd(layout.weekStart, index), session })));
+  const { total, biggest, before, rise } = comparison;
+  if (rise) {
     if (biggest <= 0) out.push({ id: "week-rise", held: false, text: `This week is ${round(total)} minutes, and there's nothing logged in the last ${WEEK_RISE_WEEKS} weeks to compare it with.` });
-    else if (total > WEEK_RISE_RATIO * biggest) out.push({ id: "week-rise", held: false, text: `This week is ${round(total)} minutes, ${round((total / biggest - 1) * 100)}% more than your biggest of the last ${WEEK_RISE_WEEKS} weeks (${round(biggest)}). I usually stay within ${round((WEEK_RISE_RATIO - 1) * 100)}% of that.` });
+    else out.push({ id: "week-rise", held: false, text: `This week is ${round(total)} minutes, ${round((total / biggest - 1) * 100)}% more than your biggest of the last ${WEEK_RISE_WEEKS} weeks (${round(biggest)}). I usually stay within ${round((WEEK_RISE_RATIO - 1) * 100)}% of that.` });
   }
 
   const runs = sessions.filter(({ session }) => session.modality === "run").sort((a, b) => (a.date < b.date ? -1 : 1));

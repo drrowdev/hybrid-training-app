@@ -10,6 +10,16 @@ const WEEK = "2027-01-18";
 const rows = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK }) => swimPlanRows(over);
 const week = (export_: Record<string, unknown>, today = "2027-01-17") => swimPlanWeek(export_, WEEK, today);
 
+it("DC-K4: reserves elapsed time including rests for the same issued distance, not just its initial estimate", () => {
+  const issued = rows({ start: WEEK, budget: 30, weekdays: [2] });
+  const swim = (minutes: number) => week({ ...issued, exported_at: "2027-01-17T10:00:00Z", garmin_activities: [
+    { garmin_activity_id: 1, started_at: "2027-01-12T07:00:00Z", sport: "lap_swimming", duration_s: minutes * 60,
+      distance_m: 1325, summary: { poolLength: 2500, movingDuration: minutes * 48 } },
+  ] })!.sessions[0]!;
+  expect(swim(55)).toMatchObject({ day: "Tue", minutes: 55, metres: 1325 });
+  expect(swim(25).minutes).toBe(30);
+});
+
 it("DC-SW9: an active plan is checked again against current limitations, not against historical swims", () => {
   const raw = { ...rows(), limitations: [{ region: "shoulder_scapular", resolved_at: null }] };
   expect(activeSwimsFit(raw, WEEK, WEEK)).toBe(false);

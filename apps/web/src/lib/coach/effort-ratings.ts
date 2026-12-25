@@ -4,6 +4,19 @@ import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, localDate, profileTimeZon
 import { classifyActivity, type WatchRule } from "./garmin-modality";
 import { EFFORT_RATED_TOPIC } from "./observation-topics";
 import type { StoredEffort } from "./reply-store";
+import type { FusedSource } from "./load-fusion";
+
+export function statedEffort(source: FusedSource, marks: readonly StoredEffort[]) {
+  const date = source.day;
+  const watch = watchRpeOf(source.activity?.summary);
+  if (watch !== null) return { date, basis: "stated", source: "watch", rpe: watch } as const;
+  const id = source.activity && activityIdOf(source.activity);
+  const tapped = id && marks.find((mark) => mark.activityId === id && mark.date === date && mark.modality === source.modality);
+  if (tapped && tapped.rpe !== null) return { date, basis: "stated", source: "tapped", rpe: tapped.rpe } as const;
+  const value = source.session?.session_rpe;
+  const rpe = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof rpe === "number" && rpe >= 0 && rpe <= 10) return { date, basis: "stated", source: "session", rpe } as const;
+}
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);

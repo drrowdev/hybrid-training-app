@@ -8,31 +8,19 @@ import { activeEvents } from "./practice";
 import { eventLegs } from "./events";
 import { loggedSessionOf } from "./layout-lived";
 import { decisionsFor, decisionSessions, discretionarySports, loggedSession, phaseChecks, redundantMinutes, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
-import { activityIdOf, watchRpeOf } from "./effort-ask";
-import { marksFromExport } from "./effort-ratings";
+import { marksFromExport, statedEffort } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import { swimPlanWeek } from "./swim-plan";
-import { metresPerMinuteOf } from "./swim-block";
+import { metresPerMinuteOf, poolMinutes } from "./swim-block";
+import { materialWeekGap } from "./week-read";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { estimateMinutes, exceedsDurationEstimate, type CatalogMovement } from "./session-parts";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { completedWork, scheduledStrength, strengthComparison } from "./strength-work";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
-
-function statedEffort(source: FusedSource, marks: readonly StoredEffort[]): DecisionEvidence | undefined {
-  const date = source.day;
-  const watch = watchRpeOf(source.activity?.summary);
-  if (watch !== null) return { date, basis: "stated", source: "watch", rpe: watch };
-  const id = source.activity && activityIdOf(source.activity);
-  const tapped = id && marks.find((mark) => mark.activityId === id && mark.date === date && mark.modality === source.modality);
-  if (tapped && tapped.rpe !== null) return { date, basis: "stated", source: "tapped", rpe: tapped.rpe };
-  const value = source.session?.session_rpe;
-  const rpe = typeof value === "string" && value.trim() ? Number(value) : value;
-  if (typeof rpe === "number" && rpe >= 0 && rpe <= 10) return { date, basis: "stated", source: "session", rpe };
-}
 
 type Completed = DecisionSession & { date: string; seconds?: number; effort?: DecisionEvidence };
 
@@ -108,20 +96,17 @@ export function scheduledChecks(head: Revision, today: string,
 }
 
 /** A surplus in one workout cannot pay for the rests in another. */
-export function strengthFit(sessions: readonly LayoutSession[], available: number, catalog: readonly CatalogMovement[]) {
+export function strengthFit(sessions: readonly LayoutSession[], catalog: readonly CatalogMovement[]) {
   const workouts = sessions.filter((session) => session.modality === "strength").map(({ minutes, parts }) => ({
     minutes, estimate: parts?.length ? estimateMinutes(parts, catalog) : null,
   }));
   const required = workouts.reduce((sum, item) => sum + Math.max(item.minutes, item.estimate ?? 0), 0);
   const overruns = workouts.filter((item) => item.estimate !== null && item.estimate > item.minutes);
-  const status = required > available || overruns.length ? "short" :
+  const status = overruns.length ? "short" :
     !workouts.length || workouts.some((item) => item.estimate === null) ? "unknown" : "estimated_fit";
-  const excess = Math.max(0, required - available, ...overruns.map(({ minutes, estimate }) => estimate! - minutes));
-  // The estimate is rough. Reserve the repair call for the same discrepancies
-  // the workout checker flags, or more booked minutes than the plan allows.
-  const repair = workouts.reduce((sum, item) => sum + item.minutes, 0) > available ||
-    overruns.some(({ minutes, estimate }) => exceedsDurationEstimate(estimate!, minutes));
-  return { workouts, required, available, overruns, status, excess, repair } as const;
+  const excess = Math.max(0, ...overruns.map(({ minutes, estimate }) => estimate! - minutes));
+  const repair = overruns.some(({ minutes, estimate }) => exceedsDurationEstimate(estimate!, minutes));
+  return { workouts, required, overruns, status, excess, repair } as const;
 }
 
 /** Compare the simulated budgets with actual commitments, not a presumed
@@ -141,8 +126,9 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     const swim = external.has("swim") ? null : targets.get(weekStart);
     const pool = swimPlanWeek(raw, weekStart, today)?.sessions ?? [];
     const issued = pool.flatMap((session) => session.metres ? [session.metres] : []);
-    if (swim && pace && Math.ceil(swim / pace) > minutes.swim) {
-      warnings.push(`At your recent pool pace, ${swim} m would take about ${Math.ceil(swim / pace)} min including rests; the week allows ${minutes.swim} min.`);
+    const elapsed = swim && poolMinutes(swim, pace);
+    if (elapsed && elapsed > minutes.swim && materialWeekGap(elapsed, minutes.swim)) {
+      warnings.push(`At your recent pool pace, ${swim} m would take about ${elapsed} min including rests. The plan estimates ${minutes.swim} min.`);
     }
     if (swim && weekStart >= today && !replacingSwims?.has(weekStart) && issued.length && Math.max(...issued) < swim) {
       warnings.push(`Your longest scheduled swim is ${Math.max(...issued)} m, below the ${swim} m workout goal.`);
@@ -150,10 +136,10 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     const layout = sessions(weekStart);
     const strength = !external.has("strength") && layout.length ? scheduledStrength(layout) : null;
     if (strength && !recent) recent = completedWork(raw, fusedSessionsWithSources(raw, rules), past);
-    const lifting = strengthFit(layout, minutes.strength, sharedSeedCatalog());
-    if (!external.has("strength") && lifting.status === "short") {
-      if (lifting.required > minutes.strength) {
-        warnings.push(`Your accepted strength sessions need about ${lifting.required} min including rests; the week allows ${minutes.strength} min.`);
+    const lifting = strengthFit(layout, sharedSeedCatalog());
+    if (!external.has("strength")) {
+      if (lifting.required > minutes.strength && materialWeekGap(lifting.required, minutes.strength) && lifting.status !== "short") {
+        warnings.push(`Your accepted strength sessions total ${lifting.required} min. The plan estimates ${minutes.strength} min.`);
       } else {
         for (const { minutes: slot, estimate } of lifting.overruns) {
           warnings.push(`The exercises and rests in a ${slot} min strength session take about ${estimate} min. The extra weekly time needs to go to that session.`);

@@ -11,6 +11,7 @@ import type { CoachRunView, CoachState } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { CoachProviderError } from "./provider";
 import { ATHLETE_WORDS } from "./conversation";
+import { applyTell } from "./tell";
 import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { replyStore } from "./reply-store";
@@ -699,6 +700,26 @@ describe("a change the coach proposes in its note", () => {
     const told = JSON.parse(calls[0]!.body).brief.training.weekly.answeredChanges as { change: string; answer: string }[];
     expect(told.map((entry) => entry.change)).toEqual(["Change 3.", "Change 4.", "Change 5.", "Change 6.", "Change 7.", "Change 8."]);
     expect(told.map((entry) => entry.answer)).toEqual(["declined", "accepted", "declined", "accepted", "declined", "accepted"]);
+    expect(JSON.parse(calls[0]!.body).brief.training.weekly.conversation.priorChoices)
+      .toContainEqual(expect.objectContaining({ change: "Change 1.", answer: "declined" }));
+  });
+
+  it("DC-K4: keeps the corrected standing preference across six months and a busy chat, independently of recent decisions", async () => {
+    const { deps, store, replies, calls, tables } = await setup(null);
+    const original = "Prefer lifts before breakfast.";
+    const current = "Prefer lifts after work.";
+    const saved = applyTell(intake, { kind: "note", text: original }, "2026-06-01");
+    await store.saveState({ intake: applyTell(saved, { kind: "replace-note", previous: original, text: current }, "2026-06-15") });
+    for (let i = 0; i <= ATHLETE_WORDS; i++) {
+      await replies.keep({ reading: "words", text: `Practice ${i}`, noteId: null, questionId: null, quote: null, costUsd: 0 });
+    }
+    const rows = tables.coach_memory!;
+    rows.forEach((row, i) => { row.recorded_at = new Date(Date.parse("2027-01-20") + i * 1000).toISOString(); });
+    await writeNoteRequest({ ...deps, now: new Date("2027-01-24T20:00:00Z") });
+    const body = calls[0]!.body;
+    expect(body).toContain(current);
+    expect(body).not.toContain(original);
+    expect(JSON.parse(body).brief.training.weekly.conversation.theyWrote).toHaveLength(ATHLETE_WORDS);
   });
 
   it("tells the coach what the athlete answered to the changes it proposed before, and not what is still open", async () => {

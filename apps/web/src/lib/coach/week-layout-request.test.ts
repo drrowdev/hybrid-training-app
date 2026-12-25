@@ -162,6 +162,40 @@ it("DC-K4: follows four approved weeks across variable pool access, external run
   }
 });
 
+it("DC-K4: asks for a reason for a large jump, not a minor overrun, and leaves the decision reviewable", async () => {
+  for (const [extra, count] of [[15, 1], [200, 2]] as const) {
+    const context = await setup({ reply: async () => result(answer({ Sat: [session("swim", 40, "easy"), session("bike", extra, "easy")] })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(count);
+    if (count === 2) expect(context.calls[1]?.task).toContain("week-rise");
+  }
+});
+
+it("DC-K4: an event-specific build reconsiders a repeated easy prescription and can keep it with a reason", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const head = headOf(accepted.roadmap);
+  head.facts.events = [{ date: "2027-02-28", kind: "run", priority: "A" }];
+  await context.store.saveState({ roadmap: accepted });
+  for (const weekStart of ["2027-01-04", "2027-01-11"]) {
+    const layout = validLayout(weekStart);
+    layout.days.Wed = [{ modality: "run", title: "Easy run", intensity: "easy", minutes: 40,
+      parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ effort: "easy", label: "Easy", seconds: 2400 }] }] }];
+    const { proposalId } = await context.replies.keepWeek({ layout, basis: weekStart, warnings: [], detail: true, costUsd: 0 });
+    await context.replies.decide(proposalId, "approved");
+  }
+  const why = "Keep the easy route until we compare effort on Friday.";
+  const easy = [session("run", 45, "easy")];
+  let attempts = 0;
+  context.answer(async () => result(JSON.stringify({ days: days({ Wed: easy, Fri: easy }), reasons: [why],
+    departures: ++attempts === 1 ? [] : [{ guideline: "event-practice", why }] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.briefOf().training.week.practice).toMatchObject({ revisit: [{ modality: "run", drill: "run-easy-z2" }] });
+  expect(context.calls[1]?.task).toContain("event-practice");
+  const [pending] = await context.replies.weekProposals("1970-01-01", 1, ["pending"]);
+  expect(pending?.warnings).toContainEqual(expect.stringContaining(why));
+});
+
 it("DC-K4: checks the promised full-body days even when a split routine meets the time and frequency", async () => {
   const context = await setup();
   const accepted = structuredClone(roadmap);
@@ -176,6 +210,27 @@ it("DC-K4: checks the promised full-body days even when a split routine meets th
   for (const day of ["Mon", "Thu"] as const) {
     expect(saved?.layout.days[day][0]?.parts).toContainEqual(expect.objectContaining({ slug: "back-squat-high-bar" }));
   }
+});
+
+it("DC-K4: repairs a missing pair of sets and writes the approved load and last set to the calendar", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const slug = "bench-press-flat";
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "movement", modality: "strength", minimum: 1,
+    timing: "weekly", why: "Add one rep.", expected: "Hold effort.", review: "Compare sets.", trainingDay: 1, slug,
+    setPlan: [4, 4, 5].map((reps) => ({ reps, loadKg: 80 })) }];
+  await context.store.saveState({ roadmap: accepted });
+  const group = (sets: number, reps: number) => ({ kind: "movement", slug, sets, reps, load: "80 kg", restSeconds: 150, role: "main" });
+  let attempts = 0;
+  context.answer(async () => result(answer({ Mon: [{ ...session("strength", 30), parts:
+    ++attempts === 1 ? [group(1, 5)] : [group(2, 4), group(1, 5)] }] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(attempts).toBe(2);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  const calendar = weekToRows(saved!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+  expect(saved!.warnings.some((line) => line.includes("75 kg") && line.includes("1RM"))).toBe(true);
+  expect(calendar.rows.find((row) => row.date === WEEK)?.prescription.items.filter((item) => item.kind === "main"))
+    .toMatchObject([4, 4, 5].map((reps) => ({ reps, targetWeightKg: 80 })));
 });
 
 it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {

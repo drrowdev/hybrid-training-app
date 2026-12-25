@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { TrainingEvent } from "./events";
-import { phaseOf, practiceOf } from "./practice";
+import { phaseOf, practiceOf, practiceToRevisit } from "./practice";
+import type { WeekLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
 const event = (kind: TrainingEvent["kind"], weeksAway: number, over: Partial<TrainingEvent> = {}): TrainingEvent => ({ kind, date: addDaysToYmd(WEEK, weeksAway * 7 + 5), priority: "A", ...over });
@@ -13,6 +14,19 @@ describe("the phase of the weeks to an event", () => {
 });
 
 describe("what a week owes the events it trains for", () => {
+  it.each([["hyrox", "hyrox"], ["ride", "bike"]] as const)("DC-K4: revisits a repeated easy prescription only for an owned specific build (%s)", (kind, modality) => {
+    const layout = (weekStart: string, intensity: "easy" | "moderate" = "easy"): WeekLayout => ({
+      weekStart, reasons: [], days: { Mon: [{ modality, title: "Technique", minutes: 35, intensity,
+        parts: [{ kind: "cardio", slug: "drill", intensity: "z2", intervals: [] }] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
+    });
+    const earlier = layout("2027-01-04");
+    const review = (away: number, external = false, last = layout("2027-01-11")) =>
+      practiceToRevisit(practiceOf([event(kind, away)], WEEK, "build", { external: external ? [modality] : [] }), last, earlier);
+    expect(review(5)).toMatchObject([{ modality, drill: "drill" }]);
+    expect(review(5, true)).toEqual([]);
+    expect(review(14)).toEqual([]);
+    expect(review(5, false, layout("2027-01-11", "moderate"))).toEqual([]);
+  });
   it("DC-K4: keeps event context without borrowing frequency or intensity from optional and externally set sports", () => {
     const tri = event("triathlon", 10);
     const options = { externalRuns: true, discretionary: new Set(["bike"] as const) };

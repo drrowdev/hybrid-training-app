@@ -96,6 +96,7 @@ describe("what the coach's weeks are held to", () => {
   it("refuses an answer with no reasons, and a swim that would take longer than the limit they gave for the day, varying only the limit", () => {
     expect(refused({ reasons: [] })).toEqual(["Say in reasons what these weeks do and why."]);
     expect(refused({}, { sessionLimits: [{ modality: "swim", maxMinutes: 30 }] })[0]).toMatch(/^Week 1, swim 1: about 31 min at their recent pace, and the athlete can fit in 30\.$/);
+    expect(refused({}, { metresPerMinute: 36.5, sessionLimits: [{ modality: "swim", maxMinutes: 30 }] })[0]).toContain("31 min");
     expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 60 }] })).ok).toBe(true);
     expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Mon"] }] })).ok).toBe(true);
     // Without a pace from their record the swim's time is not known, and is not held to the limit.
