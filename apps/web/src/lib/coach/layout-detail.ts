@@ -1,3 +1,4 @@
+import { isSystemLoadMovementSlug } from "@hta/domain";
 import type { LastDoneMap } from "./last-done";
 import type { CoachPart, PartInterval, PartMovement } from "./session-parts";
 
@@ -63,18 +64,42 @@ function movementOf(raw: unknown, needSets: boolean): PartMovement | string {
   const out: PartMovement = { slug: raw["slug"] };
   if (!absent(raw["sets"])) { const sets = count(raw["sets"]); if (sets === null) return `sets is not ${WHOLE_OR_RANGE}`; out.sets = sets; }
   else if (needSets) return "has no sets";
-  if (!absent(raw["reps"])) { const reps = count(raw["reps"]); if (reps === null) return `reps is not ${WHOLE_OR_RANGE}`; out.reps = reps; }
+  if (!absent(raw["reps"])) {
+    const given = raw["reps"];
+    const reps = count(typeof given === "string" ? given.trim().replace(/\s+(?:per|each)\s+(side|leg)$/i, (_, unit: string) => `/${unit.toLowerCase()}`) : given);
+    if (reps === null) return `reps is not ${WHOLE_OR_RANGE}`;
+    out.reps = reps;
+  }
   if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return "seconds is not a number from 0 to 36000"; if (seconds > 0) out.seconds = seconds; }
   if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return "metres is not a number from 0 to 100000"; if (metres > 0) out.metres = metres; }
   if (out.reps === undefined && out.seconds === undefined && out.metres === undefined) return "has none of reps, seconds or metres";
+  let cue = "";
   if (!absent(raw["load"])) {
     if (typeof raw["load"] !== "string") return `load is not text: ${LOAD_FORMS}`;
-    if (raw["load"].length > 24) return `load "${clip(raw["load"], 20)}…" is over 24 characters: ${LOAD_FORMS}; words go in notes`;
-    if (raw["load"].trim() !== "") out.load = raw["load"].trim();
+    let load = raw["load"].trim();
+    // A plus sign on a system lift denotes added weight. Do not interpret
+    // a relative increase on another lift as an absolute target.
+    if (isSystemLoadMovementSlug(out.slug)) load = load.replace(/^\+\s*(?=\d+(?:[.,]\d+)?\s*kg$)/i, "");
+    const qualified = /^(body ?weight|bw|(?:[a-z]+[- ])?assisted)[,;]\s*(RIR\s+\d+(?:\s*[-–]\s*\d+)?)$/i.exec(load);
+    if (qualified) {
+      cue = qualified[1]!;
+      load = qualified[2]!;
+    } else if ((out.metres || out.seconds) && /^(?:easy|light|moderate|heavy)(?:;\s*[a-z][a-z '-]*)?$/i.test(load)) {
+      // Preserve a qualitative station cue without inventing kilograms or RIR.
+      cue = load;
+      load = "";
+    }
+    if (load.length > 24) return `load "${clip(load, 20)}…" is over 24 characters: ${LOAD_FORMS}; words go in notes`;
+    if (load) out.load = load;
   }
   if (!absent(raw["restSeconds"])) { const rest = amount(raw["restSeconds"], 3600); if (rest === null || !Number.isInteger(rest)) return "restSeconds is not a whole number from 0 to 3600"; out.restSeconds = rest; }
   if (!absent(raw["role"])) { if (!(ROLES as readonly unknown[]).includes(raw["role"])) return `role is not one of ${ROLES.join(", ")}`; out.role = raw["role"] as (typeof ROLES)[number]; }
   if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return "notes is not text"; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
+  if (cue) {
+    const notes = [cue, out.notes].filter(Boolean).join(". ");
+    if (notes.length > PART_NOTE_CHARS) return "load cue and notes are too long to keep together";
+    out.notes = notes;
+  }
   return out;
 }
 

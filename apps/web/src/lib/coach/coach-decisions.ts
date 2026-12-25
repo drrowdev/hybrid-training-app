@@ -55,8 +55,12 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
   if (omission && (!item.from || item.day || item.timing !== "weekly")) invalid("from");
   if (item.slotMinutes && !isFrequency(item.metric)) invalid("slotMinutes");
   if (item.loadKg !== undefined && (item.metric !== "movement" || item.modality !== "strength")) invalid("loadKg");
-  if (item.setPlan && (item.metric !== "movement" || item.modality !== "strength" || item.sets !== undefined ||
-    item.reps !== undefined || item.loadKg !== undefined || item.then)) invalid("setPlan");
+  if (item.setPlan) {
+    if (item.metric !== "movement" || item.modality !== "strength" || item.then) invalid("setPlan");
+    if (item.sets !== undefined && item.sets !== item.setPlan.length) invalid("sets");
+    if (item.reps !== undefined && !item.setPlan.every((set) => set.reps === item.reps)) invalid("reps");
+    if (item.loadKg !== undefined && !item.setPlan.every((set) => set.loadKg === item.loadKg)) invalid("loadKg");
+  }
   if (item.trainingDay !== undefined && (item.metric !== "movement" || item.day || item.minimum !== 1)) invalid("trainingDay");
   if ((item.metric === "trainingDays" || item.metric === "fullBodyDays") && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
   if (item.metric === "movement" || item.metric === "sequence") {
@@ -73,6 +77,14 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
     if (item.modality !== "bike") invalid("modality");
     if (item.day) invalid("day");
   }
+}).transform((item) => {
+  // Equivalent wire summaries must compare and fingerprint as the same ordered dose.
+  if (item.setPlan) {
+    delete item.sets;
+    delete item.reps;
+    delete item.loadKg;
+  }
+  return item;
 });
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
@@ -274,7 +286,11 @@ export function phaseChecks(head: Revision, week: Parameters<typeof budgetCheck>
 const lower = (value: number | string | undefined) => typeof value === "number" ? value :
   value && /^\d+(?:\s*[-–]\s*\d+)?$/.test(value) ? Number.parseInt(value, 10) : undefined;
 
-function matchesReps(actual: Commitment["reps"], wanted: NonNullable<Commitment["reps"]>, logged: boolean) {
+// Match the same rep count the calendar compiles; the side qualifier stays on the prescription.
+const repCount = (value: Commitment["reps"]) => typeof value === "string" ? value.replace(/\s*\/\s*(side|leg)$/, "") : value;
+
+function matchesReps(given: Commitment["reps"], wanted: NonNullable<Commitment["reps"]>, logged: boolean) {
+  const actual = repCount(given);
   if (typeof wanted === "number") return (lower(actual) ?? 0) >= wanted;
   const [min, max] = wanted.split(/[-–]/).map(Number);
   if (logged) return typeof actual === "number" && actual >= min! && actual <= max!;
@@ -288,14 +304,14 @@ type MovementWork = Pick<DecisionSession, "logged" | "exercises" | "parts">;
 function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNullable<Commitment["setPlan"]>): boolean | null {
   let index = 0;
   let unknown = false;
-  function group(count: number, reps?: number | string, kg?: number | null) {
+  function group(count: number, reps?: number | string, kg?: number | null, relative = false) {
     if (!Number.isSafeInteger(count) || count < 1 || index + count > plan.length) return false;
     for (let n = 0; n < count; n++) {
       const wanted = plan[index++]!;
       if (reps === undefined && session.logged) unknown = true;
-      else if (Number(reps) !== wanted.reps) return false;
+      else if (Number(repCount(reps)) !== wanted.reps) return false;
       if (wanted.loadKg !== undefined) {
-        if (kg == null && session.logged) unknown = true;
+        if (kg == null && (session.logged || relative)) unknown = true;
         else if (kg !== wanted.loadKg) return false;
       }
     }
@@ -314,7 +330,7 @@ function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNu
       for (const move of part.kind === "circuit" ? part.movements : [part]) {
         if (move.role === "warmup" || move.slug !== decision.slug) continue;
         if (decision.restSeconds !== undefined && move.restSeconds !== decision.restSeconds) return false;
-        if (!group(Number(part.kind === "circuit" ? part.rounds : move.sets), move.reps, loadKg(move.load))) return false;
+        if (!group(Number(part.kind === "circuit" ? part.rounds : move.sets), move.reps, loadKg(move.load), !!move.load)) return false;
       }
     }
   }
@@ -336,14 +352,19 @@ export function hasMovement(session: MovementWork, decision: Commitment): boolea
   if (!session.parts?.length) return null;
   const parts = session.parts.flatMap<PartMovement>((part) => part.kind === "circuit" ?
     part.movements.map((move) => ({ ...move, sets: part.rounds })) : [part]);
-  return parts.some((part, i) => {
+  let unknown = false;
+  const matched = parts.some((part, i) => {
     if (part.slug !== decision.slug || part.role === "warmup") return false;
-    if (decision.loadKg !== undefined && loadKg(part.load) !== decision.loadKg) return false;
     if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) return false;
     if (decision.sets && (lower(part.sets) ?? 0) < decision.sets) return false;
     if (decision.reps && !matchesReps(part.reps, decision.reps, false)) return false;
-    return decision.restSeconds === undefined || part.restSeconds === decision.restSeconds;
+    if (decision.restSeconds !== undefined && part.restSeconds !== decision.restSeconds) return false;
+    if (decision.loadKg === undefined) return true;
+    const kg = loadKg(part.load);
+    if (kg === null && part.load) unknown = true;
+    return kg === decision.loadKg;
   });
+  return matched ? true : unknown ? null : false;
 }
 
 function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[], minimumSets?: number) {

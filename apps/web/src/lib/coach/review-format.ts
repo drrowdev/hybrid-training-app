@@ -29,16 +29,21 @@ const strengthFrequency = {
 };
 const exercise = { modality, day, sets: nullable(floor), reps: { anyOf: [floor, { ...text, description: "Ascending whole-number range, e.g. 6-8" }, { type: "null" }] },
   restSeconds: nullable({ ...integer, description: "Non-negative seconds; 0 means immediate, null means unspecified." }) };
+const loadKg = nullable({ type: "number" });
+const exactDose = { trainingDay: nullable(floor), loadKg,
+  setPlan: { ...nullable(list(object({ reps: floor, loadKg }))),
+    description: "Exact strength movement only. All working sets in order instead of sets, reps and loadKg. Otherwise null." } };
 // Distinct leading keys disambiguate strict anyOf branches. Omit inapplicable
 // fields entirely: a weekly frequency cannot carry a rest prescription.
-const decision = { anyOf: [
+const decision = (repair = false) => ({ anyOf: [
   object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality: otherSports, day, ...common }),
   object({ day, metric: choice([...fullBodyMetrics, "trainingDays", "sessions", "minutes"]), modality: choice(["strength"]),
     sets: strengthFrequency.sets, ...common }),
   object({ modality: choice(["bike"]), metric: choice(["supportMinutes", "longRide"]), ...common }),
-  object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
+  object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise,
+    ...(repair ? exactDose : {}), ...common }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
-] };
+] });
 const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nullable(integer), longestSessionMinutes: nullable(integer) });
 const doseRef = { $ref: "#/$defs/dose" };
 const findings = { strengths: text, priorities: text, reasoning: text };
@@ -58,7 +63,7 @@ const programme = {
     longRide: nullable(integer), longestSwimMetres: { ...nullable(integer),
       description: "Coach-planned swimming: total workout metres at phase end, 0 for zero swim minutes. Null for external swimming." },
     protect: nullable(list(modality)),
-    raceFocus: nullable(object({ source: text, why: text })), commitments: list(decision),
+    raceFocus: nullable(object({ source: text, why: text })), commitments: list(decision()),
   })),
   doses: list(object({ event: text, modality, minimum: doseRef, recommended: doseRef, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
@@ -69,7 +74,7 @@ const movement = { day, sets: exercise.sets, reps: exercise.reps, restSeconds: e
 const checkTypes = {
   minutes: object({ metric: choice(["minutes"]), day, ...measure }),
   frequency: object({ slotMinutes: nullable(floor), metric: choice(["sessions", "trainingDays"]), day, ...measure }),
-  movement: object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement }),
+  movement: object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...movement, ...exactDose }),
   sequence: object({ then: text, metric: choice(["sequence"]), slug: text, ...movement }),
 };
 const checks = (extra?: Schema, strength = false) => list({ anyOf: [
@@ -103,7 +108,7 @@ const schemas = {
   programme_correction: object({ ...programme, assessment: object(advice) }),
   overlap_repair: object({ omit: list(object({ ref: integer, from: week, until: week })) }),
   minimum_repair: object({ repairs: list(object({ ref: text, minimum: nullable(floor) })) }),
-  commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision })) }),
+  commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision(true) })) }),
 };
 export type ReviewFormat = keyof typeof schemas;
 

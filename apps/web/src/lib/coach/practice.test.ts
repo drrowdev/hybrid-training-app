@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { TrainingEvent } from "./events";
-import { eventWorkToReview, phaseOf, practiceOf, practiceToRevisit } from "./practice";
-import type { WeekLayout } from "./week-layout";
+import { eventWorkToReview, isolatedPractice, phaseOf, practiceOf, practiceToRevisit } from "./practice";
+import type { LayoutSession, WeekLayout } from "./week-layout";
+import type { CoachPart } from "./session-parts";
 
 const WEEK = "2027-01-18";
 const event = (kind: TrainingEvent["kind"], weeksAway: number, over: Partial<TrainingEvent> = {}): TrainingEvent => ({ kind, date: addDaysToYmd(WEEK, weeksAway * 7 + 5), priority: "A", ...over });
@@ -14,6 +15,27 @@ describe("the phase of the weeks to an event", () => {
 });
 
 describe("what a week owes the events it trains for", () => {
+  it("DC-K4: recognises a continuous erg into a station or circuit, not separate sessions or a recovery break", () => {
+    const erg: CoachPart = { kind: "cardio", slug: "row-erg", intensity: "z2", intervals: [{ label: "Row", effort: "easy", seconds: 480 }] };
+    const carry: CoachPart = { kind: "movement", slug: "farmer-carry-kb", sets: 3, metres: 40, restSeconds: 60 };
+    const circuit: CoachPart = { kind: "circuit", name: "Practice", rounds: 3,
+      movements: [{ slug: "farmer-carry-db", metres: 40 }, { slug: "reverse-lunge", reps: 6 }] };
+    const isolated = (...sessions: CoachPart[][]) => isolatedPractice({ weekStart: WEEK, reasons: [],
+      days: { Mon: sessions.map((parts): LayoutSession => ({ modality: "hyrox", title: "Practice", minutes: 20, intensity: "easy", parts })),
+        Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } }, "hyrox");
+    expect(isolated([erg, carry])).toBe(false);
+    expect(isolated([{ ...erg, slug: "ski-erg" }, circuit])).toBe(false);
+    expect(isolated([erg], [carry])).toBe(true);
+    expect(isolated([erg, { ...carry, role: "warmup" }])).toBe(true);
+    expect(isolated([erg, { ...carry, slug: "bench-press-flat" }])).toBe(true);
+    expect(isolated([{ ...erg, intervals: [{ label: "Rest", seconds: 60, effort: "recovery" }] }, carry])).toBe(true);
+    expect(isolated([{ ...erg, intervals: [{ label: "Easy warm-up", seconds: 300, effort: "easy" }] }, carry])).toBe(true);
+    expect(isolated([{ ...circuit, movements: [{ ...carry, restSeconds: 0 }, { ...carry, slug: "farmer-carry-db" }] }])).toBe(true);
+    expect(isolated([{ ...circuit, movements: [carry, { slug: "sled-pull", metres: 15 }] }])).toBe(true);
+    expect(isolated([carry, erg])).toBe(true);
+    expect(isolated([{ ...carry, restSeconds: 0 }, erg])).toBe(false);
+  });
+
   it("DC-K4: rotating standalone drills is not evidence of transitions, even at higher intensity", () => {
     const layout = (weekStart: string, slug: string): WeekLayout => ({
       weekStart, reasons: [], days: { Mon: [{ modality: "hyrox", title: "Stations", minutes: 35, intensity: "moderate",

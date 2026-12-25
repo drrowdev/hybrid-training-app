@@ -1201,6 +1201,9 @@ describe("what each session of a layout is", () => {
       const said = (parts: unknown[]) => refused(strength(parts)).join(" ");
       // Words in place of a weight: the load is named, and so are the forms it can take.
       expect(said([bench({ load: "Light" })])).toBe('Sun session 1: bad_load: bench-press-flat: "Light" is not a load: write "80 kg" or "RIR 2", or leave it out');
+      for (const load of ["+5 kg", "Assisted, RIR 12", "80 kg, RIR 2", "Light; 85%"]) {
+        expect(said([bench({ load })])).toContain("bad_load");
+      }
       // A load too long to keep: its length and the forms, and that words go in notes, in the part and in a station of a circuit.
       const long = "Familiar, submaximal load";
       expect(said([bench({ load: long })])).toBe('Sun session 1: part 1 is not in the form asked for: load "Familiar, submaximal…" is over 24 characters: write "80 kg" or "RIR 2"; words go in notes.');

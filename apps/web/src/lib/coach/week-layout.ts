@@ -489,7 +489,8 @@ export type LayoutFacts = {
   doneMinutes?: Partial<Record<Modality, number>>;
   approvedLifts?: readonly Commitment[];
   completedLiftDays?: readonly Day[];
-  commitments?: Partial<Record<Modality, number>>;
+  /** Only fixed bookings reserve time that is not yet on the calendar. */
+  fixedMinutes?: Partial<Record<Modality, number>>;
   /**
    * The movements the parts of a session are checked against: one that is not in it, that cannot be built, that is a percentage, or that matches something in `avoid` on its day is refused (DC-K4: the athlete's own
    * statement is not overruled). Without it the parts are kept as they are given and not checked.
@@ -845,7 +846,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
     const total = MODALITIES.reduce((sum, kind) => {
       const planned = sessions.filter((session) => session.modality === kind).reduce((n, session) => n + session.minutes, 0);
       const external = facts.externalPrograms?.find((program) => program.modality === kind && program.basis === "stated");
-      return sum + Math.max(planned + (facts.doneMinutes?.[kind] ?? 0), external?.minutesPerWeek ?? 0, facts.commitments?.[kind] ?? 0);
+      return sum + Math.max(planned + (facts.doneMinutes?.[kind] ?? 0), external?.minutesPerWeek ?? 0, facts.fixedMinutes?.[kind] ?? 0);
     }, 0);
     if (total > facts.statedWeeklyMinutes) reasons.push(`The week totals ${total} min including training already done and external commitments. The athlete has ${facts.statedWeeklyMinutes} min.`);
   }
@@ -927,7 +928,7 @@ export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFac
     sessionLimits: stated.sessionLimits.map((limit) => ({ ...limit, days: (limit.days ?? DAYS).filter(ahead) })),
     runDays: DAYS.filter((day) => !ahead(day) || !moved.includes(day)),
     ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}),
-    commitments: commitmentsFromIntake(intake),
+    fixedMinutes: commitmentsFromIntake(intake, { held: true }),
     statedRunDays: runScheduleFromIntake(intake).map((run) => run.day).filter((day) => ahead(day) && !moved.includes(day)),
     toldRunDays: toldRunsInWeek(runs, layout.weekStart).map((run) => run.day).filter(ahead),
   });

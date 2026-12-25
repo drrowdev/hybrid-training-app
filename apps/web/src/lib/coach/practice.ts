@@ -3,6 +3,8 @@ import type { Modality } from "./plan-eval";
 import type { LayoutSession, WeekLayout } from "./week-layout";
 import type { decisionHistory } from "./planning-checks";
 import { stationKeyForSlug } from "../hyrox/materialize-actuals";
+import { sharedSeedCatalog } from "./seed-catalog";
+import type { CoachPart, PartMovement } from "./session-parts";
 import { mondayOf, weeksBetween, type SkeletonKind } from "./progression-skeleton";
 
 /**
@@ -85,26 +87,41 @@ export function eventWorkToReview(practice: Practice | null, history: ReturnType
   });
 }
 
+// This checks the prescribed order, not whether the athlete did the transition
+// or whether it was at race pace. A movement's rest follows its work.
+function linksStations(parts: readonly CoachPart[]) {
+  const catalog = sharedSeedCatalog();
+  const entry = (slug: string) => catalog.find((move) => move.slug === slug);
+  const station = (move: PartMovement) => move.role === "warmup" ? null :
+    stationKeyForSlug(move.slug) ?? (entry(move.slug)?.pattern === "carry" ? "farmers-carry" : null);
+  const cardio = (part: Extract<CoachPart, { kind: "cardio" }>, edge: number) => {
+    const interval = part.intervals.at(edge);
+    return interval && interval.effort !== "recovery" && !/\b(?:warm[-\s]?up|cool[-\s]?down)\b/i.test(interval.label) &&
+      ["run", "row", "ski"].includes(entry(part.slug)?.modality ?? "");
+  };
+  return parts.some((part, index) => {
+    if (part.kind === "circuit" && part.movements.some((move, i) => {
+      const next = part.movements[i + 1];
+      return next && !move.restSeconds && station(move) && station(next) && station(move) !== station(next);
+    })) return true;
+    const next = parts[index + 1];
+    if (!next) return false;
+    const first = next.kind === "circuit" ? next.movements[0] : next;
+    if (!first) return false;
+    if (part.kind === "cardio") {
+      return cardio(part, -1) && next.kind !== "cardio" && station(first);
+    }
+    const last = part.kind === "circuit" ? part.movements.at(-1) : part;
+    if (!last || last.slug === first.slug) return false;
+    return station(last) && last.restSeconds === 0 &&
+      (next.kind === "cardio" ? cardio(next, 0) : station(first) && station(last) !== station(first));
+  });
+}
+
 export function isolatedPractice(layout: WeekLayout, modality: Modality) {
   const sessions = Object.values(layout.days).flat().filter((s) => s.modality === modality);
-  return sessions.length > 0 && sessions.every((session) => {
-    if (session.held || !session.parts?.length) return false;
-    // A circuit links stations. Separate exercises with unspecified or
-    // positive rest do not establish a transition, even in the same session.
-    return !session.parts.some((part, index, parts) => {
-      if (part.kind === "circuit") {
-        const work = part.movements.filter((m) => m.role !== "warmup");
-        return work.some((move, i) => {
-          const next = work[i + 1];
-          return next && move.slug !== next.slug && stationKeyForSlug(move.slug) && stationKeyForSlug(next.slug);
-        });
-      }
-      const next = parts[index + 1];
-      return part.kind === "movement" && part.role !== "warmup" && stationKeyForSlug(part.slug) &&
-        part.restSeconds === 0 && next && next.kind !== "circuit" && next.slug !== part.slug &&
-        (next.kind === "cardio" || (next.role !== "warmup" && stationKeyForSlug(next.slug)));
-    });
-  });
+  return sessions.length > 0 && sessions.every((session) =>
+    !session.held && !!session.parts?.length && !linksStations(session.parts));
 }
 
 /** The least hard sessions of cardio or station work in a building week, by phase: one in base, two from 12 weeks out, one short one in a taper. */
