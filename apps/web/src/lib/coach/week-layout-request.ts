@@ -311,7 +311,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     !externalPrograms.some((program) => program.modality === "strength");
   const remaining = remainingPlan(week.minutes, soFar);
   const planLifting = checkLifting && (remaining.strength ?? 0) > 0 && strengthDetailDue(decisions);
-  const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. Check week.decisions against completed work and the sessions you write. Protect fixed workouts, external programming and limitations. Explain any remaining compromise and when to reassess in reasons." : "";
+  const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. sameDecisionAs references the same prescription in week, not its outcome. Check week.decisions against completed work and the sessions you write. trainingDay counts distinct days of that sport from one; loadKg is the prescribed working weight. Protect fixed workouts, external programming and limitations. Explain any remaining compromise and when to reassess in reasons." : "";
   const pool = swimmingForLayout?.sessions.map(({ day, date, metres }) => {
     const linked = swimProposalId && standingSwim?.plan?.preview.weeks.flatMap((entry) => entry.swims).find((entry) => entry.date === date);
     return { day, metres: metres ?? (linked ? metresOfTotal(linked.total) ?? undefined : undefined) };

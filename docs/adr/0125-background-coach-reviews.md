@@ -334,3 +334,24 @@ that sport, show the weekly floor once. Keep both outcomes in history
 and identify the shared minutes. An allocation alone never hides a
 milestone. Frequency deferral is a writer decision, not athlete-facing
 copy; put genuine uncertainty in the training rationale.
+
+**2026-12-25 — carry a weekly decision through approval (DC-K4).**
+Treat an adjustment as a summary plus dated commitments and follow-ups.
+The weekly writer identifies the next review, what would justify rebuilding
+and what would prolong the hold. The season writer can adjust the allocation,
+not silently exchange an immediate dose for a phase-end target. A failed
+adjustment leaves independently valid weekly analysis intact and reports a
+failed proposal. Existing text-only changes remain readable.
+
+Bind the preview and the resulting weeks to the approval. Keep the dated
+review even for unchanged volume. An unchanged retry can reuse the decision;
+changed intake or newer athlete statements invalidate automatic reuse. A
+specific lift can be checked by its working weight and ordinal training day,
+independent of calendar ordering. Missing logged load remains unknown.
+
+Keep dated conversation context for the same 120-day horizon as answered
+proposals, still limited to 60 athlete messages. Identical commitments in
+previous advice or forecasts can refer to an observation or phase already
+in the brief. Outcomes, effort and evidence stay separate. Use the training
+plan's long-text allowance for expanded explanations and keep the existing
+figure validation, reference counts and total payload limits.

@@ -145,7 +145,8 @@ export function distinctPrescriptions(items: readonly Commitment[], weeks: reado
 }
 
 function sameMeasure(a: Commitment, b: Commitment) {
-  return a.modality === b.modality && a.metric === b.metric && a.day === b.day && a.slug === b.slug && a.then === b.then;
+  return a.modality === b.modality && a.metric === b.metric && a.day === b.day && a.trainingDay === b.trainingDay &&
+    a.slug === b.slug && a.then === b.then;
 }
 
 function conflicts(a: Commitment, b: Commitment) {
@@ -348,7 +349,7 @@ export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonl
     for (const extra of extras) {
       const match = checks.find((item) => sameMeasure(item, extra) && item.timing === extra.timing &&
         item.minimum === extra.minimum && item.sets === extra.sets && item.reps === extra.reps &&
-        item.restSeconds === extra.restSeconds &&
+        item.restSeconds === extra.restSeconds && item.loadKg === extra.loadKg &&
         (!extra.slotMinutes || item.slotMinutes === extra.slotMinutes) &&
         (item.from ?? phase.from) <= (extra.from ?? phase.from) && (item.until ?? phase.until) >= (extra.until ?? phase.until));
       if (match) {

@@ -1,6 +1,6 @@
 import type { AcceptedRoadmap } from "./accepted-roadmap";
 import { isRecordDay } from "./note-record";
-import { decisionReviews, type DecisionReview } from "./coach-decisions";
+import { decisionReviews, weeklyAdjustment, type WeeklyAdjustment, type DecisionReview } from "./coach-decisions";
 import { racePlan, raceReview, type RacePlan, type RaceReview } from "./competition-review";
 
 type Row = Record<string, unknown>;
@@ -37,6 +37,8 @@ export type NoteLastWeek = { weekStart: string; rows: { modality: string; did: n
 
 /** What a finished run keeps: the note, what it was written against, and the numbers in it that the coach was not given, which are for the athlete to look at and not a verdict. */
 export type StoredNote = {
+  adjustmentFailed?: true;
+  adjustment?: WeeklyAdjustment;
   decisionReviews?: DecisionReview[];
   blockReview?: import("./block-review").BlockReview;
   evidence?: import("./weekly-note").NoteEvidence[];
@@ -72,7 +74,9 @@ export function parseStoredNote(value: unknown): StoredNote | null {
   const rows = isRow(last) && Array.isArray(last["rows"]) ? last["rows"].filter((row): row is { modality: string; did: number; planned: number } => isRow(row) && typeof row["modality"] === "string" && number(row["did"]) && number(row["planned"])) : [];
   const ahead = value["ahead"].filter((week): week is NoteWeek => isRow(week) && typeof week["weekStart"] === "string" && typeof week["kind"] === "string" && number(week["total"]) && isRow(week["minutes"]));
   const questions = value["questions"].filter((question): question is string => typeof question === "string" && question.trim() !== "");
-  const { last: _dropped, recordEnds, warnings, decisionReviews: reviews, ...rest } = value;
+  const { last: _dropped, recordEnds, warnings, decisionReviews: reviews, adjustment, ...rest } = value;
+  const proposed = weeklyAdjustment.safeParse(adjustment);
+  if (proposed.success && proposed.data.summary === rest.change) rest.adjustment = proposed.data;
   const checked = decisionReviews.safeParse(reviews);
   if (checked.success) rest.decisionReviews = checked.data;
   if (Array.isArray(warnings)) rest["warnings"] = warnings.filter((line) => typeof line === "string");

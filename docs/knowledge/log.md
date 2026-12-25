@@ -7341,3 +7341,11 @@ DC-K4, ADR 0125: the next live draft aligned its weekly time with the
 full-body commitment, but also showed a weaker milestone and internal
 frequency notes. Preserve the underlying checks and separate review
 criteria without presenting the same training as a second requirement.
+
+## [2026-12-25] fix | Close the handoff from weekly advice to workouts
+
+DC-K4, ADR 0125: a 12-week isolated replay exposed five failed changes
+and a manual retry caused by evidence expansion. Replaying the recorded
+outputs after the fix yielded eight reviewable changes rather than three.
+Tested the new dated adjustment format separately with controlled responses;
+the original model outputs predate it. A fresh model run is not implied.

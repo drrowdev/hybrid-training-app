@@ -279,6 +279,29 @@ describe("the weekly note", () => {
     for (const key of ["date", "modality", "minutes", "rpe", "source", "recent", "before", "median"]) expect(instructions, key).toContain(key);
   });
 
+  it("DC-K4: rejects missing, premature or out-of-window review dates without rewriting the requested dose", () => {
+    const weekStart = "2026-11-30";
+    const item = { metric: "longRide", modality: "bike", minimum: 85, timing: "weekly", from: weekStart, until: "2026-12-06",
+      why: "Familiar duration.", expected: "Sustainable effort.", review: "Extend if comfortable." };
+    const review = { modality: "bike", weekStart, criterion: item.review };
+    const read = (followUps: object[], commitments = [item]) => parseWeeklyNote(JSON.stringify({
+      summary: "Review.", questions: [], change: { summary: "Restore the long ride.", commitments, followUps },
+    }), weeklyNoteBrief({ before, head, lived }));
+    expect(read([review])).toMatchObject({ note: { adjustment: { commitments: [item], followUps: [review] } } });
+    for (const rows of [[], [{ ...review, weekStart: "2026-11-23" }], [{ ...review, weekStart: "2026-12-21" }], [{ ...review, modality: "swim" }]]) {
+      expect(read(rows)).toMatchObject({ note: { summary: "Review.", change: null, adjustmentFailed: true } });
+    }
+    expect(read([review], [{ ...item, until: "2027-01-31" }])).toMatchObject({ note: { change: null, adjustmentFailed: true } });
+    const final = structuredClone(head);
+    final.facts.events = [{ date: "2026-12-05", kind: "ride", priority: "A" }];
+    final.skeleton.weeks = final.skeleton.weeks.slice(0, 2);
+    const last = (until: string) => parseWeeklyNote(JSON.stringify({ summary: "Review.", questions: [],
+      change: { summary: "Keep the ride.", commitments: [{ ...item, until }], followUps: [review] } }),
+    weeklyNoteBrief({ before, head: final, lived }));
+    expect(last("2026-12-05")).toMatchObject({ note: { adjustment: { commitments: [{ until: "2026-12-05" }] } } });
+    expect(last("2026-12-06")).toMatchObject({ note: { adjustmentFailed: true, change: null } });
+  });
+
   it("reads a note as written and reports one that is not, without repairing it", () => {
     expect(parseWeeklyNote(JSON.stringify({ summary: " Did more. ", questions: ["Why no riding?"], suggestion: null }))).toEqual({ note: { summary: "Did more.", questions: ["Why no riding?"], suggestion: null, change: null } });
     expect(parseWeeklyNote(`Here: ${JSON.stringify({ summary: "x", questions: [], suggestion: "Swap riding for swimming.", change: " Hold the week. " })}`)).toEqual({ note: { summary: "x", questions: [], suggestion: "Swap riding for swimming.", change: "Hold the week." } });

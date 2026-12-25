@@ -8,7 +8,7 @@ import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { detailPhases, planningHorizon, planningWindow } from "./planning-horizon";
-import { commitments, decisionsFor, decisionWarnings, missingDecisions, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
+import { commitments, decisionsFor, decisionWarnings, missingDecisions, pausedIn, phaseChecks, shortfall, weeklyAdjustment, type WeeklyAdjustment, type DecisionCheck } from "./coach-decisions";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { decisionGaps, improves, type Gap } from "./correction-quality";
 
@@ -43,7 +43,7 @@ export function eventProgressionGaps(after: Revision) {
 }
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
-export function scheduleKey(revision: Revision, lines: readonly { text: string; material?: true }[] = []) {
+export function scheduleKey(revision: Revision, lines: readonly { text: string; material?: true }[] = [], adjustment?: WeeklyAdjustment) {
   const swims = longestSwimByWeek(revision.intents, revision.skeleton.weeks, revision.facts.swimming);
   const weeks = revision.skeleton.weeks.map((week) =>
     [week.weekStart, week.kind, week.race, week.longRide, swims.get(week.weekStart), ...MODALITIES.map((key) => week.minutes[key])]);
@@ -53,6 +53,7 @@ export function scheduleKey(revision: Revision, lines: readonly { text: string; 
   const material = lines.filter((line) => line.material).map((line) => line.text);
   const reviews = revision.intents.flatMap((phase) => (phase.followUps ?? []).map(({ modality, weekStart, criterion }) =>
     [phase.from, modality, weekStart, criterion]));
+  if (adjustment) return stableId([weeks, direction, checks, material, reviews, weeklyAdjustment.parse(adjustment)]);
   if (reviews.length) return stableId([weeks, direction, checks, material, reviews]);
   if (material.length) return stableId([weeks, direction, checks, material]);
   return stableId(checks.some((items) => items.length) ? [weeks, direction, checks] : [weeks, direction]);

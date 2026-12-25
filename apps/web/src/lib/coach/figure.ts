@@ -23,6 +23,9 @@ export function rideRecordFigures(history?: Pick<import("./riding").RidingHistor
   });
 }
 const MAX_REFERENCES = 24;
+// Match the long-form text budget of an outbound training plan. Validate
+// the final text, not just the difference introduced by figure expansion.
+export const EXPLANATION_CHARS = 3000;
 export const storedEvidence = z.array(figure.extend({ field: z.string().min(1) })).max(MAX_REFERENCES);
 // The final review combines three independently authored responses.
 // Preserve the per-writer limit when validating them together.
@@ -146,7 +149,8 @@ export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "s
       evidence.push({ ...parsed.data, field });
       return parsed.data.phrase;
     });
-    if (/[{}]/.test(expanded) || (expanded !== text && expanded.length > limit)) errors.push("Invalid figure phrase.");
+    if (/[{}]/.test(expanded)) errors.push("Invalid figure phrase.");
+    if (expanded !== text && expanded.length > limit) errors.push(`Shorten the explanation to ${limit} characters including expanded figures.`);
     return expanded;
   }
   return { render, errors, evidence };

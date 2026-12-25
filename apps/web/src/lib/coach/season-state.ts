@@ -9,6 +9,7 @@ import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
 import { planningHorizon } from "./planning-horizon";
 import { commitments, followUps } from "./coach-decisions";
+import { EXPLANATION_CHARS } from "./figure";
 
 /** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
 const KEPT_SAYINGS = 30;
@@ -77,7 +78,7 @@ export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts
 /** The most of what the coach says of a change that is kept with it, and the most of each: it is short, and what is kept is what the athlete was shown. */
 const MAX_SAYINGS = 6;
 /** Allow room for dates and units after expanding a writer's short measurement keys. */
-export const MAX_ASSUMPTION_CHARS = 800;
+export const MAX_ASSUMPTION_CHARS = EXPLANATION_CHARS;
 export const MAX_SAYING_CHARS = 500;
 const MAX_ID_CHARS = 80;
 

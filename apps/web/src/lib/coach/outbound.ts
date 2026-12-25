@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { EXPLANATION_CHARS } from "./figure";
 import { EFFORT_RATED_TOPIC } from "./observation-topics";
 import { statedTwoADays, type CoachContext, type CoachQuestion } from "./context";
 import type { GarminSummary } from "./garmin-summary";
@@ -124,7 +125,7 @@ function clean(value: unknown, identity: readonly string[], depth = 0): unknown 
  */
 const PLAN_DEPTH = 12;
 const PLAN_ITEMS = 200;
-const PLAN_TEXT = 3000;
+const PLAN_TEXT = EXPLANATION_CHARS;
 function sharePlan(value: unknown, identity: readonly string[], depth = 0): unknown {
   if (typeof value === "string") return scrub(value, identity, PLAN_TEXT);
   if (typeof value === "number") return Number.isFinite(value) ? value : null;

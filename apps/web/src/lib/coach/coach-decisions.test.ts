@@ -126,6 +126,24 @@ describe("commitment verification", () => {
     expect(commitments.safeParse([{ ...practice, slug: undefined }]).success).toBe(false);
   });
 
+  it("DC-K4: the lighter second lifting day is checked against that day's load, not a matching first session", () => {
+    const change: Commitment = { ...decision, modality: "strength", metric: "movement", slug: "bench-press-flat",
+      minimum: 1, trainingDay: 2, loadKg: 77.5, reps: 4, sets: 1 };
+    const lift = (day: DecisionSession["day"], load: string): DecisionSession => ({ day, modality: "strength", minutes: 30,
+      parts: [{ kind: "movement", slug: change.slug!, load, sets: 1, reps: "4" }] });
+    const first = lift("Mon", "77.5 kg");
+    const check = (load: string) => sessionCheck(change, week, [lift("Sat", load), first, first], "scheduled");
+    expect(check("80 kg").status).toBe("compromised");
+    expect(check("77,5 kg").status).toBe("fulfilled");
+    const logged = (kg?: number) => sessionCheck(change, week, [first, { day: "Sat", modality: "strength", minutes: 30,
+      logged: true, exercises: [{ slug: change.slug!, sets: [{ reps: 4, kg }] }] }], "mixed");
+    expect(logged().status).toBe("unknown");
+    expect(logged(80).status).toBe("compromised");
+    expect(logged(77.5).status).toBe("fulfilled");
+    expect(commitments.safeParse([{ ...change, day: "Sat" }]).success).toBe(false);
+    expect(commitments.safeParse([{ ...change, modality: "run" }]).success).toBe(false);
+  });
+
   it("defers phase-end work, includes it in the approval fingerprint and distinguishes missing swim distances", () => {
     const head = structuredClone(headOf(roadmap.roadmap));
     const before = scheduleKey(head);

@@ -98,7 +98,18 @@ describe("reading the coach's answer as a layout", () => {
     }
   });
 
-  it("keeps at most three reasons of at most 500 characters, and a missing list of reasons is none", () => {
+  it("keeps a long reason and its verified reference through storage without cutting the conclusion", () => {
+    const brief = weekLayoutBrief({ head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] });
+    const text = `${"Compare the prior training week. ".repeat(21)}{{strengthPlan0}}. Keep the longer rests.`;
+    const read = parseWeekLayout(answer(week(), [text]), brief);
+    if ("errors" in read) throw new Error(read.errors.join());
+    const checked = checkLayout(read.draft, facts());
+    if (!checked.ok) throw new Error(checked.reasons.join());
+    const saved = layoutOf(JSON.parse(JSON.stringify(checked.layout)))!;
+    expect(saved.reasons).toEqual([text.replace("{{strengthPlan0}}", saved.evidence![0]!.phrase)]);
+  });
+
+  it("keeps at most three bounded reasons, and a missing list of reasons is none", () => {
     const long = "x".repeat(MAX_REASON_CHARS + 50);
     const read = parseWeekLayout(answer(week(), [long, ...Array.from({ length: 8 }, (_, index) => `Reason ${index}.`), "   "]));
     expect(MAX_REASONS_KEPT).toBe(3);

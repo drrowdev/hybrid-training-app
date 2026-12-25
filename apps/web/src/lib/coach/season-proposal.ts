@@ -20,7 +20,7 @@ import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./
 import { planningChecks, scheduledChecks } from "./planning-checks";
 import { postRaceContext, raceDateConflict, returnReductions, returnWarnings } from "./post-race";
 import { rebuildReview } from "./rebuild-review";
-import { DECISION_GUIDANCE, decisionTarget, decisionWarnings, decisionsFor, isFrequency, missingDecisions, redundantFrequency, shortfall, strengthDetailDue } from "./coach-decisions";
+import { DECISION_GUIDANCE, decisionTarget, decisionWarnings, decisionsFor, isFrequency, missingDecisions, redundantFrequency, shortfall, strengthDetailDue, type WeeklyAdjustment } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { providerFailureCode, type CoachResult } from "./provider";
@@ -39,11 +39,12 @@ import { allocationSummary } from "./proposal-summary";
 import { accountedWeek, detailCommitments, detailPhases, phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import { advanceSeason, type SeasonStage } from "./season-stages";
-import { bindPrescriptions, decisionSections } from "./prescriptions";
+import { bindPrescriptions, decisionSections, primaryDecisions, strategyErrors } from "./prescriptions";
 import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
+  adjustment?: WeeklyAdjustment;
   assessment?: AssessmentInput["request"];
   scheduleKey?: string;
   /** What the season and what the athlete had told the coach were when it was made: it holds only while both are as they were. */
@@ -248,7 +249,7 @@ export function seasonPreview(before: Revision, after: Revision, input: { comple
 type SeasonInput = {
   raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"]; refreshing?: boolean;
   ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
-} & ({ suggestion: string; athleteSaid?: string; assessment?: never } |
+} & ({ suggestion: string; athleteSaid?: string; assessment?: never; adjustment?: WeeklyAdjustment } |
   { assessment: AssessmentInput; athleteSaid: string; suggestion?: never; background?: { repair?: AssessmentRepair; stage?: SeasonStage } });
 
 type ReviewStep = Proposed | { status: "correction"; repair: AssessmentRepair; costUsd: number } |
@@ -331,10 +332,21 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   }
   const background = input.assessment && input.background;
   const stage = background?.stage;
-  const required = stage && "strategy" in stage ? detailCommitments(stage.strategy.prescriptions ?? [], facts.start) : [];
-  const weeklyDecisions = stage && "strategy" in stage ? stage.strategy.weeklyDecisions ?? [] : [];
+  const adjustment = !input.assessment ? input.adjustment : undefined;
+  const dates = planningHorizon(facts.start);
+  const upcoming = head.skeleton.weeks.filter((week) => week.weekStart >= facts.start && week.weekStart <= dates.detailUntil).map((week) => week.weekStart);
+  if (adjustment) {
+    const external = facts.externalPrograms?.map((program) => program.modality) ?? [];
+    if (adjustment.summary !== input.suggestion || adjustment.followUps.some((item) => !upcoming.includes(item.weekStart)) ||
+      strategyErrors(adjustment.commitments, upcoming, lastEvent, external).length) {
+      return { status: "failed", code: "not_read", issue: "commitments", costUsd: 0 };
+    }
+    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), weeklyAdjustment: adjustment };
+  }
+  const required = stage && "strategy" in stage ? detailCommitments(stage.strategy.prescriptions ?? [], facts.start) : adjustment?.commitments ?? [];
+  const weeklyDecisions = stage && "strategy" in stage ? stage.strategy.weeklyDecisions ?? [] : primaryDecisions(required, upcoming, lastEvent);
   const followUps = stage && "strategy" in stage ? (stage.strategy.bySport ?? []).flatMap(({ modality, observe }) =>
-    observe ? [{ modality, weekStart: observe.week, criterion: observe.criterion }] : []) : [];
+    observe ? [{ modality, weekStart: observe.week, criterion: observe.criterion }] : []) : adjustment?.followUps ?? [];
   const original = stage ? prepareModelPayload({ ...base, brief: evidence }, consent) : undefined;
   if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
@@ -420,8 +432,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
           return failed(advanced.code);
         }
         const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
+        const weekly = adjustment ? " Implement training.weeklyAdjustment in the dated weeks, not only at the phase endpoint. Its commitments and followUps carry forward. Do not duplicate or weaken them. Split phases as needed. Preserve external scheduling. Proposed changes are not evidence." : "";
         result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"),
-          task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
+          task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${weekly}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
           stage: repair ? "correction" : assessment ? "assessment" : "proposal",
           ...(assessment ? { format: "assessment" as const } : {}),
           correction: repair?.issue ?? (repair?.plan && correctionCause(repair.plan)) });
@@ -526,7 +539,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
           : field.startsWith("assessment."))),
         unmatched: numbersNotGiven({ summary: authored, questions: [], suggestion: lead ?? suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
     };
-    if (read.candidate.phases.length === 0) {
+    if (read.candidate.phases.length === 0 && (!adjustment || input.previousProposal)) {
       const held = advice?.decision === "keep" ? returnReview : [];
       const missing = returnWarnings(held, grounded);
       if (missing.length && !repair) {
@@ -619,7 +632,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
     const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
       basis === "calculated" && !decision.tradeoff && decision.from);
-    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription, stage ? head : undefined)) {
+    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription, stage || adjustment ? head : undefined)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };
       continue;
@@ -674,7 +687,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         const old = head.intents.find((entry) => entry.from === phase.from && entry.until === phase.until);
         return old && !phaseDirection(old, { ...phase, targets: old.targets, objective: old.objective }, facts.start);
       });
-    if ((!changes.length && !direction.length) || timeOnly) {
+    const reviewChanged = adjustment && followUps.some((item) => !inherited.some((phase) => phase.followUps?.some((prior) =>
+      prior.weekStart === item.weekStart && prior.modality === item.modality && prior.criterion === item.criterion)));
+    if ((!changes.length && !direction.length && !reviewChanged) || timeOnly) {
       if (!assessment) return { status: "none", costUsd };
       const failure = reject("unchanged");
       if (failure) return failure;
@@ -682,7 +697,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
 
     const decisions = decisionSections(now.intents, weeklyDecisions, prescription?.commitments,
-      stage ? finalChecks.map((week) => week.weekStart) : [], facts.externalPrograms?.map((entry) => entry.modality));
+      stage || adjustment ? finalChecks.map((week) => week.weekStart) : [], facts.externalPrograms?.map((entry) => entry.modality));
     if (!decisions) {
       const failure = reject("commitments");
       if (failure) return failure;
@@ -725,11 +740,11 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       ...[...liftingNotes].map(([note, dates]) => `${dates.join(", ")}: ${note}`)];
     const preview = seasonPreview(head, now, { completed, suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion,
       direction, tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day,
-      material: stage ? [...consequences, ...riseWarnings(now, { before: head, until: addDaysToYmd(detailUntil, 1), includeRamps: true })] : [],
+      material: stage || adjustment ? [...consequences, ...riseWarnings(now, { before: head, until: addDaysToYmd(detailUntil, 1), includeRamps: true })] : [],
       reviewed: [...consequences, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`))] });
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced, [], decisions, lead),
-      proposal: { basis, scheduleKey: scheduleKey(now, preview.lines), suggestion: lead ?? suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because: selectedBecause, candidate, ...(assessment ? { assessment: assessment.request } : {}), preview },
+      proposal: { basis, scheduleKey: scheduleKey(now, preview.lines, adjustment), suggestion: lead ?? suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because: selectedBecause, candidate, ...(assessment ? { assessment: assessment.request } : {}), ...(adjustment ? { adjustment } : {}), preview },
     };
   }
 }

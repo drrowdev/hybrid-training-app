@@ -3,9 +3,10 @@ import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
 import type { decisionHistory, planningChecks } from "./planning-checks";
-import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readDecisionReviews, type DecisionReview } from "./coach-decisions";
+import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readDecisionReviews, weeklyAdjustment, type WeeklyAdjustment, type DecisionReview } from "./coach-decisions";
+import { strategyErrors } from "./prescriptions";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
-import type { Conversation } from "./conversation";
+import { decisionReferences, type Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
@@ -51,12 +52,12 @@ export const WEEKLY_NOTE_SYSTEM = [
   "The record says what happened and never why. Do not infer illness, tiredness, motivation or recovery from minutes. Ask only to resolve an uncertainty whose answer could change a specific current or upcoming planning decision: the work, its dose, timing, feasibility or safety. Before including a question, identify that decision and check that the record and conversation do not already answer it. A gap, even one marked forNextEvent, is a clue, not an instruction to ask. Do not audit attendance, ask about every underfilled modality, chase minor minute differences or question work the athlete excluded from planning. A one-off missed session with no remaining consequence needs no explanation. Prioritize consequential repeated patterns and information needed to plan the next sessions. Ask zero questions when nothing material is missing; never fill a quota. brief.training.weekly.runs, when present, identifies externally programmed runs and those already described in told. Ask for a particular upcoming run only if its unknown content affects a ride or brick you need to place around it, naming the day and date. Do not ask for a whole calendar or information already available.",
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached. brief.garmin.lastTried, when present, is the day and time the app last tried to reach Garmin, and why it could not. lived holds only the weeks the record covers to their last day, and the week after the last of them is not in it: what they did in it, apart from what they logged in the app, is not known and is not a week in which they did little. Give no verdict on a week the record does not cover, never say they skipped or missed a session in it, say in the first paragraph where the record ends and, when lastTried is given, when the app last tried to reach Garmin and why it could not, and say that the weeks ahead start from the last week the record does cover. A note that has no week to read says only that, and what the weeks ahead are.",
   "Write plainly in the second person, without jargon or filler. They see the latest minutes by modality against plan and the weeks ahead before and now. Interpret rather than repeat them. Use only figures in the payload, preserving the direction of each comparison. Say what is unknown where it limits your advice.",
-  'Reply {"summary": string, "questions": string[], "suggestion": string | null, "change": string | null}. Use short paragraphs separated by a blank line. Keep routine weeks brief; give significant results and tradeoffs the space they need. When there is no read, no complete week has gone by: give no verdict on the week.',
+  'Reply {"summary": string, "questions": string[], "suggestion": string | null, "change": null or {summary,commitments,followUps}}. Use short paragraphs separated by a blank line. Keep routine weeks brief; give significant results and tradeoffs the space they need. When there is no read, no complete week has gone by: give no verdict on the week.',
   "Prioritize gaps in record coverage, open health concerns and the evidence for any proposed change. All other observations, including trends and the comparisons below, are optional: include only those that affect the next decision and fit. Name the premise of each figure or judgment and whether it is stated, measured, derived, assumed or unknown.",
   "Use load ratios only when material. The team-sport range is uncertain and rise thresholds are conventions, not personal risk estimates or limits; never call a week safe or unsafe.",
   "Lead with the most consequential result this week and what it means for the next block. Consider the whole season privately. Mention a later event only when it changes a current decision or is the direct next test of a race finding. Never list provisional volume gaps or compare distant phases to rough guides. Address stalled progression when action is needed now; never say that the athlete can or cannot do the event. For a race reported only in chat, discuss what the athlete's splits suggest for the next related event, clearly as reported. Chat alone does not prove a Garmin correction was applied. Use the logged classification and flag a disagreement rather than claiming it was counted correctly.",
   "Explain material changes in nextWeek versus before and logged work. An unanswered routine question alone is not a reason to hold a reduced plan. Use repeated completed work and measured response to propose the next step. Missing feedback is neither ongoing illness nor evidence of recovery; respect unresolved symptoms and limits.",
-  '"questions" are at most two, only those whose answer would change the plan, each one short sentence, and is empty when none would. "suggestion" is advice that is not a change to the weeks ahead, or null, in one sentence of at most 25 words. "change" is a change to the weeks ahead or the season that you propose, or null: one sentence of at most 25 words saying what you would change, in the imperative and without "if you agree". The plan stays as it is until the athlete accepts it, and the application warns of fast rises without limiting them. Propose a change only when what they did, or what they told you, argues for it, and the summary says what it rests on; when the weeks ahead already suit what they did, change is null.',
+  'Ask at most two short questions, only if the answer changes a decision. "suggestion" is advice without a plan change or null. Use change:null when the weeks ahead already fit. Otherwise explain the basis in summary and put one short recommendation in change.summary for approval. In change.commitments encode each specific near-term promise as {modality,metric,minimum,timing:"weekly",from,until,why,expected,review}. Use a weekly.ahead Monday for from and the last covered Sunday for until. Use positive minimums: minutes, sessions, trainingDays, fullBodyDays, longRide (minutes), supportMinutes, longestMetres, or movement (include slug, optional sets and reps). No external prescriptions. Use [] for a change without a measurable promise; never invent a dose. Include change.followUps:[{modality,weekStart,criterion}] for each affected sport. Choose a weekly.ahead Monday. Name the observable evidence for resuming, holding or revising, and the first graded step. A review date never establishes recovery. No figure placeholders in these structured fields.',
   'brief.training.weekly.answeredChanges, when present, are changes you proposed before and what the athlete answered: do not propose again one they declined unless what they did since is a new reason, and then say what it is; one they accepted is in the weeks ahead already.',
   "Use the latest dated athlete statement on each issue in conversation, including performance answers, theyWrote and answers in yourEarlierNotes. Your questions, suggestions and past plans are not evidence of symptoms. Never ask again about something they explained.",
   "Question priority overrides all requests to ask about trends. An injury, pain or illness is still open until a later statement ends it: always ask how it is now first, even without a plan change. An ended one is not mentioned. Use remaining space only for unresolved decisions, combining overlapping signals into one question.",
@@ -74,13 +75,15 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const system = [
     WEEKLY_NOTE_SYSTEM,
     weekly.completedWork && WORK_GUIDANCE,
-    weekly.planningWindow && HORIZON_GUIDANCE,
+    "For a specific strength movement use its recorded exercise slug. For a prescribed working weight include loadKg, never infer it from a prior record. To specify the nth distinct day of that sport use trainingDay (1-based) with minimum:1, not a guessed weekday. If holding or reducing work temporarily, state the baseline, what would allow a graded return and what would prolong the hold in the dated criterion.",
+    weekly.planningWindow && `${HORIZON_GUIDANCE} Use the supplied weekly.ahead weekStart and until dates exactly. For a season ending midweek, use the final event date instead of Sunday.`,
+    (weekly.decisionHistory || weekly.planningChecks) && "sameDecisionAs points to the same prescription in weekly (zero-based). Compare each week's own delivery, feedback and evidence. Older athlete statements are dated history; current corrections and restrictions take precedence.",
     weekly.postRace && RETURN_GUIDANCE,
     weekly.rebuildReview && REBUILD_GUIDANCE,
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. None logged is not proof of inactivity. Respect travel and feedback across sports. Optional work can inform adjustments, never a missed obligation. Progress requires a fulfilled dose and comparable measured performance, not completion or a single rating. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "Use weekly.reassess and planningChecks. For weeks entering detail, develop the block objective from completed training, comparable performances, feedback and fixed commitments. A simulated target is not a promise. Propose adjustments for approval only when warranted; otherwise keep the plan. Do not infer recovery or session frequency from minutes.",
     weekly.optionalPriorities && "Optional or paused work is not a missed obligation. Check whether upcoming objectives still have enough practice without it. Use logged work, feedback, access and competing priorities to keep the choice or propose a change; never prescribe catch-up.",
-    weekly.followUps && "Address each weekly.followUps criterion in the summary using comparable dated work and athlete feedback. These are prior intentions, not evidence or extra workouts. State what changed and whether to hold or adjust. If the record cannot answer, name the missing comparison and when to check again.",
+    weekly.followUps && "Address each weekly.followUps criterion in the summary using comparable dated work and the latest athlete feedback. These are prior intentions, not evidence or extra workouts. If a temporary reduction is still in force, decide whether to resume a graded step or hold and name the next review. Propose changes for approval. If evidence is missing, say what to check; never assume recovery.",
     Array.isArray(weekly.decisionHistory) && weekly.decisionHistory.some((row) => isRow(row) && row.includedInWeeklyMinimum) &&
       "A check marked includedInWeeklyMinimum covers the same minutes. Review its distinct outcome or trade-off, but don't count it as additional training or a separate success.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
@@ -166,6 +169,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
+  const end = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
   const priorDetail = new Set(before.skeleton.weeks.slice(0, DETAIL_WEEKS).map((week) => week.weekStart));
@@ -189,6 +193,12 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
     return [{ modality, weekStart: last.weekStart, seasonMinutes: last.planned[modality], acceptedLayoutMinutes: accepted.layout,
       loggedMinutes: accepted.did, basis: "accepted workout volume below season target; logged volume met the workout volume" }];
   }) : [];
+  const { reference, conversation } = decisionReferences(input.decisionHistory, input.conversation);
+  const phases = phaseOutlook(head.intents.filter((phase) => phase.until >= start).slice(0, 4), start);
+  const outlook = phases.map((entry, i) => !entry.commitments ? entry : { ...entry,
+    commitments: entry.commitments.map((item, j) => reference(item, `season.phases[${i}].commitments[${j}]`)) });
+  const checks = input.planningChecks?.map((week) => !week.commitments?.length ? week : { ...week,
+    commitments: week.commitments.map((row) => ({ ...row, decision: reference(row.decision) })) });
   return {
     kind: "weekly-note",
     training: {
@@ -200,7 +210,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.postRace ? { postRace: { ...input.postRace, review: returnReductions(input.postRace, head, input.planningChecks) } } : {}),
         ...(input.rebuildReview && !input.recordEnds ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
-        ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
+        ...(checks?.length ? { planningChecks: checks } : {}),
         ...(optionalPriorities ? { optionalPriorities: true } : {}),
         ...(followUps.length ? { followUps } : {}),
         ...(reassess ? { reassess: { phaseBoundary: boundary, enteringDetail, objective: phase?.objective, reviewBy: phase?.until,
@@ -220,16 +230,17 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(delivery.length ? { delivery } : {}),
         ...(input.block ? { block: input.block } : {}),
         ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
-        ...(input.conversation ? { conversation: input.conversation } : {}),
+        ...(conversation ? { conversation } : {}),
         ahead: ahead.map((week) => {
           const earlier = before.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
-          return { weekStart: week.weekStart, kind: week.kind, ...(week.race ? { event: true } : {}), ...optionalForWeek(head.intents, week.weekStart),
+          const sunday = addDaysToYmd(week.weekStart, 6);
+          return { weekStart: week.weekStart, until: end && end < sunday ? end : sunday, kind: week.kind, ...(week.race ? { event: true } : {}), ...optionalForWeek(head.intents, week.weekStart),
             minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
         }),
         season: {
           ...(preparation.length ? { preparation } : {}),
           events: head.facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
-          phases: phaseOutlook(head.intents.filter((phase) => phase.until >= start).slice(0, 4), start),
+          phases: outlook,
           ...(head.doses?.length ? { eventAsks: head.doses.filter((dose) => dose.event >= start && dose.event <= horizon).map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
         },
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),
@@ -246,7 +257,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
 }
 
 export type NoteEvidence = Evidence;
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[]; racePlans?: RacePlan[]; decisionReviews?: DecisionReview[] };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; adjustment?: WeeklyAdjustment; adjustmentFailed?: true; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[]; racePlans?: RacePlan[]; decisionReviews?: DecisionReview[] };
 
 /** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
 function noteFigures(read: WeekRead, preparation: ReturnType<typeof eventPreparation>): Record<string, NoteFigure> {
@@ -386,7 +397,8 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   if (typeof raw["summary"] !== "string" || raw["summary"].trim() === "") errors.push("The note has no summary.");
   if (!Array.isArray(raw["questions"]) || !raw["questions"].every((entry) => typeof entry === "string" && entry.trim() !== "")) errors.push("The questions are not a list of questions.");
   if (raw["suggestion"] !== null && raw["suggestion"] !== undefined && typeof raw["suggestion"] !== "string") errors.push("The suggestion is neither text nor null.");
-  if (raw["change"] !== null && raw["change"] !== undefined && typeof raw["change"] !== "string") errors.push("The change is neither text nor null.");
+  const structured = isRow(raw.change) ? weeklyAdjustment.safeParse(raw.change) : null;
+  if (!structured && raw.change != null && typeof raw.change !== "string") errors.push("The change is neither text nor null.");
   if (errors.length > 0) return { errors };
   const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
   const { render, evidence, errors: invalid } = renderer(brief);
@@ -394,10 +406,19 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
     const text = textOf(raw[field]);
     return text ? render(text, field) : null;
   };
-  const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
   const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
-  const upcoming = isRow(weekly) && Array.isArray(weekly.ahead)
-    ? weekly.ahead.flatMap((week) => isRow(week) && typeof week.weekStart === "string" ? [week.weekStart] : []) : [];
+  const ahead = isRow(weekly) && Array.isArray(weekly.ahead) ? weekly.ahead : [];
+  const upcoming = ahead.flatMap((week) => isRow(week) && typeof week.weekStart === "string" ? [week.weekStart] : []);
+  const final = ahead.at(-1);
+  const proposed = structured?.data;
+  const adjustment = proposed && isRow(final) && typeof final.until === "string" && !JSON.stringify(proposed).includes("{{") &&
+    proposed.followUps.every((item) => upcoming.includes(item.weekStart)) &&
+    !strategyErrors(proposed.commitments, upcoming, final.until, []).length ? proposed : undefined;
+  // Invalid work must not erase an independently grounded weekly review,
+  // or be retried as an unverified free-text promise.
+  const note: WeeklyNote = { summary: render((raw["summary"] as string).trim(), "summary"),
+    questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"),
+    change: adjustment?.summary ?? optional("change"), ...(adjustment ? { adjustment } : structured ? { adjustmentFailed: true } : {}) };
   const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined, true, upcoming)
     .map((review): DecisionReview => {
       if (!review.nextCheck) return review;

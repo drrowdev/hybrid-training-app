@@ -217,6 +217,26 @@ it.each([true, false])("DC-K4: a lifting correction can omit a planned sport onl
   }
 });
 
+it.each([65, 85])("DC-K4: the accepted long ride must be one ride, not a matching total (%i minutes)", async (minutes) => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const head = headOf(accepted.roadmap);
+  const first = head.skeleton.weeks[0]!;
+  first.minutes.bike = 85;
+  first.total += 85;
+  head.intents[0]!.commitments = [{ metric: "longRide", modality: "bike", minimum: 85, from: WEEK, until: addDaysToYmd(WEEK, 6),
+    timing: "weekly", why: "Restore the familiar ride.", expected: "Steady effort.", review: "Compare comfort late in the ride." }];
+  await context.store.saveState({ roadmap: accepted });
+  let attempt = 0;
+  context.answer(async () => result(++attempt === 1 && minutes < 85
+    ? answer({ Thu: [session("strength", 65), session("bike", 85 - minutes, "easy")], Sun: [session("bike", minutes, "easy")] })
+    : answer({ Sun: [session("bike", 85, "easy")] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(minutes < 85 ? 2 : 1);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(saved?.layout.days.Sun[0]?.minutes).toBe(85);
+});
+
 it("DC-K4: a buildable week missing a promised movement gets one repair, with the original available if repair fails", async () => {
   for (const repaired of [true, false]) {
     const context = await setup();
