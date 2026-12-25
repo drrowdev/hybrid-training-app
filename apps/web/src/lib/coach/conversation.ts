@@ -6,6 +6,7 @@ import type { Commitment } from "./coach-decisions";
 
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
+  priorChoices?: { proposedOn: string; change: string; answer: "declined" | "accepted"; coachReason?: string }[];
   performance?: PerformanceContext[];
   blockReview?: StoredNote["blockReview"];
   openReports?: OpenReport[];
@@ -29,7 +30,7 @@ const ANSWERS_PER_QUESTION = 2;
 /** A single prescription may occur in every forecast, prior note and
  * observation. Share exact matches only; never share the outcome rows. */
 export function decisionReferences(history: readonly { decision: Commitment }[] = [], conversation?: Conversation | null) {
-  const key = (item: Commitment) => JSON.stringify(item, Object.keys(item).sort());
+  const key = (item: Commitment) => JSON.stringify(Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))));
   const sources = new Map<string, string>();
   history.forEach(({ decision }, i) => sources.set(key(decision), `decisionHistory[${i}].decision`));
   const reference = (decision: Commitment, path?: string) => {
@@ -125,7 +126,7 @@ export function withoutCoachsWords(body: string): string {
     // Only the measured/scheduled comparison is evidence, not the Coach's
     // own explanation or the minimum it hoped to reach.
     return JSON.stringify(payload, (key, value: unknown) => {
-      if (key === "decisionReviews" || key === "followUps" || key === "sameDecisionAs" || key === "weeklyAdjustment") return undefined;
+      if (key === "priorChoices" || key === "answeredChanges" || key === "decisionReviews" || key === "followUps" || key === "sameDecisionAs" || key === "weeklyAdjustment") return undefined;
       if (key === "decisions" && Array.isArray(value) && value.some((entry) => entry?.metric && entry?.expected)) return undefined;
       if (key === "commitments" && Array.isArray(value) && value.some((entry) =>
         entry?.expected || entry?.decision?.metric || entry?.decision?.sameDecisionAs || entry?.sameDecisionAs)) return undefined;

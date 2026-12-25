@@ -179,6 +179,21 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], ends_on: undefined }], swim_workouts: [] } }), "has_plan");
     });
 
+    it("DC-K4: rebooks a conflicting pool day through a proposal, not by changing the active plan", async () => {
+      const rows = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [3, 5] });
+      const context = await setup({ intake: { ...statedPool(25, "2027-01-17"), unavailable: [
+        { modality: "swim", from: "2027-01-20", until: "2027-01-20", provenance: "reported" },
+      ] }, export: { ...pool(2500), ...rows }, block: async (body) => {
+        const block = JSON.parse(blockFor(body).text);
+        block.weeks[0].workouts[1].sections[1].items[0].repeats = 6;
+        return result(JSON.stringify(block));
+      } });
+      expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+      expect(context.swimOf().reconsider).toMatchObject({ conflicts: ["2027-01-20"] });
+      expect(itemOf(context.tables).plan?.form.replacePlanId).toBe(SWIM_PLAN_ID);
+      expect(rows.swim_plans[0]?.status).toBe("active");
+    });
+
     it("DC-K4: previews a replacement for a short issued week only against an accepted workout target", async () => {
       const season = structuredClone(roadmap);
       season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));

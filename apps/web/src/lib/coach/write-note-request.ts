@@ -49,19 +49,33 @@ export type ProposalOutcome = "made" | "none" | "refused" | "failed" | "skipped"
 
 /** How many of the changes the coach proposed before, and how far back, it is told the answers to; more are read than are told, since some that were answered are not the athlete's to answer. */
 const ANSWERED_LIMIT = 6;
+const DECLINED_LIMIT = 12;
 const ANSWERED_READ = 30;
 const ANSWERED_DAYS = 120;
 
-/** What the athlete answered to the changes the coach proposed before, so that it does not propose again one they declined. A proposal still open, or one the plan has moved past, is no answer. One they accepted and then put back is declined. */
-async function answeredChanges(replies: ReplyStore, now = new Date()): Promise<AnsweredChange[]> {
-  const since = new Date(now.getTime() - ANSWERED_DAYS * 86_400_000).toISOString();
-  const [kept, putBack] = await Promise.all([
-    replies.seasonProposals(since, ANSWERED_READ, ["approved", "rejected"]).catch(() => []),
-    replies.undone(since, ANSWERED_READ).catch(() => []),
-  ]);
-  const taken = new Set(putBack.map((entry) => entry.proposalId));
-  // One that could not be applied was never the athlete's to answer.
-  return kept.filter((entry) => entry.preview.blocked === null).slice(-ANSWERED_LIMIT).map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" && !taken.has(entry.id) ? "accepted" : "declined" }));
+// Read each outcome independently: a run of approvals must not evict a refusal.
+async function priorChoices(replies: ReplyStore): Promise<NonNullable<Conversation["priorChoices"]>> {
+  const since = "1970-01-01T00:00:00Z";
+  try {
+    const [approved, declined, undone] = await Promise.all([
+      replies.seasonProposals(since, ANSWERED_READ, ["approved"]),
+      replies.seasonProposals(since, ANSWERED_READ, ["rejected"]),
+      replies.undone(since, 200),
+    ]);
+    const back = new Set(undone.map((entry) => entry.proposalId));
+    const choices = [...approved, ...declined].filter((entry) => entry.preview.blocked === null)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((entry) => ({
+        proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion,
+        answer: entry.status === "approved" && !back.has(entry.id) ? "accepted" as const : "declined" as const,
+        ...(entry.adjustment?.commitments[0]?.why && { coachReason: entry.adjustment.commitments[0].why }),
+      }));
+    const retained = new Set(choices.filter((entry) => entry.answer === "declined").slice(-DECLINED_LIMIT));
+    return choices.filter((entry, index) => retained.has(entry) || index >= choices.length - ANSWERED_LIMIT);
+  } catch {
+    console.warn(JSON.stringify({ event: "coach_prior_choices_unread" }));
+    return [];
+  }
 }
 
 /** How many of the layouts the athlete accepted are read for a note, newest first: the note reads the one for the week gone by. */
@@ -119,11 +133,12 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const since = oldest && oldest < windowStart ? oldest : windowStart;
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
-    const [said, putBack, proposed, logged] = await Promise.all([
+    const [said, putBack, proposed, logged, choices] = await Promise.all([
       replies.replies(since, WORDS_READ, { chatOnly: true }),
       replies.undone(since, WORDS_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return []; }),
       replies.proposals(since, WORDS_READ).catch(() => []),
       replies.logProposals(since, WORDS_READ).catch(() => []),
+      options?.state?.roadmap ? priorChoices(replies) : [],
     ]);
     const back = new Set(putBack.map((entry) => entry.proposalId));
     const applied = new Map<string, { all: number; back: number }>();
@@ -142,8 +157,9 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const performance = performanceOf(reports.filter((row) => !ignored.has(row.id)), day, options?.state)
       .filter((item) => options?.interpreting || item.answer || item.question);
     const blockReview = options?.planningWeek && reviewForWeek(notes[0]?.note.blockReview, options.planningWeek);
-    if (!performance.length && !openReports.length && !rejectedProposals.length && !blockReview) return conversation;
+    if (!performance.length && !openReports.length && !rejectedProposals.length && !blockReview && !choices.length) return conversation;
     return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(performance.length ? { performance } : {}),
+      ...(choices.length ? { priorChoices: choices } : {}),
       ...(blockReview ? { blockReview } : {}), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
@@ -207,8 +223,10 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
       record = { endsOn, tried: syncTry(deps.now ?? new Date(), fresh.code, timeZone) };
     }
   }
-  const answered = deps.proposing ? await answeredChanges(deps.proposing.replies, deps.now) : [];
   const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone, { state, now: deps.now }) : null;
+  const cutoff = addDaysToYmd((deps.now ?? new Date()).toISOString().slice(0, 10), -ANSWERED_DAYS);
+  const answered: AnsweredChange[] = (conversation?.priorChoices ?? []).filter((entry) => entry.proposedOn >= cutoff)
+    .slice(-ANSWERED_LIMIT).map(({ proposedOn, change, answer }) => ({ proposedOn, change, answer }));
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
   const efforts = deps.proposing ? await ratedEfforts(deps.proposing.replies, today) : [];
 
@@ -259,7 +277,8 @@ async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<stri
       if (left < MIN_REVIEW_MS) throw new CoachProviderError("timeout", "Too little of the request is left to read the change.");
       return askUntil(deadline, deps.ask)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
     } : undefined;
-    const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, adjustment: input.adjustment, day, ...(input.conversation ? { conversation: input.conversation } : {}), ask: (call) => askUntil(deadline, deps.ask)(config, call, { ledger }), ...(review ? { review } : {}) });
+    const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, adjustment: input.adjustment,
+      ...(input.adjustment ? { correctionDeadline: deadline } : {}), day, ...(input.conversation ? { conversation: input.conversation } : {}), ask: (call) => askUntil(deadline, deps.ask)(config, call, { ledger }), ...(review ? { review } : {}) });
     if (proposed.status === "stopped") return "none";
     const costUsd = Math.max(proposed.costUsd, billed);
     // A change a check of the weeks refused is kept to be shown with its reason; one the coach wrote badly is only paid for.

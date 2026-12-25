@@ -124,7 +124,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const statedPool = poolToPlanFor(exported.payload, state.intake, rules);
   const activePool = active ? planPoolM(active) : null;
   const movedOf = (pool: typeof statedPool, payload: Record<string, unknown>) => (active ? planMovedOf(active, { pool: pool?.basis === "stated" ? pool.poolM : null, profile: swimProfileOfExport(payload) }) : null);
-  const revision = swimRevisionOf(state.roadmap.roadmap, exported.payload, start, today);
+  const revision = swimRevisionOf(state.roadmap.roadmap, exported.payload, start, today, state.intake);
   const moved = activePool !== null && (movedOf(statedPool, exported.payload) !== null || revision !== null);
   const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < (deps.scheduled ? start : today) ? { id: activeId, endedOn: activeEnds } : moved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
   if (active && !replacing) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
@@ -162,7 +162,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const pool = poolToPlanFor(raw, state.intake, rules);
   if (pool === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
   const poolM = pool.poolM;
-  const reconsider = swimRevisionOf(state.roadmap.roadmap, raw, start, today);
+  const reconsider = swimRevisionOf(state.roadmap.roadmap, raw, start, today, state.intake);
   if (replacing?.poolM !== undefined && movedOf(pool, raw) === null && !reconsider) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
@@ -406,8 +406,14 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
           return { key: weekStart, amount: (targetMetres ?? 0) - longest };
         }),
       ];
-      const issued = changes.flatMap(({ issued }) => issued.map(({ date, minutes, metres }) => ({ date, minutes, metres: metres! })));
-      if (!improves(handoffGaps(issued), handoffGaps(written.swims))) {
+      const issued = changes.flatMap(({ issued, conflicts }) => issued.filter(({ date }) => !conflicts?.includes(date))
+        .map(({ date, minutes, metres }) => ({ date, minutes, metres: metres! })));
+      // The replacement passed checkSwimBlock against days and session limits.
+      // Deleting the whole week's practice is not a solution to a clash.
+      const resolved = changes.flatMap(({ weekStart, conflicts }) => conflicts?.length &&
+        written.swims.some((swim) => mondayOfYmd(swim.date) === weekStart)
+        ? [{ key: `availability:${weekStart}`, amount: conflicts.length }] : []);
+      if (!improves([...handoffGaps(issued), ...resolved], handoffGaps(written.swims))) {
         await billing.keepCost(spent(), "swim");
         return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
       }

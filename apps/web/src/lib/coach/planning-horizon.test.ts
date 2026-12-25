@@ -46,11 +46,11 @@ describe("rolling planning decisions", () => {
     const lift = { title: "Press", modality: "strength", intensity: "moderate", minutes: 10 } as const;
     const fit = (restSeconds: number) => strengthFit([{ ...lift, parts: [
       { kind: "movement", slug: "press", sets: 5, reps: 5, restSeconds },
-    ] }], 60, []);
+    ] }], []);
     expect(fit(60).status).toBe("estimated_fit");
     expect(fit(180)).toMatchObject({ status: "short", repair: true });
-    expect(strengthFit([lift], 60, []).status).toBe("unknown");
-    expect(strengthFit([], 60, []).status).toBe("unknown");
+    expect(strengthFit([lift], []).status).toBe("unknown");
+    expect(strengthFit([], []).status).toBe("unknown");
   });
   const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
     why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
@@ -291,6 +291,7 @@ describe("rolling planning decisions", () => {
       { title: "Spin", modality: "bike", intensity: "easy", minutes: 30 },
     ]);
     const checks = evaluate();
+    expect(checks[0]?.strengthFit?.status).toBe("unknown");
     expect(checks).toHaveLength(4);
     expect(checks[0]?.scheduledSwimsMetres).toHaveLength(2);
     expect(checks[0]?.warnings.some((line) => line.includes("3000 m"))).toBe(true);

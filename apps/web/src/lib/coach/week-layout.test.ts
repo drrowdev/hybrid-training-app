@@ -514,6 +514,13 @@ describe("what a layout is warned of", () => {
       expect(checkLayout(drafted(week()), facts({ avoid: avoid("squats") }))).toMatchObject({ warnings: [] });
     });
 
+    it("DC-K4: 8h15 fits an eight-hour estimate but not an explicit eight-hour ceiling", () => {
+      const draft = drafted(week({ Sat: [session("swim", 40, "easy"), session("bike", 200, "easy")] }));
+      const planned = { strength: 125, swim: 80, run: 90, bike: 185 };
+      expect(checkLayout(draft, facts({ planned }))).toMatchObject({ ok: true, warnings: [] });
+      expect(checkLayout(draft, facts({ planned, statedWeeklyMinutes: 480 })).ok).toBe(false);
+    });
+
     it("DC-K4: holds the week including external and completed work to stated availability", () => {
       expect(checkLayout(drafted(), facts({ statedWeeklyMinutes: 295 }))).toMatchObject({ ok: true, warnings: [] });
       expect(checkLayout(drafted(), facts({ statedWeeklyMinutes: 295, doneMinutes: { bike: 1 } })).ok).toBe(false);

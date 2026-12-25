@@ -173,7 +173,8 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
         other.metric === item.metric && other.modality === item.modality && other.slug === item.slug && other.then === item.then &&
         other.day === item.day && other.minimum === item.minimum && other.sets === item.sets && other.reps === item.reps &&
         other.restSeconds === item.restSeconds && other.timing === item.timing &&
-        other.trainingDay === item.trainingDay && other.loadKg === item.loadKg)) continue;
+        other.trainingDay === item.trainingDay && other.loadKg === item.loadKg &&
+        JSON.stringify(other.setPlan) === JSON.stringify(item.setPlan))) continue;
       changes.set(label, withDays(phase.objective, day));
     }
   }
@@ -207,6 +208,7 @@ function workoutTarget(item: Commitment) {
   const movement = item.then ? `${name(item.slug)} then ${name(item.then)}` : name(item.slug);
   return [movement, item.trainingDay ? `training day ${item.trainingDay}` : item.day,
     item.minimum > 1 ? `${item.minimum} sessions` : null,
+    item.setPlan?.map(({ reps, loadKg }) => `${reps} ${reps === 1 ? "rep" : "reps"}${loadKg ? ` at ${loadKg} kg` : ""}`).join(", "),
     item.sets ? `${item.sets} ${item.sets === 1 ? "set" : "sets"}` : null,
     item.reps ? `${item.reps} ${item.reps === 1 ? "rep" : "reps"}` : null, item.loadKg ? `${item.loadKg} kg` : null,
     item.restSeconds !== undefined ? `${item.restSeconds} s rest` : null].filter(Boolean).join(" · ");

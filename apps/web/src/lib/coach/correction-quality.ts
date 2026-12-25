@@ -22,7 +22,7 @@ export function decisionGaps(checks: DecisionCheck[]): Gap[] {
   return checks.flatMap(({ weekStart, basis, decision: d, value, status }) => {
     if (status === "deferred" || d.metric === "optional") return [];
     const key = JSON.stringify([weekStart, basis, d.modality, d.metric, d.day, d.slug, d.then, d.timing, d.minimum,
-      d.slotMinutes, d.sets, d.reps, d.restSeconds, d.trainingDay, d.loadKg]);
+      d.slotMinutes, d.sets, d.reps, d.restSeconds, d.trainingDay, d.loadKg, d.setPlan]);
     const amount = value === null ? Infinity : d.metric === "pause" ? value : Math.max(0, d.minimum - value);
     return [{ key, amount }];
   });

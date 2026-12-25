@@ -350,6 +350,7 @@ export function bindPrescriptions(phases: readonly PhaseIntent[], items: readonl
       const match = checks.find((item) => sameMeasure(item, extra) && item.timing === extra.timing &&
         item.minimum === extra.minimum && item.sets === extra.sets && item.reps === extra.reps &&
         item.restSeconds === extra.restSeconds && item.loadKg === extra.loadKg &&
+        JSON.stringify(item.setPlan) === JSON.stringify(extra.setPlan) &&
         (!extra.slotMinutes || item.slotMinutes === extra.slotMinutes) &&
         (item.from ?? phase.from) <= (extra.from ?? phase.from) && (item.until ?? phase.until) >= (extra.until ?? phase.until));
       if (match) {

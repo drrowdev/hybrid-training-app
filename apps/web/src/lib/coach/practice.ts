@@ -1,5 +1,6 @@
 import { eventName, plannedEvents, type EventKind, type TrainingEvent } from "./events";
 import type { Modality } from "./plan-eval";
+import type { WeekLayout } from "./week-layout";
 import { mondayOf, weeksBetween, type SkeletonKind } from "./progression-skeleton";
 
 /**
@@ -28,6 +29,27 @@ const SESSIONS: Record<EventKind, Partial<Record<Modality, number>>> = {
 
 /** The shortest a session of a kind is taken to be: a sport whose minutes in the week cannot make this many sessions of it is not asked for them. */
 const SESSION_FLOOR: Partial<Record<Modality, number>> = { swim: 20, bike: 30, hyrox: 20, run: 20 };
+
+/** A repeated easy drill is a question about specificity, not evidence of recovery. */
+export function singleEasyDrill(layout: WeekLayout, modality: Modality) {
+  const sessions = Object.values(layout.days).flat().filter((session) => session.modality === modality);
+  if (!sessions.length || sessions.some((s) => s.held || s.intensity !== "easy" || !s.parts?.length)) return;
+  const drills = new Set(sessions.flatMap((s) => s.parts!.flatMap((part) =>
+    part.kind === "circuit" ? part.movements.map((m) => m.slug) :
+      part.kind === "movement" && part.role === "warmup" ? [] : [part.slug])));
+  return drills.size === 1 ? [...drills][0] : undefined;
+}
+
+export function practiceToRevisit(practice: Practice | null, previous: WeekLayout | undefined, earlier: WeekLayout | undefined) {
+  if (!practice || !previous || !earlier) return [];
+  const sports = new Set(practice.events.filter((event) => event.phase === "specific")
+    .flatMap(({ kind }) => Object.keys(SESSIONS[kind]) as Modality[]));
+  return [...sports].flatMap((modality) => {
+    const drill = practice.sessions[modality] && singleEasyDrill(previous, modality);
+    return drill && drill === singleEasyDrill(earlier, modality)
+      ? [{ modality, drill, prescribedWeeks: [earlier.weekStart, previous.weekStart] }] : [];
+  });
+}
 
 /** The least hard sessions of cardio or station work in a building week, by phase: one in base, two from 12 weeks out, one short one in a taper. */
 const QUALITY: Record<Phase, number> = { base: 1, build: 2, specific: 2, taper: 1 };

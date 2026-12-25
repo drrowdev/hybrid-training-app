@@ -14,6 +14,22 @@ const week = "2027-01-18";
 const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
 
 describe("commitment verification", () => {
+  it("DC-K4: the last set alone cannot satisfy a full progression, including a held-out back-off set", () => {
+    const change: Commitment = { ...decision, metric: "movement", modality: "strength", slug: "bench-press-flat", minimum: 1,
+      setPlan: [4, 4, 5].map((reps) => ({ reps, loadKg: 80 })) };
+    const check = (reps: number[]) => sessionCheck(change, week, [{ day: "Mon", modality: "strength", minutes: 30,
+      parts: reps.map((n) => ({ kind: "movement", slug: change.slug!, sets: 1, reps: n, load: "80 kg" })) }], "scheduled").status;
+    expect(check([5])).toBe("compromised");
+    expect(check([5, 4, 4])).toBe("compromised");
+    expect(check([4, 4, 5])).toBe("fulfilled");
+    const logged = (kg?: number) => sessionCheck({ ...change, setPlan: [...change.setPlan!.slice(0, 2), { reps: 8, loadKg: 65 }] }, week,
+      [{ day: "Wed", modality: "strength", minutes: 40, logged: true, exercises: [{ slug: change.slug!,
+        sets: [{ reps: 4, n: 2, kg: 80 }, { reps: 8, kg }] }] }], "logged").status;
+    expect(logged()).toBe("unknown");
+    expect(logged(60)).toBe("compromised");
+    expect(logged(65)).toBe("fulfilled");
+    expect(commitments.safeParse([{ ...change, sets: 1 }]).success).toBe(false);
+  });
   it("counts distinct training days, not just sessions, and checks full-body coverage within each lift", () => {
     const rides = [ride(60), ride(25)];
     expect(sessionCheck({ ...decision, metric: "trainingDays", minimum: 2 }, week, rides, "scheduled").value).toBe(1);
