@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { headOf, patchRoadmap, phasesFrom } from "./accepted-roadmap";
+import { applyRequest, tellRequest } from "./reply-request";
+import { weekLayoutBrief } from "./week-layout";
+import { decisionsFor, sessionCheck } from "./coach-decisions";
+import { seasonSummary } from "./proposal-summary";
 import { blockWeeksOf } from "./block";
 import type { BlockRecord } from "./block-review";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
@@ -273,13 +277,15 @@ describe("what a note is given of the conversation so far", () => {
     const { bodies, keep, next, fake } = await twoNotes();
     await keep("ZZ after the note");
     const anchor = Date.parse(String(fake.tables["coach_runs"]![0]!.created_at));
-    for (const days of [35, 61]) {
+    for (const days of [35, 61, 84, 121]) {
       fake.tables["coach_memory"]!.push({ id: `old-${days}`, user_id: "user-a", kind: "statement", topic: "reply", source: "athlete", recorded_at: new Date(anchor - days * 86_400_000).toISOString(), data: { text: `ZZ update ${days}` } });
     }
     await next();
     expect(bodies[1]).toContain("ZZ after the note");
     expect(bodies[1]).toContain("ZZ update 35");
-    expect(bodies[1]).not.toContain("ZZ update 61");
+    expect(bodies[1]).toContain("ZZ update 61");
+    expect(bodies[1]).toContain("ZZ update 84");
+    expect(bodies[1]).not.toContain("ZZ update 121");
   });
 
   it("is given what they wrote in the chat and not the lines a change made with a form leaves, which take no place among the words however many there are", async () => {
@@ -434,6 +440,96 @@ describe("a change the coach proposes in its note", () => {
       }
       expect(headOf((await store.state())!.roadmap!.roadmap).cause.kind).toBe("rebase");
     }
+  });
+
+  it("DC-K4: saves the analysis without creating a proposal when an adjustment lacks its exit criteria", async () => {
+    const { deps, calls, store, replies } = await setup(null, { note: () => JSON.stringify({
+      summary: "The same pace felt harder.", questions: [], change: { summary: "Hold the build.", commitments: [], followUps: [] },
+    }) });
+    expect((await writeNoteRequest(deps)).body).toEqual({ kind: "written", proposal: "failed" });
+    expect((await store.notes(1))[0]?.note).toMatchObject({ summary: "The same pace felt harder.", adjustmentFailed: true });
+    expect(await replies.seasonProposals("1970-01-01", 1)).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("DC-K4: a review-only hold needs approval, and newer athlete feedback prevents replaying stale advice", async () => {
+    const change = { summary: "Recheck station tolerance.", commitments: [], followUps: [
+      { modality: "hyrox", weekStart: first.from, criterion: "If stride stays normal, resume short station transitions." },
+    ] };
+    const { deps, replies, store, calls, onPlan } = await setup(null, { note: () => JSON.stringify({ summary: "Hold for now.", questions: [], change }) });
+    onPlan(async () => result(JSON.stringify({ id: "monitor", phases: [] })));
+    expect((await writeNoteRequest(deps)).body).toMatchObject({ proposal: "made" });
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.phases[0]?.followUps).toEqual(change.followUps);
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.followUps).toBeUndefined();
+    await replies.keep({ reading: "words", text: "My stride changed again.", noteId: null, questionId: null, quote: null, costUsd: 0 });
+    const retry = await tellRequest({ store, replies, env, readExport: deps.readExport, ask: deps.ask, day: String }, { retryId: proposal!.id });
+    expect(retry.body.kind).toBe("build_stale");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("DC-K4: exposes the dated movement dose and rejects an altered approval summary", async () => {
+    const change = { summary: "Lighten the second lift.", commitments: [{
+      modality: "strength", metric: "movement", slug: "bench-press-flat", trainingDay: 2, minimum: 1,
+      sets: 2, reps: 4, loadKg: 77.5, timing: "weekly", from: first.from, until: "2027-01-31",
+      why: "Higher effort.", expected: "Hold repetitions.", review: "Compare matched loads.",
+    }], followUps: [{ modality: "strength", weekStart: first.from, criterion: "Restore volume if effort settles." }] };
+    const { deps, replies, tables, store, onPlan } = await setup(null, { note: () => JSON.stringify({ summary: "Monitor.", questions: [], change }) });
+    onPlan(async () => result(JSON.stringify({ id: "lighter", phases: [] })));
+    expect((await writeNoteRequest(deps)).body).toMatchObject({ proposal: "made" });
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    const head = headOf((await store.state())!.roadmap!.roadmap);
+    const review = seasonSummary(proposal!, proposal!.preview, head, String).review;
+    const content = review?.content?.find((entry) => entry.text.includes("77.5 kg"));
+    expect(content?.label).toContain("25 Jan");
+    expect(content?.text).toMatch(/bench.*day 2.*2 sets.*4 reps.*77\.5 kg/i);
+    expect(content?.text).not.toContain("bench-press-flat");
+    const unclear = await tellRequest({ store, replies, env, readExport: deps.readExport, ask: deps.ask, day: String },
+      { retryId: proposal!.id, revision: "What time does the pool open?" });
+    expect(unclear.body.kind).toBe("build_failed");
+    expect(await replies.seasonProposal(proposal!.id)).toMatchObject({ status: "pending", adjustment: change });
+    const row = tables.coach_proposals![0]!;
+    const items = JSON.parse(JSON.stringify(row.items));
+    items[0].adjustment.commitments[0].loadKg = 95;
+    row.items = items;
+    expect((await applyRequest({ store, replies, readExport: deps.readExport }, { proposalId: proposal!.id })).body.kind).toBe("stale");
+  });
+
+  it("DC-K4: an approved weekly decision survives an omitted phase and reaches the layout and due review", async () => {
+    const weekStart = first.from;
+    const criterion = "Restore the third set if reps hold at comparable effort, otherwise keep two.";
+    const change = { summary: "Keep two full-body days while reducing sets.", commitments: [{
+      modality: "strength", metric: "fullBodyDays", minimum: 2, from: weekStart, until: "2027-01-31",
+      timing: "weekly", why: "Higher reported effort.", expected: "Keep normal rests.", review: criterion,
+    }], followUps: [{ modality: "strength", weekStart, criterion }] };
+    const { deps, replies, calls, store, onPlan } = await setup(null, { note: () => JSON.stringify({ summary: "Compare the lifts.", questions: [], change }) });
+    onPlan(async () => result(JSON.stringify({ id: "same-time", phases: [] })));
+    expect((await writeNoteRequest(deps)).body).toMatchObject({ kind: "written", proposal: "made" });
+    expect(JSON.parse(calls[1]!.body).brief.training.weeklyAdjustment).toEqual(change);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    const latest = async () => headOf((await store.state())!.roadmap!.roadmap);
+    expect(decisionsFor((await latest()).intents, weekStart)).toEqual([]);
+    const review = seasonSummary(proposal!, proposal!.preview, await latest(), String).review;
+    expect(review?.checkpoint).toContain(criterion);
+    expect(review?.content).toContainEqual(expect.objectContaining({ text: expect.stringContaining("2 full-body days") }));
+    await replies.decide(proposal!.id, "stale");
+    const retry = await tellRequest({ store, replies, env, readExport: deps.readExport, ask: deps.ask, day: String }, { retryId: proposal!.id });
+    expect(retry.body).toMatchObject({ kind: "previewed" });
+    const rebuilt = await replies.seasonProposal(String(retry.body.proposalId));
+    expect(rebuilt?.adjustment).toEqual(change);
+    expect((await applyRequest({ store, readExport: deps.readExport, replies }, { proposalId: rebuilt!.id })).body.kind).toBe("applied");
+    const head = await latest();
+    const [decision] = decisionsFor(head.intents, weekStart);
+    expect(sessionCheck(decision!, weekStart, [], "scheduled").status).toBe("compromised");
+    expect(weekLayoutBrief({ head, weekStart, today: weekStart, unavailable: [], sessionLimits: [] }).training)
+      .toMatchObject({ week: { decisions: change.commitments, followUps: { observeDuringPlannedWork: change.followUps } } });
+    expect(decisionsFor(head.intents, "2027-02-01")).toEqual([]);
+    await writeNoteRequest({ ...deps, readExport: async () => ({ ok: true, payload: syntheticExport({ asOf: "2027-01-31" }) }),
+      ask: async (config, call) => {
+        calls.push({ body: call.prepared.body, system: call.system, config });
+        return result(noteJson(null));
+      } });
+    expect(JSON.parse(calls.at(-1)!.body).brief.training.weekly.followUps).toEqual(change.followUps);
   });
 
   it("is proposed after the note is kept, for the note it answers, and its cost is counted", async () => {

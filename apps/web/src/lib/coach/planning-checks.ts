@@ -7,7 +7,7 @@ import { unavailableOn, unavailableShare } from "./limits";
 import { activeEvents } from "./practice";
 import { eventLegs } from "./events";
 import { loggedSessionOf } from "./layout-lived";
-import { decisionsFor, discretionarySports, loggedSession, phaseChecks, redundantMinutes, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
+import { decisionsFor, decisionSessions, discretionarySports, loggedSession, phaseChecks, redundantMinutes, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { marksFromExport } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
@@ -37,7 +37,7 @@ function statedEffort(source: FusedSource, marks: readonly StoredEffort[]): Deci
 type Completed = DecisionSession & { date: string; seconds?: number; effort?: DecisionEvidence };
 
 function responseFor(decision: Commitment, logged: Completed[]) {
-  const mine = logged.filter((session) => session.modality === decision.modality && (!decision.day || decision.day === session.day));
+  const mine = decisionSessions(decision, logged);
   const longest = decision.metric === "supportMinutes" ? mine.toSorted((a, b) => b.minutes - a.minutes)[0] : undefined;
   return mine.flatMap<DecisionEvidence>((session) => {
     const { date, metres, seconds, exercises, effort } = session;
@@ -78,7 +78,7 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
       const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
-      const exposure = logged.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day));
+      const exposure = decisionSessions(decision, logged);
       const absent = decision.day
         ? unavailableOn(revision.unavailable, decision.modality, addDaysToYmd(weekStart, DAYS.indexOf(decision.day)))
         : unavailableShare(revision.unavailable, decision.modality, weekStart) === 1;

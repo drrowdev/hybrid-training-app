@@ -4,7 +4,9 @@ import type { Revision } from "./accepted-roadmap";
 import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
 import { accountedWeek, detailPhases, phaseDirection, planningHorizon } from "./planning-horizon";
-import { decisionsFor, isFrequency, isFullBody } from "./coach-decisions";
+import { decisionsFor, decisionTarget, isFrequency, isFullBody, type Commitment } from "./coach-decisions";
+import { sharedSeedCatalog } from "./seed-catalog";
+import { readableSlug } from "./layout-detail";
 import { loggedMinutesByModality } from "./skeleton-plan";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES } from "./progression-eval";
@@ -170,7 +172,8 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
       if (changes.has(label) || !old.commitments?.length || old.commitments.some((other) =>
         other.metric === item.metric && other.modality === item.modality && other.slug === item.slug && other.then === item.then &&
         other.day === item.day && other.minimum === item.minimum && other.sets === item.sets && other.reps === item.reps &&
-        other.restSeconds === item.restSeconds && other.timing === item.timing)) continue;
+        other.restSeconds === item.restSeconds && other.timing === item.timing &&
+        other.trainingDay === item.trainingDay && other.loadKg === item.loadKg)) continue;
       changes.set(label, withDays(phase.objective, day));
     }
   }
@@ -198,12 +201,23 @@ function trainingChanges(record: PreviewRecord, head: Revision, phases: PhaseInt
   return [...changes].map(([label, text]) => ({ label, text }));
 }
 
+function workoutTarget(item: Commitment) {
+  if (!item.slug) return decisionTarget(item);
+  const name = (slug: string) => sharedSeedCatalog().find((entry) => entry.slug === slug)?.displayName ?? readableSlug(slug);
+  const movement = item.then ? `${name(item.slug)} then ${name(item.then)}` : name(item.slug);
+  return [movement, item.trainingDay ? `training day ${item.trainingDay}` : item.day,
+    item.minimum > 1 ? `${item.minimum} sessions` : null,
+    item.sets ? `${item.sets} ${item.sets === 1 ? "set" : "sets"}` : null,
+    item.reps ? `${item.reps} ${item.reps === 1 ? "rep" : "reps"}` : null, item.loadKg ? `${item.loadKg} kg` : null,
+    item.restSeconds !== undefined ? `${item.restSeconds} s rest` : null].filter(Boolean).join(" · ");
+}
+
 /** Keep planning checks in the saved proposal, not in the athlete's review. */
 export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel) {
   const lines = record.lines.filter((line) => line.tone !== "warn" || line.material).map((line) => ({ ...line }));
   const cleaned = { ...record, lines };
   const parsed = phasesOf(proposal.candidate.phases);
-  if (!parsed || (!proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };
+  if (!parsed || (!proposal.adjustment && !proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };
   const start = head?.facts.start ?? mondayOfYmd(proposal.createdAt.slice(0, 10));
   const phases = detailPhases(parsed, start);
   const dated = (value: string) => withDays(value, day);
@@ -223,5 +237,17 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
     if (description?.text.endsWith(" —")) description.text += ` ${dated(phase.objective)}`;
   }
   const content = head ? trainingChanges(record, head, phases, day).filter(({ text }) => text !== data.reason) : [];
+  if (proposal.adjustment) {
+    if (!proposal.because.athleteSaid) data.lead = dated(proposal.adjustment.summary);
+    const targets = new Map<string, string[]>();
+    for (const item of proposal.adjustment.commitments) {
+      const label = `${sportLabel(item.modality)} · ${shortDay(item.from!)} – ${shortDay(item.until!)}`;
+      const target = `${item.timing === "phaseEnd" ? "By the end: " : ""}${workoutTarget(item)}`;
+      targets.set(label, [...(targets.get(label) ?? []), target]);
+    }
+    for (const [label, rows] of targets) content.push({ label, text: rows.join("; ") });
+    data.checkpoint = proposal.adjustment.followUps.map(({ weekStart, modality, criterion }) =>
+      `${sportLabel(modality)} · Week of ${day(weekStart)}: ${dated(criterion)}`).join("\n\n");
+  }
   return { record: cleaned, review: { ...data, content } satisfies Review };
 }

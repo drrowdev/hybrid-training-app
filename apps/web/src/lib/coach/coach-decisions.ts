@@ -5,6 +5,7 @@ import type { Revision } from "./accepted-roadmap";
 import type { DoneSession } from "./done-before";
 import { sportLabel } from "./focus";
 import { DAYS, type Day, type Modality } from "./plan-eval";
+import { loadKg } from "./layout-detail";
 import type { PhaseIntent } from "./roadmap-candidate";
 import type { LayoutSession } from "./week-layout";
 import type { CatalogMovement, PartMovement } from "./session-parts";
@@ -42,6 +43,8 @@ export const decisionFields = z.object({
   day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]).optional(),
   slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: z.union([positive, repRange]).optional(),
   restSeconds: z.number().int().nonnegative().safe().optional(),
+  loadKg: z.number().finite().positive().optional(),
+  trainingDay: positive.max(7).optional(),
 }).strict();
 export const commitment = decisionFields.superRefine((item, ctx) => {
   const invalid = (field: keyof typeof item) => ctx.addIssue({ code: "custom", path: [field], message: "Inconsistent commitment field." });
@@ -50,6 +53,8 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
   if (!!item.from !== !!item.until || (item.from && item.until && item.from > item.until)) invalid("until");
   if (omission && (!item.from || item.day || item.timing !== "weekly")) invalid("from");
   if (item.slotMinutes && !isFrequency(item.metric)) invalid("slotMinutes");
+  if (item.loadKg !== undefined && (item.metric !== "movement" || item.modality !== "strength")) invalid("loadKg");
+  if (item.trainingDay !== undefined && (item.metric !== "movement" || item.day || item.minimum !== 1)) invalid("trainingDay");
   if ((item.metric === "trainingDays" || item.metric === "fullBodyDays") && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
   if (item.metric === "movement" || item.metric === "sequence") {
     if (!item.slug) invalid("slug");
@@ -68,6 +73,21 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
 });
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
+
+/** A weekly recommendation is a dated proposal, not an accepted workout. */
+export const weeklyAdjustment = z.object({
+  summary: words,
+  commitments,
+  followUps: followUps.min(1),
+}).strict().superRefine((change, ctx) => {
+  for (const { from, until, modality } of change.commitments) {
+    if (!from || !until || !change.followUps.some((review) =>
+      review.modality === modality && review.weekStart >= from)) {
+      ctx.addIssue({ code: "custom", message: "A dated decision needs a review for that sport." });
+    }
+  }
+});
+export type WeeklyAdjustment = z.infer<typeof weeklyAdjustment>;
 
 export function dueInWeek(item: Commitment, weekStart: string, phaseEnd: string) {
   return (!item.from || item.from <= weekStart) && (!item.until || item.until >= weekStart) &&
@@ -105,8 +125,8 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   for (const item of history) {
     const row = shared.safeParse(item);
     if (!row.success) continue;
-    const { modality, metric, timing, day, slug, then } = row.data.decision;
-    const key = JSON.stringify([modality, metric, timing, day, slug, then]);
+    const { modality, metric, timing, day, slug, then, trainingDay } = row.data.decision;
+    const key = JSON.stringify([modality, metric, timing, day, slug, then, trainingDay]);
     // A new dose replaces the previous week's, but two doses can coexist.
     const current = latest.get(key);
     if (current && current.week > row.data.weekStart) continue;
@@ -204,6 +224,7 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
       (!other.until || other.until >= (candidate.until < until ? candidate.until : until)) &&
       (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0) &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
+      other.trainingDay === item.trainingDay && (item.loadKg === undefined || other.loadKg === item.loadKg) &&
       (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
       (item.restSeconds === undefined || other.restSeconds === item.restSeconds) &&
       (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until))));
@@ -264,13 +285,17 @@ function hasMovement(session: DecisionSession, decision: Commitment): boolean | 
     if (!session.exercises?.length || decision.then || decision.restSeconds !== undefined) return null;
     const exercise = session.exercises.find((entry) => entry.slug === decision.slug);
     if (!exercise) return false;
-    return exercise.sets.reduce((n, set) => n + (decision.reps && !matchesReps(set.reps, decision.reps, true) ? 0 : set.n ?? 1), 0) >= (decision.sets ?? 1);
+    const matches = exercise.sets.filter((set) => !decision.reps || matchesReps(set.reps, decision.reps, true));
+    const count = matches.reduce((n, set) => n + (decision.loadKg !== undefined && set.kg !== decision.loadKg ? 0 : set.n ?? 1), 0);
+    if (count >= (decision.sets ?? 1)) return true;
+    return decision.loadKg !== undefined && matches.some((set) => set.kg == null) ? null : false;
   }
   if (!session.parts?.length) return null;
   const parts = session.parts.flatMap<PartMovement>((part) => part.kind === "circuit" ?
     part.movements.map((move) => ({ ...move, sets: part.rounds })) : [part]);
   return parts.some((part, i) => {
     if (part.slug !== decision.slug || part.role === "warmup") return false;
+    if (decision.loadKg !== undefined && loadKg(part.load) !== decision.loadKg) return false;
     if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) return false;
     if (decision.sets && (lower(part.sets) ?? 0) < decision.sets) return false;
     if (decision.reps && !matchesReps(part.reps, decision.reps, false)) return false;
@@ -293,9 +318,18 @@ function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[],
   return patterns.includes(undefined) ? null : false;
 }
 
+export function decisionSessions<T extends DecisionSession>(decision: Commitment, sessions: readonly T[]) {
+  const sport = sessions.filter((session) => session.modality === decision.modality);
+  if (decision.trainingDay) {
+    const day = DAYS.filter((day) => sport.some((session) => session.day === day))[decision.trainingDay - 1];
+    return sport.filter((session) => session.day === day);
+  }
+  return sport.filter((session) => !decision.day || session.day === decision.day);
+}
+
 export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed", catalog: readonly CatalogMovement[] = []) {
-  const mine = sessions.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day) &&
-    (!decision.slotMinutes || session.logged || session.minutes >= decision.slotMinutes));
+  const mine = decisionSessions(decision, sessions).filter((session) =>
+    !decision.slotMinutes || session.logged || session.minutes >= decision.slotMinutes);
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
   switch (decision.metric) {

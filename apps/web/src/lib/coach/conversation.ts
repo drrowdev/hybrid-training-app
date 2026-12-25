@@ -2,6 +2,7 @@ import type { CoachRunView, StoredNote } from "./coach-state";
 import type { StoredReply } from "./reply-store";
 import type { OpenReport } from "./follow-up";
 import type { PerformanceContext } from "./performance";
+import type { Commitment } from "./coach-decisions";
 
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
@@ -24,6 +25,25 @@ export type Conversation = {
 export const EARLIER_NOTES = 3;
 export const ATHLETE_WORDS = 60;
 const ANSWERS_PER_QUESTION = 2;
+
+/** A single prescription may occur in every forecast, prior note and
+ * observation. Share exact matches only; never share the outcome rows. */
+export function decisionReferences(history: readonly { decision: Commitment }[] = [], conversation?: Conversation | null) {
+  const key = (item: Commitment) => JSON.stringify(item, Object.keys(item).sort());
+  const sources = new Map<string, string>();
+  history.forEach(({ decision }, i) => sources.set(key(decision), `decisionHistory[${i}].decision`));
+  const reference = (decision: Commitment, path?: string) => {
+    const id = key(decision);
+    const source = sources.get(id);
+    if (source) return { sameDecisionAs: source };
+    if (path) sources.set(id, path);
+    return decision;
+  };
+  return { reference, conversation: conversation && { ...conversation,
+    yourEarlierNotes: conversation.yourEarlierNotes.map((note) => !note.decisionReviews ? note : { ...note,
+      decisionReviews: note.decisionReviews.map((row) => ({ ...row, decision: reference(row.decision) })) }) } };
+}
+
 /** A message is given whole up to this many characters: enough for a report of an injury in the athlete's own words, with where it is, what brings it on and how long, which a shorter cut would lose the end of. */
 export const WORDS_CHARS = 1000;
 
@@ -105,9 +125,10 @@ export function withoutCoachsWords(body: string): string {
     // Only the measured/scheduled comparison is evidence, not the Coach's
     // own explanation or the minimum it hoped to reach.
     return JSON.stringify(payload, (key, value: unknown) => {
-      if (key === "decisionReviews" || key === "followUps") return undefined;
+      if (key === "decisionReviews" || key === "followUps" || key === "sameDecisionAs" || key === "weeklyAdjustment") return undefined;
       if (key === "decisions" && Array.isArray(value) && value.some((entry) => entry?.metric && entry?.expected)) return undefined;
-      if (key === "commitments" && Array.isArray(value) && value.some((entry) => entry?.expected || entry?.decision?.metric)) return undefined;
+      if (key === "commitments" && Array.isArray(value) && value.some((entry) =>
+        entry?.expected || entry?.decision?.metric || entry?.decision?.sameDecisionAs || entry?.sameDecisionAs)) return undefined;
       if (key === "decision" && value && typeof value === "object" && "metric" in value) return undefined;
       return value;
     });

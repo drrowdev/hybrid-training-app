@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { figures, performanceFigures, renderer, storedSeasonEvidence } from "./figure";
 import type { ModalityProgress } from "./modality-progress";
 import { parseCandidateReply } from "./roadmap-ask";
-import { assumptionsOf } from "./season-state";
+import { assumptionsOf, MAX_ASSUMPTION_CHARS } from "./season-state";
 import { parseWeeklyNote } from "./weekly-note";
 
 describe("held-out performance comparisons", () => {
@@ -22,7 +22,11 @@ describe("held-out performance comparisons", () => {
     if ("errors" in parsed) throw new Error(parsed.errors.join());
     expect(parsed.candidate.assumptions![0]!.length).toBeGreaterThan(500);
     expect(assumptionsOf(parsed.candidate.assumptions)).toEqual(parsed.candidate.assumptions);
-    expect(parseCandidateReply(JSON.stringify({ phases: [], assumptions: [assumptions[0]!.repeat(2)] }), brief)).toHaveProperty("errors");
+    const longer = parseCandidateReply(JSON.stringify({ phases: [], assumptions: [assumptions[0]!.repeat(2)] }), brief);
+    if ("errors" in longer) throw new Error(longer.errors.join());
+    expect(longer.candidate.assumptions).toEqual([parsed.candidate.assumptions![0]!.repeat(2)]);
+    expect(assumptionsOf(longer.candidate.assumptions)).toEqual(longer.candidate.assumptions);
+    expect(parseCandidateReply(JSON.stringify({ phases: [], assumptions: ["x".repeat(MAX_ASSUMPTION_CHARS) + "{{runEfficiency}}"] }), brief)).toHaveProperty("errors");
   });
 
   it("renders equal magnitudes with opposite signs in the same claim, naming both windows", () => {

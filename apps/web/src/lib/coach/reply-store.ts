@@ -16,6 +16,7 @@ import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
 import type { Redraw } from "./season-redraw";
 import type { SeasonProposal } from "./season-proposal";
+import { weeklyAdjustment } from "./coach-decisions";
 import { assumptionsOf, phasesOf, sayingsOf } from "./season-state";
 import { restoreReasons, sharedReasons } from "./prescriptions";
 import type { Tell } from "./tell";
@@ -79,6 +80,7 @@ export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "su
 
 /** A change to the season the coach proposed in a note, as it is kept: what it said, its reasons and weeks, and the proposal itself for applying. */
 export type StoredSeasonProposal = {
+  adjustment?: SeasonProposal["adjustment"];
   assessment?: AssessmentRequest;
   scheduleKey?: string;
   needsRefresh?: true;
@@ -342,6 +344,8 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   const suggestion = text(item["suggestion"]);
   const assessment = assessmentRequest.safeParse(item.assessment);
   if (item.assessment !== undefined && !assessment.success) return null;
+  const adjustment = weeklyAdjustment.optional().safeParse(item.adjustment);
+  if (!adjustment.success || (adjustment.data && adjustment.data.summary !== suggestion)) return null;
   const preview = previewOf(item["preview"]);
   if (!suggestion || !preview) return null;
   const candidate = item.candidate as unknown as RoadmapCandidate;
@@ -350,6 +354,7 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   const replaces = text(item["replaces"]);
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
+    ...(adjustment.data ? { adjustment: adjustment.data } : {}),
     ...(assessment.success ? { assessment: assessment.data } : {}),
     ...(typeof item.scheduleKey === "string" ? { scheduleKey: item.scheduleKey } :
       row.status === "pending" && !preview.blocked ? { needsRefresh: true as const } : {}),
@@ -357,7 +362,10 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   };
 }
 
-const seasonDigestOf = (basis: string, noteId: string, candidate: RoadmapCandidate): string => createHash("sha256").update(JSON.stringify({ basis, noteId, phases: candidate.phases })).digest("hex");
+// An unchanged redraw may replace a stale preview. Concurrent attempts
+// to replace that same preview must still share one identity.
+const seasonDigestOf = (basis: string, noteId: string, candidate: RoadmapCandidate, replaces?: string): string =>
+  createHash("sha256").update(JSON.stringify({ basis, noteId, phases: candidate.phases, replaces })).digest("hex");
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : []);
 
@@ -760,6 +768,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
 
     async keepSeason({ noteId, proposal, costUsd, replaces }) {
       const item = { kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview,
+        ...(proposal.adjustment ? { adjustment: proposal.adjustment } : {}),
         ...(proposal.assessment ? { assessment: proposal.assessment } : {}), ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) };
       let items: Row[] = [item];
       if (Buffer.byteLength(JSON.stringify(items)) > MAX_SEASON_BYTES) {
@@ -771,7 +780,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       }
       // What the coach proposed before and the athlete has not answered is replaced by this.
       const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
-      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: seasonDigestOf(proposal.basis, noteId, proposal.candidate), basis: proposal.basis, items }).select("id").single();
+      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: seasonDigestOf(proposal.basis, noteId, proposal.candidate, replaces), basis: proposal.basis, items }).select("id").single();
       if (made.error || !isRow(made.data)) return fail("conversation");
       for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);
       await keepCost(costUsd, "season");

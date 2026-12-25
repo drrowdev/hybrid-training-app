@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoachRunView, StoredNote } from "./coach-state";
-import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, WORDS_CHARS, withoutCoachsWords } from "./conversation";
+import { ATHLETE_WORDS, conversationOf, conversationSince, decisionReferences, EARLIER_NOTES, WORDS_CHARS, withoutCoachsWords } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import type { StoredReply } from "./reply-store";
 
@@ -9,6 +9,20 @@ const run = (id: string, asOf: string, over: Partial<StoredNote> = {}): CoachRun
 const reply = (id: string, recordedAt: string, text: string, over: Partial<StoredReply> = {}): StoredReply => ({ id, recordedAt, text, noteId: null, questionId: null, quote: null, ...over });
 
 describe("the figures a note states that the record did not give", () => {
+  it("DC-K4: shares only identical commitments and keeps dated reviews apart from evidence", () => {
+    const decision = { modality: "bike", metric: "longRide", minimum: 85, timing: "weekly",
+      why: "Restore time.", expected: "Familiar effort.", review: "Compare the finish." } as const;
+    const review = { weekStart: "2027-02-01", action: "unknown", reason: "Earlier advice about 987 minutes.",
+      logged: { status: "unknown", value: null }, decision } as const;
+    const conversation = conversationOf([run("n", "2027-02-07", { decisionReviews: [review] })], []);
+    const shared = decisionReferences([{ decision }], conversation);
+    expect(shared.conversation?.yourEarlierNotes[0]?.decisionReviews?.[0]).toMatchObject({
+      weekStart: review.weekStart, reason: review.reason, decision: { sameDecisionAs: "decisionHistory[0].decision" } });
+    expect(shared.reference({ ...decision, minimum: 90 })).toMatchObject({ minimum: 90 });
+    expect(shared.reference({ ...decision, review: "Check earlier." })).toMatchObject({ review: "Check earlier." });
+    expect(conversation?.yourEarlierNotes[0]?.decisionReviews?.[0]?.decision).toEqual(decision);
+    expect(withoutCoachsWords(JSON.stringify({ brief: { training: { weekly: { conversation: shared.conversation } } } }))).not.toContain("987");
+  });
   it("keeps calculated split differences but not the coach's earlier suggestions", () => {
     const evidence = withoutCoachsWords(JSON.stringify({ brief: { training: { roadmap: {
       raceReviews: [{ comparisons: [{ earlierMeanSeconds: 318, differenceSeconds: 67 }], next: "Add 987 minutes." }],

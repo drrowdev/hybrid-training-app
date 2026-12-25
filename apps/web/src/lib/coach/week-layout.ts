@@ -6,7 +6,7 @@ import type { Revision } from "./accepted-roadmap";
 import { MIN_BLOCK_WEEKS, underWayOf, type Block, type BlockWeek } from "./block";
 import { CIRCUIT_AND_CARDIO_FORMAT, MOVEMENT_FORMAT } from "./parts-format";
 import { eventBrief, maxWeeklyMinutesFromIntake } from "./events";
-import type { Conversation } from "./conversation";
+import { decisionReferences, type Conversation } from "./conversation";
 import { commitmentsFromIntake, externalProgramsFromIntake, isExternallyProgrammed, runScheduleFromIntake } from "./intake";
 import { stableId } from "./roadmap-candidate";
 import type { CoachSession } from "./done-detail";
@@ -15,7 +15,7 @@ import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, m
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
-import { figurePrompt, figures, liftFigures, performanceFigures, plannedFigures, renderer, storedEvidence, type Evidence } from "./figure";
+import { EXPLANATION_CHARS, figurePrompt, figures, liftFigures, performanceFigures, plannedFigures, renderer, storedEvidence, type Evidence } from "./figure";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { auditPlan, DOUBLE_MIN_MINUTES } from "./plan-audit";
 import { DAYS, type CoachPlan, type Day, type Intensity, type Modality, type PlanSession } from "./plan-eval";
@@ -75,7 +75,7 @@ export const BUSY_DAY_SESSIONS = 3;
 const USUAL_HARD_SESSIONS = 2;
 /** The reasons a layout keeps, and how much of each: the model is asked for three short sentences, and the athlete is shown what is kept. */
 export const MAX_REASONS_KEPT = 3;
-export const MAX_REASON_CHARS = 500;
+export const MAX_REASON_CHARS = EXPLANATION_CHARS;
 const TITLE_CHARS = 80;
 const NOTE_CHARS = 200;
 /** A figure over a modality's, or over the week's, that is a warning and not a refusal: conventions with no source. */
@@ -239,6 +239,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const decisions = decisionsFor(head.intents, weekStart);
   const discretionary = discretionarySports(decisions);
   const followUps = followUpsFor(head.intents, weekStart);
+  const { conversation } = decisionReferences(input.decisionHistory, input.conversation);
   const strengthDetail = !head.facts.externalPrograms?.some((entry) => entry.modality === "strength") && strengthDetailDue(decisions);
   const last = input.lastWeek;
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
@@ -285,7 +286,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.programDays && input.programDays.some((entry) => Object.keys(entry.days).length > 0) ? { programDays: input.programDays } : {}),
         ...(input.soFar && input.soFar.length > 0 ? { soFar: input.soFar } : {}),
         ...(input.lastWeek ? { lastWeek: input.lastWeek } : {}),
-        ...(input.conversation ? { conversation: input.conversation } : {}),
+        ...(conversation ? { conversation } : {}),
         ...(input.lastDone && Object.keys(input.lastDone).length > 0 ? { lastDone: input.lastDone } : {}),
         ...(input.strengthLoading ? { strengthLoading: input.strengthLoading } : {}),
         ...(ahead.length > 0 ? { ahead } : {}),

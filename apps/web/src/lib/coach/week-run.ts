@@ -189,6 +189,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     ...(read.note.evidence ? { evidence: read.note.evidence } : {}),
     ...(read.note.blockReview ? { blockReview: read.note.blockReview } : {}),
     ...(read.note.decisionReviews ? { decisionReviews: read.note.decisionReviews } : {}),
+    ...(!closing && read.note.adjustment ? { adjustment: read.note.adjustment } : {}),
+    ...(!closing && read.note.adjustmentFailed ? { adjustmentFailed: true } : {}),
     summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };

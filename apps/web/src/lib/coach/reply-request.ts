@@ -317,8 +317,14 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     } : undefined;
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
+      if (retrySeason.adjustment && !revision) {
+        const latest = await deps.replies.replies(retrySeason.createdAt, 1, { chatOnly: true });
+        if (!state.roadmap || retrySeason.basis !== basisOf(headOf(state.roadmap.roadmap).id, state.intake) ||
+          latest.some((message) => Date.parse(message.recordedAt) > Date.parse(retrySeason.createdAt))) return reply(200, "build_stale");
+      }
       const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state });
       const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, refreshing: true,
+        ...(retrySeason.adjustment ? { adjustment: revision ? { ...retrySeason.adjustment, commitments: [] } : retrySeason.adjustment } : {}),
         ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ...(conversation ? { conversation } : {}), ask: askRedraw, ...(askReview ? { review: askReview } : {}), day: deps.day });
       if (rebuilt.status !== "proposed") {
         await billing.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
@@ -933,7 +939,7 @@ async function applySeason(deps: ApplyDeps, proposal: StoredSeasonProposal): Pro
   }
   const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10), facts);
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
-  if (scheduleKey(headOf(revised.roadmap), proposal.preview.lines) !== proposal.scheduleKey) return stale();
+  if (scheduleKey(headOf(revised.roadmap), proposal.preview.lines, proposal.adjustment) !== proposal.scheduleKey) return stale();
   const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
   const kept = await deps.replies.keepTold({ proposalId: proposal.id, intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.
