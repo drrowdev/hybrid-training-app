@@ -867,6 +867,17 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(weekLayoutBrief({ ...request, garminEndsOn: "2027-01-15" }))).not.toHaveProperty("progression");
     expect(trainingOf(weekLayoutBrief({ ...request, externalRuns: { days: [], stated: [] } })).progression).toMatchObject([{ modality: "swim" }]);
     expect(trainingOf(weekLayoutBrief({ ...request, today: "2027-01-20" }))).not.toHaveProperty("progression");
+    const effort = (recent: number) => weekLayoutBrief({ ...request, progress: {
+      effort: [], lifts: [], notRead: [], response: null, swim: null, ratings: { sessions: [], byModality: [
+        { modality: "run", recent: { sessions: 4, median: recent }, before: { sessions: 5, median: 4 } },
+      ] },
+    } }).garmin;
+    expect(effort(7)).toMatchObject({ reviewEffort: [{ modality: "run", recent: { median: 7 } }] });
+    expect(effort(4)).not.toHaveProperty("reviewEffort");
+    const run = (did: number) => trainingOf(weekLayoutBrief({ ...request,
+      lastWeek: { ...lastWeek, week: { run: { layout: 75, did } } } })).progression;
+    expect(run(74)).toMatchObject([{ modality: "run", loggedMinutes: 74 }]);
+    expect(run(35)).toBeUndefined();
   });
 
   it("tells the coach, when it is asked again, what was wrong with its last answer, in the checks' own words and no more than a few of them", () => {

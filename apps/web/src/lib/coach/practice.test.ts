@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { TrainingEvent } from "./events";
-import { phaseOf, practiceOf, practiceToRevisit } from "./practice";
+import { eventWorkToReview, phaseOf, practiceOf, practiceToRevisit } from "./practice";
 import type { WeekLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
@@ -14,6 +14,42 @@ describe("the phase of the weeks to an event", () => {
 });
 
 describe("what a week owes the events it trains for", () => {
+  it("DC-K4: rotating standalone drills is not evidence of transitions, even at higher intensity", () => {
+    const layout = (weekStart: string, slug: string): WeekLayout => ({
+      weekStart, reasons: [], days: { Mon: [{ modality: "hyrox", title: "Stations", minutes: 35, intensity: "moderate",
+        parts: [{ kind: "movement", slug, sets: 3, metres: 30 }] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
+    });
+    const earlier = layout("2027-01-04", "sled-pull");
+    const last = layout("2027-01-11", "farmer-carry-kb");
+    const review = (external = false) => eventWorkToReview(practiceOf([event("hyrox", 6)], WEEK, "build",
+      { external: external ? ["hyrox"] : [] }), [], last, earlier);
+    expect(review()).toMatchObject([{ modality: "hyrox", isolatedWeeks: [earlier.weekStart, last.weekStart] }]);
+    expect(review(true)).toEqual([]);
+    last.days.Mon[0]!.parts!.push({ kind: "movement", slug: "sled-pull", sets: 2, metres: 15, role: "warmup" });
+    expect(review()).toHaveLength(1);
+    last.days.Mon[0]!.parts!.push({ kind: "movement", slug: "sled-pull", sets: 2, metres: 15 });
+    expect(review()).toHaveLength(1);
+    last.days.Mon[0]!.parts = [{ kind: "circuit", name: "Mix", rounds: 2, movements: [
+      { slug: "sled-pull", metres: 15 }, { slug: "farmer-carry-kb", metres: 30 },
+    ] }];
+    expect(review()).toEqual([]);
+    for (const hyrox of [0, 15]) {
+      const limited = practiceOf([event("hyrox", 6)], WEEK, "build", { planned: { hyrox } });
+      expect(eventWorkToReview(limited, [])).toMatchObject([{ modality: "hyrox", belowFrequencyGuide: true }]);
+    }
+  });
+
+  it("DC-K4 held out: a multisport goal revisits the last unverified long ride, not a later fulfilled one", () => {
+    const practice = practiceOf([event("triathlon", 6)], WEEK, "build");
+    const row = { weekStart: "2027-01-04", coverage: "complete", delivery: "logged", scheduled: { status: "fulfilled", value: 90 },
+      logged: { status: "unknown", value: null }, evidence: [], decision: { modality: "bike", metric: "longRide", minimum: 90,
+        why: "Build endurance.", expected: "Steady effort.", review: "Check finish.", timing: "weekly" } } as const;
+    const first = { ...row, evidence: [] };
+    const previous: WeekLayout = { weekStart: first.weekStart, reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+    expect(eventWorkToReview(practice, [first], previous)).toMatchObject([{ modality: "bike", gaps: [], unverified: [{ logged: "unknown" }] }]);
+    expect(eventWorkToReview(practice, [first], { ...previous, weekStart: "2027-01-11" })).toEqual([]);
+    expect(eventWorkToReview(practice, [first, { ...first, weekStart: "2027-01-11", logged: first.scheduled }])).toEqual([]);
+  });
   it.each([["hyrox", "hyrox"], ["ride", "bike"]] as const)("DC-K4: revisits a repeated easy prescription only for an owned specific build (%s)", (kind, modality) => {
     const layout = (weekStart: string, intensity: "easy" | "moderate" = "easy"): WeekLayout => ({
       weekStart, reasons: [], days: { Mon: [{ modality, title: "Technique", minutes: 35, intensity,

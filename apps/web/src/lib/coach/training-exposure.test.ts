@@ -9,6 +9,7 @@ import { prepareModelPayload } from "./outbound";
 import { roadmap } from "./reply-fixtures";
 import { roadmapBrief } from "./roadmap-ask";
 import { trainingExposure } from "./training-exposure";
+import { higherReportedEffort } from "./effort-ratings";
 import { weekLayoutBrief } from "./week-layout";
 import { weeklyNoteBrief } from "./weekly-note";
 
@@ -33,6 +34,19 @@ function record(speed: number) {
 }
 
 describe("personal exposure comparisons", () => {
+  it.each(["strength", "lap_swimming", "hyrox"])("DC-K4: compares complete weeks of stated effort for %s, not exercise time", (sport) => {
+    const days = [1, 2, 3, 6, 7, 8].map((back) => addDaysToYmd(today, -7 * back));
+    const modality = sport === "lap_swimming" ? "swim" : sport;
+    function signal(recent: number) {
+      const raw = sport === "strength" ? { sessions: days.map((day, i) => ({ ...session(day), session_rpe: i < 3 ? recent : 5 })),
+        set_logs: days.map(squat) } : { garmin_activities: days.map((day, i) => ({ ...run(day, 3), sport, garmin_activity_id: 20 + i,
+          summary: { directWorkoutRpe: (i < 3 ? recent : 5) * 10 } })) };
+      return higherReportedEffort({ crossTraining: trainingExposure({ ...raw, exported_at })! }, modality);
+    }
+    expect(signal(5)).toBeUndefined();
+    expect(signal(7)).toMatchObject({ modality, recent: { sessions: 3, median: 7 }, before: { sessions: 3, median: 5 },
+      sources: [sport === "strength" ? "session" : "watch"] });
+  });
   it("DC-K4: distinguishes equal time at different efforts and keeps missing ratings unknown", () => {
     const evidence = (rpe: number) => trainingExposure({ exported_at, sessions: [{ ...session(today), session_rpe: rpe }],
       set_logs: [squat(today)], garmin_activities: [run("2027-01-16", 3)] })!.exposure.weeks.at(-1)!.bySport;

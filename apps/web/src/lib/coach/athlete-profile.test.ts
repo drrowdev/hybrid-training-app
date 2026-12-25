@@ -295,9 +295,16 @@ describe("revisable athlete evidence", () => {
         recent: 210, before: 215, efforts: { recent, before: 3 } }] },
     }).filter((entry) => entry.modality === "bike");
     expect(check(30, 3)).toMatchObject([{ reason: "repeated shortfall" }]);
-    expect(check(59, 3)).toEqual([]);
-    expect(check(60, 3)).toMatchObject([{ reason: "completed volume without clear benchmark improvement" }]);
+    expect(check(59, 3)).toMatchObject([{ reason: "near or above planned time without clear benchmark improvement" }]);
+    expect(check(60, 3)).toMatchObject([{ reason: "near or above planned time without clear benchmark improvement" }]);
     expect(check(60, 1)).toEqual([]);
+    const sameMinutes = (median: number, sessions = 4) => decisionChecks({ revisions: [previous] }, next,
+      [0, 1, 2].map((i) => logged(i, 0, 60)), date(3), { ...response, ratings: { sessions: [], byModality: [
+        { modality: "bike", recent: { median, sessions }, before: { median: 5, sessions: 4 } },
+      ] } }).filter((entry) => entry.modality === "bike");
+    expect(sameMinutes(5)).toEqual([]);
+    expect(sameMinutes(8, 1)).toEqual([]);
+    expect(sameMinutes(8)).toMatchObject([{ modality: "bike", reason: "higher reported session effort" }]);
     expect(next.skeleton.weeks[0]!.minutes.bike).toBe(90);
     next.skeleton.weeks[0]!.minutes.bike = 0;
     next.facts.events = [{ kind: "run", date: date(8), priority: "A" }, { kind: "ride", date: date(17), priority: "B" }];

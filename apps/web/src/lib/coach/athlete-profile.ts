@@ -1,7 +1,7 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS } from "./effort-facts";
-import { EFFORT_MIN_SESSIONS, medianRating } from "./effort-ratings";
+import { EFFORT_MIN_SESSIONS, higherReportedEffort, medianRating } from "./effort-ratings";
 import { eventLegs } from "./events";
 import { AHEAD_WEEKS, revisionForWeek } from "./lived-vs-roadmap";
 import { decisionsFor, discretionarySports } from "./coach-decisions";
@@ -9,10 +9,10 @@ import type { LoadWeek } from "./load-fusion";
 import type { ModalityProgress } from "./modality-progress";
 import { MODALITIES } from "./progression-eval";
 import { datedWeeksByModality } from "./skeleton-plan";
-import { materialWeekGap } from "./week-read";
+import { materialWeekGap, nearOrAboveTime } from "./week-read";
 import { unavailableShare } from "./limits";
 
-type Response = Pick<ModalityProgress, "ratings" | "lifts" | "swim" | "response">;
+type Response = Pick<ModalityProgress, "ratings" | "lifts" | "swim" | "response" | "crossTraining">;
 const MIN_BENCHMARK_ATTEMPTS = 2;
 
 /** Keep actual combinations together. Independent best weeks in each sport
@@ -82,7 +82,7 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
     const missed = planned.every((minutes, i) => !covered[i]!.discretionary.has(modality) &&
       !unavailableShare(covered[i]!.unavailable, modality, covered[i]!.date) &&
       logged[i]! < minutes && materialWeekGap(logged[i]!, minutes));
-    const met = planned.every((minutes, i) => minutes > 0 && logged[i]! >= minutes);
+    const met = planned.every((minutes, i) => nearOrAboveTime(logged[i]!, minutes));
     const flat = future.every((minutes) => minutes <= logged.at(-1)!);
     const noExposure = relevant && !future.some(Boolean);
     const reduced = relevant && flat && covered.some((row) => row.planned.kind === "return") && met;
@@ -90,11 +90,12 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
       lift.weeks.at(-1)?.weekStart === covered.at(-1)!.date && lift.reading === "falling");
     const performance = met && progress?.response?.bestEfforts.some((effort) => effort.modality === modality && effort.reading === "no better"
         && Math.min(effort.efforts.recent, effort.efforts.before) >= MIN_BENCHMARK_ATTEMPTS);
-    if (!noExposure && (modality === "strength" ? !falling : !missed && !performance && !(relevant && met && flat))) return [];
+    const effort = higherReportedEffort(progress, modality);
+    if (!noExposure && !effort && (modality === "strength" ? !falling : !missed && !performance && !(relevant && met && flat))) return [];
     return [{ modality, from, through: covered.at(-1)!.date, planned, logged, upcomingBuildMinutes: future,
       objectives: objectives.map(({ name, date, goal }) => ({ name, date, goal })),
-      reason: noExposure ? "priority absent from upcoming builds" : falling ? "falling lift estimate" : missed ? "repeated shortfall" :
-        reduced ? "return level persists" : performance ? "completed volume without clear benchmark improvement" : "completed work with no volume progression",
+      reason: noExposure ? "priority absent from upcoming builds" : falling ? "falling lift estimate" : effort ? "higher reported session effort" : missed ? "repeated shortfall" :
+        reduced ? "return level persists" : performance ? "near or above planned time without clear benchmark improvement" : "no increase in planned time",
       basis: "derived from accepted weeks and training log; check intensity, skill, response and constraints before changing" }];
   });
 }

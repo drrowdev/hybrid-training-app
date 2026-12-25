@@ -31,6 +31,8 @@ import { toldRunsOf } from "./told-runs";
 import { EVENT_SOON_DAYS, weekRead } from "./week-read";
 import { applicableReviews, currentRacePlans, racePreparation, racesToReview, reviewedWithAnswers, sourcedReviews, type RaceBrief } from "./competition-review";
 import { decisionChecks } from "./athlete-profile";
+import { eventWorkToReview, practiceOf } from "./practice";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
 import { rebuildReview } from "./rebuild-review";
 import { riseWarnings } from "./season-state";
 import { DETAIL_WEEKS } from "./planning-horizon";
@@ -129,6 +131,16 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const decisions = covered || closing ? [] : decisionChecks(roadmap, now, athlete.history, today, athlete.progress);
   const from = [elapsed[0]!.weekStart, addDaysToYmd(today, -EVENT_SOON_DAYS)].sort()[0]!;
   const marks = input.efforts?.length ? input.efforts : marksFromExport(raw);
+  const priorWork = decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks);
+  const next = now.skeleton.weeks[0];
+  const due = decisionsFor(now.intents, start);
+  const excluded = discretionarySports(due);
+  for (const item of due) if (item.metric === "pause") excluded.add(item.modality);
+  const eventWork = !covered && next?.kind === "build" && !next.race
+    ? eventWorkToReview(practiceOf(now.facts.events, start, next.kind, {
+      externalRuns, external: athlete.externalPrograms.map((p) => p.modality), discretionary: excluded, planned: next.minutes,
+    }), priorWork, acceptedLayoutOf(input.layouts ?? [], addDaysToYmd(start, -7))?.layout,
+    acceptedLayoutOf(input.layouts ?? [], addDaysToYmd(start, -14))?.layout) : [];
   const races = racesToReview(state.intake, athlete.events, from, today, state.roadmap.raceReviews, plans).map((race): RaceBrief => {
     const { recordingId, ...review } = race;
     const context = input.conversation?.performance?.find((entry) => entry.ref === race.source);
@@ -148,7 +160,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
       rebuildReview: covered || closing ? undefined : rebuildReview(patched.roadmap, athlete.history, today, input.conversation),
       postRace: closing ? undefined : postRaceContext(state.intake, athlete.history, roadmap, today, start, raw),
       completedWork: completedWork(raw, sessions, account.weeks.map(({ weekStart }) => weekStart)),
-      decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks),
+      decisionHistory: priorWork, eventWork,
       ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
         Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),
       history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}),

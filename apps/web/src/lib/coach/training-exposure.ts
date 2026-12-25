@@ -3,7 +3,7 @@ import { MODALITY_REGION } from "../cardio/modality-region";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { stationKeyForSlug } from "../hyrox/materialize-actuals";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, profileTimeZone } from "./effort-facts";
-import { EFFORT_DIFFERENCE, EFFORT_MIN_SESSIONS, marksFromExport, medianRating, statedEffort, type EffortRatings } from "./effort-ratings";
+import { EFFORT_DIFFERENCE, EFFORT_MIN_SESSIONS, marksFromExport, medianRating, statedEffort, windowOf, type EffortRatings } from "./effort-ratings";
 import { isLeftOut, type WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { efficiencyTrend, steadyEfficiency } from "./response-facts";
@@ -107,7 +107,7 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
       ...(regions.size ? { regions: [...regions].sort() } : {}),
       ...(sports.has("swim") ? { swimRegions: actual ? "logged snapshot" : swim ? "invalid snapshot; modality default" : "modality default" } : {}),
     };
-    return { detail, efficiency, setRegions, minutes, day, modality,
+    return { detail, effort, efficiency, setRegions, minutes, day, modality,
       ...(competition && positive(summary.averageHR) ? { competitionHeart: { day, modality, averageBpm: positive(summary.averageHR), basis: "measured" } } : {}) };
   };
 }
@@ -217,12 +217,21 @@ export function trainingExposure(raw: Row, rules?: readonly WatchRule[], ratings
       swims: entries.filter((e) => e.detail.swimRegions).length }];
   });
   if (!weeks.length) return null;
+  const recentFrom = addDaysToYmd(monday, -7 * EFFORT_RECENT_WEEKS);
+  const ratedWork = all.flatMap(({ day, modality, effort }) => day >= from && day < monday && effort
+    ? [{ day, modality, rpe: effort.rpe, source: effort.source }] : []);
+  const effortWindows = [...new Set(ratedWork.map((entry) => entry.modality))].map((modality) => {
+    const mine = ratedWork.filter((entry) => entry.modality === modality);
+    return { modality, recent: windowOf(mine.filter((entry) => entry.day >= recentFrom)),
+      before: windowOf(mine.filter((entry) => entry.day < recentFrom)), sources: [...new Set(mine.map((entry) => entry.source))] };
+  });
   const since = addDaysToYmd(asOf, 1 - DETAIL_DAYS);
   const latest = all.filter((e) => e.day >= since).slice(-MAX_DETAILS).map((e) => e.detail);
   const patterns = comparisons(all, from);
   const competitionHeart = all.flatMap((entry) => entry.competitionHeart ?? []).slice(-MAX_DETAILS);
   const rated = ratings ? comparisons(all, from, ratings) : [];
-  return { exposure: { basis: "derived from logged work; regions estimated", asOf, weeks, latest, ...(rated.length ? { patterns: rated } : {}) },
+  return { exposure: { basis: "derived from logged work; regions estimated", asOf, weeks, latest,
+    ...(effortWindows.length ? { effortWindows } : {}), ...(rated.length ? { patterns: rated } : {}) },
     ...(competitionHeart.length ? { competitionHeart } : {}), ...(patterns.length ? { patterns } : {}) };
 }
 
