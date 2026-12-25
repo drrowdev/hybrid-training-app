@@ -13,6 +13,10 @@ export const EVENTS_SHOWN = 3;
 /** An event is soon when it is within four weeks of the day the note is written. */
 export const EVENT_SOON_DAYS = 28;
 
+// A comparison convention for elapsed time only, never a completion or safety test.
+export const WEEK_SLACK = 0.1;
+export const nearOrAboveTime = (logged: number, planned: number) => planned > 0 && logged >= planned * (1 - WEEK_SLACK);
+
 /** What the cited studies say of a week's size, in words the coach can pass on with the limits that go with them. */
 export const LOAD_BASIS = `Within ${RISE_EVIDENCE.acuteChronic.low} to ${RISE_EVIDENCE.acuteChronic.ratio} times the mean of the last four weeks, itself included, is where a pooled analysis of team-sport cohorts found the fewest injuries. ${RISE_EVIDENCE.acuteChronic.limits}`;
 export const RISE_BASIS = `The one study of rises is of novice runners: more than ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on weekly distance over two weeks went with more distance-related injuries. ${RISE_EVIDENCE.limits} For any other modality a rise that large is a flag and not a finding.`;

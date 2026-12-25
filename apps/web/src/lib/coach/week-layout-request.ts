@@ -35,7 +35,7 @@ import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, weekComparison, type HistorySession } from "./plan-guidelines";
 import { materialWeekGap } from "./week-read";
-import { practiceOf, practiceToRevisit, singleEasyDrill } from "./practice";
+import { eventWorkToReview, isolatedPractice, practiceOf, practiceToRevisit, singleEasyDrill } from "./practice";
 import { sportLabel } from "./focus";
 import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
@@ -267,8 +267,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const runsByDay = externalRuns ? observedRunsByDay(raw, { asOf: today, rules: watchRulesFromIntake(state.intake) }) : {};
   // What the week owes the events it trains for, once: the coach is told it and every layout is read against it. A quality run someone else sets counts as one of the week's hard sessions on its day.
   const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, external: externalPrograms.map((program) => program.modality), race: week.race, planned: week.minutes, discretionary: noPractice });
-  const revisit = week.kind === "build" && today <= weekStart
-    ? practiceToRevisit(practice, lastWeekLayout, acceptedLayoutOf(live, addDaysToYmd(weekStart, -14))?.layout) : [];
+  const earlierLayout = acceptedLayoutOf(live, addDaysToYmd(weekStart, -14))?.layout;
+  const building = week.kind === "build" && today <= weekStart && !week.race;
+  const revisit = building ? practiceToRevisit(practice, lastWeekLayout, earlierLayout) : [];
+  const eventWork = building ? eventWorkToReview(practice, priorDecisions, lastWeekLayout, earlierLayout)
+    .filter(({ modality }) => !(modality === "swim" && swimmingForLayout)) : [];
   const heldQualityDays = externalRuns ? statedRuns.filter((run) => run.kind === "quality" && runsUsuallyHard(runsByDay[run.day]) !== false).map((run) => run.day) : [];
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
@@ -277,7 +280,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, athlete.events, today, state.roadmap.racePlans, conversation?.performance)
     .filter((race) => !focus || !("source" in race) || race.source !== focus.source);
   const actionable = raceReviews.filter((race) => "writtenOn" in race || race.decision === "act");
-  const reviewRace = !!focus || actionable.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
+  const revisitRace = building && lastWeekLayout?.racePractice && "defer" in lastWeekLayout.racePractice &&
+    actionable.some((race) => "decision" in race && race.decision === "act");
+  const reviewRace = !!focus || !!revisitRace || actionable.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
     || actionable.some((race) => race.date >= addDaysToYmd(weekStart, -7) && race.date <= addDaysToYmd(weekStart, 6)));
   const postRace = postRaceContext(state.intake, athlete.history, state.roadmap.roadmap, today, weekStart, raw);
   const rebuild = garminEndsOn ? undefined : rebuildReview(state.roadmap.roadmap, athlete.history, today, conversation);
@@ -290,6 +295,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       rebuildReview: rebuild,
       completedWork: recentWork,
       decisionHistory: priorDecisions,
+      eventWork,
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, raceReviews, reviewRace, raceFocus: focus,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, ...(guessedRunDays.length > 0 ? { guessed: guessedRunDays } : {}), stated: statedRuns, told: toldRuns } } : {}),
@@ -366,14 +372,18 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       !read.draft.departures?.some((item) => item.guideline === "week-rise")) {
       missed.push("Recheck the large week-rise against effort, recent work and response. If justified, explain why in departures with guideline week-rise. Avoid catch-up.");
     }
-    const unchanged = revisit.filter(({ modality, drill }) => singleEasyDrill(checked.layout, modality) === drill);
-    if (unchanged.length) {
+    const unchanged = new Map(revisit.filter(({ modality, drill }) => singleEasyDrill(checked.layout, modality) === drill)
+      .map(({ modality }) => [modality, "the same easy drill is scheduled for a third consecutive week."]));
+    for (const { modality, isolatedWeeks } of eventWork) {
+      if (isolatedWeeks && isolatedPractice(checked.layout, modality)) unchanged.set(modality, "I couldn’t verify any station transitions in this week’s sessions.");
+    }
+    if (unchanged.size) {
       const departures = read.draft.departures ?? [];
       if (!departures.some((item) => item.guideline === "event-practice")) {
-        missed.push("Reconsider practice.revisit against the upcoming event. If repeating easy work, explain why and when to reassess in departures with guideline event-practice.");
+        missed.push("Reconsider eventWork and practice.revisit. If still deferring specific practice, explain why and when to reassess in departures with guideline event-practice.");
       }
       checked.warnings.push(findingLine({ id: "event-practice", held: false,
-        text: `${unchanged.map(({ modality }) => sportLabel(modality)).join(", ")}: the same easy exercise is planned as in the last two weeks.` }, departures));
+        text: [...unchanged].map(([modality, reason]) => `${sportLabel(modality)}: ${reason}`).join(" ") }, departures));
     }
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), catalog) : null;
     let fewerSets = false;

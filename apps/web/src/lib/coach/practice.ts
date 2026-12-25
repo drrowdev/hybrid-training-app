@@ -1,6 +1,8 @@
-import { eventName, plannedEvents, type EventKind, type TrainingEvent } from "./events";
+import { eventLegs, eventName, plannedEvents, type EventKind, type TrainingEvent } from "./events";
 import type { Modality } from "./plan-eval";
-import type { WeekLayout } from "./week-layout";
+import type { LayoutSession, WeekLayout } from "./week-layout";
+import type { decisionHistory } from "./planning-checks";
+import { stationKeyForSlug } from "../hyrox/materialize-actuals";
 import { mondayOf, weeksBetween, type SkeletonKind } from "./progression-skeleton";
 
 /**
@@ -34,10 +36,13 @@ const SESSION_FLOOR: Partial<Record<Modality, number>> = { swim: 20, bike: 30, h
 export function singleEasyDrill(layout: WeekLayout, modality: Modality) {
   const sessions = Object.values(layout.days).flat().filter((session) => session.modality === modality);
   if (!sessions.length || sessions.some((s) => s.held || s.intensity !== "easy" || !s.parts?.length)) return;
-  const drills = new Set(sessions.flatMap((s) => s.parts!.flatMap((part) =>
-    part.kind === "circuit" ? part.movements.map((m) => m.slug) :
-      part.kind === "movement" && part.role === "warmup" ? [] : [part.slug])));
+  const drills = new Set(sessions.flatMap((s) => workSlugs(s.parts!)));
   return drills.size === 1 ? [...drills][0] : undefined;
+}
+
+function workSlugs(parts: NonNullable<LayoutSession["parts"]>) {
+  return parts.flatMap((part) => part.kind === "circuit" ? part.movements.filter((m) => m.role !== "warmup").map((m) => m.slug) :
+    part.kind === "movement" && part.role === "warmup" ? [] : [part.slug]);
 }
 
 export function practiceToRevisit(practice: Practice | null, previous: WeekLayout | undefined, earlier: WeekLayout | undefined) {
@@ -48,6 +53,57 @@ export function practiceToRevisit(practice: Practice | null, previous: WeekLayou
     const drill = practice.sessions[modality] && singleEasyDrill(previous, modality);
     return drill && drill === singleEasyDrill(earlier, modality)
       ? [{ modality, drill, prescribedWeeks: [earlier.weekStart, previous.weekStart] }] : [];
+  });
+}
+
+/** A plan with different titles, durations or machines can still omit the
+ * same preparation. Compare the work, never infer completion from a booking. */
+export function eventWorkToReview(practice: Practice | null, history: ReturnType<typeof decisionHistory>,
+  previous?: WeekLayout, earlier?: WeekLayout) {
+  if (!practice) return [];
+  return practice.events.flatMap((event) => {
+    if (event.phase !== "specific" && event.phase !== "build") return [];
+    return eventLegs(event).flatMap((modality) => {
+      const limitedAllocation = practice.belowGuideline?.includes(modality);
+      if (!practice.sessions[modality] && !limitedAllocation) return [];
+      const recent = history.filter((entry) => entry.decision.modality === modality &&
+        ["movement", "sequence", "longRide", "longestMetres"].includes(entry.decision.metric));
+      const unresolved = recent.filter((entry) => entry.coverage === "complete" && entry.delivery !== "stated absence" &&
+        entry.logged.status !== "fulfilled" && !recent.some((later) => later.weekStart > entry.weekStart &&
+          later.decision.metric === entry.decision.metric && later.decision.slug === entry.decision.slug &&
+          later.decision.then === entry.decision.then))
+        .map(({ weekStart, decision, scheduled, logged }) => ({ weekStart, metric: decision.metric, slug: decision.slug,
+          then: decision.then, scheduled: scheduled?.status, logged: logged.status }));
+      const gaps = unresolved.filter((entry) => entry.logged !== "unknown");
+      const unverified = unresolved.filter((entry) => entry.logged === "unknown" && entry.weekStart === previous?.weekStart);
+      const isolated = modality === "hyrox" && previous && earlier &&
+        [previous, earlier].every((layout) => isolatedPractice(layout, modality));
+      if (!gaps.length && !unverified.length && !isolated && !limitedAllocation) return [];
+      return [{ ...event, modality, gaps, ...(unverified.length && { unverified }),
+        ...(limitedAllocation && { belowFrequencyGuide: true }), ...(isolated && { isolatedWeeks: [earlier.weekStart, previous.weekStart] }) }];
+    });
+  });
+}
+
+export function isolatedPractice(layout: WeekLayout, modality: Modality) {
+  const sessions = Object.values(layout.days).flat().filter((s) => s.modality === modality);
+  return sessions.length > 0 && sessions.every((session) => {
+    if (session.held || !session.parts?.length) return false;
+    // A circuit links stations. Separate exercises with unspecified or
+    // positive rest do not establish a transition, even in the same session.
+    return !session.parts.some((part, index, parts) => {
+      if (part.kind === "circuit") {
+        const work = part.movements.filter((m) => m.role !== "warmup");
+        return work.some((move, i) => {
+          const next = work[i + 1];
+          return next && move.slug !== next.slug && stationKeyForSlug(move.slug) && stationKeyForSlug(next.slug);
+        });
+      }
+      const next = parts[index + 1];
+      return part.kind === "movement" && part.role !== "warmup" && stationKeyForSlug(part.slug) &&
+        part.restSeconds === 0 && next && next.kind !== "circuit" && next.slug !== part.slug &&
+        (next.kind === "cardio" || (next.role !== "warmup" && stationKeyForSlug(next.slug)));
+    });
   });
 }
 
@@ -88,6 +144,7 @@ export type EventPhase = { event: string; kind: EventKind; weeksOut: number; pha
 
 /** What a week owes the events it trains for. */
 export type Practice = {
+  belowGuideline?: Modality[];
   /** The least sessions of a kind the week has: the most any one event asks, not the sum. Absent for a kind nothing asks for, or whose minutes in the plan are too few for that many sessions. */
   sessions: Partial<Record<Modality, number>>;
   /** The least hard sessions of cardio or station work the week has; a run someone else sets as a quality run counts. */
@@ -128,6 +185,7 @@ export function practiceOf(events: readonly TrainingEvent[], weekStart: string, 
   });
   const quiet = weekKind === "recovery" || weekKind === "return" || options.race === true;
   const sessions: Partial<Record<Modality, number>> = {};
+  const below = new Set<Modality>();
   const assigned = (sport: Modality) => !(sport === "run" && options.externalRuns) &&
     !options.external?.includes(sport) && !options.discretionary?.has(sport);
   const sports = (entry: EventPhase) => Object.keys(SESSIONS[entry.kind]) as Modality[];
@@ -137,7 +195,10 @@ export function practiceOf(events: readonly TrainingEvent[], weekStart: string, 
       for (const [modality, asked] of Object.entries(SESSIONS[entry.kind]) as [Modality, number][]) {
         if (!assigned(modality)) continue;
         const floor = SESSION_FLOOR[modality] ?? 0;
-        if (options.planned !== undefined && (options.planned[modality] ?? 0) < asked * floor) continue;
+        if (options.planned !== undefined && (options.planned[modality] ?? 0) < asked * floor) {
+          below.add(modality);
+          continue;
+        }
         sessions[modality] = Math.max(sessions[modality] ?? 0, asked);
       }
     }
@@ -145,5 +206,5 @@ export function practiceOf(events: readonly TrainingEvent[], weekStart: string, 
   const quality = quiet || !applicable.length ? 0 : weekKind === "build" ? Math.max(...applicable.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
   const lines = weekKind === "build" || weekKind === "taper" ? [...new Set(applicable.flatMap((entry) =>
     (LINES[entry.kind][entry.phase] ?? []).flatMap((line) => typeof line === "string" ? [line] : assigned(line.sport) ? [line.text] : [])))] : [];
-  return { sessions, quality, events: phased, lines };
+  return { sessions, quality, events: phased, lines, ...(below.size ? { belowGuideline: [...below] } : {}) };
 }

@@ -54,13 +54,23 @@ export type RatedSession = { date: string; modality: EffortModality; minutes: nu
 export type RatedWindow = { sessions: number; median: number | null };
 export type EffortRatings = { sessions: RatedSession[]; byModality: { modality: EffortModality; recent: RatedWindow; before: RatedWindow }[] };
 
+/** A review signal, not a diagnosis: the mix of sessions may have changed. */
+export type EffortComparison = { modality: string; recent: RatedWindow; before: RatedWindow; sources?: string[] };
+export function higherReportedEffort(progress: { ratings?: EffortRatings; crossTraining?: { exposure: { effortWindows?: EffortComparison[] } } } | null | undefined, sport: string) {
+  const row = progress?.crossTraining?.exposure.effortWindows?.find(({ modality }) => modality === sport)
+    ?? progress?.ratings?.byModality.find(({ modality }) => modality === sport);
+  if (!row || Math.min(row.before.sessions, row.recent.sessions) < EFFORT_MIN_SESSIONS ||
+    row.recent.median === null || row.before.median === null || row.recent.median - row.before.median < EFFORT_DIFFERENCE) return;
+  return row;
+}
+
 export const medianRating = (values: readonly number[]): number | null => {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
-const windowOf = (sessions: readonly RatedSession[]): RatedWindow => ({ sessions: sessions.length, median: medianRating(sessions.map((session) => session.rpe)) });
+export const windowOf = (sessions: readonly { rpe: number }[]): RatedWindow => ({ sessions: sessions.length, median: medianRating(sessions.map((session) => session.rpe)) });
 
 /**
  * The efforts the athlete rated for their runs and rides over the last EFFORT_WEEKS complete weeks as of the export, from both places they give one: a tap in the app (`marks`, those they put aside have none) and the rating on

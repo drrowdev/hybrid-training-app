@@ -7360,3 +7360,12 @@ The recorded timeout retained a checked proposal; the unsupported race
 reference still needed a corrected answer. In two synthetic 26-week runs
 saved preferences and the early decline reached the final review. These
 are input and execution checks, not fresh model judgments.
+
+## [2026-12-25] validation | Check the Coach before another paid run
+
+DC-K4, ADR 0125: traced baseline, accepted plan, weekly work and review.
+Replaced predetermined bench results in the longitudinal protocol; extended
+effort comparisons and event-specific review. Three offline 12-week controls
+compared answered questions, silence and a change in station practice.
+Do not count old recommendations as new decisions: changing the simulated
+record invalidated a figure reference in the original week 11 layout.

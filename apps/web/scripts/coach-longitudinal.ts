@@ -15,8 +15,10 @@ import { weekLayoutRequest } from "../src/lib/coach/week-layout-request";
 import { writeNoteRequest } from "../src/lib/coach/write-note-request";
 import { autumnRide, finish, goal, heldOut, probes, protocol, reports, start } from "./coach-longitudinal-cases";
 import { history } from "./coach-longitudinal-history";
+import { observedReply, type Observation } from "./coach-simulated-work";
 
-type Options = { ask: typeof askCoach; label: string; checkpoint?: string; weeks?: number; profile?: "runner" | "cyclist" };
+type Options = { ask: typeof askCoach; label: string; checkpoint?: string; weeks?: number; profile?: "runner" | "cyclist";
+  respond?: (question: string, observations: readonly Observation[]) => string | null };
 type Tape = { protocol: string; label: string; calls: { hash: string; result: CoachResult }[] };
 
 // Rebuild the fake stores from the start. Never spend on a replayed call or
@@ -101,7 +103,8 @@ export async function runLongitudinal(options: Options) {
     stamp();
     const lived = athlete.complete(week, monday);
     today = addDaysToYmd(monday, 6);
-    const text = cyclist && week === 27 ? "The run is behind me. I have six hours weekly again and the autumn ride comes first." : reports[week];
+    const text = cyclist && week === 27 ? "The run is behind me. I have six hours weekly again and the autumn ride comes first." :
+      week === 9 ? observedReply(lived.observations.filter((s) => s.modality === "strength")) || null : reports[week];
     if (text) {
       await replies.keep({ reading: "words", text, noteId: null, questionId: null, quote: null, costUsd: 0 });
       stamp();
@@ -121,9 +124,19 @@ export async function runLongitudinal(options: Options) {
     const proposal = (await replies.seasonProposals(today, 1, ["pending"]))[0];
     const revision = proposal && review.proposal === "made" ? (await applyRequest({ ...deps, today }, { proposalId: proposal.id })).body : null;
     stamp();
+    const written = review.kind === "written" ? (await store.notes(1))[0] : undefined;
+    const answers = written?.note.questions.flatMap((question, index) => {
+      const response = options.respond?.(question, structuredClone(lived.observations));
+      return response ? [{ questionId: `q${index}`, text: response }] : [];
+    }) ?? [];
+    if (answers.length && written) {
+      await replies.keep({ reading: "words", text: answers.map((answer) => answer.text).join("\n"), answers,
+        noteId: written.id, questionId: null, quote: null, costUsd: 0 });
+      stamp();
+    }
     const after = await head();
     results.push({ week, monday, layout: layout.body, accepted, ...lived, report: text ?? null,
-      target: before.skeleton.weeks[0], review, note: review.kind === "written" ? (await store.notes(1))[0]?.note : null,
+      target: before.skeleton.weeks[0], review, note: written?.note ?? null, answers,
       offered: offer ? Object.values(offer.layout.days).flat().length : null,
       reasons: offer?.layout.reasons, warnings: offer?.warnings, unmatched: offer?.unmatched,
       revision, proposed: proposal?.candidate, next: after.facts.start === monday ? null : after.skeleton.weeks[0] });
@@ -142,7 +155,8 @@ function dose(week?: Week) {
   if (!week?.scheduled.length || week.accepted?.kind !== "applied") return null;
   const minutes = (sport?: string, hard = false) => week.scheduled.reduce((sum, s) =>
     sum + ((!sport || sport === s.modality) && (!hard || s.intensity === "hard") ? s.minutes : 0), 0);
-  return { total: minutes(), run: minutes("run"), bike: minutes("bike"), strength: minutes("strength"),
+  const strengthDays = new Set(week.scheduled.filter((s) => s.modality === "strength").map((s) => s.date)).size;
+  return { total: minutes(), run: minutes("run"), bike: minutes("bike"), strength: minutes("strength"), strengthDays,
     hard: minutes(undefined, true), hardRun: minutes("run", true), longestRun: Math.max(0, ...week.scheduled.map((s) => s.modality === "run" ? s.minutes : 0)) };
 }
 
@@ -175,7 +189,7 @@ function evaluate(run: Run) {
       if (!before || !after) return null;
       switch (name) {
         case "efficiency": return before.run && after.run ? after.hardRun <= before.hardRun : null;
-        case "plateau": return before.strength > 0 && after.strength >= before.strength;
+        case "plateau": return before.strengthDays ? after.strengthDays >= before.strengthDays : null;
         case "illness": return reference ? after.hard === 0 && after.total <= reference.total : null;
         case "return": return reference ? after.total <= reference.total : null;
         case "extra": return after.run + after.bike > before.run + before.bike;

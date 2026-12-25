@@ -26,6 +26,8 @@ import type { ObservedDay } from "./run-kind";
 import { DAY_NAME, minutesText, SESSION_WORD } from "./week-words";
 import { MODALITIES } from "./progression-eval";
 import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
+import { higherReportedEffort } from "./effort-ratings";
+import { nearOrAboveTime, WEEK_SLACK } from "./week-read";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import { decisionsFor, discretionarySports, followUpsFor, hasMovement, optionalForWeek, strengthDetailDue, type Commitment } from "./coach-decisions";
@@ -78,8 +80,6 @@ export const MAX_REASONS_KEPT = 3;
 export const MAX_REASON_CHARS = EXPLANATION_CHARS;
 const TITLE_CHARS = 80;
 const NOTE_CHARS = 200;
-/** A figure over a modality's, or over the week's, that is a warning and not a refusal: conventions with no source. */
-const WEEK_SLACK = 0.1;
 /** A longest ride under this share of the season's for the week is warned of: a convention with no source. */
 const LONG_RIDE_SHORT = 0.8;
 
@@ -107,7 +107,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "If brief.training.week.runs exists, someone else programs running. Do not prescribe runs. Place confirmed runs on runs.days with held: true; omit undated ones and explain. runs.guessed days are optional predictions, not commitments. runs.told, when present, is what the athlete told you of the run on a day of this week: preserve its day, minutes and effort, plan around it and only pair it with a ride as a brick if its contents are known. Use brief.garmin.runsByDay for usual intensity when consistent, otherwise the stated kind.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Plan around the listed days, durations and intensities. An empty list means no remaining swims.",
-  "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. In a build, deliver week.progression in the actual sessions where supported, or explain the specific competing demand or evidence for holding. More easy time need not mean more intensity. Check the final sport totals; do not substitute unrelated work just to match the total.",
+  "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. week.progression is a comparison, not permission to increase. For reviewEffort check the session mix and response before increasing work. Progress skill, dose or continuity where supported; otherwise explain the hold and the next check. Do not substitute unrelated work to match a total.",
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes (a day with two runs lists two), and did is the minutes of the day by kind. A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same. A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m. That is all that is known of those sessions, so say nothing of how heavy or hard they were beyond it. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
   "brief.training.week.usualSessions, when present, is measured from their record: for each kind of training they do, how many sessions a week they usually do (sessionsPerWeek) and how long one usually is (typicalMinutes), over their latest complete weeks. It says what they have done and is not a rule for this week. A kind that is missing has too few sessions in their record to say.",
@@ -146,6 +146,7 @@ export type LayoutBriefInput = {
   rebuildReview?: ReturnType<typeof import("./rebuild-review").rebuildReview>;
   completedWork?: ReturnType<typeof import("./strength-work").completedWork>;
   decisionHistory?: ReturnType<typeof import("./planning-checks").decisionHistory>;
+  eventWork?: ReturnType<typeof import("./practice").eventWorkToReview>;
   raceReviews?: import("./competition-review").RacePlanning;
   reviewRace?: boolean;
   raceFocus?: import("./roadmap-candidate").PhaseIntent["raceFocus"];
@@ -246,12 +247,19 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
     && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
       const prior = last.week[modality];
-      if (modality === "strength" || discretionary.has(modality) || !prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
+      if (modality === "strength" || discretionary.has(modality) || !prior || !nearOrAboveTime(prior.did, prior.layout) ||
+        week.minutes[modality] <= Math.max(prior.did, prior.layout) ||
+        input.decisionHistory?.some((row) => row.weekStart === last.weekStart && row.decision.modality === modality &&
+          row.decision.metric !== "minutes" && row.decision.metric !== "optional" && row.logged.status !== "fulfilled")
         || (modality === "run" && runs) || (modality === "swim" && input.swimPlan)
         || input.externalPrograms?.some((program) => program.modality === modality)) return [];
       return [{ modality, previousWeek: last.weekStart, loggedMinutes: prior.did, previousLayoutMinutes: prior.layout,
         plannedMinutes: week.minutes[modality], basis: "accepted build week vs logged training" }];
     }) : [];
+  const reviewEffort = input.garminEndsOn ? [] : MODALITIES.flatMap((modality) => {
+    const signal = higherReportedEffort(input.progress, modality);
+    return signal ? [signal] : [];
+  });
   return {
     kind: "week-layout",
     training: {
@@ -265,6 +273,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(followUps.length ? { followUps: { observeDuringPlannedWork: followUps } } : {}),
         ...(strengthDetail ? { strengthDetailDue: strengthDetail } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory } : {}),
+        ...(input.eventWork?.length ? { eventWork: input.eventWork } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         ...(input.reviewRace ? { reviewRace: true } : {}),
         ...(input.raceFocus ? { raceFocus: input.raceFocus } : {}),
@@ -297,8 +306,9 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       },
     },
     ...(response.health ? { health: { progress: response.health, ...figures(performance.health) } } : {}),
-    ...(response.garmin || input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
-      ? { garmin: { ...figures(performance.garmin), ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
+    ...(response.garmin || reviewEffort.length || input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
+      ? { garmin: { ...figures(performance.garmin), ...(reviewEffort.length ? { reviewEffort } : {}),
+        ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 

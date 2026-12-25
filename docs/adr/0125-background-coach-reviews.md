@@ -379,3 +379,28 @@ coach explanations as history, not athlete evidence or reasons for rejection.
 Never apply a suggestion automatically. Retry an unsupported race attribution
 once. If an optional correction is unavailable, recheck the complete first
 draft and surface its tradeoffs; a contradictory commitment cannot fall back.
+
+**2026-12-25 — distinguish exposure from evidence of adaptation (DC-K4).**
+The reference skeleton still estimates time using history and event defaults.
+Its optional weights are not individual effort measurements. Only stated
+weekly availability enters roadmap facts as a maximum. Carry-forward keeps
+the accepted envelope until a revision is approved. A small difference in
+elapsed time should not hide a comparison or prove that a dose was delivered.
+Use the weekly time comparison convention for that comparison only. Review
+within-sport effort against prior complete weeks using the existing rating
+sample and difference conventions, not a common score across sports.
+
+For each active event leg review recent concrete commitments independently
+of the frequency guide. Separate verifiable gaps from missing evidence. A
+short allocation does not remove the sport from review. In station builds
+look for linked work, not just varied exercise names. This is a prompt to
+consider a substitution or explain a hold, not a requirement to progress.
+Never treat a scheduled transition as proof it was performed.
+
+The v2 longitudinal protocol reads compiled prescriptions. Ordered sets,
+explicit weight, session effort, missed work and elapsed time are distinct.
+Scenario effort, pace, rest and carry-over assumptions are synthetic test
+inputs, not estimates of this athlete or a fitness model. Compare feedback
+with silence using the same workload and only observations through the
+question date. A changed request invalidates cached model evidence. Fixed
+workout fixtures test input delivery, not how the model would respond.

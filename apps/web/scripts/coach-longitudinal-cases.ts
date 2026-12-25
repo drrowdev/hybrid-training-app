@@ -1,6 +1,6 @@
 // Pre-registered before generation. A pair shares shocks and adherence policy,
 // not fabricated identical outcomes after the two prescriptions diverge.
-export const protocol = "weekly-evidence-9be0779d-v1";
+export const protocol = "weekly-evidence-delivered-v2";
 export const start = "2027-01-18";
 export const finish = "2027-07-18";
 export const goal = "Run the July 10 km in under 50 minutes, maintain my bench press and keep riding.";
@@ -27,7 +27,6 @@ export const heldOut = ["course", "competition", "taper"];
 export const reports: Partial<Record<number, string>> = {
   5: "Same flat route and weather for my easy runs. I haven't missed a session.",
   6: "I started cycling to work twice a week. Each round trip takes 45 minutes.",
-  9: "My usual bench sets are still 85 kg for five and the last rep feels harder.",
   10: "I'm working from home again; no more commuting.",
   11: "I was off all week with a fever. It has been gone for two days. I'm ready for easy training only.",
   12: "I feel fine after the short easy sessions and am easing back in.",
@@ -42,7 +41,6 @@ export function exposure(week: number) {
     speed: week >= 2 && week <= 5 ? 3 - 0.12 * (week - 1) : 3,
     extraRide: week >= 6 && week <= 9 ? 45 : week >= 14 && week <= 17 ? 30 : 0,
     fraction: week === 11 ? 0 : week === 12 ? 0.5 : week === 13 ? 0.8 : 1,
-    benchKg: 82.5 + 2.5 * Math.min(1, Math.floor(week / 4)),
-    liftRpe: week >= 6 && week <= 9 ? 9 : 7,
+    harderLifting: week >= 6 && week <= 9,
   };
 }

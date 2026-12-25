@@ -88,7 +88,7 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "event-practice", basis: "convention",
-    rule: "For practice.revisit, compare recent work and feedback to the event demand. If supported, try a small familiar step before adding volume. Otherwise explain the hold, what to observe and when to reassess. Never assume recovery.",
+    rule: "Check eventWork against latest feedback. belowFrequencyGuide is a scheduling estimate, not a quota. Unverified is not missed. For isolatedWeeks consider replacing part of a session with a familiar transition, not adding time. Respect external work and restrictions. If holding, explain why, what to observe and when to reassess. Never assume recovery.",
     source: "Review convention for consecutive easy prescriptions during specific preparation.",
   },
   {
