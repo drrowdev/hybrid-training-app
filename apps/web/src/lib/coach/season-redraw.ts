@@ -19,6 +19,7 @@ import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBri
 import type { Conversation } from "./conversation";
 import { assumptionsOf, phasesOf, seasonContext, sayingsOf } from "./season-state";
 import type { Ask } from "./week-run";
+import { scheduledSwims } from "./swim-plan";
 
 /** The season the coach drew again for events that changed, and why it was asked: what a reply that moves, adds or removes an event is worked out with. Nothing changes until the athlete accepts it. */
 export type Redraw = {
@@ -41,7 +42,7 @@ export type Redrawn =
  * every event that is still there, on whatever day it now is, whatever it writes of it now, and is the coach's to say only for an event that is new; nothing is kept for an event that is no longer there. What the
  * coach wrote is read only if it is whole in shape: anything else is an answer that could not be read. Nothing is kept here and nothing changes: the season it draws is the athlete's to accept.
  */
-export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask; conversation?: Conversation | null; repair?: PlanRepair }): Promise<Redrawn> {
+export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask; conversation?: Conversation | null; repair?: PlanRepair; retryRunning?: boolean }): Promise<Redrawn> {
   const { raw, state, told, ask } = input;
   // The athlete chose whether the model is sent their training data.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -51,6 +52,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const head = headOf(state.roadmap.roadmap);
 
   const externalRuns = isExternallyProgrammed(told, "run");
+  const handoff = !externalRuns && isExternallyProgrammed(state.intake, "run");
   const season = seasonContext(head, today);
   let built: ReturnType<typeof athleteSkeleton>;
   try {
@@ -78,15 +80,16 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const because: Because = { athleteSaid: input.said };
   const parent = season.fresh ? head : state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
   const current = (season.fresh ? [] : phasesFrom(head.intents, season.start)).map((phase) => {
-    const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) => !facts.externalPrograms?.some((program) => program.modality === modality)));
-    const protect = phase.protect?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
-    const { longRide: _longRide, ...withoutLongRide } = phase;
-    void _longRide;
+    // A legacy target for a reserved run is not a prescription from the new owner.
+    const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) =>
+      !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality)));
+    const { longRide, protect: priorProtection, ...retained } = phase;
+    const protect = priorProtection?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
     return {
-      ...withoutLongRide,
+      ...retained,
       targets,
       ...(protect && protect.length > 0 ? { protect } : {}),
-      ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && phase.longRide !== undefined ? { longRide: phase.longRide } : {}),
+      ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && longRide !== undefined ? { longRide } : {}),
     };
   });
   const memory = intakeToLedger(told, today);
@@ -101,6 +104,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       rideHistory: built.rideHistory, coachRunning: built.coachRunning,
+      scheduledSwims: scheduledSwims(raw, facts.start, today, told),
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
       revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}) },
     }), input.repair),
@@ -108,8 +112,9 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
 
   let result: CoachResult;
   try {
-    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
-      stage: input.repair ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
+    const transfer = handoff ? ` ${input.retryRunning ? "The last draft omitted running targets. " : ""}The athlete just transferred running to you. All remaining phases are affected: replace them with explicit targets.run in minutes, zero for a deliberate pause. Previous external running instructions are history.` : "";
+    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${transfer}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
+      stage: input.repair || input.retryRunning ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

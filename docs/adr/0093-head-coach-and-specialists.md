@@ -13,6 +13,24 @@ reserves runs. Handing running back requires a season redraw even on older
 plans that stored only reserved minutes. A week remains a separate proposal.
 Changing ownership or preferred days invalidates a draft made before it.
 
+The saved choice is dated even when the athlete clears all preferred days.
+It takes precedence over older conversation, including messages from the
+same day. When running comes back to the Coach, strip inherited running
+targets before combining the phases. A complete transfer needs an explicit
+target for each remaining phase (including zero for a pause). Use the
+existing correction opportunity once; if the draft is still incomplete,
+keep the original assignment and season together. This checks completeness,
+not the size of the target. A temporary external schedule does not replace
+the athlete's separately recorded preferred days.
+
+The season writer receives dates, distances, intensity and estimated time
+for upcoming workouts from the active swim plan within the detail window.
+They count inside the swim allocation. A timed-out optional correction can
+leave a checked first revision and its warnings in place. A missing run
+target is not a checked revision. If the watch no longer shows the old
+provider's volume, the transfer still releases the earlier reservation
+and keeps any independent booking.
+
 The season, weekly review and layout share the same running context:
 reported preferences, recent app workouts and dated watch evidence in their
 respective consent tiers. Missing watch weeks are not zero training. Accepted

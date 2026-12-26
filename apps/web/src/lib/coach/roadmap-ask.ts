@@ -44,7 +44,8 @@ function roadmapSystem(staged: boolean) {
   PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs, assumptions and any assessment explanations"),
   RESPONSE_GUIDANCE,
-  "When roadmap.running is present you plan the runs. Progress frequency, long-run endurance and quality across phases from dated running evidence, event demands and competing work. Respect preferred days, interruptions and feedback. Past pace is not a target.",
+  "Only when roadmap.running is present: you plan running. This assignment overrides older messages and phases, even from the same date. Give targets.run for each phase you write, including taper and recovery, using recent runs, feedback, event demands and competing work. Past pace is not a target. Never target runs programmed elsewhere.",
+  "Budget for roadmap.scheduledSwims within the week's swimming time, not in addition to it. These are upcoming workouts, not evidence of ability. If they conflict with the plan, identify the trade-off.",
   "Distinguish longestOnRecord (historical experience) from longest in the stated rideHistory window and recent sustained training. Name the period. Neither a past peak nor a reference is current readiness.",
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
@@ -89,6 +90,7 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
 export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a future week or give a figure for it only through planningWindow.detailUntil. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
+  scheduledSwims?: ReturnType<typeof import("./swim-plan").scheduledSwims>;
   coachRunning?: import("./athlete-skeleton").CoachRunning;
   postRace?: PostRace;
   rebuildReview?: ReturnType<typeof rebuildReview>;
@@ -149,6 +151,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
       ...figures(training),
       roadmap: {
         ...(input.coachRunning && { running: input.coachRunning.training }),
+        ...(input.scheduledSwims?.length && { scheduledSwims: input.scheduledSwims }),
         ...(input.postRace ? { postRace: { ...input.postRace, review: input.returnReview ?? [] } } : {}),
         ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),

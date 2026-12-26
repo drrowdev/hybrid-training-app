@@ -10,6 +10,7 @@ import { redrawSeason } from "./season-redraw";
 import { DOSES_STAY } from "./season-proposal";
 import { consider } from "./reply";
 import { syntheticExport } from "./synthetic-athlete";
+import { swimPlanRows } from "./swim-plan-fixtures";
 import { applyTell, type Tell } from "./tell";
 import type { Ask } from "./week-run";
 
@@ -31,12 +32,28 @@ describe("drawing the season again for events that changed", () => {
     const days = [{ day: "Tue" as const }, { day: "Sun" as const, kind: "long" as const }];
     const external = applyTell(intake, { kind: "run-schedule", source: "Club", days }, AS_OF);
     const own = applyTell(external, { kind: "clear-external-program", modality: "run" }, AS_OF);
-    await redraw(ask, { told: own, said: "Plan running too." });
-    expect(sentTo(ask)).toMatchObject({ running: { plannedBy: "Coach", preferredDays: days } });
+    const pool = swimPlanRows({ start: head.facts.start, weeks: 5, budget: 40 });
+    await redraw(ask, { state: { ...state, intake: external }, raw: { ...raw, ...pool }, told: own, said: "Plan running too." });
+    expect(sentTo(ask)).toMatchObject({ running: { plannedBy: "Coach", preferredDays: days, reportedOn: AS_OF },
+      scheduledSwims: pool.swim_workouts.slice(0, 8).map((workout) => ({ date: workout.scheduled_date, estimatedMinutes: 40 })) });
     expect(ask.mock.calls[0]![0].prepared.payload.brief?.garmin).toMatchObject({ running: { asOf: AS_OF, recentRuns: expect.any(Array) } });
     const elsewhere = asking(hyroxRedraw());
     await redraw(elsewhere, { told: external });
     expect(sentTo(elsewhere)).not.toHaveProperty("running");
+    expect(sentTo(elsewhere)).not.toHaveProperty("scheduledSwims");
+  });
+
+  it("DC-K4: transferring running out removes both the target and a run-only protection from inherited phases", async () => {
+    const accepted = structuredClone(state);
+    headOf(accepted.roadmap.roadmap).intents[0]!.protect = ["run"];
+    const tells: Tell[] = [{ kind: "external-program", modality: "run", days: ["Tue", "Sun"] }];
+    const ask = asking(JSON.stringify({ id: "transfer", phases: [] }));
+    const result = await redraw(ask, { state: accepted, told: toldOf(tells), said: "The club sets the runs now." });
+    if (result.status !== "redrawn") throw new Error(result.status);
+    expect(sentTo(ask)).not.toHaveProperty("running");
+    expect(result.redraw.candidate.phases[0]?.protect).toBeUndefined();
+    expect(result.redraw.candidate.phases.every((phase) => phase.targets.run === undefined)).toBe(true);
+    expect(consider({ raw, ...accepted, tells, today: AS_OF, redraw: result.redraw }).effect).toBe("revision");
   });
 
   it("DC-K4: moving an event preserves a dated review even if the writer replaces the phase and supplies its own criterion", async () => {

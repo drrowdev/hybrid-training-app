@@ -2,7 +2,7 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake, plannedEvents, type TrainingEvent } from "./events";
 import { externalRunMinutes, withStatedRunDays } from "./external-runs";
 import { garminSummaryFromExport } from "./garmin-summary";
-import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, runScheduleFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
+import { coachRunChoice, commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
 import { recentCardioForReply } from "./recent-cardio";
 import { fusedSessionsWithSources, fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import { resultsOf } from "./activity-result";
@@ -92,12 +92,12 @@ export type CoachRunning = ReturnType<typeof coachRunningOf>;
 
 // Keep the athlete's preferences and app logs apart from watch evidence.
 // A fastest lap or a watch-derived heart-rate band is not a training target.
-function coachRunningOf(raw: Row, intake: Row, runner: RunnerProfile, rules: ReturnType<typeof watchRulesFromIntake>) {
+function coachRunningOf(raw: Row, choice: NonNullable<ReturnType<typeof coachRunChoice>>, runner: RunnerProfile, rules: ReturnType<typeof watchRulesFromIntake>) {
   const recent = recentCardioForReply(raw, runner.asOf, rules);
   const through = recent.garmin?.recordEndsOn ?? runner.recentRuns[0]?.date;
   return {
     training: {
-      plannedBy: "Coach", preferredDays: runScheduleFromIntake(intake),
+      ...choice,
       appRunsFrom: recent.training.from,
       appRuns: recent.training.sessions.filter((session) => session.modality === "run"),
     },
@@ -133,6 +133,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const readable = recentAsRead(recent, returning ?? undefined);
   const garminSummary = garminSummaryFromExport(raw, rules);
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf, rules), runDaysFromIntake(intake));
+  const runChoice = coachRunChoice(intake, options.asOf);
   const baseline = baselineFrom(readable);
   const externalPrograms = externalProgramsFromIntake(intake).map((program) => {
     const measured = program.modality === "run" && options.externalRuns ? externalRunMinutes(runner) : baseline[program.modality];
@@ -179,7 +180,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const skeleton = withFocus(withAbsences(planned, unavailable), { focus, focusUntil }, held);
   return {
     skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules, { history, asOf: options.asOf }), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
-    ...(!externalPrograms.some((program) => program.modality === "run") && { coachRunning: coachRunningOf(raw, intake, runner, rules) }),
+    ...(runChoice && { coachRunning: coachRunningOf(raw, runChoice, runner, rules) }),
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
     rideHistory: { asOf: riding.asOf, longest: riding.longest, longestOnRecord: riding.longestOnRecord },

@@ -14,7 +14,7 @@ import { watchRecordEnds } from "./garmin-health";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
-import { swimRevisionOf } from "./swim-plan";
+import { scheduledSwims, swimRevisionOf } from "./swim-plan";
 import { swimStartOf } from "./swim-choice";
 import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
 import { planningChecks, scheduledChecks } from "./planning-checks";
@@ -313,6 +313,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     rideHistory: built.rideHistory, coachRunning: built.coachRunning,
+    scheduledSwims: scheduledSwims(raw, facts.start, today, state.intake),
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
     revising: { current: phasesFrom(head.intents, head.facts.start), lived, because: request, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
   });

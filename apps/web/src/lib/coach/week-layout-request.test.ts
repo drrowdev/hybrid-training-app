@@ -698,6 +698,58 @@ describe("laying out the coming week on request", () => {
     expect(layoutFits(layout, head, { ...own, runSchedule: { ...own.runSchedule, source: "Club" } }, WEEK, catalog)).toBe(false);
   });
 
+  it.each([true, false])("DC-K4: an incomplete running transfer gets one repair and never inherits old held minutes (repaired: %s)", async (repair) => {
+    const external = { ...intake, externalPrograms: [{ modality: "run", source: "Club", days: ["Tue", "Sun"], provenance: "reported" }] };
+    const previous = roadmapFor(external, { externalRuns: true });
+    // Some older plans kept numeric targets even while the club set every run.
+    for (const phase of headOf(previous.roadmap).intents) phase.targets.run = 90;
+    const context = await setup({ intake: external });
+    await context.store.saveState({ intake: external, roadmap: previous });
+    await context.replies.keep({ reading: "words", text: "The club plans my two runs. Keep both lifts.",
+      noteId: null, questionId: null, quote: null, costUsd: 0 });
+    const candidate = headOf(roadmap.roadmap);
+    const calls: string[] = [];
+    const change = await changeRequest({ ...context.deps, day: (ymd) => ymd, ask: async (_config, call) => {
+      calls.push(call.prepared.body);
+      const phases = structuredClone(phasesFrom(candidate.intents, candidate.facts.start));
+      if (calls.length === 1) phases.pop();
+      else if (!repair) for (const phase of phases) delete phase.targets.run;
+      return result(JSON.stringify({ id: "take-over", phases }));
+    } }, { tells: [{ kind: "clear-run-schedule" }] });
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[0]!).memory).toContainEqual(expect.objectContaining({ topic: "program_ownership",
+      data: expect.objectContaining({ plannedBy: "Coach", reportedOn: "2027-01-17" }) }));
+    expect(change.body.kind).toBe(repair ? "applied" : "blocked");
+    const saved = (await context.store.state())!;
+    if (repair) expect(headOf(saved.roadmap!.roadmap).intents.every((phase) => phase.targets.run !== undefined)).toBe(true);
+    else {
+      expect(saved.intake).toEqual(external);
+      expect(headOf(saved.roadmap!.roadmap).id).toBe(headOf(previous.roadmap).id);
+    }
+  });
+
+  it.each([true, false])("DC-K4: on a correction timeout only a complete handoff can stand (complete: %s)", async (complete) => {
+    const external = { ...intake, runSchedule: { source: "Club", days: ["Tue", "Sun"], provenance: "reported" } };
+    const context = await setup({ intake: external });
+    await context.store.saveState({ intake: external, roadmap: roadmapFor(external, { externalRuns: true }) });
+    const candidate = headOf(roadmap.roadmap);
+    const phases = structuredClone(phasesFrom(candidate.intents, candidate.facts.start));
+    for (const phase of phases) {
+      phase.targets.swim = 0;
+      if (!complete) delete phase.targets.run;
+    }
+    const stages: (string | undefined)[] = [];
+    const change = await changeRequest({ ...context.deps, day: (ymd) => ymd, ask: async (_config, call) => {
+      stages.push(call.stage);
+      if (call.stage === "correction") throw new CoachProviderError("timeout", "No time left");
+      return result(JSON.stringify({ id: "transfer", phases }));
+    } }, { tells: [{ kind: "clear-run-schedule" }] });
+    expect(stages).toEqual(["proposal", "correction"]);
+    expect(change.body.kind).toBe(complete ? "applied" : "blocked");
+    if (complete) expect(change.body.lines).toContainEqual(expect.objectContaining({ tone: "warn" }));
+    else expect((await context.store.state())!.intake).toEqual(external);
+  });
+
   it("DC-K4: saving the handoff replaces held running in the season and proposes real runs for separate acceptance", async () => {
     const preferred = [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }];
     const external = { ...intake, runSchedule: { source: "Club", days: preferred, provenance: "reported" } };

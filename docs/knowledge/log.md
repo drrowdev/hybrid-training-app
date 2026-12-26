@@ -7440,3 +7440,15 @@ reserved until handoff. Offline critique identified old season ownership,
 same-day work, unsupported target, interval structure and stale coverage
 cases. Rehearsed the handoff with synthetic data, keeping calendar approval
 separate. No athlete settings or accepted weeks were changed.
+
+## [2026-12-26] evidence | Running handoff and competing swim time
+
+DC-K4, ADR 0093. A synthetic Azure redraw followed older same-day club
+messages instead of the saved handoff. Both incomplete drafts now leave
+the prior season intact on replay. The revised request produced explicit
+running targets for all 12 phases across 25 weeks, but an optional
+correction timed out and the draft underestimated scheduled pool time.
+The season now sees issued swims in its detail window. A checked first
+draft retains its warnings on timeout. Offline replay preserved the run
+intervals through two simulated calendar weeks; it does not establish new
+model judgement or validate a live athlete's plan.

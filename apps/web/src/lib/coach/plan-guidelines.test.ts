@@ -24,6 +24,12 @@ const layout = (days: Partial<Record<Day, LayoutSession[]>>): WeekLayout => ({ w
 const strengthWeek = (minutes: number): WeekLayout => layout({ Mon: [session("strength", minutes / 3)], Wed: [session("strength", minutes / 3)], Fri: [session("strength", minutes / 3)] });
 const ids = (found: ReturnType<typeof guidelineFindings>) => found.map((finding) => finding.id);
 
+it("DC-K4: a completed run only satisfies today's preference, not later runs", () => {
+  const preferences = [{ day: "Mon", kind: null }, { day: "Thu", kind: null }] as const;
+  expect(runPlanChanges(layout({}), preferences, WEEK, [], true, true)).toHaveLength(1);
+  expect(runPlanChanges(layout({ Thu: [session("run", 35)] }), preferences, WEEK, [], true, true)).toEqual([]);
+});
+
 it("DC-K4: checks the actual running intervals and exempts elapsed or unavailable preferred days", () => {
   const check = (efforts: ("easy" | "hard" | "steady" | "recovery")[], repeats = 1, intensity: "z2" | "threshold" = "z2", brick = false) => runPlanChanges(layout({
     Thu: [session("run", 30, { ...(brick && { brick: true }), parts: [{ kind: "cardio", slug: "run-tempo", intensity, repeats,

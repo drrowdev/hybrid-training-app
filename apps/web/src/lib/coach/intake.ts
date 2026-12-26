@@ -128,6 +128,15 @@ export function runDaysFromIntake(intake: Row): Day[] | undefined {
   return days.length > 0 ? days : undefined;
 }
 
+/** A saved owner selection supersedes older conversation, including messages on the same day. */
+export function coachRunChoice(intake: Row, today: string) {
+  if (isExternallyProgrammed(intake, "run")) return undefined;
+  const schedule = intake.runSchedule;
+  const on = isRow(schedule) && reported(schedule) ? schedule.reportedOn : undefined;
+  return { plannedBy: "Coach" as const, preferredDays: runScheduleFromIntake(intake),
+    ...(typeof on === "string" && isISODate(on) && on <= today && { reportedOn: on }) };
+}
+
 /** The regular commitments the athlete told the coach, each with what it is and whether it stays as it is in every week. */
 export type Commitment = { modality: Modality; minutesPerWeek: number; what: string | null; held: boolean };
 export function commitmentListFromIntake(intake: Row): Commitment[] {
@@ -228,6 +237,8 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   const avoidDays = new Map(rowsOf("avoid").map((row) => [row["label"], said(row)]));
   for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` }, avoidDays.get(avoided.label));
   for (const focus of focusFromIntake(intake)) add("preference", { text: `${describeFocus(focus)}, as told on ${focus.on}` }, said({ reportedOn: focus.on }));
+  const running = coachRunChoice(intake, today);
+  if (running?.reportedOn) add("program_ownership", { modality: SPORT.run, ...running }, running.reportedOn);
   for (const program of externalProgramsFromIntake(intake)) {
     add("program_ownership", {
       modality: SPORT[program.modality],
