@@ -13,6 +13,7 @@
 
 import { LIBRARY_ADDITION_INSTRUCTIONS } from "./movement-instructions-library-additions";
 import { LIBRARY_ADDITION_INSTRUCTIONS_2 } from "./movement-instructions-library-additions-2";
+import { HYBRID_INSTRUCTIONS } from "./movement-instructions-hybrid";
 
 export type MovementInstructionSeed = {
   slug: string;
@@ -3414,4 +3415,5 @@ export const MOVEMENT_INSTRUCTIONS: MovementInstructionSeed[] = [
   },
   ...LIBRARY_ADDITION_INSTRUCTIONS,
   ...LIBRARY_ADDITION_INSTRUCTIONS_2,
+  ...HYBRID_INSTRUCTIONS,
 ];

@@ -323,7 +323,7 @@ const CUFF: NewMovement[] = [
 ];
 
 // ─── run / sprint drills (6) ───
-const drill = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const drill = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     pattern: "drill",
     primaryRegion: "foot_ankle_calf",

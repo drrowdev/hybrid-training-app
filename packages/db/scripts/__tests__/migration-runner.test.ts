@@ -64,7 +64,7 @@ describe("canonical migration file boundaries", () => {
   it("retains canonical error positions and leaves added boundary failures unmatched", () => {
     const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" });
     const canonicalFailure = new DrizzleQueryError(migrations[155]!.sql[0]!, [], new Error("synthetic"));
-    for (const migrationIndex of [178, 179]) {
+    for (const migrationIndex of [178, 179, 180]) {
       const coachFailure = new DrizzleQueryError(migrations[migrationIndex]!.sql[0]!, [], new Error("synthetic"));
       expect(projectMigrationError(coachFailure, () => migrations).position)
         .toEqual({ status: "matched", migrationIndex, statementIndex: 0 });

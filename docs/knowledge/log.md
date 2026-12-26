@@ -7399,3 +7399,23 @@ search. Require an explicit choice and separate acceptance of the revised
 week. Offline checks covered stale choices, injury and equipment exclusions,
 midweek resolution, retained doses and reuse in planning and logging. The
 browser rehearsal used synthetic exercises and no live library writes.
+
+## [2026-12-26] migration | Fill hybrid training gaps without duplicating workouts
+
+0180 adds 11 shared movements (455 to 466 in the Coach catalogue) and
+instructions for them and seven existing stations. The farmer carry already
+had instructions. The additions cover unloaded squat, split squat, bridge
+and push-up progressions, lateral step-downs, hip hikes, side-lying adduction,
+reverse clamshells, bent-knee calf raises, A-marches and band swim pulls.
+Keep station-to-run sequences and bike intervals in workouts, pool drills
+in the swim plan, and load and tempo in prescriptions. The hip entries
+follow the earlier library audit and [AAOS exercise descriptions](https://www.orthoinfo.org/bodypart/hip-thigh/hip-conditioning-program/);
+[US Masters Swimming](https://www.usms.org/fitness-and-training/guides/freestyle/pull)
+informs the dryland catch. These are options, not programming rules.
+
+DC-A6, DC-T1, DC-J5, DC-O4, DC-R3, DC-V1. Offline, all 466 entries compiled.
+Three synthetic sessions retained all 22 new exercise sets, and eight saved
+responses produced unchanged calendars. PostgreSQL rehearsal verified
+seed parity, repeat application, private and existing global collisions,
+unused rollback and refusal for referenced slugs and IDs. No production
+write or new model evaluation.

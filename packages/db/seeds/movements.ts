@@ -1,5 +1,5 @@
 /**
- * Movement catalog seed (~250 movements) for Phase 1.
+ * Shared movement catalog seed.
  *
  * Organised by pattern + region per v2 vocabulary. Each movement carries
  * the metadata needed by the scheduler and the aesthetics dashboard.
@@ -13,6 +13,7 @@ import { PATTERNS_PART_2 } from "./movements-part2";
 import { PATTERNS_PART_3 } from "./movements-part3";
 import { PATTERNS_PART_4 } from "./movements-part4";
 import { PATTERNS_PART_5 } from "./movements-part5";
+import { PATTERNS_PART_6 } from "./movements-part6";
 import { deriveAccessoryRoles } from "./derive-roles";
 
 const PRIMARY_MUSCLE_TAXONOMY_EXCEPTIONS = new Set([
@@ -60,6 +61,7 @@ export const SEED_MOVEMENTS: NewMovement[] = [
   ...PATTERNS_PART_3,
   ...PATTERNS_PART_4,
   ...PATTERNS_PART_5,
+  ...PATTERNS_PART_6,
 ].map(withRoles);
 
 // Migration 0107 owns these global rows. Include them in read-only catalogue
