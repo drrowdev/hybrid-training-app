@@ -7503,3 +7503,14 @@ workout whole. Across eight offline three-week scenarios the review and
 next layout inputs retained the accepted condition and actual effort,
 distinguished the logged ride from the omitted run, and included a reason
 only if supplied. This checks the inputs, not a fresh model decision.
+
+## [2026-12-26] evidence | Distinguish rated effort from a future check
+
+DC-K4. In two synthetic Sunday reviews, only Wednesday's watch rating
+changed (4/10 or 8/10). Both notes distinguished a logged ride from
+an absent run without assigning a cause. The higher rating changed the
+running decision to adjust. The reader discarded both reviews because
+it treated the scale denominator as another observation. Validate the
+rating against cited effort, allow an accepted comparison only in the
+next check, and discard an unsupported check without losing a supported
+assessment. Replayed the original replies, not regenerated ones.

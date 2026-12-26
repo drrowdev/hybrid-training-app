@@ -19,6 +19,31 @@ const lived: LivedAccount = {
 };
 
 describe("the weekly note", () => {
+  it("DC-K4: distinguishes an observed effort rating from an accepted threshold and the scale denominator", () => {
+    const decision = { modality: "run", metric: "sessions", minimum: 1, timing: "weekly",
+      why: "Check the shorter outing.", expected: "Familiar effort.", review: "Compare with the usual 4/10." };
+    const rating = { date: "2026-11-18", basis: "stated", source: "watch", rpe: 8 };
+    const review = (reason: string, criterion?: string, evidenceIndexes = [0]) => {
+      const parsed = parseWeeklyNote(JSON.stringify({ summary: "Review.", questions: [], decisionReviews: [
+        { ref: "d0", action: "adjust", reason, evidenceIndexes, ...(criterion && { nextCheck: { weekStart: "2026-11-23", criterion } }) },
+      ] }), { kind: "weekly-note", training: { weekly: { lived: lived.weeks, ahead: [{ weekStart: "2026-11-23" }],
+        decisionHistory: [{ ref: "d0", weekStart: "2026-11-16", decision, delivery: "logged", logged: { status: "fulfilled", value: 1 },
+          evidence: [rating, { date: rating.date, basis: "measured", distanceM: 4000, seconds: 1500 }] }] } } });
+      if (!("note" in parsed)) throw new Error(parsed.errors.join());
+      return parsed.note.decisionReviews![0]!;
+    };
+    const reason = "You rated the shorter run 8/10.";
+    const criterion = "If the next run feels close to 4/10, consider a second easy outing.";
+    expect(review(reason, criterion)).toMatchObject({ action: "adjust", reason, evidence: [rating], nextCheck: { criterion } });
+    expect(review("You rated the run 4/10.", criterion)).toMatchObject({ action: "unknown", delivery: "logged" });
+    expect(review("You rated the run 1/10.").action).toBe("unknown");
+    expect(review(reason, criterion, [1]).action).toBe("unknown");
+    expect(review(`${reason} You ran 10 km.`, criterion).action).toBe("unknown");
+    const unsupported = review(reason, "If effort reaches 9/10, shorten the run.");
+    expect(unsupported).toMatchObject({ action: "adjust", reason, evidence: [rating] });
+    expect(unsupported.nextCheck).toBeUndefined();
+  });
+
   it("DC-K4: carries a dated success criterion into the note only for the reviewed week and cited evidence", () => {
     const decision = { modality: "bike", metric: "sessions", minimum: 2, timing: "weekly", why: "Split the rides.",
       expected: "Lower effort at the same pace.", review: "Compare the next easy ride." };

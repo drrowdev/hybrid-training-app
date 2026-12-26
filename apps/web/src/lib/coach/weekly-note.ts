@@ -392,6 +392,32 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
   }))];
 }
 
+// A rating needs a cited rating, not a coincidentally equal session count.
+// The denominator names the scale; it is not another observation.
+const RATING = /(?<![\w.,+\-−])(\d+(?:[.,]\d+)?)\s*\/\s*10\b(?![.,/]\d|\s*(?:kg\b|km\b|%))/gi;
+
+function checkedReview(review: DecisionReview): DecisionReview {
+  const ratings = new Set(review.evidence?.flatMap((item) => item.basis === "stated" ? [item.rpe] : []));
+  const basis = JSON.stringify({ evidence: review.evidence, logged: review.logged.value });
+  const supported = (text: string) => {
+    const matches = [...text.matchAll(RATING)];
+    if (text.includes("{{") || matches.some((match) => !ratings.has(Number(match[1]!.replace(",", "."))))) return false;
+    return !numbersNotGiven({ summary: text.replace(RATING, " "), suggestion: null, questions: [] }, basis).length;
+  };
+  if (!supported(review.reason)) {
+    return { weekStart: review.weekStart, decision: review.decision, logged: review.logged, delivery: review.delivery,
+      action: "unknown", reason: review.decision.review };
+  }
+  const { nextCheck, ...observed } = review;
+  if (!nextCheck) return review;
+  // A previously accepted comparison belongs to the next check only.
+  for (const match of review.decision.review.matchAll(RATING)) {
+    const value = Number(match[1]!.replace(",", "."));
+    if (value <= 10) ratings.add(value);
+  }
+  return supported(nextCheck.criterion) ? review : observed;
+}
+
 /** The note as written; one that is not what was asked for is reported and not repaired. */
 export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note: WeeklyNote } | { errors: string[] } {
   const start = reply.indexOf("{");
@@ -427,13 +453,7 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
     questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"),
     change: adjustment?.summary ?? optional("change"), ...(adjustment ? { adjustment } : structured ? { adjustmentFailed: true } : {}) };
   const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined, true, upcoming)
-    .map((review): DecisionReview => {
-      if (!review.nextCheck) return review;
-      const summary = `${review.reason} ${review.nextCheck.criterion}`;
-      if (!summary.includes("{{") && !numbersNotGiven({ summary, suggestion: null, questions: [] },
-        JSON.stringify({ evidence: review.evidence, logged: review.logged.value })).length) return review;
-      return { weekStart: review.weekStart, decision: review.decision, logged: review.logged, action: "unknown", reason: review.decision.review };
-    });
+    .map(checkedReview);
   // Only surface a follow-up for the week actually covered by this note.
   // A prior opinion is not a source for a new measurement.
   const last = isRow(weekly) && Array.isArray(weekly.lived) ? weekly.lived.at(-1) : null;
