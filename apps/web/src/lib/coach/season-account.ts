@@ -74,7 +74,7 @@ export function preparationWeeks(skeleton: Revision["skeleton"], event: Training
 
 /** Compare the same remaining dates before and after the weekly roll. These
  * are opportunities, not sessions owed or estimates of race readiness. */
-export function goalOutlook(before: Revision, head: Revision, detailUntil: string) {
+export function goalOutlook(before: Revision, head: Revision, detailUntil: string, history?: LongHistory | null) {
   const start = head.facts.start;
   const previous = new Map(before.skeleton.weeks.map((week) => [week.weekStart, week]));
   const end = head.skeleton.phases?.at(-1)?.endDate;
@@ -85,9 +85,15 @@ export function goalOutlook(before: Revision, head: Revision, detailUntil: strin
         && reviewExclusion(head, weekStart, modality) !== "pause");
       const allocated = available.filter((week) => week.minutes[modality] > 0);
       const earlier = available.map((week) => previous.get(week.weekStart)?.minutes[modality]);
+      const prior = history?.modalities[modality];
+      const estimate = !event.goal && event.date > detailUntil && !head.facts.externalPrograms?.some((p) => p.modality === modality)
+        ? head.doses?.find((dose) => dose.event === event.date && dose.modality === modality) : undefined;
       return {
         modality, currentConstraint: reviewExclusion(head, start, modality),
         availableBuildWeeks: available.length, allocatedBuildWeeks: allocated.length,
+        ...(prior && history && { loggedThrough: history.to, bestFourWeekMeanMinutes: prior.bestFourWeeksInARowMinutes }),
+        ...(estimate && available.length && { priorEstimate: { basis: estimate.basis, why: estimate.why,
+          comparisons: measuresOf(estimate, { ...head.skeleton, weeks: available }) } }),
         inDetail: allocated.filter((week) => week.weekStart <= detailUntil).length,
         firstAllocation: allocated[0]?.weekStart ?? null,
         ...(earlier.length && earlier.every((minutes) => minutes !== undefined) ? {

@@ -94,6 +94,10 @@ describe("what the coach's weeks are held to", () => {
     expect(refused({}, schedule)).toHaveLength(2);
     expect(refused(prescribed, { ...schedule, weekdaysByWeek: [[2, 5], [2], []] })[0]).toContain("2027-01-26");
     expect(refused(prescribed, { ...schedule, sessionLimits: [{ modality: "swim", days: ["Fri"], maxMinutes: 35 }] })[0]).toContain("Week 2");
+    const limit = { modality: "swim" as const, maxMinutes: 35 };
+    const through = (until: string) => input({ ...schedule, sessionLimits: [{ ...limit, from: "2027-01-25", until }] });
+    expect(checkSwimBlock(draft(prescribed), through("2027-01-28")).ok).toBe(true);
+    expect(checkSwimBlock(draft(prescribed), through("2027-01-29")).ok).toBe(false);
   });
 
   it("says weeks that are all the same swims, or swims that mostly repeat, and does not refuse them: the athlete may have asked for the same swims (DC-K4); one swim repeated once, as a test set is, is not said", () => {

@@ -818,6 +818,9 @@ describe("the coach's layout of the week", () => {
     expect(asked()).toMatchObject({ id: "asked", week: { status: "open" } });
     expect(asked({ status: "rejected" })).toMatchObject({ id: "accepted", week: { status: "accepted" } });
     expect(asked({}, { weekFits: () => false })).toMatchObject({ id: "accepted", week: { status: "accepted" } });
+    const overBudget = asked({}, { weekFits: (_, status) => status !== "pending" });
+    expect(overBudget?.id).toBe("accepted");
+    expect(overBudget?.week.warnings).toEqual(laid().warnings);
     // One older than the accepted layout is not asked for after it.
     expect(week(page([laid({ id: "before", createdAt: "2027-01-17T18:30:00Z" }), laid({ id: "accepted", status: "approved", createdAt: later })]))).toMatchObject({ id: "accepted" });
   });

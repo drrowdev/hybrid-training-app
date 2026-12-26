@@ -22,6 +22,7 @@ import { reviewJobs, reviewStatus } from "./review-jobs";
 import { groupedPrescriptions } from "./prescriptions";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
+import { swimPlanRows } from "./swim-plan-fixtures";
 import { offlinePreview } from "./swim-offline";
 import { undoRequest } from "./undo-request";
 import { swimWriter, type SwimWriter, type SwimWritten } from "./swim-writer";
@@ -1820,11 +1821,11 @@ describe("a reply to the coach", () => {
     expect(tables["coach_memory"]!.map((row) => [row["kind"], row["topic"]])).toEqual([["statement", "reply"], ["action", "model-call"]]);
     expect(tables["coach_memory"]![0]!["data"]).toEqual({ text: SAID });
     expect(tables["coach_memory"]![1]!["data"]).toEqual({ costUsd: 0.02, for: "reply" });
-    const item = (tables["coach_proposals"]![0]!["items"] as { statementId: string; tells: Tell[]; preview: { title: string; lines: { text: string }[]; ahead: unknown[] } }[])[0]!;
+    const item = (tables["coach_proposals"]![0]!["items"] as { statementId: string; tells: Tell[]; preview: { title: string; lines: { text: string }[]; ahead: unknown[] | null } }[])[0]!;
     expect(item.statementId).toBe(tables["coach_memory"]![0]!["id"]);
     expect(item.tells).toEqual([trip]);
     expect(item.preview).toMatchObject({ title: "Plan change", lines: [{ tone: "ok", text: `No strength d:${trip.from.slice(5)}` }] });
-    expect(item.preview.ahead.length).toBeGreaterThan(0);
+    expect(item.preview.ahead).toBeNull();
 
     // It asks for the routine tier with the lighter setting, against the spend the store keeps, which has the reply's own cost in it once it is kept.
     const [config, call, providerDeps] = ask.mock.calls[0]!;
@@ -1864,6 +1865,17 @@ describe("a reply to the coach", () => {
     const ANSWER = "I'd give it 16 weeks: your record shows about 6 hours a week, and that is what a standard plan builds from. That depends on the hours staying as they are.";
     const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
     const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
+
+    it("retrieves older context for the current question rather than the current phase alone", async () => {
+      const { deps, tables, ask, replies } = await setup();
+      const old = await replies.keep({ text: "My saddle adjustment helped on longer rides.", reading: "words",
+        noteId: null, questionId: null, quote: null, costUsd: 0 });
+      tables.coach_memory!.find((row) => row.id === old.statementId)!.recorded_at = "2026-04-11T12:00:00Z";
+      ask.mockResolvedValue(asked());
+      await tellRequest(deps, { text: "What did I say about my saddle adjustment?" });
+      const { pastConversation } = JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training;
+      expect(pastConversation.historicalStatements).toMatchObject([{ text: "My saddle adjustment helped on longer rides." }]);
+    });
 
     it("distinguishes the same sport's logged and planned minutes by date and basis", async () => {
       const { deps, tables, ask } = await setup();
@@ -2549,13 +2561,14 @@ describe("a change made with a form on the season page", () => {
   });
 
   describe("applied where it is made", () => {
-    it("is checked, applied and kept in one request with no model asked: the athlete is told what moved beside what they set, and the conversation shows nothing of it", async () => {
+    it("applies a single day away without cutting the week's minutes or adding the form to chat", async () => {
       const { deps, tables, ask, store, replies } = await setup();
       const result = await changeRequest(deps, { tells: [trip] });
       expect(ask).not.toHaveBeenCalled();
       expect(result.status).toBe(200);
       const body = result.body as { kind: string; proposalId: string; undoable: boolean; lines: { tone: string; text: string }[]; fact: { label: string; value: string } | null };
-      expect(body).toMatchObject({ kind: "applied", undoable: true, fact: { label: expect.stringMatching(/^Week of /), value: expect.stringContaining("\u2192") } });
+      expect(body).toMatchObject({ kind: "applied", undoable: true, fact: null });
+      expect(headOf((await store.state())!.roadmap!.roadmap).skeleton.weeks[1]!.minutes).toEqual(weeks[1]!.minutes);
       // What they set is what they see: it is not said back.
       expect(body.lines.map((line) => line.text)).not.toContain(`No strength d:${trip.from.slice(5)}`);
       expect((await store.state())!.intake["unavailable"]).toEqual([expect.objectContaining({ modality: "strength", from: trip.from })]);
@@ -2563,6 +2576,19 @@ describe("a change made with a form on the season page", () => {
       expect(tables["coach_proposals"]![0]!["id"]).toBe(body.proposalId);
       expect(tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["data"]).toEqual({ text: `No strength d:${trip.from.slice(5)}`, form: true });
       expect((await replies.replies("1970-01-01T00:00:00Z", 10)).map((entry) => entry.form)).toEqual([true]);
+    });
+
+    it("DC-K4: a full week away from lifting previews and applies the actual reduction", async () => {
+      const { deps, replies, store } = await setup();
+      const closed = { ...trip, until: addDaysToYmd(trip.from, 6) };
+      const result = await changeRequest(deps, { tells: [closed] });
+      const week = headOf((await store.state())!.roadmap!.roadmap).skeleton.weeks[1]!;
+      expect(week.minutes.strength).toBe(0);
+      expect(week.total).toBe(weeks[1]!.total - weeks[1]!.minutes.strength);
+      expect(result.body).toMatchObject({ kind: "applied", fact: { value: `${weeks[1]!.total} \u2192 ${week.total} min` } });
+      expect((await replies.proposal(idOf(result)))?.preview.ahead).toContainEqual(expect.objectContaining({
+        weekStart: week.weekStart, total: week.total, was: weeks[1]!.total,
+      }));
     });
 
     it("can be put back with the id it gives, while nothing has changed since, and not after", async () => {
@@ -3096,14 +3122,22 @@ describe("accepting the coach's layout of a week", () => {
       expect(await statusOf(proposalId)).toBe("approved");
     });
 
-    it("recovers a partial write without importing the swimming plan twice", async () => {
-      const { deps, proposalId, swimId, writeSwim, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
+    it.each(["unchanged", "moved", "completed"])("rechecks an %s linked swim after a partial write without importing it twice", async (condition) => {
+      const { deps, proposalId, swimId, writeSwim, writeWeek, readExport, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
       expect((await applyRequest(deps, { proposalId })).body.kind).toBe("failed");
       expect(await statusOf(swimId)).toBe("approved");
       expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "pending", scheduling: "partial" });
-      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      const active = swimPlanRows({ start: WEEK, weekdays: [2] });
+      const visit = active.swim_workouts[0]!;
+      if (condition === "moved") visit.scheduled_date = "2027-01-20";
+      if (condition === "completed") visit.status = "completed";
+      readExport.mockResolvedValue({ ok: true, payload: { ...raw, ...active } });
+      const unchanged = condition === "unchanged";
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe(unchanged ? "applied" : "stale");
       expect(writeSwim).toHaveBeenCalledTimes(1);
-      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "approved", scheduling: "scheduled" });
+      expect(writeWeek).toHaveBeenCalledTimes(unchanged ? 2 : 1);
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject(unchanged
+        ? { status: "approved", scheduling: "scheduled" } : { status: "stale", scheduling: "partial" });
     });
 
     it("writes nothing of the week, and accepts neither, when the plan could not be written: it says swimming is not set up or that it could not be written", async () => {

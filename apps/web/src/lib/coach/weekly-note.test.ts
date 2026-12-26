@@ -164,6 +164,23 @@ describe("the weekly note", () => {
     expect(brief()).not.toHaveProperty("unavailable");
   });
 
+  it("DC-K4: privately rechecks a distant ride against available build weeks without treating its estimate as a race verdict", () => {
+    const event = "2027-03-14";
+    const now = revision([week("2026-11-23", { bike: 70 }), week("2027-02-08", { bike: 180 }), week("2027-03-08", { bike: 250 })],
+      head.facts.start, { doses: [{ event, modality: "bike", minimum: { peakWeekMinutes: 150 }, recommended: {},
+        basis: "assumed", why: "A provisional training estimate." }] });
+    now.facts.events = [{ kind: "ride", priority: "A", date: event }];
+    const read = () => weeklyNoteBrief({ before: head, head: now, lived }).training;
+    const expected = (plan: number) => ({ weekly: { season: { goalOutlook: [{ legs: [{ priorEstimate: {
+      basis: "assumed", comparisons: [{ plan, minimum: 150 }],
+    } }] }], eventAsks: [] } } });
+    expect(read()).toMatchObject(expected(180));
+    now.unavailable = [{ modality: "bike", from: "2027-02-08", until: "2027-02-14" }];
+    expect(read()).toMatchObject(expected(70));
+    expect(read()).not.toHaveProperty("weekly.racePreparation");
+    expect(read()).not.toHaveProperty("weekly.figures");
+  });
+
   it("DC-K4: weighs later opportunities on an ordinary week, including a continuing goal but not past races or deferred goals", () => {
     const now = revision([week("2026-11-23", { run: 45 }), week("2026-11-30", {}, "deload"),
       week("2027-01-04", { bike: 80, swim: 30 }), week("2027-01-11", { run: 45, bike: 120 })], head.facts.start);

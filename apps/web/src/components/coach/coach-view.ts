@@ -727,7 +727,7 @@ export type SwimDayView = { date: string; dateLabel: string; title: string; tota
 export type SwimWeekView = { startLabel: string; swims: SwimDayView[] };
 /** The coach's swimming plan as the card draws it: what it is in a line, what it rests on, the module's own preview of its weeks, and what it is said to meet. */
 export type SwimPlanView = {
-  /** "6 weeks · Tue, Fri · 45 min". */
+  /** Recurring days or the total swim count for a variable schedule. */
   summary: string;
   facts: SwimFactView[];
   weeks: SwimWeekView[];
@@ -775,6 +775,8 @@ const weekdayOf = (date: string): string => DAY_NAMES[new Date(`${date}T00:00:00
 /** The swimming plan of a proposal as the card draws it. */
 export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel, undoable = false): SwimPlanView {
   const days = [...plan.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((value) => DAY_NAMES[value]!).join(", ");
+  const recurring = plan.preview.weeks.every((week) => week.swims.map((swim) => weekdayOf(swim.date)).join(", ") === days);
+  const count = plan.preview.weeks.reduce((sum, week) => sum + week.swims.length, 0);
   const notes: string[] = [];
   if (plan.notes.absentDates.length > 0) {
     const shown = plan.notes.absentDates.slice(0, MAX_NOTE_DATES).map((date) => `${weekdayOf(date)} ${day(date)}`);
@@ -786,7 +788,7 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
   if (plan.notes.repeats) notes.push("Several of these swims are the same.");
   if (plan.smaller) notes.push(`These swims are about ${plan.smaller.plannedMetres} m. Your last swims were about ${plan.smaller.recentMetres} m.`);
   return {
-    summary: `${plan.weeks} weeks · ${days}`,
+    summary: `${plan.weeks} ${plan.weeks === 1 ? "week" : "weeks"} · ${recurring ? days : `${count} ${count === 1 ? "swim" : "swims"}`}`,
     facts: plan.setup.map((fact) => ({ label: fact.label, value: fact.value, basis: fact.basis, from: fact.from ? clipQuote(fact.from) : null })),
     weeks: plan.preview.weeks.map((week) => ({
       startLabel: `Week of ${day(week.startDate)}`,

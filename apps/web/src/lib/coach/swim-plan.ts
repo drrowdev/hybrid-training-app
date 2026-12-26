@@ -53,7 +53,7 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
     const paused = swimming(head).some((item) => item.metric === "pause");
     const target = paused || weekStart > detailUntil ? null : current.get(weekStart);
     const conflicts = issued.filter(({ day, date, minutes }) => {
-      const limit = limitOn(limits, "swim", day);
+      const limit = limitOn(limits, "swim", day, date);
       return unavailableOn(unavailable, "swim", date) || (limit !== null && minutes > limit);
     }).map(({ date }) => date);
     const before = prior?.get(weekStart) ?? 0;

@@ -137,7 +137,7 @@ export type CoachPageInput = {
   /** What the roadmap and what the athlete has told the coach are now, for telling a proposal that still holds from one that does not. */
   basis?: string | null;
   /** Whether a layout of a week still holds what the athlete has told the coach since it was made (`layoutFits`); every layout holds when this is not given. */
-  weekFits?: (layout: WeekLayout) => boolean;
+  weekFits?: (layout: WeekLayout, status: StoredWeekProposal["status"]) => boolean;
   /** Where a swim the swimming plan sets in a layout meets what they have told the coach since it was made (`layoutConflicts`): said beside the layout's own warnings; none when this is not given. */
   weekConflicts?: (layout: WeekLayout) => string[];
   /** The athlete has a swimming plan that has not ended: the coach does not propose another. */
@@ -215,9 +215,9 @@ export const LAYOUT_NO_LONGER_FITS = "This week no longer fits what you told me.
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
  * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
  */
-function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string>; swim?: SwimPlanView; needsSwimReplan: boolean }): ThreadItem | null {
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: NonNullable<CoachPageInput["weekFits"]>, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string>; swim?: SwimPlanView; needsSwimReplan: boolean }): ThreadItem | null {
   const warnings = [...proposal.warnings, ...context.conflicts(proposal.layout).filter((line) => !proposal.warnings.includes(line))];
-  if (proposal.status === "approved" && addDaysToYmd(proposal.weekStart, 6) >= today && !fits(proposal.layout)) {
+  if (proposal.status === "approved" && addDaysToYmd(proposal.weekStart, 6) >= today && !fits(proposal.layout, proposal.status)) {
     warnings.unshift("This week conflicts with your current restrictions. Review the remaining sessions before training.");
   }
   const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns, undoable: context.undoable?.has(proposal.id) === true, today, ...(context.swim ? { swim: context.swim } : {}) }, status, labels.day, context.name) });
@@ -230,7 +230,7 @@ function weekItem(proposal: StoredWeekProposal, basis: string | null, today: str
   // A layout made before layouts said what each session is has only its days and minutes to decide on: it is not offered, and the week can be laid out again.
   if (proposal.status === "pending" && !proposal.detail) return null;
   if (context.needsSwimReplan) return line("Plan this week again to update its swims.");
-  if (!fits(proposal.layout)) return line(LAYOUT_NO_LONGER_FITS);
+  if (!fits(proposal.layout, proposal.status)) return line(LAYOUT_NO_LONGER_FITS);
   return proposal.status === "pending" ? shown("open") : line(STALE_WEEK);
 }
 
@@ -475,7 +475,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const laidFor = since.at(-1)?.weekStart;
   const forWeek = since.filter((entry) => entry.weekStart === laidFor);
   const accepted = laidFor === undefined ? undefined : acceptedLayoutOf(since, laidFor);
-  const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && !needsSwimReplan(entry) && fits(entry.layout);
+  const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && !needsSwimReplan(entry) && fits(entry.layout, entry.status);
   const asked = accepted ? forWeek.slice(forWeek.indexOf(accepted) + 1).filter(openFor).at(-1) : undefined;
   const laid = laidFor === undefined ? undefined : asked ?? accepted ?? forWeek.at(-1);
   // The swimming plan a layout's swims are the plan's of is shown with the week, to look at, and is not a card of its own: while it is to be accepted with the week, and once it has been.

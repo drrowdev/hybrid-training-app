@@ -23,3 +23,7 @@ The five-athlete season suite (ADR 0116) shows it: on `main`, in every one of th
 
 - The ceiling is per modality and per week, from the plan the athlete kept. It is not a statement that the athlete cannot do more, and the weekly note still tells the coach what they did above the plan so that it can propose raising it.
 - An athlete who is held below what they now do for weeks gets the proposal only if the coach makes it; the real model is not yet shown to do so.
+
+## Amendment 2026-12-26 — Availability and comparable weeks
+
+A closed date is not a proportional deduction from a week. Retain the allocation for rescheduling unless the entire remaining week is unavailable for that sport. Respect earlier accepted reductions when carrying a plan forward. Newly available time alone does not increase an accepted prescription. Compare both higher and lower logged work with the accepted layout where known, keeping lighter weeks in context without using them as missed builds. The Coach may propose a different allocation; approval still precedes an increase.

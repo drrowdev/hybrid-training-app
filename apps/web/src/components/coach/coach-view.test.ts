@@ -404,6 +404,15 @@ describe("the swimming plan as the card shows it", () => {
     expect(view({ weekdays: [6, 0, 3], weeks: 4 }).summary).toBe("4 weeks · Wed, Sat, Sun");
   });
 
+  it("does not promise recurring days when the swim schedule changes or a week is off", () => {
+    const swim = { title: "Endurance", total: "1200 m", lines: [] };
+    const first = { startDate: "2027-01-18", swims: [{ ...swim, date: "2027-01-19" }] };
+    const next = { startDate: "2027-01-25", swims: [{ ...swim, date: "2027-01-29" }] };
+    const rest = { startDate: "2027-02-01", swims: [] };
+    expect(view({ weeks: 3, preview: { course: "25 m", weeks: [first, next, rest], sameDay: [] } }).summary).toBe("3 weeks · 2 swims");
+    expect(view({ weeks: 1, weekdays: [2], preview: { course: "25 m", weeks: [first], sameDay: [] } }).summary).toBe("1 week · Tue");
+  });
+
   it("puts about how long a swim takes beside its day when the coach put a time to it, rounded to five minutes, and nothing when it did not", () => {
     const swim = { date: "2026-12-01", title: "Endurance", lines: [] };
     const out = view({ preview: { course: "x", weeks: [{ startDate: "2026-11-30", swims: [{ ...swim, total: "1325 m", minutes: 38 }, { ...swim, date: "2026-12-04", total: "900 m" }] }], sameDay: [] } });

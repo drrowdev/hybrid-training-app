@@ -104,6 +104,10 @@ async function setup(options: { shared?: boolean; intake?: Record<string, unknow
 const spent = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_memory"]!.map((row) => row["data"]);
 const proposals = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_proposals"]!;
 const itemOf = (tables: Record<string, Record<string, unknown>[]>, index = 0) => (proposals(tables)[index]!["items"] as { kind: string; ask: string[]; plan?: StoredSwimPlan }[])[0]!;
+const compile = (form: FormData) => {
+  const source = parseSwimCourseFile(String(form.get("courseFile")));
+  return planPrivateSwimCourse({ source, ...parseSetupForm(form, "course"), poolChoices: [] });
+};
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -128,10 +132,6 @@ describe("setting up a swimming plan on request", () => {
     const [week] = await run.replies.weekProposals("1970-01-01T00:00:00Z", 10);
     const stored = (await run.replies.swimProposal(week!.swimProposalId!))!.plan!;
     expect(stored.preview.weeks.map((week) => week.swims.map((swim) => swim.date))).toEqual(dates);
-    const compile = (form: FormData) => {
-      const source = parseSwimCourseFile(String(form.get("courseFile")));
-      return planPrivateSwimCourse({ source, ...parseSetupForm(form, "course"), poolChoices: [] });
-    };
     const save = vi.fn(async (form: FormData) => {
       expect(form.get("reviewed")).toBe("on");
       const { definition, workouts, endsOn } = compile(form);
@@ -267,19 +267,44 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], ends_on: undefined }], swim_workouts: [] } }), "has_plan");
     });
 
-    it("DC-K4: rebooks a conflicting pool day through a proposal, not by changing the active plan", async () => {
-      const rows = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [3, 5] });
-      const context = await setup({ intake: { ...statedPool(25, "2027-01-17"), unavailable: [
-        { modality: "swim", from: "2027-01-20", until: "2027-01-20", provenance: "reported" },
-      ] }, export: { ...pool(2500), ...rows }, block: async (body) => {
+    it.each(["unavailable", "sessionLimits"])("DC-K4/DC-SW5: rebooks the date affected by %s through linked approval after a late result", async (constraint) => {
+      const rows = swimPlanRows({ start: "2027-01-11", weeks: 3, weekdays: [3, 5] });
+      const context = await setup({ intake: { ...statedPool(25, "2027-01-17"), [constraint]: [
+        { modality: "swim", from: "2027-01-20", until: "2027-01-20", provenance: "reported", ...(constraint === "sessionLimits" && { maxMinutes: 15 }) },
+      ] }, export: { ...pool(2500), ...rows }, reply: async () => result(JSON.stringify(plan({ weekdaysByWeek: [[2, 5], [3, 5], [3, 5]] }))), block: async (body) => {
         const block = JSON.parse(blockFor(body).text);
         block.weeks[0].workouts[1].sections[1].items[0].repeats = 6;
         return result(JSON.stringify(block));
       } });
       expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
-      expect(context.swimOf().reconsider).toMatchObject({ conflicts: ["2027-01-20"] });
+      expect(context.swimOf().reconsider).toMatchObject({ conflicts: ["2027-01-20"], changes: [] });
+      const dates = [["2027-01-19", "2027-01-22"], ["2027-01-27", "2027-01-29"], ["2027-02-03", "2027-02-05"]];
+      expect(context.blockSwimOf().week).toMatchObject(dates.map((dates) => ({ dates })));
+      expect(itemOf(context.tables).plan!.preview.weeks.map((week) => week.swims.map((swim) => swim.date))).toEqual(dates);
       expect(itemOf(context.tables).plan?.form.replacePlanId).toBe(SWIM_PLAN_ID);
       expect(rows.swim_plans[0]?.status).toBe("active");
+      const layout = await weekLayoutRequest({ ...context.deps, scheduled: true, env: { ...env, COACH_WRITE_WEEKS: "1" },
+        ask: async () => result(JSON.stringify({ days: {}, reasons: ["The Wednesday swim moves to Tuesday this week."] })) });
+      expect(layout.body.kind).toBe("made");
+      const [week] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(week?.swimProposalId).toBeTruthy();
+      // A watch result starts and completes last Friday's swim after the proposal.
+      context.tables.swim_plans = [{ ...rows.swim_plans[0], revision: 3 }];
+      context.tables.swim_workouts = rows.swim_workouts.map((row) => row.scheduled_date === "2027-01-15"
+        ? { ...row, status: "completed", revision: 3, session_id: "done" } : row);
+      const save = vi.fn(async (form: FormData) => {
+        expect(form.get("replacePlanRevision")).toBe("3");
+        expect(compile(form).workouts.map((workout) => workout.scheduled_date)).toEqual(dates.flat());
+        return { ok: true, planId: "new" };
+      });
+      const swims = swimWriter(context.client, A, courseSwimActions({
+        preview: async (form) => ({ preview: { id: "new-preview", plan: compile(form).preview } }), import: save,
+      }), () => "2027-01-18");
+      const applied = await applyRequest({ ...context.deps, today: "2027-01-18", swims, weeks: {
+        preflight: async () => ({ status: "ready" }), write: async () => ({ status: "written", added: [], notAdded: [] }),
+      } }, { proposalId: week!.id });
+      expect(applied.body.kind).toBe("applied");
+      expect(save).toHaveBeenCalledOnce();
     });
 
     it("DC-K4: previews a replacement for a short issued week only against an accepted workout target", async () => {
@@ -325,7 +350,7 @@ describe("setting up a swimming plan on request", () => {
       expect(context.swimOf().reconsider).toMatchObject({ weekStart: "2027-01-25", unmet: phase.commitments });
       expect(context.blockSwimOf().week).toMatchObject([{ dates: ["2027-01-19", "2027-01-22"] }, { dates: [] }, { dates: ["2027-02-02", "2027-02-05"] }]);
       const proposal = itemOf(context.tables).plan!;
-      expect(proposal.form).toMatchObject({ replacePlanId: SWIM_PLAN_ID, replacePlanRevision: "1" });
+      expect(proposal.form).toMatchObject({ replacePlanId: SWIM_PLAN_ID, replacePlanRevision: "1", replaceScope: expect.any(String) });
       expect(proposal.preview.weeks.map((week) => week.swims.length)).toEqual([2, 0, 2]);
       expect(rows.swim_plans[0]?.status).toBe("active");
       expect(rows.swim_workouts).toHaveLength(6);

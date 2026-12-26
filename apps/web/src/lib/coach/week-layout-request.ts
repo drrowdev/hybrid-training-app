@@ -157,11 +157,14 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     calendar: writable ? preservedWeek(initial, weekStart, today) : undefined };
   if (resolution && open.at(-1)?.id !== resolution.id) return { status: 200, body: { kind: "stale" } };
   if (!proposed && open.some((entry) => entry.swimProposalId)) return { status: 503, body: { kind: "failed", code: "not_read" } };
-  const unfit = open.filter((entry) => !entry.detail
-    || (entry.swimProposalId && !usableLinkedSwim(proposed?.find((swim) => swim.id === entry.swimProposalId), swimBasis, today))
-    || (writable && hasUnscheduledSwim(entry.layout, today))
-    || (!entry.swimProposalId && !activeSwimsFit(initial, weekStart, today, entry.layout))
-    || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers, initialRecord));
+  const unfit = open.filter((entry) => {
+    const linked = proposed?.find((swim) => swim.id === entry.swimProposalId);
+    return !entry.detail
+      || (entry.swimProposalId && !usableLinkedSwim(linked, swimBasis, today))
+      || (writable && hasUnscheduledSwim(entry.layout, today))
+      || (linked?.status !== "pending" && !activeSwimsFit(initial, weekStart, today, entry.layout))
+      || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers, initialRecord);
+  });
   if (!resolution) for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.

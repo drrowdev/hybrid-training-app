@@ -294,7 +294,7 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
       if (date === undefined) return;
       if (unavailableOn(input.unavailable, "swim", date)) reasons.push(`${where}: the athlete cannot swim on ${date}.`);
       const minutes = poolMinutes(compiled.value.distanceMetres, input.metresPerMinute);
-      const limit = limitOn(input.sessionLimits, "swim", DAYS[isoWeekdayYmd(date)]!);
+      const limit = limitOn(input.sessionLimits, "swim", DAYS[isoWeekdayYmd(date)]!, date);
       const reserved = minutes ?? input.sessionMinutes;
       if (limit !== null && reserved != null && reserved > limit) reasons.push(`${where}: about ${reserved} min${minutes === null ? "" : " at their recent pace"}, and the athlete can fit in ${limit}.`);
       swims.push({ date, metres: compiled.value.distanceMetres, minutes });

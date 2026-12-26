@@ -7612,3 +7612,23 @@ minutes. The build included sled work and timed exit runs. Swim sets were
 already issued. The weekly samples used the earlier season, not a live
 rollout of the new one. These checks cover decisions and delivery, not race
 readiness or the athlete's actual response.
+
+## [2026-12-26] evidence | Coach, calendar and swimming handoff
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117. Replayed
+the same 29-week synthetic season with normal, interrupted, higher and
+partially synced training. All 116 weekly reviews round-tripped through
+the stored note and roadmap readers. With cycling removed throughout,
+the repeated-shortfall signal reached 15 of 15 eligible build windows,
+previously two. The signal is not a prescription. Changing only an
+ongoing triathlon's initial block date no longer changes whether the
+May review identifies missing run and swim work.
+
+In 30 matched generation and approval cases across five sports, the
+previous code passed 21 and the integrated code passed 30. A completed
+hour plus 90 new minutes was refused at 120 and allowed at 150, including
+when the log changed between proposal and approval. The store and weekly
+writer used synthetic records. Separately, a disposable PostgreSQL instance
+with the 181 repository migrations accepted and replayed recurring, variable,
+paused and single-week pool schedules with exact dates and no duplicate
+rows. These checks used no live athlete record or paid model.

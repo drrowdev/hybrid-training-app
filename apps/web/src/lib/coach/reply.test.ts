@@ -49,16 +49,17 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
   });
 
   it("is the next revision of the season, with the weeks ahead as they would be against what they are, when it changes what the weeks hold", () => {
-    const considered = consider({ raw, intake, roadmap, tells: [trip], today: AS_OF });
+    const weekAway = { ...trip, until: addDaysToYmd(trip.from, 6) };
+    const considered = consider({ raw, intake, roadmap, tells: [weekAway], today: AS_OF });
     expect(considered.effect).toBe("revision");
-    expect(considered.taken).toEqual([trip]);
+    expect(considered.taken).toEqual([weekAway]);
     expect(considered.refused).toEqual([]);
     expect(considered.revised).not.toBeNull();
     expect(headOf(considered.revised!.roadmap).id).not.toBe(headOf(roadmap.roadmap).id);
     const row = considered.ahead.find((week) => week.weekStart === trip.from)!;
     expect(row.was).toBe(weeks[1]!.total);
-    expect(row.total).toBeLessThan(row.was!);
-    expect(row.minutes.strength!).toBeLessThan(weeks[1]!.minutes.strength);
+    expect(row.total).toBe(weeks[1]!.total - weeks[1]!.minutes.strength);
+    expect(row.minutes.strength ?? 0).toBe(0);
   });
 
   it("is only what the athlete told the coach when the same thing is told again after it was applied", () => {
@@ -206,20 +207,22 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
       expect(considered.effect, today).toBe("revision");
       // The revision is of the season where it stands, not one carried on to the next Monday.
       expect(headOf(considered.revised!.roadmap).facts.start, today).toBe(weeks[0]!.weekStart);
-      const row = considered.ahead.find((week) => week.weekStart === trip.from)!;
-      expect(row.was, today).toBe(weeks[1]!.total);
-      expect(row.total, today).toBeLessThan(row.was!);
+      const head = headOf(considered.revised!.roadmap);
+      expect(head.unavailable, today).toContainEqual({ modality: trip.modality, from: trip.from, until: trip.until });
+      expect(head.skeleton.weeks[1]!.minutes, today).toEqual(weeks[1]!.minutes);
+      expect(considered.ahead, today).toEqual([]);
       expect(applyReply({ raw: midweek, state: state(), tells: [trip], basis: considered.basis }).status, today).toBe("ready");
     }
     expect(consider({ raw: syntheticExport({ asOf: "2027-01-24" }), intake, roadmap, tells: [trip], today: "2027-01-24" }).effect).toBe("blocked");
   });
 
   it("does not read a trip or a limit that ended since the season started as a change: it is still in the week it fell in, so a reply that changes no week changes none", () => {
-    // A trip on the 18th and 19th, told before the season started: the first week holds less for it.
+    // The closed dates remain on the record without a guessed reduction in lifting.
     const trip = applyTell(intake, { kind: "unavailable", modality: "strength", from: "2027-01-18", until: "2027-01-19" }, AS_OF);
     const planned = roadmapFor(trip);
     const held = weeks[0]!.total;
-    expect(headOf(planned.roadmap).skeleton.weeks[0]!.total).toBeLessThan(held);
+    expect(headOf(planned.roadmap).unavailable).toContainEqual({ modality: "strength", from: "2027-01-18", until: "2027-01-19" });
+    expect(headOf(planned.roadmap).skeleton.weeks[0]!.total).toBe(held);
     const today = "2027-01-21";
     const considered = consider({ raw: syntheticExport({ asOf: today }), intake: trip, roadmap: planned, tells: [note], today });
     expect(considered.effect).toBe("intake");

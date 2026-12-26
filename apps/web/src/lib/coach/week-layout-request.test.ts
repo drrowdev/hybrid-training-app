@@ -8,6 +8,9 @@ import { coachStore } from "./coach-store";
 import { resultsOf } from "./activity-result";
 import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
+import { readPreservedWeek } from "./record-reader";
+import { completedWeek } from "./layout-lived";
+import { fusedSessionsWithSources } from "./load-fusion";
 import { basisOf } from "./reply";
 import { intake, raw, roadmap, roadmapFor, withResponse } from "./reply-fixtures";
 import { applyRequest, changeRequest } from "./reply-request";
@@ -1148,6 +1151,31 @@ describe("laying out the coming week on request", () => {
       expect(await context.replies.weekProposals("1970-01-01", 1)).toEqual([]);
     });
 
+    it("DC-K4: pausing all remaining swim work does not silently cancel existing visits or create an empty course", async () => {
+      const record = withPlan();
+      const accepted = structuredClone(roadmap);
+      const head = headOf(accepted.roadmap);
+      for (const week of head.skeleton.weeks) {
+        week.total -= week.minutes.swim;
+        week.minutes.swim = 0;
+      }
+      head.intents[0]!.commitments = [{ modality: "swim", metric: "pause", timing: "weekly", minimum: 0,
+        from: WEEK, until: addDaysToYmd(WEEK, 6), why: "Take a break.", expected: "No pool work.", review: "Review next week." }];
+      const context = await setup({ export: record });
+      await context.store.saveState({ roadmap: accepted });
+      const previewSwim = vi.fn();
+      const response = await weekLayoutRequest({ ...context.deps, env: { ...env, COACH_WRITE_WEEKS: "1" }, scheduled: true,
+        scheduledSwim: { swimAvailable: async () => true, previewSwim } });
+      expect(response.body.kind).toBe("made");
+      expect(previewSwim).not.toHaveBeenCalled();
+      expect(record.swim_plans[0]?.status).toBe("active");
+      expect(swimsIn(itemOf(context.tables).layout).map(({ day }) => day)).toEqual(["Wed", "Sat"]);
+      expect(context.briefOf().training.week).toMatchObject({
+        decisions: [{ modality: "swim", metric: "pause" }],
+        swims: { sessions: [{ day: "Wed" }, { day: "Sat" }] },
+      });
+    });
+
     it.each([false, true])("DC-K4: optional pool time needs no new plan and keeps issued workouts (issued: %s)", async (issued) => {
       const context = await setup({ export: issued ? withPlan() : raw });
       const accepted = structuredClone(roadmap);
@@ -1437,6 +1465,14 @@ describe("laying out the coming week on request", () => {
       expect(week.completedToday).toEqual(status === "completed" ? [expect.objectContaining({ modality: "bike", minutes: 30 })] : undefined);
       const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
       expect(proposal?.warnings.some((line) => line.includes(why))).toBe(status === "skipped");
+      const { client } = fakeClient({
+        training_blocks: [{ ...block, user_id: A }], planned_sessions: [{ ...planned, user_id: A }],
+        sessions: status === "started" ? [{ user_id: A, id: "ridden", completed_at: null }] : [],
+      });
+      const calendar = await readPreservedWeek(client, A, WEEK, today, "UTC");
+      expect(calendar?.kept).toEqual(week.alreadyScheduled ?? []);
+      const pageRecord = { ...completedWeek(fusedSessionsWithSources(record), WEEK, today), calendar };
+      expect(layoutFits(proposal!.layout, headOf(accepted.roadmap), budget, today, seedCatalog(), [], pageRecord)).toBe(true);
       const write = vi.fn(async () => ({ status: "written" as const, added: [{ date: "2027-01-22", title: "Ride" }], notAdded: [] }));
       expect((await applyRequest({ ...context.deps, today, weeks: { write } }, { proposalId: proposal!.id })).body.kind).toBe("applied");
       expect(record).toEqual(before);

@@ -26,6 +26,7 @@ import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { swimAskAnswered } from "./swim-ask";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, swimLimitations, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
 import { currentSwimDraft, swimPlanWeek, swimRevisionOf } from "./swim-plan";
+import { replacementScope } from "./swim-writer";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, withProfileFacts, type SwimChoice, type SwimForm } from "./swim-choice";
 import { planMovedOf, planPoolM, planShapeOf, poolLabel, poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
 import { profileFactsOf, swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
@@ -454,7 +455,11 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     }
 
     const form = swimFormOf(choice, facts, start, written.course, replacing?.id);
-    if (replacing && typeof active?.revision === "number") form.replacePlanRevision = String(active.revision);
+    if (replacing && typeof active?.revision === "number") {
+      form.replacePlanRevision = String(active.revision);
+      const scope = replacementScope(active.definition, raw.swim_workouts, replacing.id, start);
+      if (scope) form.replaceScope = scope;
+    }
     const previewed = await deps.previewSwim(form);
     if (!previewed.ok) {
       console.error(JSON.stringify({ event: "coach_swim_not_previewed", reason: previewed.reason }));

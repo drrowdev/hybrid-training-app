@@ -96,6 +96,22 @@ export function swimPreviewer(actions: Pick<SwimActions, "preview">): (form: Swi
 
 const swimsOf = (plan: StoredSwimPlan): number => plan.preview.weeks.reduce((sum, week) => sum + week.swims.length, 0);
 
+/** Recording a past swim advances the plan revision. Only reuse a preview
+ * if the source plan and every visit being replaced are still identical. */
+export function replacementScope(definition: unknown, workouts: unknown, planId: string, start: string) {
+  if (!definition || !Array.isArray(workouts)) return;
+  const visits: [string, string, string, number][] = [];
+  for (const row of workouts) {
+    if (row?.plan_id !== planId) continue;
+    if (typeof row.scheduled_date !== "string") return;
+    if (row.scheduled_date < start) continue;
+    if (typeof row.id !== "string" || typeof row.slot !== "string" || !Number.isInteger(row.revision) ||
+      row.status !== "scheduled" || row.session_id) return;
+    visits.push([row.id, row.scheduled_date, row.slot, row.revision]);
+  }
+  return scheduleInputHash([definition, visits.sort((a, b) => a[0].localeCompare(b[0]))]);
+}
+
 /**
  * Writes an accepted swimming plan with the swimming module's own actions, so that its generator, its checks and its schedule commit are the ones that write every swimming plan, and row-level security scopes the write. A plan already
  * active from this proposal is found first and is not written again. The module's preview is taken again, and the plan is written only if it is the plan they were shown; one request id belongs to a proposal, so a request made twice is made once.
@@ -113,19 +129,30 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
           return isPlanOf(row as ActiveSwimPlan, plan) ? { status: "exists", swims: swimsOf(plan) } : { status: "changed" };
         }
         // The plan to replace is the one they were shown: still active, and ended on the day it was said to have. One they have paused, finished or taken up again since is theirs, and is not replaced.
+        const form = { ...plan.form };
         if (replacing !== undefined) {
           const old = (active.data ?? []).find((row) => row.id === replacing);
-          if (!old || old.ends_on !== plan.replaces?.endedOn ||
-            (plan.form.replacePlanRevision !== undefined && String(old.revision) !== plan.form.replacePlanRevision)) return { status: "changed" };
+          if (!old || old.ends_on !== plan.replaces?.endedOn) return { status: "changed" };
+          if (form.replacePlanRevision !== undefined && String(old.revision) !== form.replacePlanRevision) {
+            if (typeof form.replaceScope !== "string" || !Number.isInteger(old.revision) || old.revision <= Number(form.replacePlanRevision)) return { status: "changed" };
+            // Finishing the old plan also removes any bookings before the new
+            // course starts. Never absorb a new booking in that gap.
+            const from = today();
+            const visits = await own.from("swim_workouts").select("id,plan_id,scheduled_date,slot,revision,status,session_id")
+              .eq("user_id", userId).eq("plan_id", replacing).gte("scheduled_date", from);
+            if (visits.error) throw new Error("visits", { cause: visits.error });
+            if (replacementScope(old.definition, visits.data, replacing, from) !== form.replaceScope) return { status: "changed" };
+            form.replacePlanRevision = String(old.revision);
+          }
         }
-        const previewed = await actions.preview(formDataOf(plan.form));
+        const previewed = await actions.preview(formDataOf(form));
         if (!previewed.preview) {
           if (previewed.error && NOT_AVAILABLE.test(previewed.error)) return { status: "off" };
           if (previewed.error && NOT_REPLACEABLE.test(previewed.error)) return { status: "changed" };
           return previewed.guidance || previewed.errorCode === "validation" ? { status: "changed" } : { status: "failed" };
         }
         if (previewDigestOf(storedPreviewOf({ ...previewed.preview, overlaps: previewed.preview.overlaps as never })) !== previewDigestOf(plan.preview)) return { status: "changed" };
-        const created = await actions.create(formDataOf(plan.form, {
+        const created = await actions.create(formDataOf(form, {
           requestId: scheduleRequestId({ kind: "coach-swim", proposalId }), previewId: previewed.preview.id,
           ...(previewed.preview.overlaps.length > 0 ? { acceptOverlap: "on" } : {}),
           ...(plan.form["replacePlanId"] !== undefined ? { acceptReplacement: "on" } : {}),

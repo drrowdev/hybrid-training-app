@@ -7,7 +7,7 @@ import { formDataOf } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { fixtureCourse, jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
-import { courseSwimActions, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
+import { courseSwimActions, replacementScope, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -133,6 +133,32 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     const writer = swimWriter(own([{ ...activePlan(), id: replaces.id, revision: 5, ends_on: replaces.endedOn }]), "user-a", swimModule.actions);
     expect(await writer.write({ proposalId: "p", plan })).toEqual({ status: "changed" });
     expect(swimModule.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["past result", "future move", "future edit", "started", "new booking before the replacement"])("DC-SW5: rechecks the remaining visits after a %s", async (change) => {
+    const replaces = { id: "old-plan", endedOn: "2027-01-31", poolM: 25 };
+    const plan = await storedSwimPlan({}, { replaces });
+    const old = { ...activePlan({ startDate: "2027-01-04" }), user_id: "user-a", id: replaces.id, revision: 6, ends_on: replaces.endedOn };
+    const future = { user_id: "user-a", id: "next", plan_id: replaces.id, scheduled_date: "2027-01-19",
+      revision: 1, status: "scheduled", slot: "single", session_id: null };
+    const past = { ...future, id: "prior", scheduled_date: "2027-01-15" };
+    plan.form.replacePlanRevision = "4";
+    plan.form.replaceScope = replacementScope(old.definition, [past, future], old.id, plan.start)!;
+    const { client } = fakeClient({ swim_plans: [old], swim_workouts: [
+      { ...past, status: "completed", revision: 3, session_id: "done" },
+      ...(change === "new booking before the replacement" ? [{ ...future, id: "extra", scheduled_date: "2027-01-17" }] : []),
+      { ...future, ...(change === "future move" && { scheduled_date: "2027-01-20" }),
+        ...(change === "future edit" && { revision: 2 }), ...(change === "started" && { status: "started", session_id: "open" }) },
+    ] });
+    const swimModule = actions();
+    const outcome = await swimWriter(client, "user-a", swimModule.actions, () => "2027-01-17").write({ proposalId: "p", plan });
+    const ok = change === "past result";
+    expect(outcome.status).toBe(ok ? "written" : "changed");
+    expect(swimModule.create).toHaveBeenCalledTimes(ok ? 1 : 0);
+    if (ok) for (const action of [swimModule.preview, swimModule.create]) {
+      expect(action.mock.calls[0]![0].get("replacePlanRevision")).toBe("6");
+    }
+    expect(plan.form.replacePlanRevision).toBe("4");
   });
 
   it("is a change when the module says the plan it was to replace is not there to replace any more, even when it was there when the plan was read, and is no failure", async () => {
