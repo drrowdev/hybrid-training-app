@@ -1,6 +1,6 @@
 import { addDaysISO, isISODate } from "@hta/domain";
 import { commitments, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
-import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
+import { eventIdOf, isOngoingGoal, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
 import type { Day } from "./plan-eval";
@@ -158,13 +158,14 @@ export function longestSwimByWeek(
   return targets;
 }
 
-const racedDates = (events: readonly TrainingEvent[]) => [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
+const planDates = (facts: RoadmapFacts) => [...new Set(facts.events.filter((event) =>
+  event.priority !== "C" && (!isOngoingGoal(event) || event.date >= facts.start)).map((event) => event.date))].sort();
 
 /** What is wrong with a candidate as a plan from the start to the last event, in words. Empty when it is one. Never depends on what it says of itself.
  * `accepted` is the phases the athlete accepted before: a rule that arrived after they were accepted (who sets a sport, the swim workout totals) is asked of what the coach writes now, so a fault such a phase already had is not held against it. */
 export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted: readonly PhaseIntent[] = []): string[] {
   const errors: string[] = [];
-  const races = racedDates(facts.events);
+  const races = planDates(facts);
   const lastRace = races.at(-1);
   if (!lastRace) return ["There is no event to plan towards."];
   if (typeof candidate !== "object" || candidate === null || !Array.isArray((candidate as RoadmapCandidate).phases) || (candidate as RoadmapCandidate).phases.length === 0) return ["The candidate has no phases."];
@@ -275,7 +276,7 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
  */
 export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise?: RisePolicy, accepted?: ReadonlyMap<string, SkeletonWeek>,
   revision?: { weeks: ReadonlyMap<string, SkeletonWeek>; phases: readonly PhaseIntent[]; reconciled: readonly Reconciliation[] }): { skeleton: Skeleton; reconciled: Reconciliation[] } {
-  const races = racedDates(facts.events);
+  const races = planDates(facts);
   const raced = racedEvents(facts.events).map((event) => event.date);
   const lastRace = races.at(-1)!;
   const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;

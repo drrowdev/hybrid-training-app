@@ -1,4 +1,4 @@
-import { eventLegs, eventName, plannedEvents, type EventKind, type TrainingEvent } from "./events";
+import { eventLegs, eventName, isOngoingGoal, plannedEvents, relevantFrom, type EventKind, type TrainingEvent } from "./events";
 import type { Modality } from "./plan-eval";
 import type { LayoutSession, WeekLayout } from "./week-layout";
 import type { decisionHistory } from "./planning-checks";
@@ -92,30 +92,34 @@ export function eventWorkToReview(practice: Practice | null, history: ReturnType
 function linksStations(parts: readonly CoachPart[]) {
   const catalog = sharedSeedCatalog();
   const entry = (slug: string) => catalog.find((move) => move.slug === slug);
+  const modalityOf = (slug: string) => {
+    const modality = entry(slug)?.modality;
+    return modality === "run" || modality === "row" || modality === "ski" ? modality : null;
+  };
   const station = (move: PartMovement) => move.role === "warmup" ? null :
-    stationKeyForSlug(move.slug) ?? (entry(move.slug)?.pattern === "carry" ? "farmers-carry" :
+    modalityOf(move.slug) ?? stationKeyForSlug(move.slug) ?? (entry(move.slug)?.pattern === "carry" ? "farmers-carry" :
       move.slug === "burpee-broad-jump" ? move.slug : null);
   const cardio = (part: Extract<CoachPart, { kind: "cardio" }>, edge: number) => {
     const interval = part.intervals.at(edge);
-    return interval && interval.effort !== "recovery" && !/\b(?:warm[-\s]?up|cool[-\s]?down)\b/i.test(interval.label) &&
-      ["run", "row", "ski"].includes(entry(part.slug)?.modality ?? "");
+    return interval && interval.effort !== "recovery" && !/\b(?:warm[-\s]?up|cool[-\s]?down)\b/i.test(interval.label)
+      ? modalityOf(part.slug) : null;
   };
+  const distinct = (a: string | null, b: string | null) => a !== null && b !== null && a !== b;
   return parts.some((part, index) => {
     if (part.kind === "circuit" && part.movements.some((move, i) => {
       const next = part.movements[i + 1] ?? (part.rounds > 1 ? part.movements[0] : undefined);
-      return next && move.restSeconds === 0 && station(move) && station(next) && station(move) !== station(next);
+      return next && move.restSeconds === 0 && distinct(station(move), station(next));
     })) return true;
     const next = parts[index + 1];
     if (!next) return false;
     const first = next.kind === "circuit" ? next.movements[0] : next;
     if (!first) return false;
     if (part.kind === "cardio") {
-      return cardio(part, -1) && next.kind !== "cardio" && station(first);
+      return next.kind !== "cardio" && distinct(cardio(part, -1), station(first));
     }
     const last = part.kind === "circuit" ? part.movements.at(-1) : part;
     if (!last || last.slug === first.slug) return false;
-    return station(last) && last.restSeconds === 0 &&
-      (next.kind === "cardio" ? cardio(next, 0) : station(first) && station(last) !== station(first));
+    return last.restSeconds === 0 && distinct(station(last), next.kind === "cardio" ? cardio(next, 0) : station(first));
   });
 }
 
@@ -158,7 +162,7 @@ const LINES: Record<EventKind, Lines> = {
   },
 };
 
-export type EventPhase = { event: string; kind: EventKind; weeksOut: number; phase: Phase };
+export type EventPhase = { event: string; kind: EventKind; phase: Phase } & ({ weeksOut: number } | { ongoing: true });
 
 /** What a week owes the events it trains for. */
 export type Practice = {
@@ -186,7 +190,7 @@ export type PracticeOptions = {
 
 /** The events the week is trained for: planned (A or B), not yet past, of a kind that asks for something, and, for a goal that starts later, from its first week. */
 export const activeEvents = (events: readonly TrainingEvent[], weekStart: string): TrainingEvent[] =>
-  plannedEvents(events).filter((event) => event.kind !== "general" && event.date >= weekStart && !(event.goal === true && event.from !== undefined && event.from > weekStart));
+  plannedEvents(events).filter((event) => event.kind !== "general" && relevantFrom(event, weekStart) && !(event.goal === true && event.from !== undefined && event.from > weekStart));
 
 /**
  * What the week owes, or null when no event asks for anything. A lighter week keeps its sessions and has no hard ones owed; a taper keeps its sessions and owes one short hard one; the weeks after an event and its race week owe nothing. A goal
@@ -195,10 +199,11 @@ export const activeEvents = (events: readonly TrainingEvent[], weekStart: string
 export function practiceOf(events: readonly TrainingEvent[], weekStart: string, weekKind: SkeletonKind, options: PracticeOptions = {}): Practice | null {
   const active = activeEvents(events, weekStart);
   if (active.length === 0) return null;
-  const phased: EventPhase[] = active.map((event) => {
+  const phased = active.map((event): EventPhase => {
+    if (isOngoingGoal(event)) return { event: eventName(event), kind: event.kind, ongoing: true, phase: "base" };
     const weeksOut = Math.max(0, weeksBetween(weekStart, mondayOf(event.date)));
     const timed = phaseOf(weeksOut);
-    const phase: Phase = event.horizon === true ? "base" : timed === "taper" && (event.goal === true || weekKind !== "taper") ? "specific" : timed;
+    const phase: Phase = timed === "taper" && (event.goal === true || weekKind !== "taper") ? "specific" : timed;
     return { event: eventName(event), kind: event.kind, weeksOut, phase };
   });
   const quiet = weekKind === "recovery" || weekKind === "return" || options.race === true;

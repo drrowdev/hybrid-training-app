@@ -104,6 +104,10 @@ A goal discussed in chat goes through two decisions: review the planning inputs,
 
 An ongoing fitness goal has a block end, not a readiness deadline. Its end does not trigger a taper, test, or countdown. An explicit readiness date or race keeps its meaning.
 
+**Carrying a goal across blocks (2026-12-26, DC-K4).** An ongoing goal (`goal` and `horizon`) stays in intake and follows the athlete into the next planning week and any subsequent season. Its original date remains the first block boundary, even after that block ends. Do not extend a calendar, invent a race or change an accepted week on that basis. Separate these objectives from dated events in memory, the weekly plan and review. The review spanning the boundary asks for the next emphasis or maintenance decision using the record and feedback. The normal approval path still applies. Respect delayed starts, pauses, sport ownership and removal. A session can serve several objectives; counts do not add across them.
+
+**Programme and explanation (2026-12-26, DC-K4).** Validate the training decisions independently of optional wording. Resolve figure references only in supported prose, never as numbers, IDs or commitments themselves. Preserve complete explanations within the existing 3,000-character text budget, including all current trade-offs rather than the first six. Drop an unsupported optional claim and its citations together. A required reason, constraint or measurement cannot be repaired by guessing. Re-index evidence when combining new phases and guides with retained ones.
+
 Saving a preference does not answer a request for a plan. The interpreter carries existing calendar priorities into the review unless the athlete changes them, and puts a delegated duration into the editable block length. If a decision is still needed, the coach asks it separately from any applied notes. The next reply can resolve the original request using the recent conversation window (three messages within 12 hours); this is not a persistent pending-plan queue.
 
 **No new table.** A reply reuses `coach_memory` and `coach_proposals` (ADR 0088, migration 0171), written with the athlete's

@@ -1,7 +1,7 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
-import { eventName, isEventKind, TRI_DISTANCES, type EventKind, type TrainingEvent } from "./events";
+import { eventName, isEventKind, isOngoingGoal, TRI_DISTANCES, type EventKind, type TrainingEvent } from "./events";
 import type { GarminHealth } from "./garmin-health";
 import { usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import type { FusedSource } from "./load-fusion";
@@ -117,7 +117,7 @@ export type EventCard = {
   id: string; name: string; date: string; dateLabel: string; month: string; dayOfMonth: number;
   /** Days to go, when the event is still to come. */
   away: number | null;
-  priority: "A" | "B" | "C"; goal: boolean;
+  priority: "A" | "B" | "C"; goal: boolean; horizon?: true;
   lines: { label: string; value: string }[];
   keeps: EventKeeps;
 };
@@ -220,8 +220,8 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const facts = weekFacts({ raw, sessions, weeks: weeksEndingAt(today, RECORD_WEEKS), today, recordEnds, plan });
   const trendWeeks = facts.slice(-TREND_WEEKS);
   const verdict = verdictOf(trendWeeks, day);
-  const events = [...head.facts.events].sort((a, b) => a.date.localeCompare(b.date));
-  const upcoming = events.filter((event) => event.date >= today && !event.horizon);
+  const events = head.facts.events.filter((event) => !isOngoingGoal(event)).sort((a, b) => a.date.localeCompare(b.date));
+  const upcoming = events.filter((event) => event.date >= today);
   const nextEvent: TrainingEvent | undefined = upcoming[0];
   const eventAway = nextEvent ? daysBetweenYmd(today, nextEvent.date) : null;
 
@@ -263,12 +263,12 @@ export function overviewOf(input: OverviewInput): OverviewModel {
     if (race.course) lines.push({ label: "Course", value: race.course });
     const keeps = eventKeeps(intakeEvents.find((row) => row["date"] === race.date));
     lines.push({ label: "Target", value: keeps.target ?? (entry?.minutesBasis === "stated" && entry.minutes ? `About ${timeText(Math.round(entry.minutes))}` : "Not told") });
-    const planNow = planNowOf(skeleton, race.date, day);
+    const planNow = race.horizon ? null : planNowOf(skeleton, race.date, day);
     if (planNow) lines.push({ label: "Plan now", value: planNow });
     const gap = daysBetweenYmd(today, race.date);
     return {
       id: race.id, name: race.name, date: race.date, dateLabel: race.dateLabel, month: monthOf(race.date), dayOfMonth: Number(race.date.slice(8, 10)),
-      away: gap >= 0 && !race.horizon ? gap : null, priority: race.priority, goal: race.goal, lines,
+      away: gap >= 0 && !race.horizon ? gap : null, priority: race.priority, goal: race.goal, ...(race.horizon && { horizon: true }), lines,
       keeps,
     };
   });

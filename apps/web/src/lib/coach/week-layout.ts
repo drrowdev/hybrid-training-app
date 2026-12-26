@@ -6,7 +6,7 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import { MIN_BLOCK_WEEKS, underWayOf, type Block, type BlockWeek } from "./block";
 import { CIRCUIT_AND_CARDIO_FORMAT, MOVEMENT_FORMAT } from "./parts-format";
-import { eventBrief, maxWeeklyMinutesFromIntake } from "./events";
+import { eventBrief, isOngoingGoal, maxWeeklyMinutesFromIntake, ongoingGoalBrief } from "./events";
 import { decisionReferences, type Conversation } from "./conversation";
 import { commitmentsFromIntake, externalProgramsFromIntake, isExternallyProgrammed, runScheduleFromIntake } from "./intake";
 import { stableId } from "./roadmap-candidate";
@@ -30,6 +30,7 @@ import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type Modalit
 import { higherReportedEffort } from "./effort-ratings";
 import { nearOrAboveTime, WEEK_SLACK } from "./week-read";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
+import { MINUTES } from "./log-bounds";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, timedWorkSeconds, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import { decisionsFor, discretionarySports, followUpsFor, hasMovement, optionalForWeek, strengthDetailDue, type Commitment } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
@@ -67,9 +68,10 @@ type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesP
 export type WeekScheduling = "accepted" | "scheduled" | "partial" | "off" | "not_scheduled" | "replayed";
 export type KeptLayout = { id?: string; status: string; weekStart: string; layout: WeekLayout; scheduling?: WeekScheduling; block?: Block };
 
-/** What a session may be, in minutes, and how many a day may hold: the bounds of a layout that can be read at all, and not of what is wise. A session can be as long as the app lets a long ride be. */
+/** A ride can use the logger's full range, not just the baseline planner's long-ride target. */
 export const MIN_SESSION_MINUTES = 5;
 export const MAX_SESSION_MINUTES = RIDE_LONG_MAX_MINUTES;
+const sessionMax = (modality: unknown) => modality === "bike" ? MINUTES.max : MAX_SESSION_MINUTES;
 export const MAX_SESSIONS_PER_DAY = 6;
 /** Over these a session, or the sessions of a day, are warned of and not refused: conventions with no source. */
 export const LONG_SESSION_MINUTES = 240;
@@ -114,7 +116,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "brief.training.week.usualSessions, when present, is measured from their record: for each kind of training they do, how many sessions a week they usually do (sessionsPerWeek) and how long one usually is (typicalMinutes), over their latest complete weeks. It says what they have done and is not a rule for this week. A kind that is missing has too few sessions in their record to say.",
   "brief.training.week.practice, when present, is what the events this week trains for ask of it, as the sport-frequency and quality-sessions guidelines say; lines say what changes as an event nears. A session serves every event it suits, so a ride is for a 70.3 and for a long ride alike: write each sport once for the week and not once for each goal.",
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they did after it is not known, and is not skipped, so soFar and lastWeek stop there. Say so in reasons.",
-  "You decide which sessions go on which days. Prescribe the stimulus first. Include external work. Allow full rests and realistic durations. Weekly and sport estimates are not caps: a small overrun needs no offset. Respect statedWeeklyMinutes, sessionLimits and unavailable days. Avoid abrupt increases from sustained work; explain material departures. A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session, normally close to brief.training.week.usualSessions. A lift the athlete explicitly requires is one movement of a whole session and not a session of its own. No code gives the week a shape. It warns when the week is far over the plan's total. Use whole minutes from 5 to 480 and no more than six sessions in a day. Use only available catalog exercises and no percentage loads.",
+  `You decide which sessions go on which days. Prescribe the stimulus first. Include external work. Allow full rests and realistic durations. Weekly and sport estimates are not caps: a small overrun needs no offset. Respect statedWeeklyMinutes, sessionLimits and unavailable days. Avoid abrupt increases from sustained work; explain material departures. A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session, normally close to brief.training.week.usualSessions. A lift the athlete explicitly requires is one movement of a whole session and not a session of its own. No code gives the week a shape. It warns when the week is far over the plan's total. Keep ongoingGoals in the mix beyond blockThrough without a countdown or taper. Use whole minutes from ${MIN_SESSION_MINUTES} to ${MAX_SESSION_MINUTES} (rides up to ${MINUTES.max}) and no more than six sessions in a day. At most two calendar workouts per day across strength, HYROX, runs and Coach rides; a brick uses both slots. Swims are separate. Use only available catalog exercises and no percentage loads.`,
   `Every session that is not held says what it is, because they read the week you lay out to decide whether to accept it. A strength or HYROX session has parts, at most ${MAX_PARTS} and at most ${MAX_STATIONS} movements in its circuits between them: its exercises in the order they are done, as the application records them, and no steps. A ride or a run of yours has one part and nothing else: a cardio part on a catalog movement whose modality is cycling for a ride and running for a run, with the warm-up, the work and the cool-down as its intervals (steady riding or running is one interval of the whole session), and the seconds of its intervals add up to the minutes of the session; it has no steps and no other part. A swim and a mobility session have steps: 1 to ${MAX_STEPS} short lines of at most ${STEP_CHARS} characters, such as "200 m easy" or "8 × 50 m smooth, 20 s rest", and no parts. A held session has neither parts nor steps: someone else sets it, you have not seen it, and you do not describe it.`,
   MOVEMENT_FORMAT,
   CIRCUIT_AND_CARDIO_FORMAT,
@@ -226,7 +228,8 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const firstDay = days.find((entry) => !("over" in entry))?.day ?? null;
   const cannot = cannotIn(input.unavailable, weekStart);
   const held = head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? minutesOf(head.facts.held) : null;
-  const events = head.facts.events.filter((event) => event.date >= weekStart).slice(0, 3).map((event) => ({
+  const ongoingGoals = head.facts.events.filter((event) => isOngoingGoal(event) && (!event.from || event.from <= weekStart)).map(ongoingGoalBrief);
+  const events = head.facts.events.filter((event) => !isOngoingGoal(event) && event.date >= weekStart).slice(0, 3).map((event) => ({
     ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway: daysBetweenYmd(today, event.date), ...(event.date <= end ? { inWeek: true } : {}),
   }));
   const runs = input.externalRuns;
@@ -298,6 +301,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.externalPrograms && input.externalPrograms.length > 0 ? { externalPrograms: input.externalPrograms.map(({ modality, days, minutesPerWeek, basis }) => ({ modality, ...(days ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}), volumeBasis: basis })) } : {}),
         ...(input.swimPlan ? { swims: { setBy: "the athlete's swimming plan", sessions: input.swimPlan.sessions.map(({ day, date, title, minutes, intensity, lines }) => ({ day, date, title, minutes, intensity, lines })) } } : {}),
         events,
+        ...(ongoingGoals.length ? { ongoingGoals } : {}),
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         ...(input.programDays && input.programDays.some((entry) => Object.keys(entry.days).length > 0) ? { programDays: input.programDays } : {}),
         ...(input.soFar && input.soFar.length > 0 ? { soFar: input.soFar } : {}),
@@ -430,7 +434,7 @@ export function layoutOf(value: unknown): WeekLayout | null {
       const title = isRow(entry) ? textOf(entry["title"], TITLE_CHARS) : null;
       if (!isRow(entry) || !title || !MODALITY_KEYS.includes(entry["modality"] as string) || !INTENSITIES.includes(entry["intensity"] as string)) return null;
       const minutes = entry["minutes"];
-      if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < MIN_SESSION_MINUTES || minutes > MAX_SESSION_MINUTES) return null;
+      if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < MIN_SESSION_MINUTES || minutes > sessionMax(entry["modality"])) return null;
       const note = textOf(entry["note"], WORKOUT_CUE_CHARS);
       const brick = entry["brick"] === true && entry["modality"] === "run" && read.at(-1)?.modality === "bike";
       read.push({
@@ -792,7 +796,7 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
 
 /**
  * Holds the coach's layout to what the athlete stated and to what can be read at all, and warns, with a note that it has no source, where it is far from the plan's week or its spacing breaks a convention. Refused:
- * a day, kind or hardness that does not exist; minutes that are not a whole number from 5 to 480; more than six sessions in a day; a session before the athlete's own day; one on a day or of a kind they said they cannot
+ * a day, kind or hardness that does not exist; minutes outside the supported range; more than six sessions in a day; a session before the athlete's own day; one on a day or of a kind they said they cannot
  * train; one longer than a limit they gave; a run written when someone else sets their runs; a layout with no session and no reason, which is all that is left of an answer that says nothing; and what `detailOf` refuses of
  * what a session is. A session is held only where something is held (`heldOn`); the flag is left off anywhere else, and a held session keeps no detail, since what someone else sets is not seen. An athlete's own statement
  * is not overruled; a convention is only said to be one (DC-K4).
@@ -827,8 +831,9 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       if (!kindOk) reasons.push(`${where}: "${clip(String(modality), 12)}" is not a kind of training.`);
       const intensityOk = typeof intensity === "string" && INTENSITIES.includes(intensity);
       if (!intensityOk) reasons.push(`${where}: "${clip(String(intensity), 12)}" is not an intensity.`);
-      const minutesOk = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= MIN_SESSION_MINUTES && minutes <= MAX_SESSION_MINUTES;
-      if (!minutesOk) reasons.push(`${where}: minutes are not a whole number from ${MIN_SESSION_MINUTES} to ${MAX_SESSION_MINUTES}.`);
+      const maxMinutes = sessionMax(modality);
+      const minutesOk = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= MIN_SESSION_MINUTES && minutes <= maxMinutes;
+      if (!minutesOk) reasons.push(`${where}: minutes are not a whole number from ${MIN_SESSION_MINUTES} to ${maxMinutes}.`);
       if (!kindOk) return;
       const kind = modality as Modality;
       const planSwim = session.setBy === "swim_plan" && session.held === true && kind === "swim";
@@ -844,7 +849,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
         const seconds = timedWorkSeconds([cardio]);
         const timed = Math.ceil(seconds / 60);
         if (cardio.intervals.every((interval) => interval.seconds !== undefined)) {
-          if (timed < MIN_SESSION_MINUTES || timed > MAX_SESSION_MINUTES) reasons.push(`${where}: the intervals total ${timed} min, outside the session range.`);
+          if (timed < MIN_SESSION_MINUTES || timed > maxMinutes) reasons.push(`${where}: the intervals total ${timed} min, outside the session range.`);
           minutes = timed;
         } else {
           if (seconds >= (minutes as number) * 60) reasons.push(`${where}: timed work alone takes ${seconds} seconds; allow time for the distance intervals too.`);

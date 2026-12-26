@@ -36,6 +36,7 @@ export type SeasonRaceView = {
   /** No race: a day they want to be ready by. */
   goal: boolean;
   horizon?: true;
+  blockEnded?: true;
   /** A triathlon's distance and its three lengths; null for any other race. */
   course: string | null;
   /** What a goal carries over when the athlete sets its race day: the kind of event and a triathlon's course. Null for a race. */

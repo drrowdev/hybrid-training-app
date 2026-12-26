@@ -7577,3 +7577,19 @@ review dropped the time basis, and selecting observations out of order
 lost which rating went with which run. Verified both export orders for
 running and cycling, retaining the pairing without passing activity IDs
 or treating a reference as a measured quantity.
+
+## [2026-12-26] evidence | Ongoing goals and complete workout instructions
+
+DC-K4, DC-R3, ADRs 0093 and 0096. Replayed three synthetic season
+responses, including two previously rejected for explanatory formatting.
+All three passed without changing phase targets. The 13-trade-off case
+retained all 13, including the tour preparation gap. All 44 session
+instructions survived calendar conversion across 20 saved weekly cases;
+18 strength or mixed-workout instructions had previously been lost.
+Checked previews and the active logger at 375 and 1280 pixels.
+
+Five fresh synthetic weekly layouts were accepted in the isolated app
+before, during and after the April race and into the June cycling build.
+The fitness goal remained in the weekly inputs after the first block,
+with shared training counted once. These samples test delivery, not
+physiological outcomes or a complete season of live reviews.

@@ -15,6 +15,9 @@ import { proposeSeason } from "./season-proposal";
 import { parseWeeklyNote } from "./weekly-note";
 import type { ActivityResult } from "./activity-result";
 import { conversationOf, withoutCoachsWords } from "./conversation";
+import { weekLayoutBrief } from "./week-layout";
+import { practiceOf } from "./practice";
+import { addDaysToYmd } from "../dates";
 
 const FIRST = "2027-01-17";
 const SECOND = "2027-01-24";
@@ -53,6 +56,46 @@ const answer = (text: string, costUsd = 0.3): CoachResult => ({ text, inputToken
 const asking = (text = note(), costUsd = 0.3) => vi.fn<Ask>(async () => answer(text, costUsd));
 const state = (extra: Partial<CoachState> = {}): CoachState => ({ intake, roadmap: kept(FIRST), shared: true, ...extra });
 const week = (asOf: string, ask: Ask, s: CoachState = state()) => writeWeekNote({ raw: syntheticExport({ asOf }), state: s, ask });
+
+it.each(["2027-01-24", "2027-01-31"])("DC-K4: a fitness block ending on Sunday is reviewed once, including a delayed note on %s", async (date) => {
+  const block = { name: "Triathlon fitness", kind: "triathlon", triDistance: "half", date: SECOND, goal: true, horizon: true, provenance: "reported" };
+  const goals = { goals: { events: [block, ...intake.goals.events] } };
+  const ask = asking();
+  const result = await week(date, ask, state({ intake: goals, roadmap: kept(FIRST, goals) }));
+  if (result.status !== "done") throw new Error(result.status);
+  const payload = JSON.parse(ask.mock.calls[0]![0].prepared.body);
+  expect(payload.memory).toContainEqual(expect.objectContaining({ topic: "goal", data: expect.objectContaining({ name: block.name, horizon: true }) }));
+  expect(payload.memory).not.toContainEqual(expect.objectContaining({ topic: "race", data: expect.objectContaining({ name: block.name }) }));
+  expect(payload.brief.training.weekly.reviewGoals).toMatchObject([{ name: block.name, blockThrough: SECOND }]);
+  expect(payload.brief.training.weekly.read.events.map((entry: { date: string }) => entry.date)).not.toContain(SECOND);
+  const head = headOf(result.roadmap.roadmap);
+  const weekStart = head.facts.start;
+  expect(head.facts.events[0]).toMatchObject({ date: SECOND, goal: true, horizon: true });
+  const practice = practiceOf(head.facts.events, weekStart, "build")!;
+  const brief = weekLayoutBrief({ head, practice, weekStart, today: date, sessionLimits: [], unavailable: [] });
+  expect(brief.training).toMatchObject({ week: { practice: { sessions: { run: 2, bike: 2, swim: 2 } },
+    ongoingGoals: [{ name: block.name, course: { runKm: 21.1 }, blockThrough: SECOND }] } });
+  const later = asking();
+  const rolled = await week(addDaysToYmd(date, 7), later, state({ intake: goals, roadmap: result.roadmap }));
+  if (rolled.status !== "done") throw new Error(rolled.status);
+  expect(headOf(rolled.roadmap.roadmap).facts.events[0]).toMatchObject({ date: SECOND, horizon: true });
+  expect(JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly).not.toHaveProperty("reviewGoals");
+});
+
+it("DC-K4: restores a reported ongoing goal after a legacy roll, but never a past race or a removed goal", async () => {
+  const past = { name: "Early run", kind: "run", date: "2026-12-06", provenance: "reported" };
+  const goal = { ...past, name: "Pool endurance", kind: "swim", date: "2027-01-03", goal: true, horizon: true };
+  const goals = { goals: { events: [past, goal, ...intake.goals.events] } };
+  const original = kept(FIRST);
+  const result = await week(SECOND, asking(), state({ intake: goals, roadmap: original }));
+  if (result.status !== "done") throw new Error(result.status);
+  const current = headOf(result.roadmap.roadmap);
+  expect(current.facts.events.map((event) => event.date)).toEqual([goal.date, ...intake.goals.events.map((event) => event.date)]);
+  expect(headOf(original.roadmap).facts.events).not.toContainEqual(expect.objectContaining({ date: goal.date }));
+  const removed = applyTell(goals, { kind: "remove-event", date: goal.date }, SECOND);
+  const change = roadmapChangeOf(athleteSkeleton(syntheticExport({ asOf: SECOND }), removed, { asOf: SECOND, start: current.facts.start }), current.id, SECOND);
+  expect(patchRoadmap(result.roadmap.roadmap, change)).toMatchObject({ committed: false, reason: "needs-candidate" });
+});
 
 it("DC-K4: reviews a held sport when due, including a skipped note, without treating a prior hypothesis as evidence", async () => {
   const current = state();

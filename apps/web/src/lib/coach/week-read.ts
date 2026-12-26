@@ -1,7 +1,7 @@
 import { daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import { decisionsFor, discretionarySports } from "./coach-decisions";
-import { eventBrief, eventLegs, type TrainingEvent } from "./events";
+import { eventBrief, eventLegs, isOngoingGoal, type TrainingEvent } from "./events";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -103,7 +103,7 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
     }];
   });
 
-  const upcoming = input.events.filter((event) => event.date >= input.asOf).sort((a, b) => a.date.localeCompare(b.date));
+  const upcoming = input.events.filter((event) => !isOngoingGoal(event) && event.date >= input.asOf).sort((a, b) => a.date.localeCompare(b.date));
   const nearest = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
   const nextWork = nearest ? workOf(nearest) : [];
   const gaps = modalities

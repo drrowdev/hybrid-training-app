@@ -135,11 +135,12 @@ export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "s
   const evidence: Evidence[] = [];
   const counts = new Map<string, number>();
   const errors: string[] = [];
+  const stageOf = (field: string) => mode === "staged" ? sourceStage(field) : "single";
   function render(text: string, field: string, limit = Infinity) {
+    const stage = stageOf(field);
     const expanded = text.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_, key: string) => {
       const entries = tables.filter((table) => Object.hasOwn(table, key));
       const parsed = figure.safeParse(entries.length === 1 ? entries[0]![key] : undefined);
-      const stage = mode === "staged" ? sourceStage(field) : "single";
       const count = counts.get(stage) ?? 0;
       if (!parsed.success || parsed.data.metric !== key || count >= MAX_REFERENCES) {
         errors.push("Invalid figure reference.");
@@ -153,5 +154,20 @@ export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "s
     if (expanded !== text && expanded.length > limit) errors.push(`Shorten the explanation to ${limit} characters including expanded figures.`);
     return expanded;
   }
-  return { render, errors, evidence };
+  // A claim stands or falls as a whole. Never keep the surrounding
+  // advice, evidence or reference cost of a line we could not substantiate.
+  function tryRender(text: string, field: string) {
+    if (text.length > EXPLANATION_CHARS) return undefined;
+    const stage = stageOf(field);
+    const count = counts.get(stage) ?? 0;
+    const before = errors.length;
+    const size = evidence.length;
+    const expanded = render(text, field, EXPLANATION_CHARS);
+    if (errors.length === before) return expanded;
+    errors.length = before;
+    evidence.length = size;
+    counts.set(stage, count);
+    return undefined;
+  }
+  return { render, tryRender, errors, evidence };
 }

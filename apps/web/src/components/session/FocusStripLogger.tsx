@@ -538,6 +538,8 @@ export function FocusStripLogger({
       ? "1RM"
       : "TM",
   );
+  const sessionNote = groups.flatMap((group) => group.items)
+    .find((item) => typeof item.meta?.coachSessionNote === "string")?.meta?.coachSessionNote;
   const skipRemainingRehab = async (reason: SkipReason) => {
     if (skipRehabPending || remainingRehab.length === 0) return;
     setSkipRehabPending(true);
@@ -588,6 +590,9 @@ export function FocusStripLogger({
       data-testid="focus-strip-logger"
       style={{ display: "grid", gap: 12, maxWidth: 560, marginInline: "auto" }}
     >
+      {typeof sessionNote === "string" && (
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, overflowWrap: "anywhere" }}>{sessionNote}</p>
+      )}
       {/* Compact, passive progress line. The old chrome here — an uppercase
           "WORKOUT PROGRESS" kicker, a row of section chips that only existed
           on rehab days, a full-width "Skip remaining rehab" panel and a

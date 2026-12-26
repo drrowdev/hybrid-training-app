@@ -573,11 +573,31 @@ describe("a change to the season the coach proposes", () => {
     expect(next.assumptions).toEqual(["a", "b"]);
     expect(next.tradeoffs).toHaveLength(30);
     expect(next.tradeoffs.at(-1)).toBe("new");
+    const renewed = ["t0", ...Array.from({ length: 12 }, (_, i) => `new${i}`)];
+    const repeated = stateWith(before, roadmap.roadmap, { id: "c", phases: [], tradeoffs: renewed });
+    expect(repeated.tradeoffs.slice(-renewed.length)).toEqual(renewed);
+    const detailed = Array.from({ length: 32 }, (_, i) => `Decision ${i}`);
+    expect(stateWith(before, roadmap.roadmap, { id: "c", phases: [], tradeoffs: detailed }).tradeoffs).toEqual(detailed);
     expect(stateWith(before, roadmap.roadmap, { id: "c", phases: [] }).tradeoffs).toEqual(before.tradeoffs);
   });
 });
 
 describe("a change to the season read by a second model", () => {
+  it("keeps the proposed targets and complete grounded reasons without offering an unverifiable claim", async () => {
+    const state = await carried();
+    const tradeoffs = Array.from({ length: 3 }, (_, i) => `${i}. ${"Compare this training week. ".repeat(17)}{{logged0}}. Only if comfortable.`);
+    const ask = askWith(reply(state, { tradeoffs: ["Do more because {{notInRecord}}.", ...tradeoffs] }));
+    const made = await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
+    if (made.status !== "proposed") throw new Error(made.status);
+    const { candidate, preview } = made.proposal;
+    const expected = tradeoffs.map((line) => line.replace("{{logged0}}", candidate.evidence![0]!.phrase));
+    expect(expected[0]!.length).toBeGreaterThan(500);
+    expect(candidate.tradeoffs).toEqual(expected);
+    expect(candidate.phases[0]!.targets).toEqual(JSON.parse(reply(state)).phases[0].targets);
+    expect(preview.lines.map(({ text }) => text)).toEqual(expect.arrayContaining(expected.map((line) => line.replace("2027-01-18", dayLabel("2027-01-18")))));
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   it("binds an adjustment to the actual week and the earlier and recent performance windows", async () => {
     const state = await carried();
     const ask = askWith(reply(state, { tradeoffs: ["You had {{logged0}}. Compare {{beforeBest0}} with {{recentBest0}}."], evidence: [{ value: 12345 }] }));

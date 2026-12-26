@@ -1,6 +1,6 @@
 import { addDaysISO } from "@hta/domain";
 import type { FollowUp } from "./coach-decisions";
-import { demandChanged } from "./events";
+import { demandChanged, relevantFrom } from "./events";
 import { absentWeek, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -197,11 +197,11 @@ const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${eve
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** What changed in the events that are still to come from `from` on, as sentences: an event added or moved, or removed or moved. Events ridden through (priority C) are not what a plan is for. */
 const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string): string[] => {
-  const keys = (facts: RoadmapFacts) => new Set(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map(eventKey));
+  const keys = (facts: RoadmapFacts) => new Set(facts.events.filter((event) => event.priority !== "C" && relevantFrom(event, from)).map(eventKey));
   const before = keys(earlier);
   const after = keys(later);
   // The level of what the coach says an event asks that the athlete wants to be built towards is what the plan is for, as the event is.
-  const chosen = (facts: RoadmapFacts) => new Map(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map((event) => [event.date, event.buildTo ?? "none"]));
+  const chosen = (facts: RoadmapFacts) => new Map(facts.events.filter((event) => event.priority !== "C" && relevantFrom(event, from)).map((event) => [event.date, event.buildTo ?? "none"]));
   const [levelThen, levelNow] = [chosen(earlier), chosen(later)];
   return [
     ...[...after].filter((key) => !before.has(key)).map((key) => `an event is added or moved: ${key}`),
@@ -285,7 +285,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
  */
 const carriedFacts = (facts: RoadmapFacts): RoadmapFacts => {
   const last = read(facts).at(-1);
-  return { ...facts, events: facts.events.filter((event) => event.date >= facts.start), ...(last ? { level: last } : {}) };
+  return { ...facts, events: facts.events.filter((event) => relevantFrom(event, facts.start)), ...(last ? { level: last } : {}) };
 };
 
 export type Revising = RoadmapChange & { candidate: RoadmapCandidate; because?: Because };
@@ -348,7 +348,11 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const head = headOf(roadmap);
   if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
   if (change.facts.start <= head.facts.start) return { committed: false, reason: "unchanged", detail: [`the plan does not start later than ${head.facts.start}`] };
-  const needs = [...eventChanges(head.facts, change.facts, change.facts.start), ...focusChanges(head.facts, change.facts), ...externalOwnershipChanges(head.facts, change.facts)];
+  // A goal that already passed its block boundary may have been dropped by
+  // an older roll. Its restoration from intake is not a new event.
+  const compared = change.facts.events.filter((event) => event.date >= head.facts.start ||
+    head.facts.events.some((prior) => prior.date === event.date));
+  const needs = [...eventChanges(head.facts, { ...change.facts, events: compared }, change.facts.start), ...focusChanges(head.facts, change.facts), ...externalOwnershipChanges(head.facts, change.facts)];
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
   if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
 

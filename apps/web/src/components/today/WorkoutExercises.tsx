@@ -140,11 +140,21 @@ function partRank(items: readonly PrescriptionItem[], match: (partId: string) =>
   return index < 0 ? Number.MAX_SAFE_INTEGER : index;
 }
 
-export function WorkoutExercises({ items, detailed = false, loadContext, onRemove }: {
+export function WorkoutExercises({ items: prescribed, detailed = false, loadContext, onRemove }: {
   items: PrescriptionItem[]; detailed?: boolean; loadContext?: WorkoutLoadContext;
   /** Adds a remove control to each movement row (summary view only). */
   onRemove?: (movementId: string) => void;
 }) {
+  const note = prescribed.find((item) => typeof item.meta?.coachSessionNote === "string")?.meta?.coachSessionNote;
+  // Issued ramps inherit the opening movement's metadata. Show the note once
+  // and keep it out of set comparisons so a three-set lift stays one row.
+  const items = typeof note === "string" ? prescribed.map((item) => {
+    const duplicate = item.notes?.trim() === note;
+    if (!duplicate && item.meta?.coachSessionNote !== note) return item;
+    const meta = { ...item.meta };
+    delete meta.coachSessionNote;
+    return { ...item, meta, notes: duplicate ? undefined : item.notes };
+  }) : prescribed;
   const { circuits, rest } = extractRoundCircuits(items);
   const groups = groupByMovementThenKind(rest);
   const authored = items.some((item) => typeof item.meta?.authoredPartId === "string");
@@ -181,6 +191,7 @@ export function WorkoutExercises({ items, detailed = false, loadContext, onRemov
     <Fragment key={`cardio-${index}`}>{renderCardio(item)}</Fragment>,
   ));
   return <div className={styles.groups} data-testid={detailed ? "workout-detail-preview" : "today-hero-preview"}>
+    {typeof note === "string" && <p className={styles.cardioCue} style={{ overflowWrap: "anywhere" }}>{note}</p>}
     {(authored ? [...blocks].sort((a, b) => a.rank - b.rank) : blocks).map((block) => block.node)}
   </div>;
 }

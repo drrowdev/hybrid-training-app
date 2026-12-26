@@ -7,7 +7,7 @@ import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readD
 import { strategyErrors } from "./prescriptions";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import { decisionReferences, type Conversation } from "./conversation";
-import { eventBrief } from "./events";
+import { eventBrief, isOngoingGoal, ongoingGoalBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { currentInterruption, interruptionForBrief } from "./interruption";
@@ -79,6 +79,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.planningWindow && `${HORIZON_GUIDANCE} Use the supplied weekly.ahead weekStart and until dates exactly. For a season ending midweek, use the final event date instead of Sunday.`,
     (weekly.decisionHistory || weekly.planningChecks) && "sameDecisionAs points to the same prescription in weekly (zero-based). Compare each week's own delivery, feedback and evidence. Older athlete statements are dated history; current corrections and restrictions take precedence.",
     weekly.postRace && RETURN_GUIDANCE,
+    weekly.reviewGoals && "For each reviewGoal, its first block has ended, not the goal. State the next emphasis or what to maintain from logged work, feedback and the remaining priorities. If evidence is incomplete say what to check. Do not assume a new block was accepted.",
     weekly.rebuildReview && REBUILD_GUIDANCE,
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. None logged is not proof of inactivity. Respect travel and feedback across sports. Optional work and matchedWithoutRest (sessions matching work but rest unverified) can inform adjustments, not progression. Progress requires a fulfilled dose and comparable measured performance, not completion or a single rating. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "Use weekly.reassess and planningChecks. For weeks entering detail, develop the block objective from completed training, comparable performances, feedback and fixed commitments. A simulated target is not a promise. Propose adjustments for approval only when warranted; otherwise keep the plan. Do not infer recovery or session frequency from minutes.",
@@ -186,7 +187,9 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
     input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
-  const near = head.facts.events.filter((event) => event.date <= horizon);
+  const ongoingGoals = head.facts.events.filter(isOngoingGoal).map(ongoingGoalBrief);
+  const reviewGoals = ongoingGoals.filter(({ blockThrough }) => blockThrough >= before.facts.start && blockThrough <= lived.asOf);
+  const near = head.facts.events.filter((event) => !isOngoingGoal(event) && event.date <= horizon);
   const preparation = eventPreparation(head.skeleton, near, head.doses ?? [], input.history, planningHorizon(start).detailUntil);
   const raceFigures = input.races?.flatMap((race) => race.figures) ?? [];
   const last = lived.weeks.at(-1);
@@ -211,6 +214,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.coachRunning && { running: input.coachRunning.training }),
         today: lived.asOf,
         planningWindow: planningHorizon(start),
+        ...(reviewGoals.length ? { reviewGoals } : {}),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
         ...(input.postRace ? { postRace: { ...input.postRace, review: returnReductions(input.postRace, head, input.planningChecks) } } : {}),
         ...(input.rebuildReview && !input.recordEnds ? { rebuildReview: input.rebuildReview } : {}),
@@ -245,7 +249,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         }),
         season: {
           ...(preparation.length ? { preparation } : {}),
-          events: head.facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
+          events: head.facts.events.filter((event) => !isOngoingGoal(event)).map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
+          ...(ongoingGoals.length ? { ongoingGoals } : {}),
           phases: outlook,
           ...(head.doses?.length ? { eventAsks: head.doses.filter((dose) => dose.event >= start && dose.event <= horizon).map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
         },

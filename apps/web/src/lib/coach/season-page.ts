@@ -3,7 +3,7 @@ import { withDays } from "./labels";
 import { seasonView } from "@/components/coach/coach-view";
 import { headOf, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
-import { courseText, eventName, TRI_LABEL } from "./events";
+import { courseText, eventName, TRI_LABEL, withOngoingGoals } from "./events";
 import { injuryName, type ActiveInjury } from "./injuries";
 import { commitmentListFromIntake, isExternallyProgrammed, notesFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
@@ -151,8 +151,9 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
     }];
   }) : [];
 
-  const races = head.facts.events.map((event, index): SeasonRaceView => ({
+  const races = withOngoingGoals(head.facts.events, intake, head.facts.start).map((event, index): SeasonRaceView => ({
     id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true, ...(event.horizon ? { horizon: true } : {}),
+    ...(event.horizon && event.date < today ? { blockEnded: true } : {}),
     course: event.triathlon ? `${TRI_LABEL[event.triathlon.distance]}: ${courseText(event.triathlon)}` : null,
     becomes: event.goal === true
       ? { eventKind: event.kind, ...(event.triathlon ? { triathlon: { distance: event.triathlon.distance, ...(event.triathlon.basis === "stated" ? { swimM: event.triathlon.swimM, bikeKm: event.triathlon.bikeKm, runKm: event.triathlon.runKm } : {}) } } : {}) }

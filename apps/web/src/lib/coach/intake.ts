@@ -6,6 +6,7 @@ import { avoidedAfter, avoidFromIntake, describeAbsence, describeLimit, describe
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import { resultEvidence, resultsOf } from "./activity-result";
+import { eventsFromIntake, isOngoingGoal, ongoingGoalBrief } from "./events";
 
 type Row = Record<string, unknown>;
 const pick = (source: Row, keys: string[]) => Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
@@ -224,7 +225,12 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   }
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
-  for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
+  const ongoing = new Map(eventsFromIntake(intake).filter(isOngoingGoal).map((event) => [event.date, ongoingGoalBrief(event)]));
+  for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) {
+    const goal = event.goal === true;
+    const data = goal && typeof event.date === "string" ? ongoing.get(event.date) : undefined;
+    add(goal ? "goal" : "race", data ?? pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours", "goal", "from"]), said(event));
+  }
   for (const result of resultsOf(intake)) add("activity_result", resultEvidence(result), result.date);
   for (const note of notesFromIntake(intake)) {
     const reportedOn = said(note);

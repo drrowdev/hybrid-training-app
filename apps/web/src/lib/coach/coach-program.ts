@@ -81,13 +81,14 @@ function sessionRow(session: PlanSession & { note?: string }, parts: readonly Co
   const converted = partsToAuthored(withoutLiftRamps(parts), catalog, () => `${at.ref}#${++counter}`);
   for (const problem of converted.problems) issues.push({ where: at.ref, code: problem.code, detail: problem.detail });
   if (converted.problems.length > 0 || converted.parts.length === 0) return { issues };
-  // Structured cardio views read effort, not item notes. Keep conditions for
-  // starting or stopping the workout alongside the interval instructions.
-  const [cardio] = converted.parts;
-  if (!basis.recorded && !basis.setElsewhere && (session.modality === "run" || session.modality === "bike") &&
-      converted.parts.length === 1 && cardio?.kind === "cardio") {
-    const cues = [session.note?.trim(), cardio.notes.trim()].filter(Boolean);
-    if (cues.length) cardio.effort = cardio.notes = [...new Set(cues)].join(" ");
+  const scheduled = !basis.recorded && !basis.setElsewhere;
+  const note = scheduled ? session.note?.trim() : undefined;
+  const [first] = converted.parts;
+  // Structured cardio views read effort, not item notes.
+  const standaloneEndurance = converted.parts.length === 1 && (session.modality === "run" || session.modality === "bike");
+  if (scheduled && first?.kind === "cardio" && (note || standaloneEndurance)) {
+    const cues = [note, first.notes.trim()].filter(Boolean);
+    if (cues.length) first.effort = first.notes = [...new Set(cues)].join(" ");
   }
   let compiled: ReturnType<typeof compileAuthoredWorkout>;
   try { compiled = compileAuthoredWorkout({ id: at.ref, name: at.title, weekday: at.dayIndex, parts: converted.parts }, catalog); }
@@ -97,6 +98,13 @@ function sessionRow(session: PlanSession & { note?: string }, parts: readonly Co
     meta: { coachSession: { weekStart: at.weekStart, day: at.day, minutes: session.minutes, intensity: session.intensity, modality: session.modality, ...basis, ...(at.proposalId ? { proposalId: at.proposalId } : {}) } },
     programRef: at.ref,
   };
+  // A movement's notes are repeated on every set/round, and the logger can
+  // start on an automatically added ramp. Keep the workout cue separate.
+  const [opening] = prescription.items;
+  if (opening && note && first?.kind !== "cardio" &&
+      !opening.cardioPlan?.segments?.some((segment) => segment.detail.trim() === note)) {
+    opening.meta = { ...opening.meta, coachSessionNote: note };
+  }
   const row: CoachProgramRow = { ref: at.ref, date: at.date, week_index: at.weekIndex, day_index: at.dayIndex, slot: at.slot, title: at.title, prescription, ...workoutClassification(prescription) };
   return { row, issues };
 }

@@ -137,7 +137,7 @@ describe("what a layout is held to", () => {
     expect(checkLayout(drafted(week({ Funday: [] })), facts()).ok).toBe(true);
   });
 
-  it("refuses minutes that are not a whole number from 5 to 480, the longest the app lets a long ride be, and accepts any session between", () => {
+  it("keeps the whole-minute limits for non-cycling sessions", () => {
     for (const minutes of [4, 481, 47.5, "45", null, 0, -30]) {
       expect(refusedWith(drafted(week({ Mon: [{ ...session("strength", 60), minutes }] }))), String(minutes)).toEqual(["Mon session 1: minutes are not a whole number from 5 to 480."]);
     }
@@ -1099,6 +1099,22 @@ describe("what each session of a layout is", () => {
     describe("a ride", () => {
       const ride = (minutes: number, over: Record<string, unknown> = {}) => ({ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: minutes * 60 }], ...over });
       const rideOn = (parts: unknown[], over: Record<string, unknown> = {}) => ({ ...lined(week({ Sat: [] })), Sat: [{ ...session("bike", 90, "easy"), parts, ...over }] });
+
+      it("DC-K4: longer rides round-trip through the calendar up to the logger limit, still respecting stated time", () => {
+        for (const minutes of [481, 540, 600]) {
+          const draft = rideOn([ride(minutes)], { minutes });
+          const { layout, warnings } = ok(draft);
+          expect(warnings.some((line) => line.includes(String(minutes)))).toBe(true);
+          const restored = layoutOf(JSON.parse(JSON.stringify(layout)));
+          if (!restored) throw new Error("Lost ride");
+          const row = weekToRows(restored, { today: WEEK, catalog, weekIndex: 0 }).rows.find((entry) => entry.day_index === 5);
+          expect(row?.prescription.items[0]?.durationMin).toBe(minutes);
+          expect(checked(draft, { sessionLimits: [{ modality: "bike", maxMinutes: 480 }] }).ok).toBe(false);
+          expect(checked(draft, { statedWeeklyMinutes: 480 }).ok).toBe(false);
+        }
+        expect(checked(rideOn([ride(301, { repeats: 2 })], { minutes: 600 })).ok).toBe(false);
+        expect(checked(rideOn([ride(600)], { minutes: 601 })).ok).toBe(false);
+      });
 
       it("is one cardio part on a cycling movement, and is kept with only the fields a part has", () => {
         const result = ok(rideOn([ride(90, { extra: "z".repeat(5000), notes: "Fuel early" })]));

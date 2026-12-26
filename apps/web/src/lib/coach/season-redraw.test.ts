@@ -185,6 +185,20 @@ describe("drawing the season again for events that changed", () => {
     expect(whole).toMatchObject({ status: "redrawn", redraw: { candidate: { phases: current } } });
   });
 
+  it("keeps citations on the replaced phase and the new event guide, not on inherited entries", async () => {
+    const accepted = structuredClone(state);
+    headOf(accepted.roadmap.roadmap).doses = [dose("2027-06-06", "Earlier guide.")];
+    const reply = JSON.parse(hyroxRedraw({ doses: [dose("2027-06-06", "Not kept: {{runMean0}}."), dose("2027-04-23", "Compare {{strengthMean0}}.")] }));
+    reply.phases[1].objective = "Ease back after {{runMean0}}.";
+    const result = await redraw(asking(JSON.stringify(reply)), { state: accepted });
+    if (result.status !== "redrawn") throw new Error(result.status);
+    const { phases, evidence, doses } = result.redraw.candidate;
+    const index = phases.findIndex((phase) => phase.id === "n2");
+    expect(evidence).toMatchObject([{ field: `phases.${index}.objective`, metric: "runMean0" }, { field: "doses.1.why", metric: "strengthMean0" }]);
+    expect(phases[index]!.objective).toContain(evidence![0]!.phrase);
+    expect(doses![1]!.why).toContain(evidence![1]!.phrase);
+  });
+
   it("draws a season that ends on a later event, or on an earlier one, which the phases it replaces do not", async () => {
     const last = current.at(-1)!;
     const ride: Tell = { kind: "add-event", name: "Ride", date: "2027-09-04", eventKind: "ride", priority: "B" };
@@ -227,11 +241,37 @@ describe("drawing the season again for events that changed", () => {
     for (const [what, text] of unusableRedraws()) expect(await redraw(asking(text, 0.07)), what).toEqual({ status: "failed", code: "not_read", costUsd: 0.07 });
   });
 
-  it("keeps of what the coach said of the change a few short sentences, and the weeks the season was worked out from whatever day the export is of", async () => {
-    const wordy = await redraw(asking(hyroxRedraw({ tradeoffs: Array.from({ length: 9 }, (_, index) => `${index}${"x".repeat(600)}`), assumptions: ["Fine.", 5, { no: 1 }] })));
+  it("DC-K4: keeps a transfer's targets and whole explanations when dated figures expand beyond 500 characters", async () => {
+    const external = applyTell(intake, { kind: "external-program", modality: "run", days: ["Tue"] }, AS_OF);
+    const accepted = { intake: external, shared: true, roadmap: roadmapFor(external, { externalRuns: true }) };
+    const phases = phasesFrom(headOf(accepted.roadmap.roadmap).intents, head.facts.start).map((phase) =>
+      ({ ...phase, targets: { ...phase.targets, run: 60 } }));
+    const commitment = { modality: "strength", metric: "minutes", minimum: 20, timing: "weekly",
+      why: "Retain practice.", expected: "Maintain strength.", review: "Check the next session.", tradeoff: "Compare {{strengthMean0}}." };
+    const tradeoffs = Array.from({ length: 13 }, (_, i) => i < 4
+      ? `${i}: ${"Compare like weeks. ".repeat(22)}{{strengthMean0}}. Only if comfortable.` : `Reason ${i}.`);
+    const ask = asking(JSON.stringify({ phases: [{ ...phases[0], commitments: [commitment] }, ...phases.slice(1)], tradeoffs }));
+    const tells: Tell[] = [{ kind: "clear-external-program", modality: "run" }];
+    const shown = await readChanges({ raw, state: accepted, tells, said: "Plan running too.", askRedraw: ask });
+    if (shown.status !== "read" || !shown.redraw) throw new Error(`No transfer: ${shown.status}`);
+    const { candidate } = shown.redraw;
+    const phrase = JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.garmin.figures.strengthMean0.phrase;
+    expect(candidate.tradeoffs).toEqual(tradeoffs.map((line) => line.replace("{{strengthMean0}}", phrase)));
+    expect(candidate.tradeoffs![0]!.length).toBeGreaterThan(500);
+    expect(candidate.phases[0]!.commitments).toEqual([{ ...commitment, tradeoff: `Compare ${phrase}.` }]);
+    expect(candidate.evidence?.map(({ field }) => field)).toEqual(["phases.0.commitments.0.tradeoff", "tradeoffs.0", "tradeoffs.1", "tradeoffs.2", "tradeoffs.3"]);
+    const applied = applyReply({ raw, state: accepted, tells, basis: shown.considered.basis, redraw: shown.redraw });
+    if (applied.status !== "ready" || !applied.considered.revised) throw new Error(applied.status);
+    expect(headOf(applied.considered.revised.roadmap).intents.map((phase) => phase.targets)).toEqual(phases.map((phase) => phase.targets));
+    expect(applied.considered.revised.tradeoffs).toEqual(candidate.tradeoffs);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it("keeps complete explanations and the weeks the season was worked out from whatever day the export is of", async () => {
+    const tradeoffs = Array.from({ length: 9 }, (_, index) => `${index}${"x".repeat(600)}`);
+    const wordy = await redraw(asking(hyroxRedraw({ tradeoffs, assumptions: ["Fine.", 5, { no: 1 }] })));
     if (wordy.status !== "redrawn") throw new Error("not redrawn");
-    expect(wordy.redraw.candidate.tradeoffs).toHaveLength(6);
-    expect(wordy.redraw.candidate.tradeoffs!.every((saying) => saying.length === 500)).toBe(true);
+    expect(wordy.redraw.candidate.tradeoffs).toEqual(tradeoffs);
     expect(wordy.redraw.candidate.assumptions).toEqual(["Fine."]);
     // What the athlete did lately is read from the season and not from the day's export, which is a week on a day later.
     const weeksSent = async (day: string) => { const ask = asking(hyroxRedraw()); await redraw(ask, { raw: syntheticExport({ asOf: day }) }); return sentTo(ask).recentWeeksMinutes.weeks; };

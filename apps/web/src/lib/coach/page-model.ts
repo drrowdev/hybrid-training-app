@@ -3,7 +3,7 @@ import { aheadView, effortView, failureText, lastWeekView, MODALITIES, SWIM_OFFE
 import { headOf, type Revision } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
-import { eventName } from "./events";
+import { eventName, isOngoingGoal } from "./events";
 import { isExternallyProgrammed, noteKey, notesFromIntake, watchRulesFromIntake } from "./intake";
 import { resultsOf } from "./activity-result";
 import { datedWeeksByModality } from "./skeleton-plan";
@@ -79,7 +79,7 @@ export function seasonInputOf(state: RoadmapState | null, today: string): Season
     phases.push({ role: kind, from: weeks[i]!.weekStart, until: weeks[j]!.weekStart, objective: objectiveLine(intent?.objective ?? "") });
     i = j + 1;
   }
-  const events = head.facts.events.map((event) => ({ name: eventName(event), date: event.date }));
+  const events = head.facts.events.filter((event) => !isOngoingGoal(event)).map((event) => ({ name: eventName(event), date: event.date }));
   return { weeks: weeks.map(({ weekStart, total }) => ({ weekStart, total })), phases, events, today };
 }
 

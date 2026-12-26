@@ -104,6 +104,22 @@ export function eventBrief(event: Pick<TrainingEvent, "kind" | "triathlon" | "go
   return { ...goal, legs, course: { distance: TRI_LABEL[tri.distance], swimMetres: tri.swimM, rideKm: tri.bikeKm, runKm: tri.runKm, from: tri.basis === "stated" ? "stated by the athlete" : "the standard lengths of this distance" } };
 }
 
+/** Only the first block ends on this date. Keep it for editing and review, not as a race or deadline. */
+export const isOngoingGoal = (event: Pick<TrainingEvent, "goal" | "horizon">) => event.goal === true && event.horizon === true;
+export const relevantFrom = (event: TrainingEvent, start: string) => isOngoingGoal(event) || event.date >= start;
+
+export function ongoingGoalBrief(event: TrainingEvent) {
+  return { name: eventName(event), kind: event.kind, priority: event.priority, ...eventBrief(event), blockThrough: event.date };
+}
+
+/** Older weekly rolls removed a goal from the plan when its first block ended.
+ * Restore the stated objective for planning without rewriting past prescriptions. */
+export function withOngoingGoals(events: readonly TrainingEvent[], intake: Row, start: string): readonly TrainingEvent[] {
+  const missing = eventsFromIntake(intake).filter((goal) => isOngoingGoal(goal) && goal.date < start &&
+    !events.some((event) => event.date === goal.date));
+  return missing.length ? [...events, ...missing].sort((a, b) => a.date.localeCompare(b.date)) : events;
+}
+
 /** The events the plan is built towards: those of priority A or B, a goal among them. The last of them is where the plan ends. */
 export const plannedEvents = <T extends Pick<TrainingEvent, "priority">>(events: readonly T[]): T[] => events.filter((event) => event.priority !== "C");
 /** The ones of them that are raced, with a race day, a taper before it and a recovery after it. A goal is a date to be ready by, and has none of them. */

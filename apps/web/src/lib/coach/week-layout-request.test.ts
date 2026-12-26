@@ -1036,6 +1036,20 @@ describe("laying out the coming week on request", () => {
     const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings;
     const heldRun = (...days: string[]) => answer({ Wed: [], Fri: [], ...Object.fromEntries(days.map((day) => [day, [{ ...session("run", 45), held: true }]])) });
 
+    it("DC-K4: repairs a third program workout before offering a day with a reserved run", async () => {
+      const run = { ...session("run", 45), held: true };
+      const ride = session("bike", 30, "easy");
+      const lift = session("strength", 40);
+      let attempt = 0;
+      const context = await setup({ intake: elsewhere, reply: async () => result(answer({
+        Wed: ++attempt === 1 ? [lift, ride, run] : [lift, run], Fri: [run], Sun: attempt === 1 ? [] : [ride],
+      })) });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      const [offer] = await context.replies.weekProposals("1970-01-01", 10);
+      expect(offer?.layout.days.Wed.map((s) => s.modality)).toEqual(["strength", "run"]);
+      expect(offer?.layout.days.Sun[0]?.modality).toBe("bike");
+    });
+
     it("is a run of theirs only on a day they run: the days are the ones the athlete said, and the brief gives the coach the same days", async () => {
       const both = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed", "Fri")) });
       expect(await weekLayoutRequest(both.deps)).toEqual({ status: 200, body: { kind: "made" } });

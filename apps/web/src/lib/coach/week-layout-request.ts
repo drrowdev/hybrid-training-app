@@ -2,6 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
+import { withOngoingGoals } from "./events";
 import { activeBlock, blockPosition, blockWeeksOf, MIN_BLOCK_WEEKS, readBlock } from "./block";
 import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
@@ -118,7 +119,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   }
 
   // The week is the plan's first: when its seventh day has gone by the week's note is due and the plan has no week to lay out, and a run on a schedule lays out only a week that has not begun.
-  const head = headOf(state.roadmap.roadmap);
+  const current = headOf(state.roadmap.roadmap);
+  const head = { ...current, facts: { ...current.facts, events: withOngoingGoals(current.facts.events, state.intake, current.facts.start) } };
   const weekStart = head.facts.start;
   if (deps.scheduled && seasonOver(head, today)) return { status: 200, body: { kind: "nothing_new" } };
   if (deps.scheduled && noteWritable(head, today)) return { status: 200, body: { kind: "failed", code: "note_due" } };
@@ -386,7 +388,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     });
     if (!checked.ok) return { ok: false as const, code: "refused" as const, reasons: checked.reasons };
     checked.layout.runBasis = runBasisOf(state.intake, weekStart);
-    const { skipped } = weekToRows(checked.layout, { today, catalog: checking, weekIndex: 0 });
+    // A reserved run occupies a program slot at acceptance, unlike an issued swim.
+    const { skipped } = weekToRows(checked.layout, { today, catalog: checking, weekIndex: 0,
+      cardioSlug: (kind) => checking.find((entry) => entry.modality === kind)?.slug });
     const failures = skipped.filter((entry) => entry.reason === "cannot_build" || (entry.reason === "no_parts" && entry.modality !== "mobility"));
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(checked.layout.days, pool)];
