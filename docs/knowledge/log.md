@@ -7452,3 +7452,14 @@ The season now sees issued swims in its detail window. A checked first
 draft retains its warnings on timeout. Offline replay preserved the run
 intervals through two simulated calendar weeks; it does not establish new
 model judgement or validate a live athlete's plan.
+
+## [2026-12-26] decision | Leave enough time for a season rewrite
+
+DC-K4, DC-R3. Two optional running redraw corrections ran out of time
+with 59 and 65 seconds remaining. Use the existing 75-second season
+correction allowance for a second full draft when the first is usable.
+Missing targets still require repair or the transfer stays unapplied.
+The next synthetic season included the six scheduled swims. Its first
+weekly layout used prose for station loads and needed a second call.
+Circuit and standalone movements now share the same optional load format;
+the parser still rejects ambiguous weights.

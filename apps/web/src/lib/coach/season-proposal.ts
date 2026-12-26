@@ -43,7 +43,7 @@ import { bindPrescriptions, decisionSections, primaryDecisions, strategyErrors }
 import type { DayLabel } from "@/components/coach/coach-view";
 
 // Keep enough time for a full rewrite, not just the start of one.
-const MIN_WEEKLY_CORRECTION_MS = 75_000;
+export const MIN_SEASON_CORRECTION_MS = 75_000;
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
@@ -656,7 +656,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
     const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
       basis === "calculated" && !decision.tradeoff && decision.from);
-    const timeForCorrection = input.correctionDeadline === undefined || input.correctionDeadline - Date.now() >= MIN_WEEKLY_CORRECTION_MS;
+    const timeForCorrection = input.correctionDeadline === undefined || input.correctionDeadline - Date.now() >= MIN_SEASON_CORRECTION_MS;
     if (prescription && (!repair || patchedFirst) && (timeForCorrection || contradictory) && needsCorrection(prescription, stage || adjustment ? head : undefined)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };

@@ -17,7 +17,7 @@ import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord } from "./reply-view";
 import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
-import { proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } from "./season-proposal";
+import { MIN_SEASON_CORRECTION_MS, proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } from "./season-proposal";
 import { STAGE_TOKENS, STRATEGY_RESUME_TOKENS, type SeasonStage } from "./season-stages";
 import { scheduleKey } from "./prescription-review";
 import { resultsOf } from "./activity-result";
@@ -289,7 +289,10 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   // Drawing the season again is the long call, as a change the coach proposes in a note is: it has the time the request has left, is asked once, and is not asked for when too little is left.
   const askRedraw: Ask = async (call) => {
     const left = deadline - Date.now();
-    if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little of the request is left to draw the season again.");
+    // A checked redraw can stand on its own. Don't start a second full season
+    // with only enough time for a small edit. Missing targets still need repair.
+    const optionalRewrite = !retrySeason && call.stage === "correction" && call.correction;
+    if (left < (optionalRewrite ? MIN_SEASON_CORRECTION_MS : MIN_PROPOSAL_MS)) throw new CoachProviderError("timeout", "Too little of the request is left to draw the season again.");
     return askUntil(deadline, deps.ask)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
   };
   let origin: Awaited<ReturnType<typeof assessmentOrigin>> = null;

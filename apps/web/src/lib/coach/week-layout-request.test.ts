@@ -728,7 +728,11 @@ describe("laying out the coming week on request", () => {
     }
   });
 
-  it.each([true, false])("DC-K4: on a correction timeout only a complete handoff can stand (complete: %s)", async (complete) => {
+  it.each([
+    { complete: true, seconds: 60, retry: false },
+    { complete: true, seconds: 115, retry: true },
+    { complete: false, seconds: 60, retry: true },
+  ])("DC-K4: only a checked handoff can stand without a correction (complete: $complete, $seconds seconds left)", async ({ complete, seconds, retry }) => {
     const external = { ...intake, runSchedule: { source: "Club", days: ["Tue", "Sun"], provenance: "reported" } };
     const context = await setup({ intake: external });
     await context.store.saveState({ intake: external, roadmap: roadmapFor(external, { externalRuns: true }) });
@@ -739,12 +743,12 @@ describe("laying out the coming week on request", () => {
       if (!complete) delete phase.targets.run;
     }
     const stages: (string | undefined)[] = [];
-    const change = await changeRequest({ ...context.deps, day: (ymd) => ymd, ask: async (_config, call) => {
+    const change = await changeRequest({ ...context.deps, deadline: Date.now() + seconds * 1000, day: (ymd) => ymd, ask: async (_config, call) => {
       stages.push(call.stage);
       if (call.stage === "correction") throw new CoachProviderError("timeout", "No time left");
       return result(JSON.stringify({ id: "transfer", phases }));
     } }, { tells: [{ kind: "clear-run-schedule" }] });
-    expect(stages).toEqual(["proposal", "correction"]);
+    expect(stages).toEqual(retry ? ["proposal", "correction"] : ["proposal"]);
     expect(change.body.kind).toBe(complete ? "applied" : "blocked");
     if (complete) expect(change.body.lines).toContainEqual(expect.objectContaining({ tone: "warn" }));
     else expect((await context.store.state())!.intake).toEqual(external);
