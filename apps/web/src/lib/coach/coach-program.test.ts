@@ -198,6 +198,19 @@ describe("the sessions of one accepted week", () => {
     });
   });
 
+  it("DC-K4: a conditional run keeps both the decision to start and the effort cue on the scheduled workout", () => {
+    const condition = "Only run if the earlier outing felt normal.";
+    const cue = "Keep a conversational effort.";
+    const parts: CoachPart[] = [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", notes: cue,
+      intervals: [{ label: "Easy", effort: "easy", seconds: 2700 }] }];
+    const item = (note?: string) => weekToRows(laid({ Sat: [made("run", "Long run", { note, parts })] }), options)
+      .rows[0]!.prescription.items[0]!;
+    expect(item(condition)).toMatchObject({ notes: `${condition} ${cue}`, cardioPlan: { effort: `${condition} ${cue}` },
+      meta: { intervals: [{ effort: "easy", target: { seconds: 2700 } }] } });
+    expect(item(cue).cardioPlan?.effort).toBe(cue);
+    expect(item().cardioPlan?.effort).toBe(cue);
+  });
+
   it("writes a ride that is one cardio part as a cardio workout, and leaves out the same ride written as steps (varying only the detail)", () => {
     const ride: CoachPart[] = [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 5400 }] }];
     const written = weekToRows(laid({ Sat: [made("bike", "Long ride", { minutes: 90, parts: ride })] }), options);

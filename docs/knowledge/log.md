@@ -7463,3 +7463,14 @@ The next synthetic season included the six scheduled swims. Its first
 weekly layout used prose for station loads and needed a second call.
 Circuit and standalone movements now share the same optional load format;
 the parser still rejects ambiguous weights.
+
+## [2026-12-26] evidence | Conditional runs reach the workout
+
+DC-K4, DC-R3. In a matched synthetic trial, a missed midweek run followed
+by a comfortable or unusually hard outing produced the same planned
+minutes. Only the harder arm made Saturday conditional on Wednesday
+feeling normal. That condition was on the proposal, not the workout.
+Keep both the session and interval cues in the structured run or ride.
+Recompiled eight runs with unchanged intervals. Verified the conditional
+run in the Today and logger components at 375 and 1280 pixels. This shows
+a change in instructions, not a difference in scheduled volume.

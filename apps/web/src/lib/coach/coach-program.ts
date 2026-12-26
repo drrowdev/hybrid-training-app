@@ -75,12 +75,20 @@ function withWarmups(items: Prescription["items"], converted: ReturnType<typeof 
 }
 
 /** One session of the coach's as a workout the app can run: its exercises converted by the app's own range and load rules. A session that cannot be built says why and is not guessed. */
-function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[], basis: Basis = {}): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
+function sessionRow(session: PlanSession & { note?: string }, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[], basis: Basis = {}): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
   const issues: CoachProgramIssue[] = [];
   let counter = 0;
   const converted = partsToAuthored(withoutLiftRamps(parts), catalog, () => `${at.ref}#${++counter}`);
   for (const problem of converted.problems) issues.push({ where: at.ref, code: problem.code, detail: problem.detail });
   if (converted.problems.length > 0 || converted.parts.length === 0) return { issues };
+  // Structured cardio views read effort, not item notes. Keep conditions for
+  // starting or stopping the workout alongside the interval instructions.
+  const [cardio] = converted.parts;
+  if (!basis.recorded && !basis.setElsewhere && (session.modality === "run" || session.modality === "bike") &&
+      converted.parts.length === 1 && cardio?.kind === "cardio") {
+    const cues = [session.note?.trim(), cardio.notes.trim()].filter(Boolean);
+    if (cues.length) cardio.effort = cardio.notes = [...new Set(cues)].join(" ");
+  }
   let compiled: ReturnType<typeof compileAuthoredWorkout>;
   try { compiled = compileAuthoredWorkout({ id: at.ref, name: at.title, weekday: at.dayIndex, parts: converted.parts }, catalog); }
   catch (error) { return { issues: [...issues, { where: at.ref, code: "cannot_compile", detail: error instanceof Error ? error.message : "The session could not be built." }] }; }
@@ -158,7 +166,7 @@ export function weekToRows(layout: WeekLayout, options: {
     buildable.forEach(({ session, parts, title, basis, linkSessionId }, index) => {
       const slot = buildable.length === 1 ? "single" : index === 0 ? "am" : "pm";
       const ref = `coach:${layout.weekStart}:${day}:${slot}`;
-      const built = sessionRow({ modality: session.modality, title, minutes: session.minutes, intensity: session.intensity }, parts,
+      const built = sessionRow(session, parts,
         { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog, basis);
       if (built.row) rows.push(linkSessionId ? { ...built.row, linkSessionId } : built.row);
       else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
