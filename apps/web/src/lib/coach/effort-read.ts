@@ -27,13 +27,15 @@ export async function askedEfforts(
   if (activities.error || sessions.error || marks === null) return null;
   const ids = (sessions.data ?? []).flatMap((row) => (isRow(row) && typeof row["id"] === "string" ? [row["id"]] : []));
   const none = { data: [] as unknown[], error: null };
-  const [cardio, sets] = ids.length === 0 ? [none, none] : await Promise.all([
+  const [cardio, sets, planned] = ids.length === 0 ? [none, none, none] : await Promise.all([
     own.from("cardio_logs").select("session_id, modality, duration_sec, strava_activity_id, external_source").in("session_id", ids),
     own.from("set_logs").select("session_id").in("session_id", ids),
+    own.from("planned_sessions").select("completed_session_id, prescription").eq("user_id", userId).gte("created_at", since)
+      .is("skipped_at", null).not("prescription->meta->coachSession->>matchAfter", "is", null).limit(READ_LIMIT),
   ]);
-  if (cardio.error || sets.error) return null;
+  if (cardio.error || sets.error || planned.error) return null;
   return effortAsks({
-    activities: activities.data ?? [], sessions: sessions.data ?? [], cardio: cardio.data ?? [], sets: sets.data ?? [],
+    activities: activities.data ?? [], sessions: sessions.data ?? [], cardio: cardio.data ?? [], sets: sets.data ?? [], planned: planned.data ?? [],
     marked: new Set(marks.map((mark) => mark.activityId)), timeZone, today, ...(rules ? { rules } : {}), ...(limit !== undefined ? { limit } : {}),
   });
 }

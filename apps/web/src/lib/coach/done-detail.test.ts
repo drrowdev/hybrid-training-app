@@ -67,18 +67,28 @@ describe("what the record holds of a strength session they did", () => {
 describe("what the record holds of a run, a ride or a swim they did", () => {
   it("is the watch's distance, the seconds it moved for and the heart rate it averaged, in whole figures", () => {
     const export_ = raw({ garmin_activities: [activity(1)] });
-    expect(doneDetailOf(export_, only(export_))).toEqual({ cardio: { distanceM: 5080, seconds: 1880, avgHr: 146 } });
+    expect(doneDetailOf(export_, only(export_))).toEqual({ cardio: { distanceM: 5080, seconds: 1880, timeBasis: "moving", avgHr: 146 } });
   });
 
   it("is the time the watch ran when it gave no moving time, and leaves out what it gave none of", () => {
     const export_ = raw({ garmin_activities: [activity(1, { summary: {}, distance_m: 0 })] });
-    expect(doneDetailOf(export_, only(export_))).toEqual({ cardio: { seconds: 1900 } });
+    expect(doneDetailOf(export_, only(export_))).toEqual({ cardio: { seconds: 1900, timeBasis: "recorded" } });
   });
 
   it("reads each activity of a day on its own: two runs are two details", () => {
     const export_ = raw({ garmin_activities: [activity(1, { duration_s: 1500, distance_m: 4200, summary: {} }), activity(2, { started_at: "2027-01-18T16:00:00Z", duration_s: 2580, distance_m: 7300, summary: {} })] });
     const details = sourcesOf(export_).map((source) => doneDetailOf(export_, source));
-    expect(details).toEqual([{ cardio: { distanceM: 4200, seconds: 1500 } }, { cardio: { distanceM: 7300, seconds: 2580 } }]);
+    expect(details).toEqual([{ cardio: { distanceM: 4200, seconds: 1500, timeBasis: "recorded" } }, { cardio: { distanceM: 7300, seconds: 2580, timeBasis: "recorded" } }]);
+  });
+
+  it.each(["run", "swim"] as const)("DC-K4: incomplete %s distances cannot support a whole-session pace", (modality) => {
+    const data = raw({ sessions: [session("s1", { duration_min: 35 })], cardio_logs: [
+      { session_id: "s1", modality, duration_sec: 1500, distance_km: "1.250" },
+      { session_id: "s1", modality, duration_sec: 600, distance_km: null },
+    ] });
+    const detail = doneDetailOf(data, only(data));
+    const seen = coachSessionOf({ modality, minutes: 35, detail });
+    expect(seen.cardio).toEqual({ seconds: 2100, timeBasis: "recorded" });
   });
 
   it("is what the app's cardio log holds for a cardio session the watch did not record", () => {
@@ -86,16 +96,16 @@ describe("what the record holds of a run, a ride or a swim they did", () => {
     const source = only(export_);
     // Held on its own, an app session of one sport's cardio is that sport.
     expect(source.modality).toBe("run");
-    expect(doneDetailOf(export_, source)).toEqual({ cardio: { distanceM: 6500, seconds: 2400, avgHr: 152 } });
+    expect(doneDetailOf(export_, source)).toEqual({ cardio: { distanceM: 6500, seconds: 2400, timeBasis: "recorded", avgHr: 152 } });
     const two = raw({ sessions: [session("s1")], cardio_logs: [{ session_id: "s1", modality: "run", duration_sec: 600, distance_km: 1, avg_hr_bpm: 140 }, { session_id: "s1", modality: "run", duration_sec: 1200, distance_km: 3, avg_hr_bpm: 150 }] });
-    expect(doneDetailOf(two, { ...only(two), modality: "run" })).toEqual({ cardio: { distanceM: 4000, seconds: 1800 } });
+    expect(doneDetailOf(two, { ...only(two), modality: "run" })).toEqual({ cardio: { distanceM: 4000, seconds: 1800, timeBasis: "recorded" } });
   });
 
   it("is a swim's distance in metres and the time it moved for, and a ride's distance and heart rate", () => {
     const swum = raw({ garmin_activities: [activity(1, { sport: "lap_swimming", distance_m: 1500, duration_s: 2000, summary: { movingDuration: 1800 } })] });
-    expect(doneDetailOf(swum, only(swum))).toEqual({ cardio: { distanceM: 1500, seconds: 1800 } });
+    expect(doneDetailOf(swum, only(swum))).toEqual({ cardio: { distanceM: 1500, seconds: 1800, timeBasis: "moving" } });
     const rode = raw({ garmin_activities: [activity(1, { sport: "cycling", distance_m: 20000, duration_s: 3600, summary: { averageHR: 130 } })] });
-    expect(doneDetailOf(rode, only(rode))).toEqual({ cardio: { distanceM: 20000, seconds: 3600, avgHr: 130 } });
+    expect(doneDetailOf(rode, only(rode))).toEqual({ cardio: { distanceM: 20000, seconds: 3600, timeBasis: "recorded", avgHr: 130 } });
   });
 
   it("is nothing for a kind of session that has no figures to show", () => {

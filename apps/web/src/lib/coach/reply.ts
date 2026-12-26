@@ -524,8 +524,9 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
     for (;;) {
       const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, retryRunning, conversation: input.conversation });
       if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
-      // Only a complete, checked revision can survive an optional correction timeout.
-      if (first && redrawn.status === "failed" && redrawn.code === "timeout") {
+      // Only a complete, checked revision can survive an unusable optional correction.
+      if (first && (redrawn.status === "failed" || redrawn.status === "refused")) {
+        console.warn(JSON.stringify({ event: "coach_redraw_correction_unusable", code: redrawn.status === "failed" ? redrawn.code : redrawn.status }));
         return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
       }
       if (redrawn.status !== "redrawn") return finish(considered);

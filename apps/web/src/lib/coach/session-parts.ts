@@ -3,7 +3,7 @@ import {
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
-import { perImplementLoad } from "./layout-detail";
+import { perImplementLoad, WORKOUT_CUE_CHARS } from "./layout-detail";
 import type { Day, PlanSession, CoachPlan } from "./plan-eval";
 import { triggeredBy, type MovementFacts, type Trigger } from "./triggers";
 
@@ -163,7 +163,7 @@ export function partsToAuthored(
       out.push({
         id: newId(), kind: "cardio", movementId: entry.id, modality, intensity: part.intensity,
         repeats: Number.isInteger(part.repeats) && part.repeats! > 0 ? part.repeats! : 1, intervals,
-        notes: typeof part.notes === "string" ? part.notes.slice(0, 500) : "",
+        notes: typeof part.notes === "string" ? part.notes.slice(0, WORKOUT_CUE_CHARS) : "",
       });
     }
   }

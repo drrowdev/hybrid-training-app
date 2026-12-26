@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { addDaysToYmd } from "../dates";
-import { headOf } from "./accepted-roadmap";
+import { headOf, phasesFrom } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { aheadOf, applyReply, basisOf, consider, MAX_SHOWN_WEEKS, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
+import { aheadOf, applyReply, basisOf, consider, MAX_SHOWN_WEEKS, NO_EVENT, NOT_ENOUGH_TRAINING, readChanges, readReply, REDRAW_FAILED, toldFacts } from "./reply";
 import { DETAIL_WEEKS } from "./planning-horizon";
 import { AS_OF, events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
@@ -23,6 +23,31 @@ const asking = (text: string, costUsd?: number) => vi.fn<Ask>(async () => result
 const reading = (changes: unknown[], unclear: string[] = []) => JSON.stringify({ changes, unclear });
 
 describe("what a reply comes to for the season (DC-K4: the athlete's word moves a default, in the open)", () => {
+  it.each(["repaired", "unchanged", "unreadable"])("DC-K4: revisits a first running event with no planned running, without forcing a dose (%s)", async (repair) => {
+    const date = "2027-04-18";
+    const goals = { goals: { events: [{ name: "Spring ride", kind: "ride", date, priority: "A", provenance: "reported" }] } };
+    const record = syntheticExport({ asOf: AS_OF, noRunsFrom: "2026-01-01" });
+    const accepted = roadmapFor(goals, { raw: record });
+    const head = headOf(accepted.roadmap);
+    const phases = structuredClone(phasesFrom(head.intents, head.facts.start));
+    for (const phase of phases) delete phase.targets.run;
+    const askRedraw = vi.fn<Ask>(async (call) => {
+      if (call.stage === "correction" && repair === "unreadable") return result("incomplete");
+      return result(JSON.stringify({ id: "spring", phases: call.stage === "correction" && repair === "repaired"
+        ? phases.map((phase) => ({ ...phase, targets: { ...phase.targets, run: 20 } })) : phases }));
+    });
+    const outcome = await readChanges({ raw: record, state: state({ intake: goals, roadmap: accepted }),
+      tells: [{ kind: "remove-event", date }, { kind: "add-event", eventKind: "run", name: "First 10K", date, priority: "A", distanceKm: 10 }],
+      said: "Replace the ride with my first 10K.", askRedraw });
+    expect(askRedraw).toHaveBeenCalledTimes(2);
+    expect(askRedraw.mock.calls[1]![0].prepared.payload.brief?.training).toMatchObject({
+      prescription: { missingPreparation: [{ event: date, modality: "run" }] },
+    });
+    if (outcome.status !== "read" || !outcome.considered.revised) throw new Error("Expected a reviewable season");
+    expect(headOf(outcome.considered.revised.roadmap).skeleton.weeks.some((week) => week.minutes.run > 0)).toBe(repair === "repaired");
+    expect(outcome.considered.warnings.some((line) => line.includes(date) && /running/i.test(line))).toBe(repair !== "repaired");
+  });
+
   it("is the next revision of the season, with the weeks ahead as they would be against what they are, when it changes what the weeks hold", () => {
     const considered = consider({ raw, intake, roadmap, tells: [trip], today: AS_OF });
     expect(considered.effect).toBe("revision");

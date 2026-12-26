@@ -7,6 +7,7 @@ import { unavailableOn, unavailableShare } from "./limits";
 import { activeEvents } from "./practice";
 import { eventLegs } from "./events";
 import { loggedSessionOf } from "./layout-lived";
+import type { DoneCardio } from "./done-before";
 import { decisionsFor, decisionSessions, discretionarySports, loggedSession, phaseChecks, redundantMinutes, scheduledSessions, sessionCheck, strengthDetailDue, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
 import { marksFromExport, statedEffort } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
@@ -23,23 +24,27 @@ import { completedWork, scheduledStrength, strengthComparison } from "./strength
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
 
-type Completed = DecisionSession & { date: string; seconds?: number; effort?: DecisionEvidence };
+type Completed = DecisionSession & { date: string; cardio?: DoneCardio; effort?: DecisionEvidence };
 
 function responseFor(decision: Commitment, logged: Completed[]) {
   const mine = decisionSessions(decision, logged);
   const longest = decision.metric === "supportMinutes" ? mine.toSorted((a, b) => b.minutes - a.minutes)[0] : undefined;
   return mine.flatMap<DecisionEvidence>((session) => {
-    const { date, metres, seconds, exercises, effort } = session;
+    const { date, metres, cardio, exercises, effort } = session;
     if (session === longest || (decision.slug && !exercises?.some((exercise) => exercise.slug === decision.slug))) return [];
     const evidence: DecisionEvidence[] = effort ? [effort] : [];
-    if (metres && seconds) evidence.push({ date, basis: "measured", distanceM: metres, seconds });
+    if (metres && cardio?.seconds) evidence.push({ date, basis: "measured", distanceM: metres, seconds: cardio.seconds, timeBasis: cardio.timeBasis });
     for (const { slug, sets } of exercises ?? []) {
       if (decision.slug && decision.slug !== slug) continue;
       for (const { reps, kg, n, metres, seconds } of sets) {
         if (reps || metres || seconds || kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, metres, seconds, n });
       }
     }
-    return evidence;
+    // Citations can be selected in any order. The reference is local to
+    // this week's evidence, not a database id or an assumed start order.
+    if (!mine.some((other) => other !== session && other.date === date)) return evidence;
+    const sessionRef = `s${logged.indexOf(session)}`;
+    return evidence.map((item) => ({ ...item, sessionRef }));
   });
 }
 
@@ -63,7 +68,7 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
       if (!done) return [];
       const day = DAYS[daysBetweenYmd(weekStart, source.day)]!;
       return [{ ...loggedSession(day, done), date: source.day,
-        seconds: done.detail?.cardio?.seconds, effort: statedEffort(source, latest) }];
+        cardio: done.detail?.cardio, effort: statedEffort(source, latest) }];
     }) : [];
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", catalog);

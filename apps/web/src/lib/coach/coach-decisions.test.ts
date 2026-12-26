@@ -380,6 +380,31 @@ describe("commitment verification", () => {
     }
   });
 
+  it.each(["run", "bike"] as const)("DC-K4: keeps each %s effort with its own clock when reviewing two sessions on the same day", (modality) => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    head.intents[0]!.commitments = [{ ...decision, modality, metric: "sessions", minimum: 2 }];
+    const sport = modality === "run" ? "running" : "cycling";
+    const activities = [
+      { garmin_activity_id: 53431, sport, started_at: `${week}T08:00:00Z`, distance_m: 5000, duration_s: 2100, summary: { movingDuration: 1800, directWorkoutRpe: 40 } },
+      { garmin_activity_id: 53432, sport, started_at: `${week}T17:00:00Z`, distance_m: 5000, duration_s: 2100, summary: { directWorkoutRpe: 90 } },
+    ];
+    for (const garmin_activities of [activities, activities.toReversed()]) {
+      const raw = { exported_at: "2027-01-24T22:00:00Z", garmin_activities };
+      const history = decisionHistory({ revisions: [head] }, "2027-01-25", "2027-01-24", [], fusedSessionsWithSources(raw), raw);
+      const [review] = readDecisionReviews([{ ref: "d0", action: "adjust", reason: "Repeat with comparable timing.", evidenceIndexes: [3, 0, 2, 1] }],
+        [{ ...history[0], ref: "d0" }]);
+      const evidence = review?.evidence ?? [];
+      const pair = (rpe: number) => {
+        const ref = evidence.find((item) => item.basis === "stated" && item.rpe === rpe)?.sessionRef;
+        expect(ref).toBeDefined();
+        return evidence.filter((item) => item.sessionRef === ref && item.basis === "measured");
+      };
+      expect(pair(4)).toMatchObject([{ seconds: 1800, timeBasis: "moving" }]);
+      expect(pair(9)).toMatchObject([{ seconds: 2100, timeBasis: "recorded" }]);
+      expect(JSON.stringify(evidence)).not.toMatch(/53431|53432/);
+    }
+  });
+
   it("keeps fractional measurements from completed activities when resolving a review", () => {
     const measured = { date: week, basis: "measured", distanceM: 1512.5, seconds: 1250.3 };
     const history = [{ ref: "swim", weekStart: week, decision: { ...decision, modality: "swim", metric: "longestMetres" },

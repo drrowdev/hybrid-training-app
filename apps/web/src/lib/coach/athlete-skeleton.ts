@@ -102,7 +102,7 @@ function coachRunningOf(raw: Row, choice: NonNullable<ReturnType<typeof coachRun
       appRuns: recent.training.sessions.filter((session) => session.modality === "run"),
     },
     garmin: runner.recentRuns.length && through ? {
-      asOf: runner.asOf, recordEndsOn: recent.garmin?.recordEndsOn,
+      asOf: runner.asOf, recordEndsOn: recent.garmin?.recordEndsOn, timeBasis: "recorded" as const,
       weeks: runner.weeks.filter((week) => week.weekStart <= through && week.runs > 0)
         .map(({ weekStart, runs, minutes }) => ({ weekStart, runs, minutes, ...(addDaysToYmd(weekStart, 6) >= through && { partial: true }) })),
       longestRun: runner.longestRun, typicalPaceSecPerKm: runner.typicalPaceSecPerKm,

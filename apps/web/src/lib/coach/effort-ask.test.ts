@@ -31,6 +31,8 @@ describe("the runs and rides the athlete is asked to rate", () => {
     expect(one({ started_at: "2026-12-02T22:30:00Z" }, { timeZone: "Europe/Helsinki" })[0]).toMatchObject({ date: "2026-12-03" });
     expect(one({ started_at: "2026-12-10T23:30:00Z" })[0]).toMatchObject({ date: "2026-12-10" });
     expect(one({ started_at: "2026-12-10T23:30:00Z" }, { timeZone: "Europe/Helsinki" })).toEqual([]);
+    const late = "2026-12-11T04:00:00Z";
+    expect(one({ started_at: late }, { timeZone: "America/Los_Angeles", sessions: [session({ performed_at: late, completed_at: "2026-12-11T05:00:00Z" })] })).toEqual([]);
   });
 
   it("is of at least the shortest length: varying only that", () => {

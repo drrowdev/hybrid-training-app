@@ -7485,3 +7485,95 @@ four CPUs, no cache and a 4096 MiB Node heap, GNU time reported maximum
 RSS of 6,809,368 KiB before and 418,668 KiB after, with elapsed time
 56.44 s and 18.01 s respectively. Both runs passed. These are local
 measurements, not proof of why the hosted jobs received SIGTERM.
+
+## [2026-12-26] evidence | Remember the conditions of the accepted run
+
+DC-K4, ADR 0093. After calendar delivery the following review kept the
+intervals but lost the condition for doing Saturday's run. Replayed both
+matched prescriptions through the accepted-week reader. Their distinct
+instructions now reach review and replanning as planned work. An unlogged
+ride and transition run remain unobserved; an outside run stays reserved.
+
+## [2026-12-26] evidence | Carry complete conditions into the third week
+
+DC-K4, ADR 0093. Replaying stored synthetic replies exposed a ride cue
+cut off mid-word and a run condition missing its final pain clause. Five
+previously clipped run and ride prescriptions now reach the scheduled
+workout whole. Across eight offline three-week scenarios the review and
+next layout inputs retained the accepted condition and actual effort,
+distinguished the logged ride from the omitted run, and included a reason
+only if supplied. This checks the inputs, not a fresh model decision.
+
+## [2026-12-26] evidence | Distinguish rated effort from a future check
+
+DC-K4. In two synthetic Sunday reviews, only Wednesday's watch rating
+changed (4/10 or 8/10). Both notes distinguished a logged ride from
+an absent run without assigning a cause. The higher rating changed the
+running decision to adjust. The reader discarded both reviews because
+it treated the scale denominator as another observation. Validate the
+rating against cited effort, allow an accepted comparison only in the
+next check, and discard an unsupported check without losing a supported
+assessment. Replayed the original replies, not regenerated ones.
+
+## [2026-12-26] evidence | Partial run distances and watch timing
+
+DC-K4, ADR 0093. Ten offline cases compared app-only runs with full and
+partial distances, linked watch recordings with and without distance,
+and distinct watch and app ratings. Season, week and review inputs counted
+one run and retained the dated effort. Two readers previously combined
+partial distance with the entire workout's time. The shared reader now
+omits that pace and distinguishes moving time from recorded duration.
+
+## [2026-12-26] evidence | A new race leg with no build time
+
+DC-K4, ADR 0093. A synthetic cyclist switching to a first 10K could receive
+13 weeks with no running and no warning because no prior running minutes
+were lost. A new race leg now prompts one review when the proposed build
+weeks omit it. Verified an improved draft, an unchanged draft and an
+unreadable correction, plus a separate triathlon case. A remaining gap
+warns without prescribing a dose or claiming what the athlete can do.
+
+## [2026-12-26] evidence | A run logged after the week was proposed
+
+DC-K4, ADR 0093. With a synthetic calendar, accepting a pending run after
+a watch-only run wrote another run without confirmation. The writer now
+uses the latest app and watch records at acceptance. Verified one review
+for a paired run, renewed review for a new run despite an unchanged
+schedule revision, explicit confirmation, and preservation of an already
+touched slot. Checked cancel and confirm at 375 and 1280 pixels. No live
+workouts were read or written.
+
+## [2026-12-26] evidence | Keep the second run open
+
+DC-K4, ADR 0093. The post-save matcher could immediately credit a morning
+run to the second run the athlete had just confirmed. Verified from the
+actual schedule payload that earlier watch, app and paired runs no longer
+match the new entry and a later run does. Compared the first local Monday
+with the full export in Helsinki, UTC and Los Angeles; a UTC-only cutoff
+previously lost the first two Helsinki sessions.
+
+## [2026-12-26] evidence | Two runs, one recorded on each device
+
+DC-K4, ADR 0093. Changing just the second watch run to the length of
+the first app run hid it from automatic matching. In the reverse order,
+an evening app rating could suppress the morning watch question. Verified
+both directions against a confirmed additional run, the same records
+without that confirmation, and late logging. Also checked that a future
+watch start cannot complete a run and an evening in Los Angeles does not
+prompt for an effort already logged after UTC midnight.
+
+## [2026-12-26] evidence | Keep the new leg when a sport changes hands
+
+DC-K4, ADR 0093. A triathlon with swim and bike guides lost the new run
+guide at handoff because a saved guide for the date excluded every sport.
+Reproduced the same loss transferring cycling instead. Checked that the
+new leg reaches the weekly review once, with its original basis, alongside
+the unchanged guides for the other two legs.
+
+## [2026-12-26] evidence | Pair effort with the right clock
+
+DC-K4. Two equal-distance runs had different ratings and time bases. The
+review dropped the time basis, and selecting observations out of order
+lost which rating went with which run. Verified both export orders for
+running and cycling, retaining the pairing without passing activity IDs
+or treating a reference as a measured quantity.

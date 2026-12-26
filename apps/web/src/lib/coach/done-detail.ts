@@ -68,31 +68,34 @@ export function loggedWork(raw: Row, source: FusedSource) {
 }
 
 /** The time and distance the watch measured; moving time takes precedence over recorded duration. */
-export function watchCardioOf(activity: Row): { cardio: DoneCardio; moving: boolean } {
+export function watchCardioOf(activity: Row): DoneCardio {
   const summary = isRow(activity["summary"]) ? activity["summary"] : {};
   const distance = num(activity, "distance_m");
   const moving = num(summary, "movingDuration");
   const seconds = moving !== null && moving > 0 ? moving : num(activity, "duration_s");
   const hr = num(summary, "averageHR");
-  const cardio: DoneCardio = { ...(distance !== null && distance > 0 ? { distanceM: Math.round(distance) } : {}), ...(seconds !== null && seconds > 0 ? { seconds: Math.round(seconds) } : {}), ...(hr !== null && hr >= 30 ? { avgHr: Math.round(hr) } : {}) };
-  return { cardio, moving: moving !== null && moving > 0 };
+  return {
+    ...(distance !== null && distance > 0 && { distanceM: Math.round(distance) }),
+    ...(seconds !== null && seconds > 0 && { seconds: Math.round(seconds), timeBasis: moving !== null && moving > 0 ? "moving" : "recorded" }),
+    ...(hr !== null && hr >= 30 && { avgHr: Math.round(hr) }),
+  };
 }
 
 /** What was logged in the app. A distance for the whole workout needs a distance on every block. */
-export function loggedCardioOf(logs: readonly Row[], completeDistance = false): DoneCardio | undefined {
+export function loggedCardioOf(logs: readonly Row[]): DoneCardio | undefined {
   if (logs.length === 0) return undefined;
   const seconds = logs.reduce((sum, row) => sum + (num(row, "duration_sec") ?? 0), 0);
   const distances = logs.map((row) => num(row, "distance_km") ?? 0);
-  const km = completeDistance && distances.some((distance) => distance <= 0) ? 0 : distances.reduce((sum, distance) => sum + distance, 0);
+  const km = distances.every((distance) => distance > 0) ? distances.reduce((sum, distance) => sum + distance, 0) : 0;
   const hr = logs.length === 1 ? num(logs[0]!, "avg_hr_bpm") : null;
-  const out: DoneCardio = { ...(km > 0 ? { distanceM: Math.round(km * 1000) } : {}), ...(seconds > 0 ? { seconds: Math.round(seconds) } : {}), ...(hr !== null && hr >= 30 ? { avgHr: Math.round(hr) } : {}) };
+  const out: DoneCardio = { ...(km > 0 ? { distanceM: Math.round(km * 1000) } : {}), ...(seconds > 0 ? { seconds: Math.round(seconds), timeBasis: "recorded" } : {}), ...(hr !== null && hr >= 30 ? { avgHr: Math.round(hr) } : {}) };
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** The figures of a cardio session: from the watch's activity when there is one, else from what the athlete logged in the app. */
 function cardioOf(raw: Row, source: FusedSource): DoneCardio | undefined {
   if (source.activity) {
-    const { cardio } = watchCardioOf(source.activity);
+    const cardio = watchCardioOf(source.activity);
     return Object.keys(cardio).length > 0 ? cardio : undefined;
   }
   const id = source.session ? text(source.session, "id") : null;

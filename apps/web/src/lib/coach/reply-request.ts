@@ -34,6 +34,7 @@ import type { SwimFactsWriter } from "./swim-facts-writer";
 import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
 import { unavailableOn } from "./limits";
 import { activeSwimsFit } from "./swim-plan";
+import { runOverlaps } from "./layout-lived";
 import type { WeekPreflight, WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
@@ -847,15 +848,19 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   // The injuries on their list are stated too, and not in what they told the coach, and what is written to the plan is held to the list again. A list that cannot be read is not an empty one: nothing is written, and accepting again tries again.
   let injuries: ReturnType<typeof avoidFromInjuries> = [];
   let catalog = catalogFor({});
+  const rules = watchRulesFromIntake(state.intake);
+  let completedRuns: ReturnType<typeof runOverlaps> = [];
   if (deps.readExport) {
     const read = await deps.readExport().catch(() => null);
     if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
     injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
     catalog = planningCatalog(read.payload);
+    if (deps.weeks && deps.today) completedRuns = runOverlaps(read.payload, proposal.layout, from, rules);
     if (!proposal.swimProposalId && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
   }
   if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
-  const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) };
+  const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules,
+    ...(completedRuns.length && { completedRuns }), ...(confirm ? { confirm } : {}) };
   let reviewed: string | undefined;
   let linked = false;
   const interrupted = async (result: Exclude<WeekPreflight, { status: "ready" }>) => {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DoneExercise } from "./done-before";
 import { partOfExercise, recordedOf } from "./recorded-facts";
+import { fakeClient } from "./fake-client";
+import { readRecord } from "./record-reader";
+import { matchWriter } from "./watch-match-writer";
+import { fakeWorkoutWriter } from "./workout-fake";
+import { matchWatch } from "./watch-match";
 
 type Row = Record<string, unknown>;
 const raw = (over: Row = {}): Row => ({ exported_at: "2027-01-21T10:00:00Z", profile: { timezone: "UTC" }, sessions: [], set_logs: [], cardio_logs: [], garmin_activities: [], ...over });
@@ -15,12 +20,48 @@ const TODAY = "2027-01-20";
 const recorded = (export_: Row, skip: Partial<typeof none> = {}, today = TODAY) => recordedOf(export_, undefined, WEEK, today, { ...none, ...skip });
 
 describe("what the athlete did on the days of the week that have gone", () => {
+  it.each(["Europe/Helsinki", "UTC", "America/Los_Angeles"])("DC-K4: the writer and full export agree at the start of Monday in %s", async (timezone) => {
+    const user_id = "owner";
+    const at = "2027-01-17T23:05:00Z";
+    const data = {
+      garmin_activities: [{ ...activity(1, at), user_id }],
+      sessions: [{ ...session("ride", "2027-01-17T22:15:00Z", { duration_min: 25 }), user_id }],
+      cardio_logs: [{ session_id: "ride", modality: "bike", duration_sec: 1500 }],
+    };
+    const { client } = fakeClient({ ...data, profiles: [{ id: user_id, timezone }], set_logs: [], planned_sessions: [] });
+    const read = await readRecord(client, user_id, WEEK, new Date(`${TODAY}T12:00:00Z`));
+    if (!read) throw new Error("Record unavailable");
+    const expected = recorded(raw({ ...data, profile: { timezone } }));
+    expect(expected).toHaveLength(timezone === "Europe/Helsinki" ? 2 : 0);
+    expect(recordedOf(read.raw, undefined, WEEK, TODAY, read)).toEqual(expected);
+  });
+
   it("is each run, ride and row the watch recorded, by the day it was on, with its length in whole minutes", () => {
     const export_ = raw({ garmin_activities: [activity(1, TUE), activity(2, MON, { sport: "cycling", duration_s: 3600 })] });
     expect(recorded(export_)).toEqual([
       { kind: "cardio", date: "2027-01-18", modality: "bike", minutes: 60, title: "Cycling" },
       { kind: "cardio", date: "2027-01-19", modality: "run", minutes: 32, title: "Running" },
     ]);
+  });
+
+  it("DC-K4: both calendar readers keep the morning activity after a separate evening run was linked", async () => {
+    const user_id = "owner";
+    const now = new Date(`${TODAY}T12:00:00Z`);
+    const { client } = fakeClient({
+      profiles: [{ id: user_id, timezone: "UTC" }], set_logs: [],
+      sessions: [{ ...session("evening", `${WEEK}T18:30:00Z`, { duration_min: 30 }), user_id }],
+      cardio_logs: [{ session_id: "evening", modality: "run", duration_sec: 1800 }],
+      garmin_activities: [{ ...activity(95, MON), user_id }],
+      planned_sessions: [{ user_id, completed_session_id: "evening", prescription: {
+        meta: { coachSession: { modality: "run", matchAfter: `${WEEK}T14:00:00Z` } },
+      } }],
+    });
+    const record = await readRecord(client, user_id, WEEK, now);
+    const facts = await matchWriter(client, user_id, fakeWorkoutWriter().writer).facts(WEEK, now);
+    if (!record || !facts) throw new Error("Record unavailable");
+    expect(recordedOf(record.raw, undefined, WEEK, TODAY, record)).toMatchObject([{ date: WEEK, modality: "run", minutes: 32 }]);
+    expect(matchWatch({ ...facts, planned: [{ id: "morning", title: "Run", date: WEEK, kind: "run", modality: "run",
+      minutes: 30, movementId: null, partIndex: 0 }] })).toMatchObject([{ by: { source: "activity", activityId: 95 } }]);
   });
 
   it("lists two runs of one day as two", () => {

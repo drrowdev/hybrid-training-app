@@ -156,6 +156,27 @@ describe("a cardio session logged after the fact and the watch's activity of it"
     expect(total(told())).toMatchObject({ sessions: 1, minutes: 22, byModality: { run: 22 } });
   });
 
+  it("DC-K4: a later recording cannot replace an already completed app run of similar length", () => {
+    const earlier = told({ watchAt: "2026-11-19T21:30:00Z" });
+    const raw = { ...earlier, planned_sessions: [{ prescription: {
+      meta: { coachSession: { modality: "run", matchAfter: "2026-11-19T21:00:00Z" } },
+    } }] };
+    expect(total(raw)).toMatchObject({ sessions: 2, byModality: { run: 42 } });
+    expect(total(earlier)).toMatchObject({ sessions: 1, byModality: { run: 22 } });
+    // When backfilled after both, the app's time alone does not establish a separate workout.
+    expect(total({ ...raw, sessions: [session("s1", "2026-11-19T20:00:00Z", 20, { completed_at: "2026-11-20T08:00:00Z" })] }))
+      .toMatchObject({ sessions: 1, byModality: { run: 22 } });
+  });
+
+  it("DC-K4: an app session completing an additional run stays separate from the earlier watch run", () => {
+    const raw = { ...told(), planned_sessions: [{ completed_session_id: "s1", prescription: {
+      meta: { coachSession: { modality: "run", matchAfter: "2026-11-19T18:00:00Z" } },
+    } }] };
+    expect(total(raw)).toMatchObject({ sessions: 2, byModality: { run: 42 } });
+    expect(total({ ...raw, garmin_activities: [watch("2026-11-19T19:00:00Z", "running", 22)] }))
+      .toMatchObject({ sessions: 1, byModality: { run: 22 } });
+  });
+
   it("counts them twice when only the sport differs, each under its own sport: the run the athlete told is a run", () => {
     expect(total(told({ sport: "cycling" }))).toMatchObject({ sessions: 2, minutes: 42, byModality: { bike: 22, run: 20 } });
   });

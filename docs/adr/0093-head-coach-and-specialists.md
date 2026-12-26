@@ -23,13 +23,25 @@ keep the original assignment and season together. This checks completeness,
 not the size of the target. A temporary external schedule does not replace
 the athlete's separately recorded preferred days.
 
+When a sport returns to the Coach, a guide for that race leg can join
+the accepted guides for the other legs. Keep each earlier comparison;
+changing who plans running is not a reason to change the swim or bike
+guide. Missing guidance remains unknown, not an inferred minimum.
+
 The season writer receives dates, distances, intensity and estimated time
 for upcoming workouts from the active swim plan within the detail window.
-They count inside the swim allocation. A timed-out optional correction can
+They count inside the swim allocation. An unusable optional correction can
 leave a checked first revision and its warnings in place. A missing run
 target is not a checked revision. If the watch no longer shows the old
 provider's volume, the transfer still releases the earlier reservation
 and keeps any independent booking.
+
+Compare new race demands against the proposed build weeks, not only the
+old weekly totals. A sport the athlete is starting can be missing without
+any decrease in minutes. If a newly required leg has no build time despite
+an available week, flag it for the same correction pass and warn if it
+remains absent. No minimum is imposed. Exclude outside programs, pauses,
+unavailable weeks, non-racing goals and events the athlete only fits in.
 
 The season, weekly review and layout share the same running context:
 reported preferences, recent app workouts and dated watch evidence in their
@@ -37,6 +49,42 @@ respective consent tiers. Missing watch weeks are not zero training. Accepted
 intervals are not evidence that the athlete completed them. A run logged
 today counts against the remaining work and time, without being copied into
 the record of elapsed days.
+
+At acceptance, check the current export again for runs on the athlete's
+local day. A watch activity can arrive without a calendar revision. If
+another Coach run would actually be inserted today, show the completed
+run in the existing overlap review. Its confirmation covers the observed
+runs and schedule together. The database commit still checks its own
+schedule revision. Explicit double runs remain possible; outside runs and
+preserved calendar slots are not new Coach runs.
+
+Only a run explicitly added after an earlier one carries the confirmation
+time in its prescription. Automatic matching must not mark that new run
+done using the earlier activity. When one run is logged in the app and
+the other on the watch, similar durations cannot merge them across that
+confirmation or transfer an effort rating. Explicit recording links still
+take precedence. Ordinary workouts and historical entries
+remain matchable as before. When filling in past days, read from local
+midnight on Monday, which can fall on Sunday in UTC.
+
+For an app workout, the total distance and pace require a distance on
+every block. A watch run's recorded duration counts toward weekly work;
+its moving time, when available, can give a different pace in session
+detail. Label the two clocks separately. Do not combine an app distance
+with a watch duration to manufacture a pace. Preserve the clock in the
+review evidence as well. For repeated sessions of one sport on the same
+day, group the observations by a reference local to the week so selecting
+citations out of order does not separate a measurement from its rating.
+
+The next review and layout keep the accepted run and ride instructions,
+including conditions for starting and whether a run followed a ride.
+These belong to the proposed work, not the observed sessions. A held run
+does not carry a Coach prescription.
+
+Keep each session note and cardio cue whole up to the workout compiler's
+500-character allowance. A longer instruction goes back for correction
+instead of cutting off the condition at the end. The overall weekly
+layout size guard still applies.
 
 Use the existing week correction opportunity for missed preferences, a
 duplicate run today, unsupported pace or heart-rate targets, and hard work

@@ -4,6 +4,7 @@ import { planForwardOnlyRewrite } from "../platform/forward-rewrite";
 import { prescriptionCarriesUserState } from "../sessions/prescription-mutations";
 import { weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
 import type { WatchRule } from "./garmin-modality";
+import type { runOverlaps } from "./layout-lived";
 import { MODALITIES } from "./progression-eval";
 import type { Modality } from "./plan-eval";
 import type { CatalogMovement } from "./session-parts";
@@ -186,7 +187,8 @@ export type WeekRemoveOutcome =
   | { status: "failed" };
 
 /** Writes an accepted week into the athlete's plan, with the athlete's own client. A week is written once, by the proposal it was accepted from. */
-type WeekWriteArgs = { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[]; now?: Date };
+type WeekWriteArgs = { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[];
+  completedRuns?: ReturnType<typeof runOverlaps>; now?: Date };
 export type WeekPreflight = Exclude<WeekWriteOutcome, { status: "written" }> | { status: "ready"; reviewed?: string };
 export type WeekWriter = {
   preflight?(args: WeekWriteArgs): Promise<WeekPreflight>;

@@ -69,7 +69,7 @@ export function matchWriter(own: SupabaseClient, userId: string, logger: Pick<Wo
       const [cardio, sets, linked, trashed] = await Promise.all([
         sessionIds.length > 0 ? own.from("cardio_logs").select("session_id, modality, duration_sec, strava_activity_id, external_source").in("session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
         sessionIds.length > 0 ? own.from("set_logs").select("session_id").in("session_id", sessionIds).limit(READ_LIMIT * 10) : Promise.resolve({ data: [] as Row[], error: null }),
-        sessionIds.length > 0 ? own.from("planned_sessions").select("completed_session_id").eq("user_id", userId).in("completed_session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
+        sessionIds.length > 0 ? own.from("planned_sessions").select("completed_session_id, prescription").eq("user_id", userId).in("completed_session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
         // A session made from an activity that the athlete has since put in Trash is the athlete taking the activity out of their plan.
         activityIds.length > 0 ? own.from("sessions").select("id").eq("user_id", userId).not("deleted_at", "is", null).in("id", activityIds.map(watchSessionIdOf)) : Promise.resolve({ data: [] as Row[], error: null }),
       ]);
@@ -81,6 +81,7 @@ export function matchWriter(own: SupabaseClient, userId: string, logger: Pick<Wo
       const facts: MatchFacts = {
         raw: {
           exported_at: now.toISOString(), profile: { timezone: timeZone },
+          planned_sessions: linked.data ?? [],
           sessions: (sessions.data ?? []).filter((row) => !stravaLogged.has(String(row.id))), cardio_logs: cardio.data ?? [], set_logs: sets.data ?? [],
           // The numbers Garmin's ids are, whatever the transport made of them.
           garmin_activities: (activities.data ?? []).map((row) => ({ ...row, garmin_activity_id: Number(row.garmin_activity_id) })),

@@ -5,8 +5,8 @@ import { isLoadedStationSlug } from "../cardio/loaded-station";
 /** Consecutive sets of a movement that were the same, `n` of them: the reps, the load in kilograms and the seconds each had, when it had them. */
 export type DoneSet = { reps?: number; kg?: number; seconds?: number; n?: number; rpe?: number; metres?: number };
 export type DoneExercise = { slug: string; sets: DoneSet[] };
-/** What the record holds of a run, a ride or a swim: its distance in metres, the seconds it moved for and the heart rate it averaged. */
-export type DoneCardio = { distanceM?: number; seconds?: number; avgHr?: number };
+/** The clock used for a pace can differ from the timer used for weekly load. Older records don't say which. */
+export type DoneCardio = { distanceM?: number; seconds?: number; timeBasis?: "moving" | "recorded"; avgHr?: number };
 /** What the athlete's record holds of a session they did: the exercises with their sets, or the figures of a cardio session. */
 export type DoneDetail = { exercises?: DoneExercise[]; cardio?: DoneCardio; unverifiedStations?: string[] };
 
@@ -65,6 +65,7 @@ function readDetail(value: unknown): DoneDetail | undefined {
   const seconds = cardio ? positive(cardio["seconds"], 86_400) : null;
   const avgHr = cardio ? count(typeof cardio["avgHr"] === "number" ? Math.round(cardio["avgHr"]) : null, 250) : null;
   const read: DoneCardio = { ...(distanceM !== null ? { distanceM } : {}), ...(seconds !== null ? { seconds } : {}), ...(avgHr !== null && avgHr >= 30 ? { avgHr } : {}) };
+  if (seconds !== null && (cardio?.timeBasis === "moving" || cardio?.timeBasis === "recorded")) read.timeBasis = cardio.timeBasis;
   const unverifiedStations = Array.isArray(value.unverifiedStations) ? value.unverifiedStations.filter((slug): slug is string =>
     typeof slug === "string" && SLUG.test(slug)).slice(0, MAX_EXERCISES) : [];
   const out: DoneDetail = { ...(exercises.length > 0 ? { exercises } : {}), ...(Object.keys(read).length > 0 ? { cardio: read } : {}),

@@ -65,11 +65,16 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
   return largest.because;
 }
 
+export function preparationWeeks(skeleton: Revision["skeleton"], event: TrainingEvent) {
+  const raceWeek = mondayOf(event.date);
+  return skeleton.weeks.filter((week) => week.weekStart < raceWeek && (!event.from || week.weekStart >= event.from));
+}
+
 /** Compare the weeks that will actually be offered, not just the phase objective. */
 export function eventPreparation(skeleton: Revision["skeleton"], events: readonly TrainingEvent[], doses: readonly EventDose[], history?: LongHistory | null, detailUntil?: string) {
   return events.flatMap((event) => {
     if (event.priority === "C" || event.kind === "general") return [];
-    const weeks = skeleton.weeks.filter((week) => week.weekStart < mondayOf(event.date) && (!event.from || week.weekStart >= event.from));
+    const weeks = preparationWeeks(skeleton, event);
     if (!weeks.length) return [];
     return eventLegs(event).map((modality) => {
       const builds = weeks.filter((week) => week.kind === "build" && !week.race);

@@ -155,6 +155,13 @@ describe("pairing a planned session with what did it", () => {
     expect(match([], exportOf({ garmin_activities: [ride(11, "2026-12-01T16:00:00Z", 60)] }))).toEqual([]);
   });
 
+  it("DC-K4: a future-dated watch record cannot complete today's run before it starts", () => {
+    const run = plan({ kind: "run", modality: "run", matchAfter: Date.parse("2026-12-01T13:00:00Z") });
+    const raw = exportOf({ garmin_activities: [ride(21, "2026-12-01T17:00:00Z", 30, { sport: "running" })] });
+    expect(match([run], { ...raw, exported_at: "2026-12-01T16:00:00Z" })).toEqual([]);
+    expect(match([run], { ...raw, exported_at: "2026-12-01T18:00:00Z" })).toHaveLength(1);
+  });
+
   it("holds for a ride laid out the way a week is, on a plan and a watch that were not the ones written for it", () => {
     const row = (() => {
       const layout: WeekLayout = { weekStart: "2026-11-30", days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [{ modality: "bike", title: "Long ride", minutes: 150, intensity: "easy", parts: rideParts(150) }], Sun: [] }, reasons: [] };
@@ -163,7 +170,7 @@ describe("pairing a planned session with what did it", () => {
     })();
     const planned = plannedCardioOf(row, { startedOn: "2026-11-30" }, "America/Chicago")!;
     expect(planned).toMatchObject({ date: "2026-12-05", kind: "bike", minutes: 150 });
-    const found = match([planned], exportOf({ profile: { timezone: "America/Chicago" }, garmin_activities: [ride(77, "2026-12-05T15:00:00Z", 140, { sport: "road_biking" })] }));
+    const found = match([planned], exportOf({ exported_at: "2026-12-05T18:00:00Z", profile: { timezone: "America/Chicago" }, garmin_activities: [ride(77, "2026-12-05T15:00:00Z", 140, { sport: "road_biking" })] }));
     expect(found).toMatchObject([{ planned: { id: "row-9" }, by: { activityId: 77 } }]);
   });
 });

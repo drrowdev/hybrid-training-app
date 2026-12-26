@@ -184,7 +184,7 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
   await context.store.saveState({ roadmap: accepted });
   for (const weekStart of ["2027-01-04", "2027-01-11"]) {
     const layout = validLayout(weekStart);
-    layout.days.Wed = [{ modality: "run", title: "Easy run", intensity: "easy", minutes: 40,
+    layout.days.Wed = [{ modality: "run", title: "Easy run", intensity: "easy", minutes: 40, note: "Stop if effort rises.",
       parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ effort: "easy", label: "Easy", seconds: 2400 }] }] }];
     const { proposalId } = await context.replies.keepWeek({ layout, basis: weekStart, warnings: [], detail: true, costUsd: 0 });
     await context.replies.decide(proposalId, "approved");
@@ -196,6 +196,9 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
     departures: ++attempts === 1 ? [] : [{ guideline: "event-practice", why }] })));
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.briefOf().training.week.practice).toMatchObject({ revisit: [{ modality: "run", drill: "run-easy-z2" }] });
+  expect(context.briefOf().training.week.lastWeek).toMatchObject({ days: expect.arrayContaining([
+    expect.objectContaining({ day: "Wed", layout: [expect.objectContaining({ modality: "run", note: "Stop if effort rises." })] }),
+  ]) });
   expect(context.calls[1]?.task).toContain("event-practice");
   const [pending] = await context.replies.weekProposals("1970-01-01", 1, ["pending"]);
   expect(pending?.warnings).toContainEqual(expect.stringContaining(why));
@@ -797,6 +800,26 @@ describe("laying out the coming week on request", () => {
     }
   });
 
+  it.each([null, 5550])("DC-K4: a linked run counts once and keeps moving pace separate from recorded pace (%s m)", async (distance_m) => {
+    const record = syntheticExport({ asOf: "2027-01-20" });
+    const at = "2027-01-20T08:00:00Z";
+    const logged = { id: "local-run", performed_at: at, completed_at: "2027-01-20T08:35:00Z", duration_min: 35, session_rpe: 9 };
+    const context = await setup({ export: { ...record, sessions: [...record.sessions as unknown[], logged],
+      cardio_logs: [{ session_id: logged.id, duration_sec: 2100, distance_km: "5.500", modality: "run" }],
+      garmin_activities: [{ started_at: at, duration_s: 2070, distance_m, garmin_activity_id: 1001, sport: "running",
+        summary: { movingDuration: 1960 } }] } });
+    await weekLayoutRequest(context.deps);
+    const brief = context.briefOf();
+    expect(brief.training.week.running).toMatchObject({ appRuns: [], completedRunsToday: [
+      { modality: "run", minutes: 35, cardio: { seconds: 1960, timeBasis: "moving", ...(distance_m && { paceSecPerKm: 353 }) } },
+    ] });
+    expect(brief.garmin?.running).toMatchObject({ timeBasis: "recorded",
+      recentRuns: [{ minutes: 35, paceSecPerKm: distance_m ? 373 : null }] });
+    expect(brief.garmin?.progress).toMatchObject({ exposure: { latest: expect.arrayContaining([
+      expect.objectContaining({ day: "2027-01-20", modality: "run", sessionRpe: 9, ratingSource: "session", metres: distance_m ?? 5500 }),
+    ]) } });
+  });
+
   it("DC-K4: a completed run meets today's preference and only the remaining running is planned", async () => {
     const context = await setup({ intake: { ...intake, runSchedule: { provenance: "reported", days: ["Wed", "Fri"] } },
       export: syntheticExport({ asOf: "2027-01-20" }),
@@ -809,6 +832,27 @@ describe("laying out the coming week on request", () => {
     const [saved] = await context.replies.weekProposals("1970-01-01", 1);
     expect(saved!.layout.days.Wed).toEqual([]);
     expect(saved!.done?.days.map((d) => d.date)).not.toContain("2027-01-20");
+  });
+
+  it.each(["session", "cardio"])("DC-K4: retries an oversized %s cue and keeps the complete condition through scheduling", async (field) => {
+    const context = await setup();
+    const condition = "Start only if the earlier session felt normal.";
+    const guidance = "Keep the effort conversational.";
+    const full = `${"Easy running. ".repeat(32)}${condition}`;
+    let attempts = 0;
+    context.answer(async () => {
+      const cue = ++attempts === 1 ? `${"Easy running. ".repeat(40)}${condition}` : full;
+      return result(answer({ Wed: [{ ...session("run", 40, "easy"), note: field === "session" ? cue : guidance,
+        parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", notes: field === "cardio" ? cue : guidance,
+          intervals: [{ label: "Easy", effort: "easy", seconds: 2400 }] }] }] }));
+    });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(attempts).toBe(2);
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    const { rows } = weekToRows(saved!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+    const effort = rows.find((row) => row.day_index === 2)!.prescription.items[0]!.cardioPlan!.effort;
+    expect(effort).toContain(full);
+    expect(effort).toContain(guidance);
   });
 
   it.each(["interval", "notes", "title"])("DC-K4: challenges a numeric running target in the %s before calendar delivery", async (field) => {

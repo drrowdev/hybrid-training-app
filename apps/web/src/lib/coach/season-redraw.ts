@@ -13,7 +13,7 @@ import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { correctionCause, RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { demandChanged, eventIdOf, eventsFromIntake } from "./events";
+import { demandChanged, eventIdOf, eventLegs, eventsFromIntake } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
@@ -134,9 +134,17 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   }
   if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
 
-  // What an event asks stays as it was for every event that is still there, on the day it now has, and the coach says it for an event that is new, if the event is there: never one for an event that is gone.
-  const kept = new Set(earlierDoses.map((dose) => dose.event));
-  const doses = [...earlierDoses, ...readDoses(read.candidate.doses, facts).doses.filter((dose) => !kept.has(dose.event))];
+  // Preserve accepted guides. Taking over one leg can add its missing guide
+  // even when the other legs already have guides for the same event.
+  const doses = [...earlierDoses];
+  for (const dose of readDoses(read.candidate.doses, facts).doses) {
+    if (doses.some((item) => item.event === dose.event && item.modality === dose.modality)) continue;
+    if (earlierDoses.some((item) => item.event === dose.event)) {
+      const event = racing.find((item) => item.date === dose.event);
+      if (!event || !eventLegs(event).includes(dose.modality) || !isExternallyProgrammed(state.intake, dose.modality)) continue;
+    }
+    doses.push(dose);
+  }
   const { doses: _written, ...drawn } = read.candidate;
   void _written;
   return {
