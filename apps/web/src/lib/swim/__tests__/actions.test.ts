@@ -186,6 +186,25 @@ describe("DC-SW5/SW8/SW9 private course actions", () => {
     expect(request.workouts[0]!.definition.issued).toEqual(request.workouts[0]!.definition.original);
     expect(assertSwimSafety).toHaveBeenCalled();
   });
+  it.each([
+    { weekdaysByWeek: [[1, 4]], dates: ["2026-09-07", "2026-09-10"], end: "2026-09-13" },
+    { weekdaysByWeek: [[1, 4], [4], []], dates: ["2026-09-07", "2026-09-10", "2026-09-17"], end: "2026-09-27" },
+  ])("DC-SW3/SW7 commits only the dates reviewed through $end", async ({ weekdaysByWeek, dates, end }) => {
+    const form = formForCourse();
+    const source = syntheticCourse();
+    form.set("courseFile", JSON.stringify({ ...source, weekdaysByWeek,
+      weeks: weekdaysByWeek.map((_, i) => source.weeks[i] ?? { workouts: [] }) }));
+    vi.mocked(loadSwimStrengthContext).mockResolvedValue({ blockId: "other", sessions: [{ id: "lift", date: "2026-09-14" }] });
+    const { preview } = await previewPrivateSwimCourse(form);
+    expect(preview?.strengthDays).toEqual([]);
+    expect(preview?.plan.weeks.flatMap((week) => week.workouts.map((row) => row.date))).toEqual(dates);
+    form.set("reviewed", "on");
+    expect(await importPrivateSwimCourse(form, preview!.id)).toMatchObject({ ok: true });
+    const request = vi.mocked(storage.createSwimPlan).mock.calls[0]![1];
+    expect(request.endsOn).toBe(end);
+    expect(request.workouts.map((row) => row.scheduled_date)).toEqual(dates);
+    expect(request.definition).toMatchObject({ schedule: { courseHash: expect.any(String), weeks: Math.max(2, weekdaysByWeek.length) } });
+  });
   it("ignores retired time input without changing the reviewed course", async () => {
     const form = formForCourse();
     const before = await previewPrivateSwimCourse(form);

@@ -85,6 +85,17 @@ describe("what the coach's weeks are held to", () => {
     expect(dayNamesOf([0, 3])).toEqual(["Wed", "Sun"]);
   });
 
+  it("DC-SW3/DC-K4: binds the sets to the exact visits, including a Friday alone and an empty week", () => {
+    const schedule = { weekdaysByWeek: [[2, 5], [5], []], unavailable: [{ from: "2027-01-26", until: "2027-01-26" }] };
+    const prescribed = { weeks: weeks([COACH_WEEKS[0]!, COACH_WEEKS[1]!.slice(0, 1), []]) };
+    const checked = checkSwimBlock(draft(prescribed), input(schedule));
+    if (!checked.ok) throw new Error(checked.reasons.join());
+    expect(checked.swims.map(({ date }) => date)).toEqual(["2027-01-19", "2027-01-22", "2027-01-29"]);
+    expect(refused({}, schedule)).toHaveLength(2);
+    expect(refused(prescribed, { ...schedule, weekdaysByWeek: [[2, 5], [2], []] })[0]).toContain("2027-01-26");
+    expect(refused(prescribed, { ...schedule, sessionLimits: [{ modality: "swim", days: ["Fri"], maxMinutes: 35 }] })[0]).toContain("Week 2");
+  });
+
   it("says weeks that are all the same swims, or swims that mostly repeat, and does not refuse them: the athlete may have asked for the same swims (DC-K4); one swim repeated once, as a test set is, is not said", () => {
     const repeats = (rows: readonly (readonly SwimCourseWorkout[])[]) => { const result = checkSwimBlock(draft({ weeks: weeks(rows) }), input()); if (!result.ok) throw new Error("refused"); return result.notes.repeats; };
     expect(repeats([COACH_WEEKS[0]!, COACH_WEEKS[0]!, COACH_WEEKS[0]!])).toBe(true);

@@ -35,6 +35,8 @@ export interface SwimCourse {
   readonly title: string;
   readonly source: { readonly reference: string; readonly edition: string };
   readonly weeks: readonly { readonly workouts: readonly SwimCourseWorkout[] }[];
+  /** When specified, each week's workouts follow its own calendar days, including weeks off. */
+  readonly weekdaysByWeek?: readonly (readonly number[])[];
 }
 
 export interface SwimCourseWorkoutChoice {

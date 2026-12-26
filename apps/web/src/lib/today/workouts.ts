@@ -4,7 +4,7 @@ import { getSwimNavigation } from "@/lib/swim/navigation";
 import { listSwimPlans, listSwimWorkouts } from "@/lib/swim/storage";
 import { loadSwimHistory, workoutTrainingState } from "@/lib/swim/queries";
 import { loadStandaloneSwimStates } from "@/lib/swim/standalone-state";
-import { swimPlanDefinition, swimWorkoutDateRange, swimWorkoutDefinition } from "@/lib/swim/model";
+import { swimPlanDefinition, swimScheduleWeeks, swimWorkoutDateRange, swimWorkoutDefinition } from "@/lib/swim/model";
 import { workoutPresentation } from "@/lib/swim/presentation";
 import { swimRecordingHref, swimWorkoutHref } from "@/lib/swim/return-context";
 import { formatSwimTime } from "@/lib/swim/time";
@@ -147,7 +147,7 @@ export async function loadTodaySwims(client: SupabaseClient, userId: string, tod
       id: workout.id, sessionId: workout.session_id, date,
       title: definition.courseSource ? swimCourseWorkoutTitle(definition.courseSource.title, definition.slotId) : presentation.title,
       program: plan.definition.privateCourse?.title ?? (plan.definition.setup.goal === "endurance" ? "Swim endurance" : "Swim technique"),
-      programId: plan.id, kind: "swimming", week: definition.weekIndex + 1, weeks: swimPlanDefinition(plan).schedule.weeks,
+      programId: plan.id, kind: "swimming", week: definition.weekIndex + 1, weeks: swimScheduleWeeks(swimPlanDefinition(plan).schedule),
       done, href: done && claim ? swimRecordingHref(claim.importId, "today", workout.id)
         : done && workout.session_id ? `/app/sessions/${workout.session_id}` : swimWorkoutHref(workout.id, "today"),
       minutes: presentation.budgetMinutes, action: "View swim", state: state.status, summary,

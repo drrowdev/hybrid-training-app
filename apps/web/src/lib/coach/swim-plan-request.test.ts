@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { addDaysToYmd } from "../dates";
+import { scheduleInputHash } from "../schedule/storage";
+import { parseSwimCourseFile } from "../swim/course-file";
+import { planPrivateSwimCourse } from "../swim/course-planning";
+import { parseSetupForm } from "../swim/forms";
 import { headOf } from "./accepted-roadmap";
+import { weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
+import { acceptedVsLived } from "./layout-lived";
+import { applyRequest } from "./reply-request";
+import { seedCatalog } from "./seed-catalog";
+import { proposedSwimWeek, scheduledSwims, swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { courseSwimActions, isPlanOf, swimWriter } from "./swim-writer";
+import { weekLayoutRequest } from "./week-layout-request";
 import { intake, raw, roadmap, withResponse } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore, type StoredSwimPlan } from "./reply-store";
@@ -45,10 +57,10 @@ const plan = (over: Record<string, unknown> = {}) => ({
 });
 /** The swims the coach writes for the weeks and days it was asked for, in the stroke the athlete said they swim: every swim its own, as a coach writes them. */
 const BLOCK_REASONS = ["The first week is easy swimming, the next two build on it."];
-type SwimBrief = { weeks: number; days: string[]; facts: { strokes: string[] } };
+type SwimBrief = { weeks: number; days: string[]; week?: { dates?: string[] }[]; facts: { strokes: string[] } };
 const blockOf = (swim: SwimBrief, reasons: string[] = BLOCK_REASONS) => JSON.stringify({
   weeks: Array.from({ length: swim.weeks }, (_, w) => ({
-    workouts: swim.days.map((_day, s) => ({
+    workouts: (swim.week?.[w]?.dates ?? swim.days).map((_day, s) => ({
       title: `Swim ${w + 1}.${s + 1}`,
       sections: [
         { kind: "warmup", label: "Warm-up", rounds: 1, items: [{ repeats: 1, distanceMetres: 200, stroke: swim.facts.strokes[0], effort: "easy", equipment: [] }] },
@@ -96,6 +108,82 @@ const itemOf = (tables: Record<string, Record<string, unknown>[]>, index = 0) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("setting up a swimming plan on request", () => {
+  it.each([
+    { weekdaysByWeek: [[2, 5], [5], [2, 5], []], dates: [["2027-01-19", "2027-01-22"], ["2027-01-29"], ["2027-02-02", "2027-02-05"], []] },
+    { weekdaysByWeek: [[0]], dates: [["2027-01-24"]] },
+  ])("DC-SW3/SW5/SW7: delivers $weekdaysByWeek through linked approval, native scheduling, readback and review", async ({ weekdaysByWeek, dates }) => {
+    const start = "2027-01-18";
+    const run = await setup({ intake: { ...said(...KNOWN), unavailable: [{ modality: "swim", from: "2027-01-26", until: "2027-01-26", provenance: "reported" }] },
+      reply: async () => result(JSON.stringify(plan({ weekdays: undefined, weekdaysByWeek, weeks: dates.length }))) });
+    run.tables.swim_plans = [];
+    run.tables.swim_workouts = [];
+    expect((await swimPlanRequest(run.deps)).body.kind).toBe("made");
+    const extra = { modality: "swim", title: "Extra", minutes: 30, intensity: "easy", steps: ["Easy"] };
+    const jog = { modality: "run", title: "Easy run", minutes: 30, intensity: "easy",
+      parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 1800 }] }] };
+    const days = { Mon: [], Tue: [extra], Wed: [jog], Thu: [], Fri: [], Sat: [], Sun: [] };
+    const layout = await weekLayoutRequest({ ...run.deps, scheduled: true, env: { ...env, COACH_WRITE_WEEKS: "1" },
+      ask: async () => result(JSON.stringify({ days, reasons: [] })) });
+    expect(layout.body.kind).toBe("made");
+    const [week] = await run.replies.weekProposals("1970-01-01T00:00:00Z", 10);
+    const stored = (await run.replies.swimProposal(week!.swimProposalId!))!.plan!;
+    expect(stored.preview.weeks.map((week) => week.swims.map((swim) => swim.date))).toEqual(dates);
+    const compile = (form: FormData) => {
+      const source = parseSwimCourseFile(String(form.get("courseFile")));
+      return planPrivateSwimCourse({ source, ...parseSetupForm(form, "course"), poolChoices: [] });
+    };
+    const save = vi.fn(async (form: FormData) => {
+      expect(form.get("reviewed")).toBe("on");
+      const { definition, workouts, endsOn } = compile(form);
+      definition.schedule.courseHash = scheduleInputHash(form.get("courseFile"));
+      run.tables.swim_plans = [{ id: "new", user_id: A, status: "active", definition, started_on: start, ends_on: endsOn }];
+      run.tables.swim_workouts = workouts.map((row) => ({ ...row, plan_id: "new", status: "scheduled" }));
+      return { ok: true, planId: "new" };
+    });
+    const swims = swimWriter(run.client, A, courseSwimActions({
+      preview: async (form) => ({ preview: { id: "preview", plan: compile(form).preview } }), import: save,
+    }));
+    expect(run.tables.swim_workouts).toHaveLength(0);
+    const accepted = await applyRequest({ ...run.deps, today: start, swims, weeks: {
+      preflight: async () => ({ status: "ready" }), write: async ({ layout, proposalId }) => {
+        const { rows, skipped } = weekToRows(layout, { today: start, proposalId, weekIndex: 0, catalog: seedCatalog() });
+        expect(rows.map((row) => row.title)).toEqual(["Easy run"]);
+        expect(skipped).toEqual([]);
+        return { status: "written", added: rows.map(({ date, title }) => ({ date, title })), notAdded: [] };
+      },
+    } }, { proposalId: week!.id });
+    expect(accepted.body.kind).toBe("applied");
+    expect(await swims.write({ proposalId: week!.swimProposalId!, plan: stored })).toEqual({ status: "exists", swims: dates.flat().length });
+    expect(save).toHaveBeenCalledOnce();
+    const { definition } = compile(save.mock.calls[0]![0]);
+    expect(isPlanOf({ id: "other", definition: { ...definition, schedule: { ...definition.schedule, courseHash: "different" } } }, stored)).toBe(false);
+    const other = { ...definition.schedule, weekdaysByWeek: [[2, 5], [2], [2, 5], []] };
+    expect(isPlanOf({ id: "other", definition: { ...definition, schedule: other } }, stored)).toBe(false);
+    const payload = { ...pool(2500), swim_plans: run.tables.swim_plans!, swim_workouts: run.tables.swim_workouts! };
+    expect(scheduledSwims(payload, start, start, {}).map(({ date }) => date)).toEqual(dates.flat());
+    for (const [index, expected] of dates.entries()) {
+      const monday = addDaysToYmd(start, 7 * index);
+      const active = swimPlanWeek(payload, monday, monday);
+      const proposed = proposedSwimWeek(stored, monday, monday);
+      expect(active?.sessions.map(({ date }) => date)).toEqual(expected);
+      expect(proposed?.sessions.map(({ date }) => date)).toEqual(expected);
+      const held = withSwimPlan({ days: { Tue: [extra] }, reasons: [] }, active);
+      expect(Object.values(held.days).flat().map((session) => session.setBy)).toEqual(expected.map(() => "swim_plan"));
+    }
+    const following = addDaysToYmd(start, dates.length * 7);
+    expect(swimPlanWeek(payload, following, start)).toBeNull();
+    expect(proposedSwimWeek(stored, following, start)).toBeNull();
+    const review = acceptedVsLived([(await run.replies.weekProposal(week!.id))!], start, [], "2027-01-24", {
+      training_blocks: [], planned_sessions: [], swim_plans: [...payload.swim_plans, { id: "old", status: "finished" }],
+      swim_workouts: [...payload.swim_workouts, ...["scheduled", "started", "completed"].map((status) => ({ plan_id: "old", scheduled_date: start, status }))],
+    });
+    expect(review?.calendar?.map(({ date, status }) => [date, status])).toEqual([
+      [start, "started"], [start, "completed"], ...dates[0]!.map((date) => [date, "scheduled"]),
+    ]);
+    expect(review?.days.flatMap((day) => day.layout.filter((session) => session.setBy === "swim_plan").map((session) => session.metres)))
+      .toEqual(stored.preview.weeks[0]!.swims.map((swim) => swim.metres));
+  });
+
   it("gives both setup and the swim writer the same response and rated efforts", async () => {
     const { deps, calls, blockCalls } = await setup({ export: withResponse(pool(2500), 2) });
     await swimPlanRequest(deps);
@@ -222,6 +310,52 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: payload, roadmap: season }), "has_plan");
     });
 
+    it("DC-SW3/SW5: a later accepted pause removes only those visits from the proposal, not the active calendar", async () => {
+      const season = structuredClone(roadmap);
+      season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));
+      const head = headOf(season.roadmap);
+      head.skeleton.weeks[1]!.minutes.swim = 0;
+      const phase = head.intents.find((p) => p.from <= "2027-01-25" && p.until >= "2027-01-25")!;
+      phase.commitments = [{ modality: "swim", metric: "pause", minimum: 0, timing: "weekly",
+        from: "2027-01-25", until: "2027-01-31", why: "Pool closed.", expected: "Rest.", review: "Check next week." }];
+      const rows = swimPlanRows({ start: "2027-01-18", weeks: 3 });
+      const context = await setup({ export: { ...pool(2500), ...rows }, roadmap: season,
+        reply: async () => result(JSON.stringify(plan({ weekdaysByWeek: [[2, 5], [], [2, 5]] }))) });
+      expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+      expect(context.swimOf().reconsider).toMatchObject({ weekStart: "2027-01-25", unmet: phase.commitments });
+      expect(context.blockSwimOf().week).toMatchObject([{ dates: ["2027-01-19", "2027-01-22"] }, { dates: [] }, { dates: ["2027-02-02", "2027-02-05"] }]);
+      const proposal = itemOf(context.tables).plan!;
+      expect(proposal.form).toMatchObject({ replacePlanId: SWIM_PLAN_ID, replacePlanRevision: "1" });
+      expect(proposal.preview.weeks.map((week) => week.swims.length)).toEqual([2, 0, 2]);
+      expect(rows.swim_plans[0]?.status).toBe("active");
+      expect(rows.swim_workouts).toHaveLength(6);
+    });
+
+    it("DC-K4: an accepted change can reduce an issued frequency or restore a visit to an empty week", async () => {
+      for (const [was, now] of [[2, 1], [0, 1]] as const) {
+        const season = structuredClone(roadmap);
+        const phase = headOf(season.roadmap).intents[0]!;
+        const visit = { modality: "swim" as const, metric: "sessions" as const, minimum: 1, timing: "weekly" as const,
+          from: "2027-01-18", until: "2027-01-24", why: "Practise.", expected: "Repeat.", review: "Check attendance." };
+        phase.commitments = was ? [{ ...visit, minimum: was }] : [];
+        season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));
+        headOf(season.roadmap).intents[0]!.commitments = [{ ...visit, minimum: now }];
+        const rows = swimPlanRows({ start: "2027-01-18", weeks: 2 });
+        if (!was) rows.swim_workouts.splice(0, 2);
+        const context = await setup({ export: { ...pool(2500), ...rows }, roadmap: season,
+          reply: async () => result(JSON.stringify(plan({ weeks: 2, weekdaysByWeek: [[5], [2, 5]] }))),
+          block: async (body) => {
+            const block = JSON.parse(blockFor(body).text);
+            // Vary frequency without sacrificing the accepted longest workout.
+            block.weeks[0].workouts[0].sections[1].items[0].repeats = 7;
+            return result(JSON.stringify(block));
+          } });
+        expect((await swimPlanRequest(context.deps)).body.kind, `previous visits: ${was}`).toBe("made");
+        expect(context.swimOf().reconsider).toMatchObject({ weekStart: "2027-01-18", issued: expect.any(Array) });
+        expect(itemOf(context.tables).plan?.preview.weeks[0]?.swims.map((swim) => swim.date)).toEqual(["2027-01-22"]);
+      }
+    });
+
     it("DC-K4: a later frequency change reaches both writers and the linked replacement needs approval", async () => {
       const season = structuredClone(roadmap);
       season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));
@@ -311,11 +445,14 @@ describe("setting up a swimming plan on request", () => {
     });
   });
 
-  it("has too few weeks left in the season for a plan: one week from the start is none, and two are enough for a plan of two", async () => {
+  it("DC-SW3: can prescribe the final week without adding workouts outside the season", async () => {
     const cut = (weeks: number) => { const copy = structuredClone(roadmap); headOf(copy.roadmap).skeleton.weeks.splice(weeks); return copy; };
-    const short = await setup({ roadmap: cut(1) });
+    const short = await setup({ roadmap: cut(0) });
     expect(await swimPlanRequest(short.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "no_season" } });
     expect(short.calls).toHaveLength(0);
+    const last = await setup({ roadmap: cut(1), reply: async () => result(JSON.stringify(plan({ weeks: 1, weekdaysByWeek: [[0]] }))) });
+    expect((await swimPlanRequest(last.deps)).body.kind).toBe("made");
+    expect(itemOf(last.tables).plan).toMatchObject({ weeks: 1, preview: { weeks: [{ swims: [{ date: "2027-01-24" }] }] } });
     const two = await setup({ roadmap: cut(2), reply: async () => result(JSON.stringify(plan({ weeks: 2 }))) });
     expect(await swimPlanRequest(two.deps)).toEqual({ status: 200, body: { kind: "made" } });
     expect(two.swimOf()["maxWeeks"]).toBe(2);

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { scheduleRequestId } from "../schedule/storage";
+import { parseSwimCourseFile } from "../swim/course-file";
+import { SwimInputError } from "../swim/input-error";
+import { scheduleInputHash, scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf, previewDigestOf, storedPreviewOf, type SwimForm } from "./swim-choice";
 import { swimFactsOfPlan } from "./swim-facts-tell";
@@ -53,13 +55,24 @@ export function courseSwimActions(actions: CourseActions): SwimActions {
 }
 
 /** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
-export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown } } };
+export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown; weekdaysByWeek?: unknown; activeWeeks?: unknown; courseHash?: unknown } } };
 
-/** Whether an active plan is the one an accepted proposal wrote: the same start, weeks, weekdays (in any order) and the same writer, which is the coach's. */
+/** A weekday union cannot identify a dated plan: the same days can belong to different weeks. */
 export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
   const schedule = row.definition?.schedule;
-  return schedule?.startDate === plan.start && schedule?.weeks === plan.weeks && JSON.stringify([...(Array.isArray(schedule?.weekdays) ? (schedule!.weekdays as number[]) : [])].sort()) === JSON.stringify([...plan.weekdays].sort())
-    && row.definition?.generatorVersion === plan.generator;
+  if (schedule?.startDate !== plan.start || (schedule.activeWeeks ?? schedule.weeks) !== plan.weeks ||
+    row.definition?.generatorVersion !== plan.generator || !Array.isArray(schedule.weekdays) ||
+    [...schedule.weekdays].sort().join() !== [...plan.weekdays].sort().join()) return false;
+  const source = plan.form.courseFile;
+  if (schedule.courseHash !== undefined && (typeof source !== "string" || schedule.courseHash !== scheduleInputHash(source))) return false;
+  try {
+    const days = typeof source === "string" ? parseSwimCourseFile(source).weekdaysByWeek : undefined;
+    if (!days) return schedule.weekdaysByWeek === undefined;
+    return JSON.stringify(schedule.weekdaysByWeek) === JSON.stringify(plan.weeks === 1 ? [...days, []] : days);
+  } catch (error) {
+    if (error instanceof SwimInputError) return false;
+    throw error;
+  }
 }
 
 const NOT_AVAILABLE = /not available|unavailable/i;
@@ -91,7 +104,7 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
   return {
     async write({ proposalId, plan }) {
       try {
-        const active = await own.from("swim_plans").select("id, status, ends_on, definition").eq("user_id", userId).eq("status", "active");
+        const active = await own.from("swim_plans").select("id, status, revision, ends_on, definition").eq("user_id", userId).eq("status", "active");
         if (active.error) throw new Error("plans", { cause: active.error });
         const replacing = typeof plan.form["replacePlanId"] === "string" ? plan.form["replacePlanId"] : undefined;
         for (const row of active.data ?? []) {
@@ -101,8 +114,9 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
         }
         // The plan to replace is the one they were shown: still active, and ended on the day it was said to have. One they have paused, finished or taken up again since is theirs, and is not replaced.
         if (replacing !== undefined) {
-          const old = (active.data ?? []).find((row) => (row as { id?: unknown }).id === replacing) as { ends_on?: unknown } | undefined;
-          if (!old || old.ends_on !== plan.replaces?.endedOn) return { status: "changed" };
+          const old = (active.data ?? []).find((row) => row.id === replacing);
+          if (!old || old.ends_on !== plan.replaces?.endedOn ||
+            (plan.form.replacePlanRevision !== undefined && String(old.revision) !== plan.form.replacePlanRevision)) return { status: "changed" };
         }
         const previewed = await actions.preview(formDataOf(plan.form));
         if (!previewed.preview) {

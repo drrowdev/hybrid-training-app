@@ -125,6 +125,16 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     expect(other.create).not.toHaveBeenCalled();
   });
 
+  it("DC-SW5: an edit since the replacement preview protects the current workouts even when the end date is unchanged", async () => {
+    const replaces = { id: "old-plan", endedOn: "2027-01-31", poolM: 25 };
+    const plan = await storedSwimPlan({}, { replaces });
+    plan.form.replacePlanRevision = "4";
+    const swimModule = actions();
+    const writer = swimWriter(own([{ ...activePlan(), id: replaces.id, revision: 5, ends_on: replaces.endedOn }]), "user-a", swimModule.actions);
+    expect(await writer.write({ proposalId: "p", plan })).toEqual({ status: "changed" });
+    expect(swimModule.create).not.toHaveBeenCalled();
+  });
+
   it("is a change when the module says the plan it was to replace is not there to replace any more, even when it was there when the plan was read, and is no failure", async () => {
     const OLD = "00000000-0000-4000-8000-0000000000a1";
     const plan = await storedSwimPlan({}, { replaces: { id: OLD, endedOn: "2027-01-16" } });

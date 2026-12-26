@@ -82,7 +82,7 @@ export function parseSetupForm(form: FormData, mode?: "course"): ParsedSwimSetup
   const weekdays = z.array(z.coerce.number().int().min(0).max(6)).min(1).max(7).parse(form.getAll("weekdays"));
   if (new Set(weekdays).size !== weekdays.length) throw new SwimInputError("Choose each swim day once.");
   const startDate = date.parse(form.get("startDate"));
-  const weeks = z.coerce.number().int().min(2).max(16).parse(form.get("weeks"));
+  const weeks = z.coerce.number().int().min(mode === "course" ? 1 : 2).max(16).parse(form.get("weeks"));
   const observation = parseBenchmarkForm(form, course);
   const eventDate = String(form.get("eventDate") ?? "");
   const eventDistance = String(form.get("eventDistance") ?? form.get("eventNumerator") ?? "");
