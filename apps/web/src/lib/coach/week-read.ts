@@ -1,12 +1,12 @@
-import { daysBetweenYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import { decisionsFor, discretionarySports } from "./coach-decisions";
 import { eventBrief, eventLegs, isOngoingGoal, type TrainingEvent } from "./events";
-import type { LivedAccount } from "./lived-vs-roadmap";
+import { continuousHistory, type LivedAccount } from "./lived-vs-roadmap";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { RISE_EVIDENCE } from "./rise";
-import { BUDGET_FAIL, BUDGET_FAIL_FLOOR_MINUTES, datedWeeksByModality } from "./skeleton-plan";
+import { BUDGET_FAIL, BUDGET_FAIL_FLOOR_MINUTES } from "./skeleton-plan";
 
 /** How many of the coming events the note is told about. */
 export const EVENTS_SHOWN = 3;
@@ -75,8 +75,8 @@ const workOf = (event: TrainingEvent): (keyof Row)[] => (event.kind === "general
 export function weekRead(input: { lived: LivedAccount; history: readonly LoadWeek[]; events: readonly TrainingEvent[]; before: Pick<Revision, "skeleton"> & Partial<Pick<Revision, "intents">>; head: Pick<Revision, "skeleton">; asOf: string }): WeekRead | null {
   const last = input.lived.weeks.at(-1);
   if (!last) return null;
-  const record = datedWeeksByModality(input.history, input.asOf);
-  const at = record.findIndex((week) => week.weekStart === last.weekStart);
+  const record = continuousHistory(input.history, input.asOf, addDaysToYmd(last.weekStart, 7));
+  const at = record.length - 1;
   const totals = record.map((week) => total(week.minutes));
   const did = last.livedTotal;
   const earlier = (count: number): number[] => (at < 0 ? [] : totals.slice(Math.max(0, at - count), at));

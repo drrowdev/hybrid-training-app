@@ -109,6 +109,14 @@ describe("what the week gone by was", () => {
     expect(one.modalities.every((entry) => entry.before === null && entry.vsLargerOfTwoBeforePct === null)).toBe(true);
   });
 
+  it("DC-K4: an unobserved week cannot be replaced by an older one in a rolling comparison", () => {
+    const history = record([steady, steady, steady, steady, steady]);
+    history[3]!.unavailable = true;
+    const review = weekRead({ lived: livedOf(steady, steady), history, events: [], before: skeleton(steady), head: skeleton(steady), asOf: AS_OF })!;
+    expect(review.load).toMatchObject({ vsFourWeeks: null, vsLargerOfTwoBefore: null });
+    expect(review.modalities.every((sport) => sport.before === null)).toBe(true);
+  });
+
   it("gives the rise on the larger of the two weeks before, for the week and for each modality, against the limit a study supports", () => {
     const week = read({ did: { ...steady, swim: 90 }, before: [steady, { ...steady, swim: 20 }, steady, { ...steady, swim: 30 }] });
     expect(week.load.vsLargerOfTwoBefore).toEqual({ larger: 280, risePct: 21, limitPct: 30 });

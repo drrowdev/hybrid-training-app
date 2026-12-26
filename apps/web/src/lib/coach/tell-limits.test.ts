@@ -100,7 +100,7 @@ describe("what the athlete cannot do on certain dates", () => {
     expect(unavailableFromIntake(moved, TODAY).filter((entry) => entry.modality === "swim")).toEqual([{ modality: "swim", from: "2026-12-14", until: "2026-12-27" }]);
     expect(unavailableFromIntake(tell(told, { kind: "clear-unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" }), TODAY)).toEqual([{ from: "2027-01-04", until: "2027-01-10" }]);
     const texts = intakeToLedger(told, TODAY).filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
-    expect(texts).toContain("the athlete cannot do swim from 2026-12-07 until 2026-12-20; the training that falls in it is dropped and not made up");
+    expect(texts).toContain("the athlete cannot do swim from 2026-12-07 until 2026-12-20");
     expect(describeTell(away("swim"))).toBe("cannot do swim from 2026-12-07 until 2026-12-20");
   });
 

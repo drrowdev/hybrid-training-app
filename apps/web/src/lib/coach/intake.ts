@@ -239,7 +239,7 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
   const rowsOf = (key: string): Row[] => (Array.isArray(intake[key]) ? (intake[key] as unknown[]).filter((entry): entry is Row => typeof entry === "object" && entry !== null && !Array.isArray(entry)) : []);
   const absenceDays = new Map(rowsOf("unavailable").map((row) => [`${row["modality"] ?? ""}|${row["from"]}|${row["until"]}`, said(row)]));
-  for (const absence of unavailableFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${describeAbsence(absence)}; the training that falls in it is dropped and not made up` }, absenceDays.get(`${absence.modality ?? ""}|${absence.from}|${absence.until}`));
+  for (const absence of unavailableFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${describeAbsence(absence)}` }, absenceDays.get(`${absence.modality ?? ""}|${absence.from}|${absence.until}`));
   const avoidDays = new Map(rowsOf("avoid").map((row) => [row["label"], said(row)]));
   for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` }, avoidDays.get(avoided.label));
   for (const focus of focusFromIntake(intake)) add("preference", { text: `${describeFocus(focus)}, as told on ${focus.on}` }, said({ reportedOn: focus.on }));

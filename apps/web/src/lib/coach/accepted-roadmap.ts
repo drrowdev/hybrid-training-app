@@ -1,10 +1,10 @@
 import { addDaysISO } from "@hta/domain";
 import type { FollowUp } from "./coach-decisions";
 import { demandChanged, relevantFrom } from "./events";
-import { absentWeek, type Unavailable } from "./limits";
+import type { Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
-import { withAbsences } from "./absences";
+import { fullyUnavailable, withAbsences } from "./absences";
 import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
 import { RISE_WARNS_ONLY } from "./rise";
@@ -174,6 +174,25 @@ export function startFromCandidateOrBaseline(candidate: RoadmapCandidate | undef
 
 export const headOf = (roadmap: AcceptedRoadmap): Revision => roadmap.revisions.at(-1)!;
 
+/** Old revisions could reduce a sport for even one blocked day, or after a
+ * break. Preserve those accepted reductions. Only a full closure masks the
+ * underlying prescription until the athlete makes those dates available. */
+function acceptedWeeks(head: Revision) {
+  const plain = new Map(head.plain.weeks.map((week) => [week.weekStart, week]));
+  return head.skeleton.weeks.map((week) => {
+    const original = plain.get(week.weekStart);
+    if (!original || original.total === week.total) return week;
+    const minutes = { ...week.minutes };
+    for (const key of MODALITIES) {
+      if (fullyUnavailable(head.unavailable, key, week.weekStart, head.plain.phases.at(-1)!.endDate)) minutes[key] = original.minutes[key];
+    }
+    const total = MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
+    if (total === original.total) return original;
+    return { ...week, minutes, total, effort: week.effort + total - week.total,
+      ...(minutes.bike !== week.minutes.bike && original.longRide !== undefined ? { longRide: original.longRide } : {}) };
+  });
+}
+
 /** Why a change did not become a revision: it was made against an older one, it fails a check, it needs the coach to propose the season again, or it changes nothing. */
 export type Patched =
   | { committed: true; duplicate: boolean; roadmap: AcceptedRoadmap }
@@ -261,10 +280,12 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   const absencesChanged = !same(unavailable, byDate(head.unavailable));
   if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };
 
-  let plain = head.plain;
+  let plain = { ...head.plain, weeks: acceptedWeeks(head) };
   let reconciled = head.reconciled;
   if (factsChanged) {
-    if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts));
+    // More time is not acceptance of more work. A proposal may use it.
+    if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts,
+      undefined, new Map(plain.weeks.map((week) => [week.weekStart, week]))));
     else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
   }
   const skeleton = withAbsences(plain, unavailable);
@@ -317,7 +338,7 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   const firstChange = [...changedDates(head.facts, facts), ...changedDates(facts, head.facts)].sort()[0];
   const original = sameConstraints ? {
     phases: phasesFrom(head.intents, facts.start).filter((phase) => !firstChange || phase.until < firstChange),
-    weeks: new Map(head.plain.weeks.map((week) => [week.weekStart, week])),
+    weeks: new Map(acceptedWeeks(head).map((week) => [week.weekStart, week])),
     reconciled: head.reconciled,
   } : undefined;
   const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts, undefined, undefined, original);
@@ -370,10 +391,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
   // The weeks are the proposal worked out from where the athlete is, which is the last week they lived, and no week higher than the plan the athlete kept had for it.
-  // Older plans could cut weeks after an absence. Keep those effective ceilings,
-  // but don't deduct a partial absence twice or prevent a cleared date returning.
-  const ceilings = new Map(head.skeleton.weeks.map((week) => [week.weekStart, week]));
-  for (const week of head.plain.weeks) if (absentWeek(head.unavailable, week.weekStart)) ceilings.set(week.weekStart, week);
+  const ceilings = new Map(acceptedWeeks(head).map((week) => [week.weekStart, week]));
   const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, ceilings);
   const unavailable = byDate(change.unavailable);
   const skeleton = withAbsences(plain, unavailable);
