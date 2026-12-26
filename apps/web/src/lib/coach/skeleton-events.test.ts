@@ -142,7 +142,7 @@ describe("training for events of different kinds at once", () => {
     behind.weeks.forEach((week, index) => {
       if (index < at) return;
       expect(week.longRide ?? 0, week.weekStart).toBeLessThanOrEqual(skeleton.weeks[index]!.longRide ?? 0);
-      expect(week.longRide ?? 0, week.weekStart).toBeLessThanOrEqual(Math.round(week.minutes.bike * 0.7 / 5) * 5);
+      expect(week.longRide ?? 0, week.weekStart).toBeLessThanOrEqual(week.minutes.bike);
     });
   });
 });

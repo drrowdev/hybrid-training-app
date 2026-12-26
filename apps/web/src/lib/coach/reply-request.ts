@@ -21,7 +21,7 @@ import { proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } f
 import { STAGE_TOKENS, STRATEGY_RESUME_TOKENS, type SeasonStage } from "./season-stages";
 import { scheduleKey } from "./prescription-review";
 import { resultsOf } from "./activity-result";
-import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogFor, movementSelections, planningCatalog, type MovementSelections } from "./movement-review";
 import type { SwimWriter } from "./swim-writer";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimAskAnswered } from "./swim-ask";
@@ -633,6 +633,7 @@ const keptAtOnce = (considered: Considered): boolean =>
 
 /** What `applyRequest` is given beyond the coach's state and what it keeps: the athlete's own day, which a change to the season is held against, and what saves a workout. */
 export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
+  resolveMovements?: (id: string, choices: MovementSelections) => Promise<ReplyRequest>;
   today?: string;
   /** Writes a workout as the app's own logger does; a workout cannot be saved without it. */
   workouts?: WorkoutWriter;
@@ -671,7 +672,17 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   const season = await deps.replies.seasonProposal(id);
   if (season) return applySeason(deps, season);
   const week = await deps.replies.weekProposal(id);
-  if (week) return applyWeek(deps, week, confirmOf(body));
+  if (week) {
+    const confirm = typeof body === "object" && body && "confirm" in body ? body.confirm : undefined;
+    const selecting = typeof confirm === "object" && confirm && "movements" in confirm;
+    if (week.layout.movementReview || selecting) {
+      if (week.status !== "pending" || !week.layout.movementReview) return reply(200, "stale");
+      const choices = movementSelections.safeParse(selecting ? confirm.movements : null);
+      if (!choices.success || !deps.resolveMovements) return reply(200, "blocked", { reason: "Choose the missing exercises first." });
+      return deps.resolveMovements(week.id, choices.data);
+    }
+    return applyWeek(deps, week, confirmOf(body));
+  }
   const swim = await deps.replies.swimProposal(id);
   if (swim) return applySwim(deps, swim);
   const workout = await deps.replies.logProposal(id);
@@ -790,7 +801,7 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
   let saved: Awaited<ReturnType<typeof saveWorkout>>;
   try {
     saved = await saveWorkout({
-      proposalId: proposal.id, log: proposal.log, catalog: sharedSeedCatalog(), writer: deps.workouts, raw: exported.payload,
+      proposalId: proposal.id, log: proposal.log, catalog: catalogFor(exported.payload), writer: deps.workouts, raw: exported.payload,
       ...(state ? { rules: watchRulesFromIntake(state.intake) } : {}), now: (deps.now ?? (() => new Date()))(),
     });
   } catch {
@@ -832,13 +843,15 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (deps.weeks && hasUnscheduledSwim(proposal.layout, from)) return stale();
   // The injuries on their list are stated too, and not in what they told the coach, and what is written to the plan is held to the list again. A list that cannot be read is not an empty one: nothing is written, and accepting again tries again.
   let injuries: ReturnType<typeof avoidFromInjuries> = [];
+  let catalog = catalogFor({});
   if (deps.readExport) {
     const read = await deps.readExport().catch(() => null);
     if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
     injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
+    catalog = planningCatalog(read.payload);
     if (!proposal.swimProposalId && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
   }
-  if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) };
   let reviewed: string | undefined;
   let linked = false;

@@ -18,6 +18,7 @@ import { materialWeekGap } from "./week-read";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { estimateMinutes, exceedsDurationEstimate, type CatalogMovement } from "./session-parts";
 import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogFor } from "./movement-review";
 import { completedWork, scheduledStrength, strengthComparison } from "./strength-work";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
@@ -34,8 +35,8 @@ function responseFor(decision: Commitment, logged: Completed[]) {
     if (metres && seconds) evidence.push({ date, basis: "measured", distanceM: metres, seconds });
     for (const { slug, sets } of exercises ?? []) {
       if (decision.slug && decision.slug !== slug) continue;
-      for (const { reps, kg, n } of sets) {
-        if (reps && kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, ...(n ? { n } : {}) });
+      for (const { reps, kg, n, metres, seconds } of sets) {
+        if (reps || metres || seconds || kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, metres, seconds, n });
       }
     }
     return evidence;
@@ -47,6 +48,7 @@ function responseFor(decision: Commitment, logged: Completed[]) {
 export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, covered: string,
   layouts: readonly KeptLayout[], sessions: readonly FusedSource[], raw: Record<string, unknown>, marks: readonly StoredEffort[] = marksFromExport(raw)) {
   const latest = marks.toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  const catalog = catalogFor(raw);
   return Array.from({ length: DETAIL_WEEKS }, (_, i) => addDaysToYmd(nextWeek, -(DETAIL_WEEKS - i) * 7)).flatMap((weekStart) => {
     const revision = revisionForWeek(roadmap, weekStart);
     if (!revision) return [];
@@ -57,15 +59,17 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     const scheduled = layout && scheduledSessions(layout.days);
     const logged = end <= covered ? sessions.flatMap<Completed>((source) => {
       if (source.day < weekStart || source.day > end) return [];
-      const done = loggedSessionOf(source, raw);
+      const done = loggedSessionOf(source, raw, true);
       if (!done) return [];
       const day = DAYS[daysBetweenYmd(weekStart, source.day)]!;
       return [{ ...loggedSession(day, done), date: source.day,
         seconds: done.detail?.cardio?.seconds, effort: statedEffort(source, latest) }];
     }) : [];
     return decisions.map((decision) => {
-      const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
-      const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
+      const { status, value } = sessionCheck(decision, weekStart, logged, "logged", catalog);
+      const matchedWithoutRest = status === "unknown" && decision.restSeconds !== undefined && !decision.then
+        ? sessionCheck({ ...decision, restSeconds: undefined }, weekStart, logged, "logged").value : null;
+      const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", catalog);
       const exposure = decisionSessions(decision, logged);
       const absent = decision.day
         ? unavailableOn(revision.unavailable, decision.modality, addDaysToYmd(weekStart, DAYS.indexOf(decision.day)))
@@ -76,7 +80,8 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
         ? { strengthSessions: { scheduled: scheduled?.filter((s) => s.modality === "strength").length ?? null,
           logged: end <= covered ? logged.filter((s) => s.modality === "strength").length : null } } : {}),
         scheduled: planned ? { status: planned.status, value: planned.value } : null,
-        logged: { status, value }, evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
+        logged: { status, value, ...(matchedWithoutRest !== null && { matchedWithoutRest }) },
+        evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
     });
   });
 }
@@ -114,6 +119,7 @@ export function strengthFit(sessions: readonly LayoutSession[], catalog: readonl
 export function planningChecks(head: Revision, raw: Record<string, unknown>, today: string, rules: readonly WatchRule[],
   sessions: (weekStart: string) => LayoutSession[] = () => [], replacingSwims?: ReadonlySet<string>) {
   const { weeks } = planningWindow(head.facts.start, head.skeleton.weeks);
+  const catalog = catalogFor(raw);
   const near = { ...head, intents: detailPhases(head.intents, head.facts.start) };
   const targets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
   const pace = metresPerMinuteOf(recentSwimsFromExport(raw, rules), swimFromExport(raw, rules)?.weeks ?? []);
@@ -136,7 +142,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     const layout = sessions(weekStart);
     const strength = !external.has("strength") && layout.length ? scheduledStrength(layout) : null;
     if (strength && !recent) recent = completedWork(raw, fusedSessionsWithSources(raw, rules), past);
-    const lifting = strengthFit(layout, sharedSeedCatalog());
+    const lifting = strengthFit(layout, catalog);
     if (!external.has("strength")) {
       if (lifting.required > minutes.strength && materialWeekGap(lifting.required, minutes.strength) && lifting.status !== "short") {
         warnings.push(`Your accepted strength sessions total ${lifting.required} min. The plan estimates ${minutes.strength} min.`);
@@ -168,7 +174,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     });
     return { weekStart, warnings, ...(optionalPriorities.length ? { optionalPriorities } : {}),
       ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
-      ...(strength && recent ? { scheduledStrength: strength, versusRecent: strengthComparison(recent, strength) } : {}),
+      ...(strength && recent ? { scheduledStrength: strength, versusRecent: strengthComparison(recent, strength, catalog) } : {}),
       ...(!external.has("strength") && minutes.strength ? { strengthFit: { status: lifting.status, workouts: lifting.workouts } } : {}),
       minutesBeyondLongRide: support, acceptedRideCount: rides.length || null };
   });

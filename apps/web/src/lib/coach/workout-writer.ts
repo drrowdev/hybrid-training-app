@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CardioRow, MovementRef, SetRow, WorkoutWriter } from "./workout-save";
+import { privateMovementRows } from "./movement-library";
 
 /** The logger's own calls that a saved workout goes through: the athlete's cardio block and the completion of a session. */
 export type LoggerActions = {
@@ -30,9 +31,13 @@ const UNIQUE_VIOLATION = "23505";
 export function workoutWriter(own: SupabaseClient, userId: string, actions: LoggerActions): WorkoutWriter {
   return {
     async movements(slugs) {
-      const { data, error } = await own.from("movements").select("id, slug, body_weight_loaded, equipment").is("user_id", null).in("slug", [...slugs]);
-      if (error) return null;
-      return Object.fromEntries((data ?? []).map((row): [string, MovementRef] => [String(row.slug), { id: String(row.id), bodyweight: ownWeight(row) }]));
+      const [{ data, error }, privateRows] = await Promise.all([
+        own.from("movements").select("id, slug, body_weight_loaded, equipment").is("user_id", null).in("slug", [...slugs]),
+        privateMovementRows(own, userId, slugs),
+      ]);
+      if (error || !privateRows) return null;
+      const rows = [...(data ?? []).filter((row) => !row.slug.startsWith("coach-")), ...privateRows];
+      return Object.fromEntries(rows.map((row): [string, MovementRef] => [String(row.slug), { id: String(row.id), bodyweight: ownWeight(row) }]));
     },
 
     async startSession({ id, title, performedAt }) {

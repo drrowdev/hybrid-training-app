@@ -3,6 +3,8 @@ import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
+import { weekLayoutRequest } from "@/lib/coach/week-layout-request";
+import { addReviewedMovements } from "@/lib/coach/movement-library";
 import { injuryWriter } from "@/lib/coach/injury-writer";
 import { swimFactsWriter } from "@/lib/coach/swim-facts-writer";
 import type { ProfileClient } from "@/lib/settings/swim-profile-store";
@@ -38,14 +40,18 @@ export async function POST(request: Request) {
   const admin = createAdmin();
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");
+  const store = coachStore(admin, user.id);
+  const replies = replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const readExport = async () => {
+    const built = await buildPersonalExport(own, user);
+    return built.ok ? { ok: true as const, payload: built.payload } : { ok: false as const };
+  };
   const result = await applyRequest({
-    today,
-    store: coachStore(admin, user.id),
-    replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
-    readExport: async () => {
-      const built = await buildPersonalExport(own, user);
-      return built.ok ? { ok: true, payload: built.payload } : { ok: false };
-    },
+    today, store, replies, readExport,
+    resolveMovements: (id, choices) => weekLayoutRequest({
+      store, replies, readExport, env: process.env, timezone: profile?.timezone ?? "UTC",
+      resolution: { id, choices, save: (requests) => addReviewedMovements(own, user.id, requests) },
+    }),
     workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
     // What they tell the coach of their injuries goes on their own injuries list.
     injuries: injuryWriter(own, user.id),

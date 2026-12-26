@@ -93,7 +93,8 @@ function linksStations(parts: readonly CoachPart[]) {
   const catalog = sharedSeedCatalog();
   const entry = (slug: string) => catalog.find((move) => move.slug === slug);
   const station = (move: PartMovement) => move.role === "warmup" ? null :
-    stationKeyForSlug(move.slug) ?? (entry(move.slug)?.pattern === "carry" ? "farmers-carry" : null);
+    stationKeyForSlug(move.slug) ?? (entry(move.slug)?.pattern === "carry" ? "farmers-carry" :
+      move.slug === "burpee-broad-jump" ? move.slug : null);
   const cardio = (part: Extract<CoachPart, { kind: "cardio" }>, edge: number) => {
     const interval = part.intervals.at(edge);
     return interval && interval.effort !== "recovery" && !/\b(?:warm[-\s]?up|cool[-\s]?down)\b/i.test(interval.label) &&
@@ -101,8 +102,8 @@ function linksStations(parts: readonly CoachPart[]) {
   };
   return parts.some((part, index) => {
     if (part.kind === "circuit" && part.movements.some((move, i) => {
-      const next = part.movements[i + 1];
-      return next && !move.restSeconds && station(move) && station(next) && station(move) !== station(next);
+      const next = part.movements[i + 1] ?? (part.rounds > 1 ? part.movements[0] : undefined);
+      return next && move.restSeconds === 0 && station(move) && station(next) && station(move) !== station(next);
     })) return true;
     const next = parts[index + 1];
     if (!next) return false;

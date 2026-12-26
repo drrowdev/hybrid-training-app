@@ -32,6 +32,9 @@ describe("what a week owes the events it trains for", () => {
     expect(isolated([{ ...erg, intervals: [{ label: "Easy warm-up", seconds: 300, effort: "easy" }] }, carry])).toBe(true);
     expect(isolated([{ ...circuit, movements: [{ ...carry, restSeconds: 0 }, { ...carry, slug: "farmer-carry-db" }] }])).toBe(true);
     expect(isolated([{ ...circuit, movements: [carry, { slug: "sled-pull", metres: 15 }] }])).toBe(true);
+    const round = [carry, { slug: "sled-pull", metres: 15, restSeconds: 0 }];
+    expect(isolated([{ ...circuit, movements: round, rounds: 1 }])).toBe(true);
+    expect(isolated([{ ...circuit, movements: round, rounds: 2 }])).toBe(false);
     expect(isolated([carry, erg])).toBe(true);
     expect(isolated([{ ...carry, restSeconds: 0 }, erg])).toBe(false);
   });
@@ -52,7 +55,7 @@ describe("what a week owes the events it trains for", () => {
     last.days.Mon[0]!.parts!.push({ kind: "movement", slug: "sled-pull", sets: 2, metres: 15 });
     expect(review()).toHaveLength(1);
     last.days.Mon[0]!.parts = [{ kind: "circuit", name: "Mix", rounds: 2, movements: [
-      { slug: "sled-pull", metres: 15 }, { slug: "farmer-carry-kb", metres: 30 },
+      { slug: "sled-pull", metres: 15, restSeconds: 0 }, { slug: "farmer-carry-kb", metres: 30 },
     ] }];
     expect(review()).toEqual([]);
     for (const hyrox of [0, 15]) {

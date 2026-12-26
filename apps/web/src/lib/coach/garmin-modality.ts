@@ -53,12 +53,12 @@ export function classSlotOf(sport: string, startedAt: string, rules: readonly Wa
 }
 
 /** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class, and whether the class is left out of their plan. */
-export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string, activityId?: unknown): GarminModality {
+export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string, activityId?: unknown, sessionKind?: GarminModality): GarminModality {
   const override = activityId != null && rules?.find((entry) => entry.activityId === String(activityId));
   if (override) return override.otherwise;
   const base = garminModality(sport);
   const rule = rules?.find((entry) => !entry.activityId && entry.sport === sport.toLowerCase());
-  if (!rule) return base;
+  if (!rule) return sessionKind && (base === "other" || base === "strength") ? sessionKind : base;
   const slot = classSlotOf(sport, startedAt, rules, timeZone);
   if (slot === null) return rule.otherwise;
   return slot.ignored === true ? "other" : "class";

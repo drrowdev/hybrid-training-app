@@ -27,9 +27,9 @@ export function scheduledStrength(sessions: readonly LayoutSession[]) {
 
 // Compare opportunities to train a pattern, not tonnage across different lifts.
 // Use the upper end of a planned range before flagging fewer sets.
-export function strengthComparison(work: ReturnType<typeof completedWork>, planned: ReturnType<typeof scheduledStrength>) {
+export function strengthComparison(work: ReturnType<typeof completedWork>, planned: ReturnType<typeof scheduledStrength>, catalog = sharedSeedCatalog()) {
   if (!planned) return null;
-  const patterns = new Map(sharedSeedCatalog().map((move) => [move.slug, move.pattern]));
+  const patterns = new Map(catalog.map((move) => [move.slug, move.pattern]));
   const key = (slug: string) => patterns.get(slug) ?? slug;
   const weeks = new Map<string, Map<string, number>>();
   for (const { modality, date, exercises } of work) {

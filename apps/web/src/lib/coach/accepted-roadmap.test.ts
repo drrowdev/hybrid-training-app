@@ -240,12 +240,13 @@ describe("what the season reaches against what the coach asked and what the even
     const account = seasonAccount({ ...revision, intents: [{ ...revision.intents[0]!, targets: { bike: peak + 100 } }], reconciled: [cut("2027-06-14", peak + 100, peak, "ramp"), cut("2027-06-07", peak + 20, peak + 5, "weekly time")] });
     expect(account.weeks.find((entry) => entry.modality === "bike")).toMatchObject({ asked: peak + 100, reaches: peak, because: "ramp" });
   });
-  it("lets a long ride be as much of a week's riding as the athlete's own long-ride weeks show, and keeps that through the weeks they cannot ride", () => {
+  it("DC-K4: a long ride can use the available riding time regardless of the historical split", () => {
     const skeletonOf = (longRideShare?: number) => headOf(accepted(acceptCandidate(candidate(), context({}, { ...FACTS, ...(longRideShare !== undefined ? { longRideShare } : {}) }))).roadmap).skeleton;
     const [usual, whole] = [skeletonOf(), skeletonOf(1)];
     const longest = (skeleton: typeof usual) => Math.max(...skeleton.weeks.map((week) => week.longRide ?? 0));
-    expect(longest(whole)).toBeGreaterThan(longest(usual));
-    for (const week of usual.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(Math.round((week.minutes.bike * 0.7) / 5) * 5);
+    expect(longest(whole)).toBe(longest(usual));
+    expect(longest(usual)).toBe(110);
+    for (const week of usual.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
     for (const week of whole.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
     expect(usual.longRideShare).toBeUndefined();
     expect(whole.longRideShare).toBe(1);
@@ -253,6 +254,22 @@ describe("what the season reaches against what the coach asked and what the even
     expect(away.longRideShare).toBe(1);
     const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }]);
     for (const week of half.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
+  });
+  it("DC-K4: a concentrated ride warns without cutting the target; an explicit limit still applies", () => {
+    const start = "2027-01-18";
+    const facts: RoadmapFacts = { start, recent: RECENT, events: [{ kind: "ride", priority: "A", date: "2027-02-14" }] };
+    const plan = (bike: number, ride: number, extra: Partial<RoadmapFacts> = {}) =>
+      reconcileCandidate({ id: "cycle", phases: [phase("build", start, "2027-02-14", { bike }, ride)] }, { ...facts, ...extra });
+    const { skeleton } = plan(120, 90);
+    expect(skeleton.weeks.at(-1)?.longRide).toBe(90);
+    expect(skeletonFindings(skeleton, facts.events, RECENT, start)).toContainEqual(expect.objectContaining({ code: "riding_share", level: "warn" }));
+    const limited = plan(120, 90, { maxLongRideMinutes: 85 });
+    expect(limited.skeleton.weeks.at(-1)?.longRide).toBe(85);
+    expect(limited.reconciled.at(-1)).toMatchObject({ proposed: 90, used: 85, because: "session limit" });
+    const heldOut = plan(175, 160, { longRideShare: 0.8 }).skeleton;
+    expect(heldOut.weeks.at(-1)?.longRide).toBe(160);
+    const reduced = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-08" }]);
+    expect(reduced.weeks.at(-1)?.longRide).toBe(150);
   });
   it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
     const own = seasonAccount(headOf(startFromCandidateOrBaseline(undefined, context()).roadmap));

@@ -7,6 +7,7 @@ import type { WatchRule } from "./garmin-modality";
 import { MODALITIES } from "./progression-eval";
 import type { Modality } from "./plan-eval";
 import type { CatalogMovement } from "./session-parts";
+import type { MovementSelections } from "./movement-review";
 import type { WeekLayout } from "./week-layout";
 
 /** A planned session of the coach's program as the database holds it. */
@@ -171,7 +172,7 @@ export type WeekWriteOutcome =
   | ({ status: "written" } & WeekWritten)
   | { status: "failed" };
 
-export type WeekWriteConfirm = { replaceBlockId?: string; acceptOverlap?: boolean; revision?: string };
+export type WeekWriteConfirm = { replaceBlockId?: string; acceptOverlap?: boolean; revision?: string; movements?: MovementSelections };
 
 /** What came of taking an accepted week out of the athlete's plan. */
 export type WeekRemoveOutcome =

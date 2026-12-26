@@ -1,7 +1,7 @@
 import type { Modality } from "./plan-eval";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { longRideRoom, phasesOf, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
+import { phasesOf, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
 
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 
@@ -37,7 +37,7 @@ export function withFocus(skeleton: Skeleton, facts: { focus: FocusFacts; focusU
     const out: SkeletonWeek = { ...week, minutes, total: weekTotal, effort: week.total > 0 ? Math.round((week.effort * weekTotal) / week.total) : weekTotal };
     if (out.longRide !== undefined) {
       if (minutes.bike <= 0) delete out.longRide;
-      else out.longRide = Math.min(out.longRide, longRideRoom(minutes.bike, skeleton.longRideShare));
+      else out.longRide = Math.min(out.longRide, minutes.bike);
     }
     return out;
   });

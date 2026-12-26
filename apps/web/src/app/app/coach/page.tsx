@@ -29,7 +29,7 @@ import { effortsAsked, swimProgressionRead } from "@/lib/coach/swim-progression-
 import { swimResultCandidates } from "@/lib/coach/swim-result-match";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { askedEfforts } from "@/lib/coach/effort-read";
-import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
+import { catalogFor } from "@/lib/coach/movement-review";
 import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
 import { activeInjuriesOf, avoidFromInjuries } from "@/lib/coach/injuries";
@@ -111,7 +111,10 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
     replies.undone(since, 50).catch(() => { console.error(JSON.stringify({ event: "coach_undone_read_failed" })); return []; }),
   ]);
 
-  const catalog = sharedSeedCatalog();
+  const privateMoves = await supabase.from("movements").select("id,user_id,slug,display_name,pattern,primary_region,equipment,metadata")
+    .eq("user_id", user.id).like("slug", "coach-%");
+  if (privateMoves.error) throw new Error("Could not load your exercise library.", { cause: privateMoves.error });
+  const catalog = catalogFor({ custom_movements: privateMoves.data });
   const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
   // The injuries on their list in the app: a layout open for a week that loads one is no longer one that fits. A list that cannot be read holds nothing against it.
   const injuriesRead = await supabase.from("limitations").select("id, region, kind, severity, affected_side, affected_muscles, started_at, resolved_at").eq("user_id", user.id).is("resolved_at", null);

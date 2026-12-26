@@ -42,7 +42,8 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       let out: Row[] = [];
       if (op === "insert" && batch) {
         const at = new Date(Date.UTC(2026, 11, 1, 0, ++counter)).toISOString();
-        rows.push(...batch.map((row) => ({ recorded_at: at, standing: false, ...structuredClone(row) })));
+        rows.push(...batch.map((row) => ({ ...(table === "movements" ? { id: `movement-${++counter}` } :
+          { recorded_at: at, standing: false }), ...structuredClone(row) })));
         return { data: null, error: null };
       }
       if (op === "insert") {

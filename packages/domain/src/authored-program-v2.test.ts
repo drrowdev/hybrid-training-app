@@ -142,6 +142,20 @@ describe("DC-R3 executable circuits and cardio", () => {
     expect(items).toHaveLength(6);
     expect(items.map((item) => item.movementId)).toEqual(["ski", "bench", "ski", "bench", "ski", "bench"]);
     expect(new Set(items.map((item) => item.meta.authoredPartId)).size).toBe(6);
+    expect(items[2]).toMatchObject({ targetRir: { min: 2, max: 3 }, meta: { restSeconds: 150 } });
+  });
+  it("DC-R3: preserves station weight, notes and immediate transitions in every round", () => {
+    const sled = { id: "sled", slug: "sled-pull", displayName: "Sled Pull", pattern: "cardio" };
+    const pull = { ...stations[0]!, movementId: sled.id, dose: { kind: "distance" as const, metres: 25 },
+      restSeconds: 0, notes: "Keep tension.", load: { kind: "kg" as const, value: 70 } };
+    const { items } = compileAuthoredWorkout({ ...workout, parts: [
+      { id: "c", kind: "circuit", name: "Mixed", rounds: 2, movements: [pull, movement] },
+    ] }, [sled, bench]);
+    expect(items.map((item) => item.movementId)).toEqual(["sled", "bench", "sled", "bench"]);
+    for (const item of [items[0]!, items[2]!]) {
+      expect(item).toMatchObject({ targetWeightKg: 70, distanceM: { min: 25 }, notes: pull.notes, meta: { restSeconds: 0 } });
+      expect(item.cardioPlan?.segments?.[0]?.detail).toContain("70 kg");
+    }
   });
   it("keeps cardio duration ranges and effort visible with the lower duration as the logging target", () => {
     const items = compile(0, { ...workout, parts: [{ id: "c", kind: "cardio", movementId: run.id, modality: "run",

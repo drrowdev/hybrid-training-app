@@ -7,7 +7,7 @@ import type { Day, PlanSession, CoachPlan } from "./plan-eval";
 import { triggeredBy, type MovementFacts, type Trigger } from "./triggers";
 
 /** What the coach may prescribe from: the app's own movements, with what a limitation check needs. */
-export type CatalogMovement = AuthoredCatalogMovement & Partial<Omit<MovementFacts, "slug" | "pattern">> & { equipment?: string };
+export type CatalogMovement = AuthoredCatalogMovement & Partial<Omit<MovementFacts, "slug" | "pattern">> & { equipment?: string; highStrainTendon?: boolean };
 
 export type PartMovement = {
   slug: string;
@@ -169,21 +169,42 @@ export function partsToAuthored(
 }
 
 const SET_WORK_SECONDS = 40;
-const STATION_REST_SECONDS = 30;
 const PACE_SECONDS_PER_KM: Record<string, number> = { run: 360, bike: 120, row: 240, ski: 250 };
+
+/** Minimum prescribed clock time, not a pace or effort estimate. Optional
+ * sets, default rests and the rest after the final set do not reserve time. */
+export function timedWorkSeconds(parts: readonly CoachPart[]): number {
+  let seconds = 0;
+  let trailingRest = 0;
+  const add = (move: PartMovement, sets: number) => {
+    trailingRest = move.restSeconds ?? 0;
+    seconds += sets * (Math.round(move.seconds ?? 0) + trailingRest);
+  };
+  for (const part of parts) {
+    if (part.kind === "cardio") {
+      trailingRest = 0;
+      seconds += part.intervals.reduce((n, interval) => n + Math.round(interval.seconds ?? 0), 0) * (part.repeats ?? 1);
+    } else if (part.kind === "circuit") {
+      for (const move of part.movements) add(move, part.rounds);
+    } else {
+      add(part, authoredRange(part.sets ?? 1, SETS_MAX).min);
+    }
+  }
+  return seconds - trailingRest;
+}
 
 /** A rough length, for noticing a session whose minutes and exercises do not describe the same thing. */
 export function estimateMinutes(parts: readonly CoachPart[], catalog: readonly CatalogMovement[]): number {
   const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
-  const station = (part: PartMovement, sets: number, circuit: boolean): number => {
-    const rest = Number.isFinite(part.restSeconds) ? part.restSeconds! : circuit ? STATION_REST_SECONDS : restSecondsForKind(part.role ?? "accessory");
+  const station = (part: PartMovement, sets: number): number => {
+    const rest = Number.isFinite(part.restSeconds) ? part.restSeconds! : restSecondsForKind(part.role ?? "accessory");
     const work = typeof part.seconds === "number" ? part.seconds : typeof part.metres === "number" ? part.metres / 1000 * 400 : SET_WORK_SECONDS;
     return sets * (work + rest);
   };
   let seconds = 0;
   for (const part of parts) {
-    if (part.kind === "movement") seconds += station(part, Number(String(part.sets ?? 1).split(/[-–]/).pop()) || 1, false);
-    else if (part.kind === "circuit") seconds += part.rounds * part.movements.reduce((sum, entry) => sum + station(entry, 1, true), 0);
+    if (part.kind === "movement") seconds += station(part, Number(String(part.sets ?? 1).split(/[-–]/).pop()) || 1);
+    else if (part.kind === "circuit") seconds += part.rounds * part.movements.reduce((sum, entry) => sum + station(entry, 1), 0);
     else {
       const modality = cardioModality(bySlug.get(part.slug)?.modality) ?? "run";
       const once = part.intervals.reduce((sum, interval) => sum + (interval.seconds ?? (interval.metres ?? 0) / 1000 * PACE_SECONDS_PER_KM[modality]!), 0);

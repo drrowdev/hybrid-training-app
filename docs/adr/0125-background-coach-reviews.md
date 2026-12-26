@@ -418,3 +418,41 @@ volume reserve otherwise unscheduled time against a stated weekly maximum.
 Count issued workouts once. Linked station practice is a property of the
 written order and rests; warm-ups, recovery and variants of the same carry
 do not establish a transition. This says nothing about execution or pace.
+
+**2026-12-26 — compare the workout written with the work recorded (DC-K4, DC-R3).**
+The Coach catalogue includes the four shared stations installed by migration
+0107, without changing the accessory picker or reseeding the database. Preserve
+loads, rests and notes on executable cardio stations. Count matching strength
+sets within one session regardless of grouping; exact doses follow round order.
+Check new replies for ambiguous units without discarding previously saved parts.
+
+The longest ride's usual share is a planning reference, not a ceiling on a
+Coach proposal. Warn about concentration. A proposed ride still fits the week's
+riding, stated session availability and the accepted plan when carrying it
+forward. Within mixed workouts, timed work and explicit rests between efforts
+give a lower bound, not an estimate of the time to complete unknown distances.
+
+Use the completed session's Coach modality to distinguish station work from
+generic strength recordings, respecting athlete corrections. Preserve distance
+sets in both midweek planning and retrospective review. A logged load does
+not prove the distance copied from the prescription, and a round marker does
+not prove a station split. Without measured rest, report matching work
+separately: it can inform adjustments but cannot establish progression.
+
+**2026-12-26 — resolve missing movements before accepting the week (DC-K4, DC-V1).**
+Resolve a unique catalogue name or identifier after formatting normalization.
+Do not infer identity from similarity. For an otherwise usable draft, spend
+at most the existing correction attempt on movement options. Invalid, late or
+missing options leave the draft available for an explicit library choice.
+An independent programming error still gets the normal correction attempt.
+
+A pending movement review is not executable. A proposed addition needs a
+matching supported strength reference for equipment, anatomy and loading,
+and explicit athlete approval. Do not create a new movement for uncertain
+mechanics, specialised loading or high-strain work. Store approved entries
+in the existing owner's movements table with private instructions in metadata.
+Do not write the shared catalogue or global instruction table. Recheck current
+limits and the executable remaining week. An approval to add an exercise is
+not approval to schedule the week: save a new pending proposal, supersede the
+old one and keep calendar acceptance separate. If the library write succeeds
+but the draft write fails, an identical retry reuses the saved exercise.

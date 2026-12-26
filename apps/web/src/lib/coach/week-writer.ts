@@ -12,6 +12,7 @@ import { DAYS } from "./plan-eval";
 import { readRecord } from "./record-reader";
 import { recordedOf } from "./recorded-facts";
 import { sharedSeedCatalog } from "./seed-catalog";
+import { privateMovementRows } from "./movement-library";
 import type { CatalogMovement } from "./session-parts";
 import { linkPlanned } from "./watch-match-writer";
 import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten, type WeekWriteOutcome, type WeekPreflight } from "./week-write";
@@ -47,6 +48,7 @@ const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.
 export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & WeekRemover {
   async function run({ proposalId, layout, today, confirm, rules, now, reviewed }: Parameters<WeekWriter["write"]>[0], preflight: boolean): Promise<WeekWriteOutcome | WeekPreflight> {
       try {
+        if (layout.movementReview) return { status: "failed" };
         const requestId = scheduleRequestId({ kind: "coach-week", proposalId });
         const done = await own.from("engine_override_events").select("id").eq("id", requestId).eq("user_id", userId).maybeSingle();
         if (done.error) throw new Error("replay", { cause: done.error });
@@ -71,24 +73,30 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & We
           ...recorded.flatMap((entry) => (entry.kind === "cardio" ? [entry.modality] : [])),
           ...DAYS.flatMap((day) => layout.days[day].flatMap((session) => (session.held === true && session.modality === "run" ? ["run" as const] : []))),
         ]);
+        const upcoming = DAYS.flatMap((day, index) => addDaysToYmd(layout.weekStart, index) < today ? [] :
+          layout.days[day].flatMap((session) => slugsOfParts(session.parts ?? [])));
         const slugs = [...new Set([
-          ...DAYS.flatMap((day) => layout.days[day].flatMap((session) => slugsOfParts(session.parts ?? []))),
+          ...upcoming,
           ...recorded.flatMap((entry) => (entry.kind === "strength" ? slugsOfParts(entry.parts) : [])),
           ...[...cardioKinds].flatMap((kind) => (defaults.has(kind) ? [defaults.get(kind)!] : [])),
         ])];
-        const [catalogResult, limitsResult, plannedResult, snapshot] = await Promise.all([
+        const [catalogResult, limitsResult, plannedResult, snapshot, privateRows] = await Promise.all([
           slugs.length > 0 ? own.from("movements").select(`${CATALOG_SELECT},metadata`).is("user_id", null).in("slug", slugs) : Promise.resolve({ data: [], error: null }),
           own.from("limitations").select("region,kind,resolved_at,affected_muscles,affected_movement_ids,allowed_movement_ids").eq("user_id", userId).is("resolved_at", null),
           coach
             ? own.from("planned_sessions").select("id,week_index,day_index,slot,role,prescription,completed_session_id,skipped_at,planned_at,notes").eq("user_id", userId).eq("block_id", coach.id)
             : Promise.resolve({ data: [], error: null }),
           loadTrainingSchedule(own),
+          privateMovementRows(own, userId, slugs),
         ]);
+        if (!privateRows) throw new Error("private movements");
         if (catalogResult.error || limitsResult.error || plannedResult.error) throw new Error("reads", { cause: catalogResult.error ?? limitsResult.error ?? plannedResult.error });
 
         // A movement the athlete's limitations rule out is not in the catalog the week is built from, so a session that uses it is left out and named.
         const limits = deriveLimitationsContext(limitsResult.data ?? []);
-        const allowed = (catalogResult.data ?? []).filter((row) => { try { assertCatalogMovementAllowed(toCatalogMovement(row as DbMovement), limits); return true; } catch { return false; } });
+        const entries = [...(catalogResult.data ?? []).filter((row) => !row.slug.startsWith("coach-")), ...privateRows];
+        const allowed = entries.filter((row) => { try { assertCatalogMovementAllowed(toCatalogMovement(row as DbMovement), limits); return true; } catch { return false; } });
+        if (upcoming.some((key) => key.startsWith("coach-") && !allowed.some((row) => row.slug === key))) return { status: "failed" };
         const catalog: CatalogMovement[] = z.array(catalogRow).parse(allowed).map((row) => ({
           id: row.id, slug: row.slug, displayName: row.display_name, pattern: row.pattern, modality: authoredCardioModality(row.metadata?.modality),
         }));

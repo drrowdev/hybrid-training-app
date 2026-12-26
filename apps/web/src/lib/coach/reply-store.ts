@@ -549,7 +549,7 @@ export type ReplyStore = {
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same. `again` is the athlete asking for the week to be laid out
    * once more after they accepted a layout: the accepted one does not stand then, and one still open for this plan still does. The accepted layout is left as it is until the new one is accepted.
    */
-  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; done?: DoneBefore; block?: Block; swimProposalId?: string; why?: KeptWhy; again?: boolean; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; done?: DoneBefore; block?: Block; swimProposalId?: string; why?: KeptWhy; again?: boolean; replacesPending?: string; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
   keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number; replaces?: string }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
@@ -840,23 +840,31 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return { proposalId: String(made.data["id"]) };
     },
 
-    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, done, block, swimProposalId, why, again = false, costUsd }) {
+    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, done, block, swimProposalId, why, again = false, replacesPending, costUsd }) {
       const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because, lastDone, detail, ...(done ? { done } : {}), ...(block ? { block } : {}), ...(swimProposalId ? { swimProposalId } : {}), ...(why ? { why } : {}) }];
-      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      // Retain the draft and manual choice when the optional suggestions
+      // would overflow the proposal. Never truncate exercise instructions.
+      if (layout.movementReview && Buffer.byteLength(JSON.stringify(items)) > MAX_SEASON_BYTES) {
+        items[0]!.layout = { ...layout, movementReview: layout.movementReview.map(({ slug }) => ({ slug })) };
+      }
+      if (Buffer.byteLength(JSON.stringify(items)) > MAX_SEASON_BYTES) return fail("proposal");
       const EVER = "1970-01-01T00:00:00Z";
       // What stands for the week: the layout the athlete accepted, else one still open for this plan; when they ask for it again, only the one still open.
       const standing = (rows: readonly StoredWeekProposal[]) => (again ? undefined : acceptedLayoutOf(rows, layout.weekStart)) ?? rows.filter((entry) => entry.weekStart === layout.weekStart && entry.status === "pending" && entry.basis === basis).at(-1);
       const found = async (entry: StoredWeekProposal) => { await keepCost(costUsd, "week"); return { proposalId: entry.id, already: true as const, status: entry.status }; };
       const kept = await this.weekProposals(EVER, 50);
       const there = standing(kept);
-      if (there) return found(there);
+      if (replacesPending && (there?.id !== replacesPending || !there.layout.movementReview)) return fail("conversation");
+      if (there && !replacesPending) return found(there);
       // What has become of the layouts for this week before it is what tells this one from the same one asked for again: one the athlete accepted is among them.
       const finished = kept.filter((entry) => entry.weekStart === layout.weekStart && ["approved", "rejected", "stale", "superseded"].includes(entry.status)).map((entry) => entry.id);
+      if (replacesPending) finished.push(replacesPending);
       const open = kept.filter((entry) => entry.status === "pending");
       const made = await own.from("coach_proposals").insert({ user_id: userId, digest: weekDigestOf(basis, layout.weekStart, finished), basis, items }).select("id").single();
       if (made.error || !isRow(made.data)) {
         // A request for the same week on the same plan wrote it first: that one stands.
         const first = made.error?.code === UNIQUE_VIOLATION ? standing(await this.weekProposals(EVER, 50)) : undefined;
+        if (first && first.id === replacesPending) return fail("conversation");
         return first ? found(first) : fail("conversation");
       }
       for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);

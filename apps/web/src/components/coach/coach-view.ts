@@ -20,6 +20,7 @@ import type { KeptWhy } from "@/lib/coach/week-account";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import { movementReviewView, type MovementReviewView } from "@/lib/coach/movement-review";
 import type { LoggedSet, WorkoutLog } from "@/lib/coach/workout-log";
 import type { EditedSet } from "@/lib/coach/workout-edit";
 
@@ -390,6 +391,7 @@ export function weekWhyOf(why: KeptWhy, day: DayLabel, today?: string): WeekWhyV
 }
 
 export type WeekLayoutView = {
+  movementReview?: MovementReviewView[];
   /** "Week of 25 Jan". */
   title: string;
   /** The event the week is before or has in it. Absent for a week kept before it was recorded. */
@@ -525,7 +527,11 @@ function doneLinesOf(session: DoneSession, name?: MovementName): string[] {
   const detail = session.detail;
   if (!detail) return [];
   const lines = (detail.exercises ?? []).map((exercise) => {
-    const sets = exercise.sets.map((set) => `${set.n ?? 1} × ${set.reps !== undefined ? set.reps : durationText(set.seconds ?? 0)}${set.kg !== undefined ? ` at ${kgText(set.kg)} kg` : ""}`);
+    const sets = exercise.sets.map((set) => {
+      const dose = set.reps ?? (set.metres !== undefined ? distanceText(set.metres) : set.seconds !== undefined ? durationText(set.seconds) : null);
+      const amount = dose === null ? `${set.n ?? 1} ${(set.n ?? 1) === 1 ? "set" : "sets"}` : `${set.n ?? 1} × ${dose}`;
+      return `${amount}${set.kg !== undefined ? ` at ${kgText(set.kg)} kg` : ""}`;
+    });
     return `${name?.(exercise.slug) ?? readableSlug(exercise.slug)}: ${sets.join(", ")}`;
   });
   const cardio = detail.cardio;
@@ -568,6 +574,7 @@ export function weekLayoutView(
   });
   return {
     title: `Week of ${day(layout.weekStart)}`,
+    ...(status === "open" && layout.movementReview && { movementReview: movementReviewView(layout, name) }),
     ...(extra.why ? { why: weekWhyOf(extra.why, day, extra.today) } : {}),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
@@ -1262,6 +1269,7 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
   switch (answer["kind"]) {
     case "applied": { const written = writtenOf(answer["written"]); return { applied: true, notice: null, undoable: answer["undoable"] === true, ...(written ? { written } : {}) }; }
     case "review": { const review = reviewOf(answer); return review ? { applied: false, review, notice: null } : warn("Couldn't add that to your schedule. Try again."); }
+    case "revised": return { applied: false, notice: null };
     case "blocked": return typeof answer["reason"] === "string" ? warn(answer["reason"]) : { applied: false, notice: null };
     case "stale":
     case "decided":

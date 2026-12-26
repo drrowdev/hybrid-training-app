@@ -22,15 +22,16 @@ const mostCommon = (values: readonly number[]): number | undefined => {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
 };
 
-/** What an exercise they did comes to as a part of a session: the sets they did, the reps most of them had (or the seconds), and the heaviest load, which is what the record says and not what was asked of them. */
+/** The usual logged dose and the heaviest load. Do not invent reps for a distance or hold. */
 export function partOfExercise(exercise: DoneExercise): CoachPart {
   const sets = exercise.sets.reduce((sum, set) => sum + (set.n ?? 1), 0);
   const reps = mostCommon(exercise.sets.flatMap((set) => (set.reps !== undefined ? Array<number>(set.n ?? 1).fill(set.reps) : [])));
   const seconds = reps === undefined ? mostCommon(exercise.sets.flatMap((set) => (set.seconds !== undefined ? Array<number>(set.n ?? 1).fill(set.seconds) : []))) : undefined;
+  const metres = mostCommon(exercise.sets.flatMap((set) => set.metres !== undefined ? Array<number>(set.n ?? 1).fill(set.metres) : []));
   const heaviest = Math.max(0, ...exercise.sets.map((set) => set.kg ?? 0));
   return {
     kind: "movement", slug: exercise.slug, sets: Math.min(MAX_SETS, Math.max(1, sets)),
-    ...(reps !== undefined ? { reps } : seconds !== undefined ? { seconds } : { reps: 1 }),
+    ...(reps !== undefined ? { reps } : metres !== undefined ? { metres } : seconds !== undefined ? { seconds } : { reps: 1 }),
     ...(heaviest > 0 ? { load: `${Math.round(heaviest * 100) / 100} kg` } : {}),
   };
 }
@@ -59,7 +60,8 @@ export function recordedOf(raw: Row, rules: readonly WatchRule[] | undefined, we
       if (!matchable || source.minutes < MIN_MATCH_MINUTES || (activityId !== null && skip.rejected.has(activityId))) continue;
       out.push({ kind: "cardio", date: source.day, modality: kind, minutes: Math.round(source.minutes), title: kind === "run" ? "Running" : kind === "bike" ? "Cycling" : "Rowing" });
     } else if ((source.modality === "strength" || source.modality === "hyrox") && sessionId && source.session) {
-      const exercises = (doneDetailOf(raw, source)?.exercises ?? []).slice(0, MAX_EXERCISES);
+      const exercises = (doneDetailOf(raw, source)?.exercises ?? [])
+        .filter((exercise) => exercise.sets.some((set) => set.reps || set.metres || set.seconds)).slice(0, MAX_EXERCISES);
       if (exercises.length === 0) continue;
       out.push({
         kind: "strength", date: source.day, modality: source.modality, minutes: Math.max(1, Math.round(source.minutes)), title: (text(source.session, "title") ?? (source.modality === "hyrox" ? "HYROX" : "Strength")).slice(0, 100),

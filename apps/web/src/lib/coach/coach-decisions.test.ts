@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { commitments, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
+import { commitments, loggedSessions, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
+import { fusedSessionsWithSources } from "./load-fusion";
+import { livedSoFar } from "./layout-lived";
+import { doneBeforeOf, readDoneBefore } from "./done-before";
 import { decisionHistory } from "./planning-checks";
 import { parseWeeklyNote } from "./weekly-note";
 import { roadmap } from "./reply-fixtures";
@@ -46,6 +49,19 @@ describe("commitment verification", () => {
     expect(logged(65)).toBe("fulfilled");
     expect(commitments.safeParse([{ ...change, sets: 1 }]).success).toBe(false);
   });
+  it("DC-K4: ordered sets follow the rounds, not all sets of the first station before the next", () => {
+    const slug = "front-squat";
+    const session: DecisionSession = { day: "Mon", modality: "strength", minutes: 25, parts: [
+      { kind: "circuit", name: "Practice", rounds: 2, movements: [
+        { slug, reps: 3 }, { slug: "plank", seconds: 30 }, { slug, reps: 5 },
+      ] },
+    ] };
+    const status = (order: number[]) => sessionCheck({ ...decision, modality: "strength", metric: "movement",
+      minimum: 1, slug, setPlan: order.map((reps) => ({ reps })) }, week, [session], "scheduled").status;
+    expect(status([3, 5, 3, 5])).toBe("fulfilled");
+    expect(status([3, 3, 5, 5])).toBe("compromised");
+  });
+
   it("DC-K4: a relative effort cannot verify kilograms or hide a different dose", () => {
     for (const dose of [{ sets: 2, reps: 4, loadKg: 5 }, { setPlan: [{ reps: 4, loadKg: 5 }, { reps: 4, loadKg: 5 }] }]) {
       const move: Commitment = { ...decision, modality: "strength", metric: "movement", minimum: 1,
@@ -62,6 +78,56 @@ describe("commitment verification", () => {
       expect(check()).toBe("compromised");
       expect(check("10 kg")).toBe("compromised");
       expect(check("5 kg")).toBe("fulfilled");
+    }
+  });
+  it("DC-K4: unmeasured rest leaves matching work usable but does not conceal known shortfalls", () => {
+    const slug = "front-squat";
+    for (const dose of [{ sets: 3, reps: 4, loadKg: 70 }, { setPlan: [4, 4, 4].map((reps) => ({ reps, loadKg: 70 })) }]) {
+      const head = structuredClone(headOf(roadmap.roadmap));
+      head.intents[0]!.commitments = [{ ...decision, modality: "strength", metric: "movement", minimum: 1, slug, restSeconds: 90, ...dose }];
+      const read = (count: number, kg = 70) => decisionHistory({ revisions: [head] }, "2027-01-25", "2027-01-24", [],
+        [{ day: week, date: week, minutes: 25, modality: "strength", session: { id: "a" } }],
+        { set_logs: Array.from({ length: count }, () => ({ session_id: "a", movement: { slug }, reps: 4, weight_kg: kg })) })[0]!;
+      expect(read(1).logged.status).toBe("compromised");
+      expect(read(3, 60).logged.status).toBe("compromised");
+      const complete = read(3);
+      expect(complete.logged).toMatchObject({ status: "unknown", value: null, matchedWithoutRest: 1 });
+      const action = (action: string) => readDecisionReviews([{ ref: "d0", action, reason: "Check rest.", evidenceIndexes: [0] }],
+        [{ ...complete, ref: "d0" }], true)[0]?.action;
+      expect(action("adjust")).toBe("adjust");
+      expect(action("progress")).toBe("unknown");
+    }
+  });
+  it("DC-K4: a linked station day counts once across planning and review, without inferring unrecorded loads", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    const slug = "sled-pull";
+    const work: Commitment = { ...decision, modality: "hyrox", metric: "movement", slug, minimum: 1, sets: 2 };
+    head.intents[0]!.commitments = [work, { ...work, slug: "burpee-broad-jump", restSeconds: 30 },
+      { ...decision, metric: "sessions", modality: "strength", minimum: 1 }];
+    const station = { session_id: "a", movement: { slug }, distance_m: 15, weight_kg: 90 };
+    const at = `${week}T08:00:00Z`;
+    const prescription = { meta: { coachSession: { modality: "hyrox" } } };
+    for (const sport of [null, "strength_training", "hiit"]) {
+      const raw = { exported_at: "2027-01-25T08:00:00Z",
+        sessions: [{ id: "a", performed_at: at, completed_at: at, duration_min: 25, prescription: sport ? prescription : null }],
+        planned_sessions: [{ completed_session_id: "a", prescription }],
+        garmin_activities: sport ? [{ sport, started_at: at, duration_s: 1500, garmin_activity_id: 42 }] : [],
+        set_logs: [station, { ...station, skipped: true }, { ...station, set_kind: "warmup" }, station],
+        cardio_logs: [{ session_id: "a", movement: { slug: "burpee-broad-jump" }, block_index: 2, duration_sec: 1 }],
+      };
+      const sources = fusedSessionsWithSources(raw);
+      expect(sources.map((s) => s.modality)).toEqual(["hyrox"]);
+      const done = livedSoFar(sources, week, "2027-01-20", raw);
+      expect(sessionCheck(work, week, loggedSessions(done), "mixed").status).toBe("fulfilled");
+      const kept = doneBeforeOf(done, week, "2027-01-20");
+      expect(readDoneBefore(kept)).toEqual(kept);
+      const [actual, marker, strength] = decisionHistory({ revisions: [head] }, "2027-01-25", "2027-01-24", [], sources, raw);
+      expect(actual?.logged.status).toBe("fulfilled");
+      expect(actual?.evidence).toMatchObject([{ lift: slug, metres: 15, kg: 90, n: 2 }]);
+      expect(marker?.logged.status).toBe("unknown");
+      expect(marker?.evidence).toEqual([]);
+      expect(strength?.delivery).toBe("none logged");
+      if (sport) expect(fusedSessionsWithSources(raw, [{ sport, activityId: "42", otherwise: "strength", classes: [] }])[0]?.modality).toBe("strength");
     }
   });
   it("counts distinct training days, not just sessions, and checks full-body coverage within each lift", () => {
