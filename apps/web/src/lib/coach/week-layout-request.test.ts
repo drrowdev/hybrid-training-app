@@ -1440,6 +1440,24 @@ describe("what comes of the model's answer", () => {
       expect(context.calls).toHaveLength(1);
     });
 
+    it("DC-J5, DC-V1: a calf raise is not a private template and dryland work needs bands and an unrestricted shoulder", () => {
+      const catalog = seedCatalog();
+      const layout = validLayout();
+      const slug = "new-exercise";
+      layout.days.Mon[0]!.parts = [{ kind: "movement", slug, sets: 2, reps: 8 }];
+      const gaps = identifyMovements(layout, catalog);
+      const option = { slug, alternative: "band-swim-pull", addition: {
+        name: "Offset calf raise", reference: "bent-knee-calf-raise", variation: true,
+        steps: ["Stand.", "Raise your heels."], loading: "bodyweight",
+      } };
+      const read = (bands: boolean, regions: string[]) => movementOptions(JSON.stringify({ movements: [option] }),
+        gaps, layout, catalog, { profile: { equipment: { ...CUSTOM_EMPTY_PRESET, accessories: { ...CUSTOM_EMPTY_PRESET.accessories, bands } } } },
+        [{ label: "Avoid", regions }]);
+      expect(read(true, [])).toEqual([{ slug, alternative: "band-swim-pull" }]);
+      expect(read(false, [])).toEqual([{ slug }]);
+      expect(read(true, ["shoulder_scapular"])).toEqual([{ slug }]);
+    });
+
     it("DC-K4: ambiguous names require a choice, and changing exercises never transfers a weight or technique note", () => {
       const catalog = seedCatalog();
       const name = "Paused press";

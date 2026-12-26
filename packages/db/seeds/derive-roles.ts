@@ -100,7 +100,7 @@ export function deriveAccessoryRoles(m: RoleDerivationInput): {
     functional.add("loaded_mobility");
   }
   // hip_stabilizer — frontal-plane hip / glute-med prehab.
-  if (/abduction|adduction|copenhagen|clamshell|monster-walk|fire-hydrant|single-leg-glute-bridge/.test(slug)) {
+  if (/abduction|adduction|copenhagen|clamshell|monster-walk|fire-hydrant|single-leg-glute-bridge|hip-hike/.test(slug)) {
     functional.add("hip_stabilizer");
   }
   // ankle_foot — tibialis / calf / foot prehab.

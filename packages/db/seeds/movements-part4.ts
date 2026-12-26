@@ -45,7 +45,7 @@ function m(slug: string, displayName: string, opts: MoveOpts = {}): NewMovement 
   };
 }
 
-const pushup = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const pushup = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     pattern: "press",
     primaryRegion: "shoulder_scapular",
@@ -83,7 +83,7 @@ export const pull = (slug: string, name: string, opts: MoveOpts = {}): NewMoveme
     ...opts,
   });
 
-const squat = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const squat = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     pattern: "squat",
     primaryRegion: "knee",
@@ -150,7 +150,7 @@ export const delt = (slug: string, name: string, opts: MoveOpts = {}): NewMoveme
     ...opts,
   });
 
-const legIso = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const legIso = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     primaryRegion: "knee",
     primaryMuscles: ["quads"],

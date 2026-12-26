@@ -1,0 +1,205 @@
+import type { MovementInstructionSeed } from "./movement-instructions";
+
+export const HYBRID_INSTRUCTIONS: MovementInstructionSeed[] = [
+  {
+    slug: "bodyweight-squat",
+    summary: "A squat without weights for the thighs and glutes.",
+    setup: "Stand with feet about shoulder-width apart, toes turned out slightly.",
+    steps: [
+      "Bend your hips and knees together.",
+      "Lower between your feet as far as you can keep both heels down.",
+      "Press through your whole foot to stand.",
+    ],
+    cues: ["Let your knees follow your toes."],
+  },
+  {
+    slug: "split-squat",
+    summary: "A stationary split squat with both feet on the floor.",
+    setup: "Step one foot back, keeping your feet hip-width apart and your back heel up.",
+    steps: [
+      "Bend both knees and lower your back knee toward the floor.",
+      "Press through your front foot to rise without stepping.",
+      "Finish the set, then switch legs.",
+    ],
+    cues: ["Keep your front heel down.", "Keep your hips facing forward."],
+  },
+  {
+    slug: "lateral-step-down",
+    summary: "Lower one heel to the floor using the leg on the step.",
+    setup: "Stand sideways on a low, stable step or box with one foot just off the edge. Use a rail for balance if needed.",
+    steps: [
+      "Bend the knee and hip of your standing leg.",
+      "Lower slowly until your free heel lightly touches the floor beside the step.",
+      "Stand up on the working leg without pushing off the floor. Switch sides after the set.",
+    ],
+    cues: ["Keep your belt line level.", "Track your knee over your toes."],
+  },
+  {
+    slug: "push-up-knees",
+    summary: "A shorter-lever push-up from the knees.",
+    setup: "Kneel on a padded surface and place your hands just wider than your shoulders.",
+    steps: [
+      "Move your knees back until your shoulders, hips and knees form a line.",
+      "Bend your elbows diagonally back and lower your chest between your hands.",
+      "Push the floor away to straighten your arms.",
+    ],
+    cues: ["Move your hips and chest together."],
+  },
+  {
+    slug: "glute-bridge",
+    summary: "A two-leg hip lift from the floor for the glutes.",
+    setup: "Lie on your back with knees bent and feet flat, hip-width apart.",
+    steps: [
+      "Brace your abdomen and press both feet into the floor.",
+      "Squeeze your glutes to lift your hips in line with your shoulders and knees.",
+      "Lower your hips slowly to the floor.",
+    ],
+    cues: ["Stop before your lower back arches."],
+  },
+  {
+    slug: "hip-hike",
+    summary: "Control the height of your pelvis while standing on one leg.",
+    setup: "Stand on one foot at the edge of a stable step, with your other foot hanging free. Hold a rail for balance.",
+    steps: [
+      "Keeping the standing knee still, let the unsupported side of your pelvis drop slightly.",
+      "Use the outside of your standing hip to bring your pelvis back to level.",
+      "Repeat slowly, then switch legs.",
+    ],
+    cues: ["Keep your shoulders level.", "Keep the free foot off the floor."],
+  },
+  {
+    slug: "side-lying-hip-adduction",
+    summary: "A bottom-leg lift for the inner thigh.",
+    setup: "Lie on your side with your bottom leg straight. Plant the top foot in front of the bottom knee.",
+    steps: [
+      "Stack your hips and rest your top hand on the floor for balance.",
+      "Lift the straight bottom leg a short distance, keeping the toes facing forward.",
+      "Lower slowly. Turn over for the other side.",
+    ],
+    cues: ["Lead with your inner thigh rather than turning your toes up."],
+  },
+  {
+    slug: "reverse-clamshell",
+    summary: "Rotate the top hip inward while lying on your side.",
+    setup: "Lie on your side with your knees bent and your knees and ankles stacked.",
+    steps: [
+      "Keep your knees touching and lift your top foot away from the lower foot.",
+      "Stop before your pelvis starts to turn.",
+      "Lower the foot under control. Repeat on the other side.",
+    ],
+    cues: ["Keep your top hip directly above the bottom one."],
+  },
+  {
+    slug: "bent-knee-calf-raise",
+    summary: "A standing calf raise with bent knees to emphasise the soleus.",
+    setup: "Stand on a flat floor with feet hip-width apart and fingertips against a wall.",
+    steps: [
+      "Bend both knees slightly, keeping your heels down.",
+      "Hold that knee angle as you raise both heels.",
+      "Pause at the top and lower your heels slowly to the floor.",
+    ],
+    cues: ["Keep pressure through the base of each big toe."],
+    commonMistakes: ["Straightening your knees to lift your heels."],
+  },
+  {
+    slug: "a-march",
+    summary: "A walking drill for knee drive and foot placement without a skip.",
+    setup: "Stand tall with a clear, level path ahead.",
+    steps: [
+      "Lift one knee with the toes drawn up and the opposite arm forward.",
+      "Place the foot down under your hip.",
+      "Alternate sides, moving forward in short steps.",
+    ],
+    cues: ["Keep one foot on the ground throughout."],
+  },
+  {
+    slug: "band-swim-pull",
+    summary: "Practise the catch and pull on land with both arms against a light band.",
+    setup: "Secure an intact band to a fixed anchor in front of you. Hold one end in each hand and hinge forward with arms reaching toward the anchor.",
+    steps: [
+      "Bend your elbows to tip your forearms down, keeping your wrists straight.",
+      "Draw your hands back under your shoulders and press past your hips.",
+      "Guide your hands forward slowly as the band shortens.",
+    ],
+    cues: ["Keep your elbows above your hands through the catch.", "Keep your torso still."],
+  },
+  {
+    slug: "ski-erg",
+    summary: "Pull both handles down together using your trunk and arms.",
+    setup: "Face the machine with feet hip-width apart and a handle in each hand above your shoulders.",
+    steps: [
+      "Start the pull by folding forward at the hips and softening your knees.",
+      "Drive both hands down past your thighs, extending your elbows.",
+      "Stand tall again as the cords draw your hands back up.",
+    ],
+    cues: ["Start with your trunk, finish with your arms."],
+  },
+  {
+    slug: "sled-push-heavy",
+    summary: "Drive a loaded sled forward with short steps.",
+    setup: "Clear the lane and grip the uprights with both hands.",
+    steps: [
+      "Lean forward into the posts and brace your trunk.",
+      "Push the ground back one foot at a time to get the sled moving.",
+      "Keep taking short steps until the sled crosses the line.",
+    ],
+    cues: ["Keep your hips and shoulders moving together."],
+  },
+  {
+    slug: "sled-pull",
+    summary: "Pull a sled toward you hand over hand using a rope.",
+    setup: "Check the rope attachment and clear the lane. Face the sled with the rope straight in front of you.",
+    steps: [
+      "Bend your knees, brace and take up the slack.",
+      "Pull one hand toward your hip as the other reaches forward.",
+      "Alternate hands, laying the loose rope to one side away from your feet.",
+    ],
+    cues: ["Keep your footing stable."],
+    commonMistakes: ["Looping the rope around your hands or wrists."],
+  },
+  {
+    slug: "burpee-broad-jump",
+    summary: "A chest-to-floor burpee followed by a two-foot forward jump.",
+    setup: "Stand facing a clear lane with your feet about hip-width apart.",
+    steps: [
+      "Plant your hands, send your feet back and lower your chest to the floor.",
+      "Press up and bring your feet back toward your hands.",
+      "Swing your arms forward and jump from both feet.",
+      "Land on both feet with hips and knees bent. Regain balance before the next burpee.",
+    ],
+    cues: ["Choose a distance you can land quietly."],
+  },
+  {
+    slug: "row-erg",
+    summary: "A seated rowing stroke driven by the legs, trunk and arms in sequence.",
+    setup: "Strap in across the widest part of your feet. Take the handle with straight arms and slide forward until your shins are nearly vertical.",
+    steps: [
+      "Push through your feet with your arms straight.",
+      "As your legs straighten, lean back slightly from the hips and draw the handle to your lower ribs.",
+      "Reach forward, tip your torso forward, then bend your knees to slide back to the start.",
+    ],
+    cues: ["Let the handle pass your knees before you bend them."],
+  },
+  {
+    slug: "sandbag-lunge",
+    summary: "Walking lunges with a sandbag across your shoulders.",
+    setup: "Set the bag across your upper back, clear of your neck, and hold it steady with both hands.",
+    steps: [
+      "Step forward with one foot, keeping your stance hip-width.",
+      "Bend both knees and lower your back knee gently to the floor.",
+      "Press through your front foot to stand tall before stepping with the other leg.",
+    ],
+    cues: ["Keep the bag centred.", "Keep your front heel down."],
+  },
+  {
+    slug: "wall-ball",
+    summary: "Squat and throw a soft medicine ball to a wall target.",
+    setup: "Face the target with the ball at your chest, hands under its sides and feet about shoulder-width apart.",
+    steps: [
+      "Sit into a squat with the ball close to your chest.",
+      "Drive up through your legs and extend your arms to send the ball toward the target.",
+      "Catch the ball with both hands, bending your knees to absorb it into the next squat.",
+    ],
+    cues: ["Follow the ball with your eyes.", "Let a missed catch fall clear."],
+  },
+];
