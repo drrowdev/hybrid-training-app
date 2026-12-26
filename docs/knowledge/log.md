@@ -7378,3 +7378,15 @@ validation. Checked station links against the ordered session rather than
 exercise names alone. All eight recorded layouts from five scenarios
 compiled offline, including both versions of the constrained week. These
 are saved replies exercised against new code, not fresh model decisions.
+
+## [2026-12-26] validation | Check the Coach from exercise selection through review
+
+DC-K4, DC-R3, ADR 0125. Compared 184 literal shared movement slugs from
+23 migrations with the Coach catalogue and compiled a supported example for
+each of 455 entries. Restored the four migration-only stations, checked
+grouped and split sets, station loads, rests, real availability limits and
+long-ride guidance. Independent critique exposed gaps in session attribution,
+cardio markers, distance-only sets and historical layout compatibility;
+covered them with synthetic records. All eight recorded layouts passed
+offline, as did the Linux web suite (12,699 passed, 37 skipped). This tests
+delivery and interpretation, not fresh coaching judgment or live logging.

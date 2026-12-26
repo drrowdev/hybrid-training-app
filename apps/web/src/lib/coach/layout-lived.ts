@@ -32,10 +32,10 @@ export function livedByDay(sessions: readonly FusedSession[], from: string, to: 
   return out;
 }
 
-export function loggedSessionOf(session: FusedSource, raw?: Row): DoneSession | null {
+export function loggedSessionOf(session: FusedSource, raw?: Row, forReview = false): DoneSession | null {
   const modality = PLANNED[session.modality];
   if (!modality || !(session.minutes >= 0.5)) return null;
-  const detail = raw ? doneDetailOf(raw, session) : undefined;
+  const detail = raw ? doneDetailOf(raw, session, forReview) : undefined;
   return { modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) };
 }
 

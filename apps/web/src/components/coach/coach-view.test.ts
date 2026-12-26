@@ -808,6 +808,13 @@ describe("the week laid out as the card shows it", () => {
       weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from: "2027-01-20", days: [{ date: "2027-01-18", sessions }] } }, "open", day, name).days[0]!.done![0]!;
     const sets = (...entries: { reps?: number; kg?: number; seconds?: number; n?: number }[]) => entries;
 
+    it("distinguishes a logged distance from a station with only a confirmed load", () => {
+      const station = viewOf([{ modality: "hyrox", minutes: 30, detail: { exercises: [
+        { slug: "sled-pull", sets: [{ kg: 80, n: 2 }, { kg: 70, metres: 15 }] },
+      ] } }], () => "Sled pull");
+      expect(station.detail).toEqual({ kind: "steps", lines: ["Sled pull: 2 sets at 80 kg, 1 × 15 m at 70 kg"] });
+    });
+
     it("is each exercise with its sets, the same sets counted together, by the name the library gives it and else by its slug", () => {
       const lifted = viewOf([{ modality: "strength", minutes: 63, detail: { exercises: [
         { slug: "bench-press-flat", sets: sets({ reps: 5, kg: 90, n: 3 }, { reps: 4, kg: 92.5 }) },

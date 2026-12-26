@@ -9,6 +9,7 @@ import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { efficiencyTrend, steadyEfficiency } from "./response-facts";
 import { kindOfSession } from "./run-kind";
 import { sharedSeedCatalog } from "./seed-catalog";
+import { loggedSetMetres } from "./done-detail";
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
@@ -42,6 +43,7 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
     const { day, modality, minutes, activity, session } = source;
     const effort = statedEffort(source, marks);
     const id = session?.id;
+    const blocks = typeof id === "string" ? cardio.get(id) ?? [] : [];
     const setRegions = new Set<string>();
     const primarySets = new Map<string, number>();
     const stations = new Map<string, { sets: number; metres: number; reps: number; peakKg: number }>();
@@ -50,8 +52,8 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
     for (const set of typeof id === "string" ? sets.get(id) ?? [] : []) {
       if (set.skipped || set.set_kind === "warmup") continue;
       const reps = positive(set.reps);
-      const metres = positive(set.distance_m);
-      if (!reps && !metres && !positive(set.duration_sec)) continue;
+      const metres = loggedSetMetres(set, blocks);
+      if (!reps && !positive(set.distance_m) && !positive(set.duration_sec)) continue;
       workingSets++;
       peakSetRpe = Math.max(peakSetRpe, positive(set.rpe));
       const slug = row(set.movement) && typeof set.movement.slug === "string" ? set.movement.slug : "";
@@ -70,7 +72,6 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
       station.peakKg = Math.max(station.peakKg, positive(set.external_load_kg ?? set.weight_kg));
       stations.set(key, station);
     }
-    const blocks = typeof id === "string" ? cardio.get(id) ?? [] : [];
     const swim = blocks.find((block) => block.swim_result != null);
     const parsed = swim && parseSwimActualResult(swim.swim_result);
     const actual = parsed?.ok ? swimSnapshotExposure(parsed.value.snapshot) : null;

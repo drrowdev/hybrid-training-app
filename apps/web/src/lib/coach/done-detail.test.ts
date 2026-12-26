@@ -15,6 +15,21 @@ const only = (export_: Row): FusedSource => { const found = sourcesOf(export_); 
 describe("what the record holds of a strength session they did", () => {
   const lifted = (sets: Row[]) => raw({ sessions: [session("s1")], set_logs: sets });
 
+  it("DC-K4: the weight logged on a sled is evidence, the distance copied from its prescription is not", () => {
+    const read = (distance_km?: number) => {
+      const slug = "sled-pull";
+      const data = raw({ sessions: [session("s1", { prescription: { meta: { coachSession: { modality: "hyrox" } } } })],
+        set_logs: [set("s1", slug, { prescription_item_index: 1, reps: null, distance_m: 25 })],
+        cardio_logs: [{ session_id: "s1", movement: { slug }, block_index: 2, duration_sec: 1, distance_km }],
+      });
+      return doneDetailOf(data, only(data))!;
+    };
+    expect(read().exercises).toEqual([{ slug: "sled-pull", sets: [{ kg: 90 }] }]);
+    expect(read().unverifiedStations).toBeUndefined();
+    expect(read().cardio).toBeUndefined();
+    expect(read(0.018).exercises).toEqual([{ slug: "sled-pull", sets: [{ kg: 90, metres: 18 }] }]);
+  });
+
   it("is the exercises in the order they were done, with sets that were the same counted together", () => {
     const sets = [set("s1", "bench-press-flat"), set("s1", "bench-press-flat"), set("s1", "bench-press-flat"), set("s1", "bench-press-flat", { reps: 4, weight_kg: 92.5 }), set("s1", "pull-up-weighted", { weight_kg: 15, reps: 4 })];
     const export_ = lifted(sets);

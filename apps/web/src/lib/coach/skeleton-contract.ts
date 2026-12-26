@@ -5,7 +5,7 @@ import type { Unavailable } from "./limits";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
-import type { Skeleton } from "./progression-skeleton";
+import { longRideRoom, RIDE_LONG_OF_WEEK, type Skeleton } from "./progression-skeleton";
 import { auditPeakAllowance } from "./skeleton-plan";
 
 const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri", bike: "Sat" };
@@ -59,5 +59,12 @@ export function skeletonFindings(
     ...(options.startFromMinutes !== undefined ? { startFromMinutes: options.startFromMinutes } : {}),
     ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}),
   }).flatMap((finding): ContractFinding[] => (finding.level === "info" || (finding.scope !== "macro" && finding.scope !== "meso" && !SHAPE_CHECKS.includes(finding.code)) ? [] : [{ level: finding.level, source: "audit", code: finding.code, detail: finding.detail }]));
+  const first = skeleton.weeks.find((week) => (week.longRide ?? 0) > longRideRoom(week.minutes.bike, skeleton.longRideShare));
+  if (first) {
+    const share = Math.round((skeleton.longRideShare ?? RIDE_LONG_OF_WEEK) * 100);
+    const basis = skeleton.longRideShare === undefined ? "default guideline" : "share from your recent riding";
+    audited.push({ level: "warn", source: "progression", code: "riding_share",
+      detail: `${first.weekStart}: the long ride takes ${first.longRide} of ${first.minutes.bike} cycling minutes, above the ${share}% ${basis}. That leaves less time for other rides.` });
+  }
   return [...evaluated, ...audited];
 }

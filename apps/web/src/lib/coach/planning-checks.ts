@@ -34,8 +34,8 @@ function responseFor(decision: Commitment, logged: Completed[]) {
     if (metres && seconds) evidence.push({ date, basis: "measured", distanceM: metres, seconds });
     for (const { slug, sets } of exercises ?? []) {
       if (decision.slug && decision.slug !== slug) continue;
-      for (const { reps, kg, n } of sets) {
-        if (reps && kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, ...(n ? { n } : {}) });
+      for (const { reps, kg, n, metres, seconds } of sets) {
+        if (reps || metres || seconds || kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, metres, seconds, n });
       }
     }
     return evidence;
@@ -57,7 +57,7 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     const scheduled = layout && scheduledSessions(layout.days);
     const logged = end <= covered ? sessions.flatMap<Completed>((source) => {
       if (source.day < weekStart || source.day > end) return [];
-      const done = loggedSessionOf(source, raw);
+      const done = loggedSessionOf(source, raw, true);
       if (!done) return [];
       const day = DAYS[daysBetweenYmd(weekStart, source.day)]!;
       return [{ ...loggedSession(day, done), date: source.day,
@@ -65,6 +65,8 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     }) : [];
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
+      const matchedWithoutRest = status === "unknown" && decision.restSeconds !== undefined && !decision.then
+        ? sessionCheck({ ...decision, restSeconds: undefined }, weekStart, logged, "logged").value : null;
       const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
       const exposure = decisionSessions(decision, logged);
       const absent = decision.day
@@ -76,7 +78,8 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
         ? { strengthSessions: { scheduled: scheduled?.filter((s) => s.modality === "strength").length ?? null,
           logged: end <= covered ? logged.filter((s) => s.modality === "strength").length : null } } : {}),
         scheduled: planned ? { status: planned.status, value: planned.value } : null,
-        logged: { status, value }, evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
+        logged: { status, value, ...(matchedWithoutRest !== null && { matchedWithoutRest }) },
+        evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
     });
   });
 }

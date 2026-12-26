@@ -11,7 +11,7 @@ import { commitmentsFromIntake, externalProgramsFromIntake, isExternallyProgramm
 import { stableId } from "./roadmap-candidate";
 import type { CoachSession } from "./done-detail";
 import type { LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./layout-lived";
-import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
+import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS, withoutLiftRamps } from "./layout-detail";
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
@@ -29,7 +29,7 @@ import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type Modalit
 import { higherReportedEffort } from "./effort-ratings";
 import { nearOrAboveTime, WEEK_SLACK } from "./week-read";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
+import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, timedWorkSeconds, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import { decisionsFor, discretionarySports, followUpsFor, hasMovement, optionalForWeek, strengthDetailDue, type Commitment } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
@@ -666,12 +666,22 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
 /** The most a layout's sessions come to as text: the layout is kept in one row of the proposals' table with what the conventions said of it, and that row has 64 KB. */
 export const MAX_LAYOUT_BYTES = 36_000;
 
+/** A matching session is not permission to exceed the wave on unrelated sets of the same lift. */
+function approvedGroup(item: Commitment, part: PartMovement, kg: number, reps: { min: number; max: number }, referenceReps: number) {
+  if (item.slug !== part.slug || (item.restSeconds !== undefined && item.restSeconds !== part.restSeconds)) return false;
+  if (item.setPlan) return item.setPlan.some((set) => set.loadKg === kg && set.reps === reps.max);
+  if (item.loadKg !== kg) return false;
+  if (item.reps === undefined) return reps.max <= referenceReps;
+  const approved = authoredRange(item.reps);
+  return reps.min >= approved.min && reps.max <= Math.max(referenceReps, approved.max);
+}
+
 /**
  * What a session that is not held is, held to what can be built and to what the athlete stated. Refused, with the session named: a kind that has the other kind's detail, one with none when detail is required, a part
  * that is not in the form asked for, more parts or circuit movements than a session may have, a ride that is not one cardio part on a cycling movement (a ride with steps and no part is read as it was), and what the checks of a session's parts fail (an unknown movement, one that cannot be built, a percentage, and a movement that
  * matches something the athlete said they cannot do, on a day it holds for: DC-K4, their statement is not overruled). What the checks only warn of is for `layoutWarnings`.
  */
-function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, facts: LayoutFacts, reasons: string[], anchored: Set<PartMovement>, approved: readonly Commitment[], warnings: string[]): Pick<LayoutSession, "parts" | "steps"> {
+function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, day: Day, facts: LayoutFacts, reasons: string[], anchored: Set<PartMovement>, approved: readonly Commitment[], warnings: string[]): Pick<LayoutSession, "parts" | "steps"> {
   const catalog = facts.catalog;
   if (!catalog) return { ...(session.parts ? { parts: session.parts } : {}), ...(session.steps ? { steps: session.steps } : {}) };
   const required = facts.requireDetail === true;
@@ -689,7 +699,7 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
       if (required) reasons.push(`${where}: no exercises.`);
       return {};
     }
-    const cleaned = cleanParts(session.parts);
+    const cleaned = cleanParts(session.parts, required);
     if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
     const before = reasons.length;
     refuseFindings(cleaned.parts);
@@ -703,16 +713,16 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
         if (!target || part.role !== "main" || part.reps === undefined || part.seconds || part.metres) continue;
         const proposedKg = loadKg(part.load);
         if (part.load !== undefined && (proposedKg === null || proposedKg < target.kg)) continue;
-        if (proposedKg !== null && prescribed.some((item) => item.slug === part.slug &&
-          (item.loadKg === proposedKg || item.setPlan?.some((set) => set.loadKg === proposedKg)))) {
-          if (proposedKg > target.kg || authoredRange(part.reps).max > referenceReps) {
+        const reps = authoredRange(part.reps);
+        if (proposedKg !== null && prescribed.some((item) => approvedGroup(item, part, proposedKg, reps, referenceReps))) {
+          if (proposedKg > target.kg || reps.max > referenceReps) {
             const name = bySlug.get(part.slug)?.displayName ?? readableSlug(part.slug);
             const warning = `${name}: your approved sets exceed this week’s usual ${target.kg} kg for ${referenceReps} reps based on your saved 1RM.`;
             if (!warnings.includes(warning)) warnings.push(warning);
           }
           continue;
         }
-        if (authoredRange(part.reps).max > referenceReps) {
+        if (reps.max > referenceReps) {
           reasons.push(`${where}: ${part.slug} at ${target.kg} kg calls for at most ${referenceReps} reps. Reduce reps or prescribe a lighter load or RIR.`);
           continue;
         }
@@ -722,10 +732,17 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
       }
     }
     // A run or a ride written into a session of another kind is still a run or a ride on the day they said they cannot.
+    const timedBySport = { run: 0, bike: 0 };
     for (const part of cleaned.parts) {
       if (part.kind !== "cardio") continue;
       const doing = cardioModality(bySlug.get(part.slug)?.modality);
-      if ((doing === "run" || doing === "bike") && unavailableOn(facts.unavailable, doing, date)) reasons.push(`${where}: ${doing === "run" ? "a run" : "a ride"} on a day the athlete said they cannot do it.`);
+      if (doing !== "run" && doing !== "bike") continue;
+      if (unavailableOn(facts.unavailable, doing, date)) reasons.push(`${where}: ${doing === "run" ? "a run" : "a ride"} on a day the athlete said they cannot do it.`);
+      timedBySport[doing] += timedWorkSeconds([part]);
+    }
+    for (const sport of ["run", "bike"] as const) {
+      const limit = limitOn(facts.sessionLimits, sport, day);
+      if (limit !== null && timedBySport[sport] > limit * 60) reasons.push(`${where}: the ${sport} intervals exceed the athlete's ${limit} min limit.`);
     }
     return { parts: cleaned.parts };
   }
@@ -733,7 +750,7 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
   if ((kind === "bike" || kind === "run") && session.parts !== undefined && session.parts.length > 0) {
     const [noun, movement] = kind === "bike" ? ["ride", "a cycling"] : ["run", "a running"];
     if (session.steps !== undefined && session.steps.length > 0) reasons.push(`${where}: a ${noun} has its detail in one part, and no steps.`);
-    const cleaned = cleanParts(session.parts);
+    const cleaned = cleanParts(session.parts, required);
     if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
     const [only] = cleaned.parts;
     if (cleaned.parts.length !== 1 || only?.kind !== "cardio" || cardioModality(bySlug.get(only.slug)?.modality) !== kind) {
@@ -809,10 +826,10 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       // A brick is a run, the coach's own or one someone else sets, listed straight after a ride: that is what the mark says, and a mark that is not so is not read.
       const brick = session.brick === true;
       if (brick && (kind !== "run" || sessions[position - 1]?.modality !== "bike")) reasons.push(`${where}: a brick is a run listed straight after a ride on the same day.`);
-      const detail = planSwim ? (session.steps && session.steps.length > 0 ? { steps: session.steps } : {}) : held ? {} : detailOf(session, kind, typeof minutes === "number" ? minutes : 0, where, date, facts, reasons, anchored, approved, counted);
+      const detail = planSwim ? (session.steps && session.steps.length > 0 ? { steps: session.steps } : {}) : held ? {} : detailOf(session, kind, typeof minutes === "number" ? minutes : 0, where, date, day, facts, reasons, anchored, approved, counted);
       const cardio = "parts" in detail ? detail.parts?.[0] : undefined;
       if ((kind === "bike" || kind === "run") && cardio?.kind === "cardio" && minutesOk) {
-        const seconds = cardio.intervals.reduce((sum, interval) => sum + Math.round(interval.seconds ?? 0), 0) * (cardio.repeats ?? 1);
+        const seconds = timedWorkSeconds([cardio]);
         const timed = Math.ceil(seconds / 60);
         if (cardio.intervals.every((interval) => interval.seconds !== undefined)) {
           if (timed < MIN_SESSION_MINUTES || timed > MAX_SESSION_MINUTES) reasons.push(`${where}: the intervals total ${timed} min, outside the session range.`);
@@ -821,12 +838,16 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
           if (seconds >= (minutes as number) * 60) reasons.push(`${where}: timed work alone takes ${seconds} seconds; allow time for the distance intervals too.`);
           counted.push(`${DAY_NAME[day]}'s ${SESSION_WORD[kind]} is about ${minutes as number} min. The distance intervals depend on pace.`);
         }
+      } else if ((kind === "strength" || kind === "hyrox") && "parts" in detail && detail.parts?.length && minutesOk && facts.catalog) {
+        const timed = Math.ceil(timedWorkSeconds(withoutLiftRamps(detail.parts)) / 60);
+        if (timed > MAX_SESSION_MINUTES) reasons.push(`${where}: timed work alone takes ${timed} min, outside the session range.`);
+        minutes = Math.max(minutes as number, timed);
       }
       if (unavailableOn(facts.unavailable, kind, date)) reasons.push(`${where}: a ${kind} session on a day the athlete said they cannot do it.`);
       const limit = limitOn(facts.sessionLimits, kind, day);
       if (limit !== null && minutesOk && (minutes as number) > limit) reasons.push(`${where}: a ${kind} session of ${minutes as number} min, the athlete can fit in ${limit}.`);
-      // A ride or a run whose own intervals are hard is a hard session whatever the label says: the week's spacing reads what the session is, and the athlete is told it was counted so.
-      const harder = (kind === "bike" || kind === "run") && "parts" in detail && detail.parts !== undefined && intensityOfCardioParts(detail.parts) === "hard" && intensity !== "hard";
+      // Hard intervals count for spacing even inside a mixed session.
+      const harder = "parts" in detail && detail.parts !== undefined && intensityOfCardioParts(detail.parts) === "hard" && intensity !== "hard";
       if (harder) counted.push(`${DAY_NAME[day]}'s ${SESSION_WORD[kind]} has hard work in its intervals, so I counted it as a hard session.`);
       if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: harder ? "hard" : intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const, ...(session.metres ? { metres: session.metres } : {}) } : {}), ...detail });
     });
@@ -933,7 +954,8 @@ export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFac
     toldRunDays: toldRunsInWeek(runs, layout.weekStart).map((run) => run.day).filter(ahead),
   });
   return checked.ok && DAYS.every((day) => !ahead(day) || layout.days[day].every((session, index) =>
-    session.minutes === checked.layout.days[day][index]?.minutes && session.held === checked.layout.days[day][index]?.held));
+    (session.modality === "hyrox" || session.modality === "strength" || session.minutes === checked.layout.days[day][index]?.minutes) &&
+    session.held === checked.layout.days[day][index]?.held));
 }
 
 /** Where a swim the swimming plan sets in a kept layout meets what the athlete has stated since (`planSwimConflicts`), for the days from `from`: the layout does not go stale for it, since it would be made again with the same swim, so it is said. */

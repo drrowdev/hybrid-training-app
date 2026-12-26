@@ -6,7 +6,7 @@ import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
-import { practiceOf } from "./practice";
+import { isolatedPractice, practiceOf } from "./practice";
 import { MODALITIES } from "./progression-eval";
 import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
@@ -962,6 +962,68 @@ describe("what each session of a layout is", () => {
   };
 
   describe("as the coach writes it", () => {
+    it("DC-K4: the same approved minimum survives grouping, but warm-ups and mismatched loads do not count", () => {
+      const slug = "bench-press-flat";
+      const compile = (parts: unknown[]) => {
+        const result = ok({ Mon: [{ ...session("strength", 30), parts }] }, {
+          strengthLoading: { percent: 75, referenceReps: 5, targets: { [slug]: { oneRmKg: 100, kg: 75 } } },
+          approvedLifts: [{ modality: "strength", metric: "movement", minimum: 1, timing: "weekly", slug,
+            sets: 3, reps: 4, loadKg: 80, restSeconds: 180, why: "Build.", expected: "Steady.", review: "Check." }],
+        });
+        return weekToRows(result.layout, { catalog, weekIndex: 0, today: WEEK }).rows[0]!.prescription.items.map((item) => item.targetWeightKg);
+      };
+      const group = (sets: number, over = {}) => bench({ sets, reps: 4, ...over });
+      expect(compile([group(3)])).toEqual([80, 80, 80]);
+      expect(compile([group(2), group(1)])).toEqual([80, 80, 80]);
+      expect(compile([group(1, { role: "warmup" }), group(2)])).toEqual([75, 75]);
+      expect(compile([group(2), group(1, { load: "65 kg" })])).toEqual([75, 75, 65]);
+      expect(compile([group(2), group(1, { restSeconds: 30 })])).toEqual([75, 75, 75]);
+      expect(compile([group(3), group(1, { restSeconds: 30 })])).toEqual([80, 80, 80, 75]);
+    });
+
+    it("DC-K4: timed intervals inside a mixed session count against real limits, not estimated allocations", () => {
+      const row = { kind: "cardio", slug: "row-erg", intensity: "z2", repeats: 3,
+        intervals: [{ label: "Row", effort: "hard", seconds: 900 }] };
+      const work = { Mon: [{ ...session("hyrox", 30), parts: [row] }] };
+      const result = ok(work, { planned: { hyrox: 30 }, statedWeeklyMinutes: 300, doneMinutes: { run: 255 } });
+      expect(result.layout.days.Mon[0]).toMatchObject({ minutes: 45, intensity: "hard" });
+      expect(checked(work, { statedWeeklyMinutes: 300, doneMinutes: { run: 270 } }).ok).toBe(false);
+      expect(checked(work, { sessionLimits: [{ modality: "hyrox", maxMinutes: 30 }] }).ok).toBe(false);
+      const mixed = { Mon: [{ ...session("strength", 20), parts: [
+        { ...row, repeats: 1 }, { kind: "circuit", name: "Holds", rounds: 3, movements: [
+          { slug: "plank", seconds: 60, restSeconds: 30 }, { slug: "farmer-carry-db", metres: 20, restSeconds: 30 },
+        ] },
+      ] }] };
+      expect(ok(mixed).layout.days.Mon[0]?.minutes).toBe(21);
+      expect(checked(mixed, { sessionLimits: [{ modality: "strength", maxMinutes: 20 }] }).ok).toBe(false);
+      const run = { ...row, slug: "run-easy-z2", repeats: 1, intervals: [{ label: "Run", effort: "steady", seconds: 600 }] };
+      const linked = { Mon: [{ ...session("hyrox", 40), parts: [run, { ...row, repeats: 1 }, run] }] };
+      expect(checked(linked, { sessionLimits: [{ modality: "run", maxMinutes: 15, days: ["Mon"] }] }).ok).toBe(false);
+      expect(checked(linked, { sessionLimits: [{ modality: "run", maxMinutes: 15, days: ["Tue"] }] }).ok).toBe(true);
+    });
+
+    it("DC-K4: the catalogue, transition check and calendar agree on migrated station work", () => {
+      const draft = (restSeconds?: number) => ({ Mon: [{ ...session("hyrox", 30), parts: [
+        { kind: "circuit", name: "Practice", rounds: 2, movements: [
+          { slug: "farmer-carry-kb", metres: 40, restSeconds }, { slug: "sled-pull", metres: 15, load: "90 kg", restSeconds: 60 },
+          { slug: "burpee-broad-jump", metres: 10, restSeconds: 30 }, { slug: "sandbag-lunge", metres: 20, load: "15 kg", restSeconds: 30 },
+          { slug: "wall-ball", reps: 8, load: "6 kg", restSeconds: 45 },
+        ] },
+      ] }] });
+      for (const rest of [undefined, 0, 15]) {
+        const { layout } = ok(draft(rest));
+        const { rows, skipped } = weekToRows(layout, { catalog, weekIndex: 0, today: WEEK });
+        expect(skipped).toEqual([]);
+        const items = rows[0]!.prescription.items;
+        expect(items).toHaveLength(10);
+        expect(items[0]!.meta?.restSeconds).toBe(rest ?? 90);
+        expect(isolatedPractice(layout, "hyrox")).toBe(items[0]!.meta?.restSeconds !== 0);
+        expect(items[6]).toMatchObject({ movementSlug: "sled-pull", targetWeightKg: 90, distanceM: { min: 15 }, meta: { restSeconds: 60 } });
+        expect(items[9]).toMatchObject({ movementSlug: "wall-ball", targetWeightKg: 6, reps: 8 });
+      }
+      expect(checked(draft(0), { avoid: [{ label: "Pulls", slugs: ["sled-pull"] }] }).ok).toBe(false);
+    });
+
     it("DC-K4: the third build week's saved-max wave never increases lighter or RIR work in the calendar", () => {
       const strengthLoading = { percent: 85, referenceReps: 3, targets: { "bench-press-flat": { oneRmKg: 100, kg: 85 } } };
       const compile = (load: string | undefined, reps: string) => {
@@ -1332,6 +1394,25 @@ describe("what each session of a layout is", () => {
   describe("as it is kept", () => {
     const kept = (): WeekLayout => ok({ ...lined(), Mon: [{ ...session("strength", 60), parts: padded() }], Wed: [{ ...session("run", 45), steps: ["10 min easy", "30 min steady"] }] }, { requireDetail: false }).layout;
     const damaged = (change: (copy: Copy) => void) => { const copy = JSON.parse(JSON.stringify(kept())) as Copy; change(copy); return layoutOf(copy); };
+
+    it("DC-K4: new dose rules do not strip stored parts or mark an unchanged week stale", () => {
+      const row = { kind: "cardio", slug: "row-erg", intensity: "z2", repeats: 3,
+        intervals: [{ label: "Row", effort: "steady", seconds: 900, metres: 3000 }] };
+      const circuit = { kind: "circuit", rounds: 2, name: "Work", movements: [
+        { slug: "plank", sets: 2, seconds: 30 }, { slug: "farmer-carry-db", metres: 20 },
+      ] };
+      const days = { Mon: [{ ...session("hyrox", 30), parts: [row] }], Tue: [{ ...session("strength", 15), parts: [circuit] }] };
+      expect(refused(days)).toHaveLength(2);
+      const old = layoutOf({ weekStart: WEEK, days, reasons: [] })!;
+      const calendar = weekToRows(old, { catalog, today: WEEK, weekIndex: 0 });
+      expect(calendar.skipped).toEqual([]);
+      expect(calendar.rows.map((r) => r.prescription.items.length)).toEqual([1, 4]);
+      expect(calendar.rows[0]?.prescription.items[0]?.durationMin).toBe(45);
+      expect(layoutFits(old, { ...head, unavailable: [] }, {}, WEEK, catalog)).toBe(true);
+      expect(layoutFits(old, { ...head, unavailable: [] }, { sessionLimits: [
+        { modality: "hyrox", maxMinutes: 40, provenance: "reported" },
+      ] }, WEEK, catalog)).toBe(false);
+    });
 
     it("reads back what was kept, parts and steps with it, and a ride's one cardio part", () => {
       const layout = kept();

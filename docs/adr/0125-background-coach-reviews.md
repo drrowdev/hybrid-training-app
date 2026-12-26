@@ -418,3 +418,23 @@ volume reserve otherwise unscheduled time against a stated weekly maximum.
 Count issued workouts once. Linked station practice is a property of the
 written order and rests; warm-ups, recovery and variants of the same carry
 do not establish a transition. This says nothing about execution or pace.
+
+**2026-12-26 — compare the workout written with the work recorded (DC-K4, DC-R3).**
+The Coach catalogue includes the four shared stations installed by migration
+0107, without changing the accessory picker or reseeding the database. Preserve
+loads, rests and notes on executable cardio stations. Count matching strength
+sets within one session regardless of grouping; exact doses follow round order.
+Check new replies for ambiguous units without discarding previously saved parts.
+
+The longest ride's usual share is a planning reference, not a ceiling on a
+Coach proposal. Warn about concentration. A proposed ride still fits the week's
+riding, stated session availability and the accepted plan when carrying it
+forward. Within mixed workouts, timed work and explicit rests between efforts
+give a lower bound, not an estimate of the time to complete unknown distances.
+
+Use the completed session's Coach modality to distinguish station work from
+generic strength recordings, respecting athlete corrections. Preserve distance
+sets in both midweek planning and retrospective review. A logged load does
+not prove the distance copied from the prescription, and a round marker does
+not prove a station split. Without measured rest, report matching work
+separately: it can inform adjustments but cannot establish progression.

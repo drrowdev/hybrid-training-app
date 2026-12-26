@@ -7,6 +7,7 @@ import { SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 import { watchSessionIdOf } from "./workout-id";
 
 type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => value !== null && typeof value === "object" && !Array.isArray(value);
 const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter((item): item is Row => typeof item === "object" && item !== null) : []);
 const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
 const num = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null);
@@ -201,13 +202,30 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
   const timeZone = profileTimeZone(raw);
   const out: FusedSource[] = [];
   const links = watchLinks(raw, rules);
+  // Only explicit completion links identify the session. Calendar proximity
+  // and the existence of a prescription do not establish work performed.
+  const completed = new Map(rowsOf(raw.planned_sessions).flatMap((plan) => {
+    const id = text(plan, "completed_session_id");
+    return id && plan.deleted_at == null ? [[id, plan.prescription] as const] : [];
+  }));
+  const prescribedKind = (prescription: unknown) => {
+    const meta = isRow(prescription) ? prescription.meta : undefined;
+    const coach = isRow(meta) ? meta.coachSession : undefined;
+    if (!isRow(coach) || coach.recorded === true || coach.setElsewhere === true) return;
+    const kind = coach.modality;
+    return kind === "hyrox" || kind === "strength" ? kind : undefined;
+  };
+  const coachKind = (session?: Row) => {
+    const id = session && text(session, "id");
+    return prescribedKind(session?.prescription) ?? (id ? prescribedKind(completed.get(id)) : undefined);
+  };
   const until = Date.parse(text(raw, "exported_at") ?? "");
   for (const activity of rowsOf(raw["garmin_activities"])) {
     const startedAt = text(activity, "started_at");
     const seconds = num(activity, "duration_s");
     if (!startedAt || !(Date.parse(startedAt) <= until) || seconds === null || seconds <= 0) continue;
     const session = links.sessionOf.get(activity);
-    out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone, activity.garmin_activity_id), minutes: seconds / 60, activity, ...(session ? { session } : {}) });
+    out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone, activity.garmin_activity_id, coachKind(session)), minutes: seconds / 60, activity, ...(session ? { session } : {}) });
   }
 
   const linked = links.sessions;
@@ -219,7 +237,7 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
     if (!performedAt || linked.has(sessionKey(session, index))) return;
     const id = text(session, "id");
     const cardio = id ? cardioSport.get(id) : undefined;
-    const modality: GarminModality = hasSets.has(id) ? "strength" : cardio?.sport ?? "other";
+    const modality: GarminModality = coachKind(session) ?? (hasSets.has(id) ? "strength" : cardio?.sport ?? "other");
     out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session });
   });
   return out;

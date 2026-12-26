@@ -87,7 +87,7 @@ export type RoadmapFacts = {
   maxWeeklyMinutes?: number;
   /** The longest single ride they can fit in. */
   maxLongRideMinutes?: number;
-  /** The most of a week's riding its longest ride may be, from the athlete's own long-ride weeks; the default when not given. */
+  /** Typical share from the athlete's long-ride weeks, not an availability limit. */
   longRideShare?: number;
   /** Where the athlete is now when that is not their typical week: the last week they lived, for a plan that carries on from weeks already gone. */
   level?: Partial<ModalityMinutes>;
@@ -350,8 +350,10 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
         const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
         const keptRide = accepted?.get(weekStart)?.longRide;
-        longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare), keptRide ?? Infinity));
-        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: keptRide !== undefined && longRide === keptRide && keptRide < Math.min(limit, longRideRoom(minutes.bike, facts.longRideShare)) ? "accepted plan" : wanted > limit ? "session limit" : "riding share" });
+        longRide = Math.max(0, Math.min(wanted, limit, minutes.bike, keptRide ?? Infinity));
+        if (longRide < wanted) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride",
+          because: keptRide !== undefined && keptRide < Math.min(limit, minutes.bike) ? "accepted plan" :
+            limit <= minutes.bike ? "session limit" : "riding share" });
         previousLong = longRide;
       }
       weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes), ...(longRide !== undefined ? { longRide } : {}) });

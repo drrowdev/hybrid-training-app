@@ -118,12 +118,15 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const response = z.union([
   z.object({ date, basis: z.literal("stated"), rpe: z.number().min(0).max(10), source: z.enum(["watch", "tapped", "session"]) }),
   z.object({ date, basis: z.literal("measured"), distanceM: z.number().positive(), seconds: z.number().positive() }),
-  z.object({ date, basis: z.literal("measured"), lift: words, reps: positive, kg: z.number().positive(), n: positive.optional() }),
+  z.object({ date, basis: z.literal("measured"), lift: words, reps: positive.optional(), kg: z.number().nonnegative().optional(),
+    metres: z.number().positive().optional(), seconds: z.number().positive().optional(), n: positive.optional() })
+    .refine((set) => set.reps !== undefined || set.metres !== undefined || set.seconds !== undefined || !!set.kg),
 ]);
 export type DecisionEvidence = z.infer<typeof response>;
 const observation = z.object({
   weekStart: date, decision: commitment,
-  logged: z.object({ status: z.enum(["fulfilled", "partial", "compromised", "unknown"]), value: z.number().nullable() }),
+  logged: z.object({ status: z.enum(["fulfilled", "partial", "compromised", "unknown"]), value: z.number().nullable(),
+    matchedWithoutRest: z.number().int().nonnegative().optional() }),
   delivery: z.enum(["coverage unknown", "none logged", "logged", "stated absence"]).optional(),
   evidence: response.array().optional(),
 });
@@ -161,12 +164,13 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
     if (parsed.success) {
       const { action, reason, evidenceIndexes = [] } = parsed.data;
       const selected = [...new Set(evidenceIndexes)].map((index) => evidence?.[index]);
-      const observed = source.delivery === "logged" && source.decision.metric === "optional";
+      const observed = source.delivery === "logged" && (source.decision.metric === "optional" ||
+        (source.logged.matchedWithoutRest ?? 0) > 0);
       const supported = source.logged.value !== null && source.logged.status !== "unknown";
       // An optional session can inform an adjustment without becoming a
       // fulfilled promise. A partial dose does not establish progression.
       const progress = source.logged.status === "fulfilled" && source.decision.minimum > 0 &&
-        selected.some((item) => item?.basis === "measured");
+        selected.some((item) => item?.basis === "measured" && (!("lift" in item) || item.reps || item.metres || item.seconds));
       if (selected.every((item) => item !== undefined) && (action === "unknown" ||
         ((supported || observed) && selected.length && (action !== "progress" || progress)))) {
         const next = nextCheck.safeParse(parsed.data.nextCheck);
@@ -250,7 +254,7 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
 export type DecisionStatus = "fulfilled" | "partial" | "compromised" | "deferred" | "unknown";
 export type DecisionCheck = { decision: Commitment; weekStart: string; status: DecisionStatus; value: number | null; basis: "calculated" | "scheduled" | "logged" | "mixed" };
 export type DecisionSession = { day: Day; modality: Modality; minutes: number; metres?: number;
-  parts?: LayoutSession["parts"]; exercises?: NonNullable<DoneSession["detail"]>["exercises"]; logged?: boolean };
+  parts?: LayoutSession["parts"]; exercises?: NonNullable<DoneSession["detail"]>["exercises"]; unverifiedStations?: string[]; logged?: boolean };
 
 function result(decision: Commitment, weekStart: string, value: number | null, basis: DecisionCheck["basis"]): DecisionCheck {
   const status = value === null || decision.metric === "optional" ? "unknown" :
@@ -299,7 +303,7 @@ function matchesReps(given: Commitment["reps"], wanted: NonNullable<Commitment["
   return min === from && max === to;
 }
 
-type MovementWork = Pick<DecisionSession, "logged" | "exercises" | "parts">;
+type MovementWork = Pick<DecisionSession, "logged" | "exercises" | "parts" | "unverifiedStations">;
 
 function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNullable<Commitment["setPlan"]>): boolean | null {
   let index = 0;
@@ -318,7 +322,8 @@ function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNu
     return true;
   }
   if (session.logged) {
-    if (!session.exercises?.length || decision.restSeconds !== undefined) return null;
+    if (!session.exercises?.length) return null;
+    if (decision.restSeconds !== undefined) unknown = true;
     for (const exercise of session.exercises) {
       if (exercise.slug !== decision.slug) continue;
       for (const set of exercise.sets) if (!group(set.n ?? 1, set.reps, set.kg)) return false;
@@ -327,10 +332,13 @@ function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNu
     if (!session.parts?.length) return null;
     for (const part of session.parts) {
       if (part.kind === "cardio") continue;
-      for (const move of part.kind === "circuit" ? part.movements : [part]) {
-        if (move.role === "warmup" || move.slug !== decision.slug) continue;
-        if (decision.restSeconds !== undefined && move.restSeconds !== decision.restSeconds) return false;
-        if (!group(Number(part.kind === "circuit" ? part.rounds : move.sets), move.reps, loadKg(move.load), !!move.load)) return false;
+      const rounds = part.kind === "circuit" ? part.rounds : 1;
+      for (let round = 0; round < rounds; round++) {
+        for (const move of part.kind === "circuit" ? part.movements : [part]) {
+          if (move.role === "warmup" || move.slug !== decision.slug) continue;
+          if (decision.restSeconds !== undefined && move.restSeconds !== decision.restSeconds) return false;
+          if (!group(part.kind === "circuit" ? 1 : Number(move.sets), move.reps, loadKg(move.load), !!move.load)) return false;
+        }
       }
     }
   }
@@ -340,31 +348,35 @@ function matchesSetPlan(session: MovementWork, decision: Commitment, plan: NonNu
 export function hasMovement(session: MovementWork, decision: Commitment): boolean | null {
   if (decision.setPlan) return matchesSetPlan(session, decision, decision.setPlan);
   if (session.logged) {
-    // Logged sets are grouped by movement. They don't prove order or rest.
-    if (!session.exercises?.length || decision.then || decision.restSeconds !== undefined) return null;
+    // A missing rest measurement cannot erase a known set or load shortfall.
+    if (!session.exercises?.length || decision.then) return null;
     const exercise = session.exercises.find((entry) => entry.slug === decision.slug);
-    if (!exercise) return false;
+    const unverified = decision.slug && session.unverifiedStations?.includes(decision.slug);
+    if (!exercise) return unverified ? null : false;
     const matches = exercise.sets.filter((set) => !decision.reps || matchesReps(set.reps, decision.reps, true));
+    const required = decision.sets ?? 1;
     const count = matches.reduce((n, set) => n + (decision.loadKg !== undefined && set.kg !== decision.loadKg ? 0 : set.n ?? 1), 0);
-    if (count >= (decision.sets ?? 1)) return true;
-    return decision.loadKg !== undefined && matches.some((set) => set.kg == null) ? null : false;
+    if (count >= required) return decision.restSeconds !== undefined ? null : true;
+    const unknown = matches.reduce((n, set) => n + (decision.loadKg !== undefined && set.kg == null ? set.n ?? 1 : 0), 0);
+    return unverified || count + unknown >= required ? null : false;
   }
   if (!session.parts?.length) return null;
   const parts = session.parts.flatMap<PartMovement>((part) => part.kind === "circuit" ?
     part.movements.map((move) => ({ ...move, sets: part.rounds })) : [part]);
-  let unknown = false;
-  const matched = parts.some((part, i) => {
-    if (part.slug !== decision.slug || part.role === "warmup") return false;
-    if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) return false;
-    if (decision.sets && (lower(part.sets) ?? 0) < decision.sets) return false;
-    if (decision.reps && !matchesReps(part.reps, decision.reps, false)) return false;
-    if (decision.restSeconds !== undefined && part.restSeconds !== decision.restSeconds) return false;
-    if (decision.loadKg === undefined) return true;
+  let matched = 0;
+  let unknown = 0;
+  for (const [i, part] of parts.entries()) {
+    if (part.slug !== decision.slug || part.role === "warmup") continue;
+    if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) continue;
+    if (decision.reps && !matchesReps(part.reps, decision.reps, false)) continue;
+    if (decision.restSeconds !== undefined && part.restSeconds !== decision.restSeconds) continue;
+    const count = decision.sets ? lower(part.sets) ?? 0 : 1;
     const kg = loadKg(part.load);
-    if (kg === null && part.load) unknown = true;
-    return kg === decision.loadKg;
-  });
-  return matched ? true : unknown ? null : false;
+    if (decision.loadKg === undefined || kg === decision.loadKg) matched += count;
+    else if (kg === null && part.load) unknown += count;
+  }
+  const required = decision.sets ?? 1;
+  return matched >= required ? true : matched + unknown >= required ? null : false;
 }
 
 function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[], minimumSets?: number) {
@@ -430,7 +442,8 @@ export function sessionCheck(decision: Commitment, weekStart: string, sessions: 
 }
 
 export function loggedSession(day: Day, { modality, minutes, detail }: DoneSession): DecisionSession {
-  return { day, modality, minutes, logged: true, metres: detail?.cardio?.distanceM, exercises: detail?.exercises };
+  return { day, modality, minutes, logged: true, metres: detail?.cardio?.distanceM, exercises: detail?.exercises,
+    unverifiedStations: detail?.unverifiedStations };
 }
 
 export function loggedSessions(days: readonly { day: Day; sessions: DoneSession[] }[]): DecisionSession[] {

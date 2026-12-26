@@ -525,7 +525,11 @@ function doneLinesOf(session: DoneSession, name?: MovementName): string[] {
   const detail = session.detail;
   if (!detail) return [];
   const lines = (detail.exercises ?? []).map((exercise) => {
-    const sets = exercise.sets.map((set) => `${set.n ?? 1} × ${set.reps !== undefined ? set.reps : durationText(set.seconds ?? 0)}${set.kg !== undefined ? ` at ${kgText(set.kg)} kg` : ""}`);
+    const sets = exercise.sets.map((set) => {
+      const dose = set.reps ?? (set.metres !== undefined ? distanceText(set.metres) : set.seconds !== undefined ? durationText(set.seconds) : null);
+      const amount = dose === null ? `${set.n ?? 1} ${(set.n ?? 1) === 1 ? "set" : "sets"}` : `${set.n ?? 1} × ${dose}`;
+      return `${amount}${set.kg !== undefined ? ` at ${kgText(set.kg)} kg` : ""}`;
+    });
     return `${name?.(exercise.slug) ?? readableSlug(exercise.slug)}: ${sets.join(", ")}`;
   });
   const cardio = detail.cardio;

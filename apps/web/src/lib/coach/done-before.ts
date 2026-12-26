@@ -1,5 +1,6 @@
 import type { Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
+import { isLoadedStationSlug } from "../cardio/loaded-station";
 
 /** Consecutive sets of a movement that were the same, `n` of them: the reps, the load in kilograms and the seconds each had, when it had them. */
 export type DoneSet = { reps?: number; kg?: number; seconds?: number; n?: number; rpe?: number; metres?: number };
@@ -7,7 +8,7 @@ export type DoneExercise = { slug: string; sets: DoneSet[] };
 /** What the record holds of a run, a ride or a swim: its distance in metres, the seconds it moved for and the heart rate it averaged. */
 export type DoneCardio = { distanceM?: number; seconds?: number; avgHr?: number };
 /** What the athlete's record holds of a session they did: the exercises with their sets, or the figures of a cardio session. */
-export type DoneDetail = { exercises?: DoneExercise[]; cardio?: DoneCardio };
+export type DoneDetail = { exercises?: DoneExercise[]; cardio?: DoneCardio; unverifiedStations?: string[] };
 
 /** One session of the athlete's record, by the plan's own kinds of training: its kind, its minutes and, when the record holds it, what was done in it. */
 export type DoneSession = { modality: Modality; minutes: number; detail?: DoneDetail };
@@ -39,21 +40,24 @@ const positive = (value: unknown, max: number): number | null => (typeof value =
 const count = (value: unknown, max: number): number | null => (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max ? value : null);
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function readSet(value: unknown): DoneSet | null {
+function readSet(value: unknown, slug: string): DoneSet | null {
   if (!isRow(value)) return null;
   const reps = count(value["reps"], 999);
   const kg = positive(value["kg"], 1000);
   const seconds = positive(value["seconds"], 36_000);
+  const metres = positive(value["metres"], 100_000);
   const n = count(value["n"], 99);
-  if (reps === null && seconds === null) return null;
-  return { ...(reps !== null ? { reps } : {}), ...(kg !== null ? { kg } : {}), ...(seconds !== null ? { seconds } : {}), ...(n !== null && n > 1 ? { n } : {}) };
+  if (reps === null && seconds === null && metres === null && !(kg !== null && isLoadedStationSlug(slug))) return null;
+  return { ...(reps !== null ? { reps } : {}), ...(kg !== null ? { kg } : {}), ...(seconds !== null ? { seconds } : {}),
+    ...(metres !== null ? { metres } : {}), ...(n !== null && n > 1 ? { n } : {}) };
 }
 
 function readDetail(value: unknown): DoneDetail | undefined {
   if (!isRow(value)) return undefined;
   const exercises = Array.isArray(value["exercises"]) ? value["exercises"].flatMap((entry): DoneExercise[] => {
     if (!isRow(entry) || typeof entry["slug"] !== "string" || !SLUG.test(entry["slug"]) || !Array.isArray(entry["sets"])) return [];
-    const sets = entry["sets"].flatMap((set): DoneSet[] => { const read = readSet(set); return read ? [read] : []; }).slice(0, MAX_SET_GROUPS);
+    const slug = entry.slug;
+    const sets = entry["sets"].flatMap((set): DoneSet[] => { const read = readSet(set, slug); return read ? [read] : []; }).slice(0, MAX_SET_GROUPS);
     return sets.length > 0 ? [{ slug: entry["slug"], sets }] : [];
   }).slice(0, MAX_EXERCISES) : [];
   const cardio = isRow(value["cardio"]) ? value["cardio"] : null;
@@ -61,7 +65,10 @@ function readDetail(value: unknown): DoneDetail | undefined {
   const seconds = cardio ? positive(cardio["seconds"], 86_400) : null;
   const avgHr = cardio ? count(typeof cardio["avgHr"] === "number" ? Math.round(cardio["avgHr"]) : null, 250) : null;
   const read: DoneCardio = { ...(distanceM !== null ? { distanceM } : {}), ...(seconds !== null ? { seconds } : {}), ...(avgHr !== null && avgHr >= 30 ? { avgHr } : {}) };
-  const out: DoneDetail = { ...(exercises.length > 0 ? { exercises } : {}), ...(Object.keys(read).length > 0 ? { cardio: read } : {}) };
+  const unverifiedStations = Array.isArray(value.unverifiedStations) ? value.unverifiedStations.filter((slug): slug is string =>
+    typeof slug === "string" && SLUG.test(slug)).slice(0, MAX_EXERCISES) : [];
+  const out: DoneDetail = { ...(exercises.length > 0 ? { exercises } : {}), ...(Object.keys(read).length > 0 ? { cardio: read } : {}),
+    ...(unverifiedStations.length && { unverifiedStations }) };
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

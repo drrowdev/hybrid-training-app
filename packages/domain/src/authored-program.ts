@@ -398,20 +398,28 @@ export function compileAuthoredWorkout(
         link?: Omit<NonNullable<AuthoredPrescriptionItem["circuit"]>, "round">,
       ): AuthoredPrescriptionItem[] => {
     const selected = resolve(movement.movementId);
+    const effective = effectiveAuthoredMovement(movement, circuit ? undefined : week, weekIndex);
+    const load = effective.load;
+    const targets = load?.kind === "pct" ? { percentTm: Number(load.value), intensityLabel: `${load.value}% 1RM` }
+      : load?.kind === "kg" ? { targetWeightKg: Number(load.value) }
+        : load?.kind === "rir" ? { targetRir: authoredRange(load.value, 10) } : {};
     if (selected.pattern === "cardio") {
       if (!circuit || movement.dose.kind !== "distance") throw new Error("Add running or machine intervals as a cardio part.");
+      const metres = movement.dose.metres;
+      const detail = [`${metres} m`, formatAuthoredLoad(load), movement.restSeconds ? `rest ${movement.restSeconds} s` : "no rest"].filter(Boolean).join(" · ");
+      const segments = [{ label: selected.displayName, detail }];
+      if (movement.notes) segments.push({ label: "Note", detail: movement.notes });
       return Array.from({ length: circuit.rounds }, (_, round) => ({
         movementId: selected.id, movementSlug: selected.slug, movementName: selected.displayName,
-        kind: "cardio_threshold", distanceM: { min: movement.dose.kind === "distance" ? movement.dose.metres : 0, max: movement.dose.kind === "distance" ? movement.dose.metres : 0 },
+        kind: "cardio_threshold", distanceM: { min: metres, max: metres }, ...targets,
+        ...(movement.notes ? { notes: movement.notes } : {}),
         circuit: { ...circuit, round },
-        cardioPlan: { summary: selected.displayName, meta: "", segments: [{ label: selected.displayName, detail: `${movement.dose.kind === "distance" ? movement.dose.metres : 0} m` }], effort: "" },
-        meta: { authoredPartId: partId, authoredMovementId: movement.id, ...(selected.modality ? { modality: selected.modality } : {}) },
+        cardioPlan: { summary: selected.displayName, meta: "", segments, effort: "" },
+        meta: { authoredPartId: partId, authoredMovementId: movement.id, restSeconds: movement.restSeconds, ...(selected.modality ? { modality: selected.modality } : {}) },
       }));
     }
-    const effective = effectiveAuthoredMovement(movement, circuit ? undefined : week, weekIndex);
     const sets = authoredRange(effective.sets, 20);
     const reps = movement.dose.kind === "reps" ? authoredRange(effective.reps) : null;
-    const load = effective.load;
     const testRule = !circuit && movement.role === "main" && movement.dose.kind === "reps" && !effective.overridden && load?.kind === "pct"
       ? authoredTestRule(week) : null;
     return Array.from({ length: circuit?.rounds ?? sets.max }, (_, round) => ({
@@ -421,9 +429,7 @@ export function compileAuthoredWorkout(
       ...(reps ? reps.min === reps.max ? { reps: reps.min } : { repRange: reps }
         : movement.dose.kind === "hold" ? { holdSec: { min: movement.dose.seconds, max: movement.dose.seconds } }
           : movement.dose.kind === "distance" ? { distanceM: { min: movement.dose.metres, max: movement.dose.metres } } : {}),
-      ...(load?.kind === "pct" ? { percentTm: Number(load.value), intensityLabel: `${load.value}% 1RM` }
-        : load?.kind === "kg" ? { targetWeightKg: Number(load.value) }
-          : load?.kind === "rir" ? { targetRir: authoredRange(load.value, 10) } : {}),
+      ...targets,
       ...(movement.notes ? { notes: movement.notes } : {}),
       ...(circuit ? { circuit: { ...circuit, round } } : link && round < link.rounds ? { circuit: { ...link, round } } : {}),
       meta: { authoredPartId: partId, authoredMovementId: movement.id, restSeconds: movement.restSeconds,

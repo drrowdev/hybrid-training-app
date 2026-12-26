@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileAuthoredWorkout, type AuthoredProgramDefinition } from "@hta/domain";
 import { authoredProgramSchema } from "../programs/authored/schema";
+import { seedCatalog } from "./seed-catalog";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import { catalogLines, checkSessionParts, checkSessionPartsOf, estimateMinutes, partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
 
@@ -31,6 +32,21 @@ const planOf = (...sessions: PlanSession[]): CoachPlan => ({
 const codes = (plan: CoachPlan) => checkSessionParts(plan, catalog, triggers).map((finding) => `${finding.level}:${finding.code}`);
 
 describe("coach session parts", () => {
+  it("DC-R3: every shared catalogue entry compiles with its own identity and an executable dose", () => {
+    const all = seedCatalog();
+    expect(new Set(all.map((move) => move.slug)).size).toBe(all.length);
+    for (const { slug, pattern, modality } of all) {
+      const part: CoachPart = pattern !== "cardio" ? { kind: "movement", slug, reps: 5, sets: 1 }
+        : modality ? { kind: "cardio", slug, intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 300 }] }
+          : { kind: "circuit", name: "Stations", rounds: 2, movements: [{ slug, metres: 20 }, { slug: "plank", seconds: 30 }] };
+      const { problems, parts } = partsToAuthored([part], all, ids());
+      expect(problems, slug).toEqual([]);
+      const { items } = compileAuthoredWorkout({ id: "w", name: "Trial", weekday: 0, parts }, all);
+      expect(items[0], slug).toMatchObject({ movementSlug: slug, ...(part.kind === "cardio" ? { durationMin: 5 } :
+        part.kind === "circuit" ? { distanceM: { min: 20 } } : { reps: 5 }) });
+    }
+  });
+
   it("lists the catalog as one compact line per movement, with nothing about the athlete", () => {
     expect(catalogLines(catalog)[3]).toBe("run-easy-z2|cardio|shoes|run");
   });

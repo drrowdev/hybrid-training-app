@@ -84,7 +84,7 @@ export function sessionLines(prescription: Prescription, loads: SessionLoads): S
     const group = circuit ? `${circuit.name} · ${count} ${count === 1 ? "round" : "rounds"}` : undefined;
     if (item.kind.startsWith("cardio_")) {
       lines.push(group && item.distanceM
-        ? { name: item.movementName ?? item.movementSlug ?? "Cardio", detail: `${span(item.distanceM)} m`, group }
+        ? strengthLine(item, 1, group, loads)
         : cardioLine(item));
       continue;
     }

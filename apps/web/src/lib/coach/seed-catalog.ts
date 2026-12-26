@@ -1,10 +1,10 @@
-import { SEED_MOVEMENTS } from "@hta/db/seeds/movements";
+import { MIGRATED_STATIONS, SEED_MOVEMENTS } from "@hta/db/seeds/movements";
 import { authoredCardioModality } from "@hta/domain";
 import type { CatalogMovement } from "./session-parts";
 
 /** The app's seeded movements as the coach and the converter see them; ids are the slugs. */
 export function seedCatalog(): CatalogMovement[] {
-  return SEED_MOVEMENTS.map((movement) => ({
+  return [...SEED_MOVEMENTS, ...MIGRATED_STATIONS].map((movement) => ({
     id: movement.slug, slug: movement.slug, displayName: movement.displayName, pattern: String(movement.pattern),
     modality: authoredCardioModality((movement.metadata as { modality?: unknown } | undefined)?.modality),
     ...(movement.equipment ? { equipment: movement.equipment } : {}),

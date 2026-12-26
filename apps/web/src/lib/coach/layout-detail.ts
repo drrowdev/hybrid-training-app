@@ -149,11 +149,22 @@ function partOf(raw: unknown): CoachPart | string {
  * A session's parts as the layout keeps them: only the fields a part has, each of the kind it must be. Reports the first part that is not in that form, and the caps on parts and stations, and repairs nothing.
  * What is kept is therefore what can be drawn, and no more than what was asked for.
  */
-export function cleanParts(raw: readonly unknown[]): { parts: CoachPart[] } | { problem: string } {
+export function cleanParts(raw: readonly unknown[], fresh = false): { parts: CoachPart[] } | { problem: string } {
   const parts: CoachPart[] = [];
   for (const [index, entry] of raw.entries()) {
     const part = partOf(entry);
     if (typeof part === "string") return { problem: `part ${index + 1} is not in the form asked for: ${part}` };
+    // Older layouts used the compiler's precedence (time, distance, reps)
+    // and may repeat the round count. Never drop their executable parts.
+    if (fresh) {
+      const doses = part.kind === "cardio" ? part.intervals : part.kind === "circuit" ? part.movements : [part];
+      if (doses.some((dose) => [dose.seconds, dose.metres, "reps" in dose ? dose.reps : undefined].filter((v) => v !== undefined).length > 1)) {
+        return { problem: `part ${index + 1} needs just one of reps, seconds or metres per exercise or interval` };
+      }
+      if (part.kind === "circuit" && part.movements.some((move) => move.sets !== undefined && Number(move.sets) !== 1)) {
+        return { problem: `part ${index + 1} uses circuit rounds, not separate sets` };
+      }
+    }
     parts.push(part);
   }
   if (parts.length > MAX_PARTS) return { problem: `${parts.length} parts, at most ${MAX_PARTS}` };
