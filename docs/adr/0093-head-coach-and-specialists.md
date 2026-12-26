@@ -71,7 +71,10 @@ For an app workout, the total distance and pace require a distance on
 every block. A watch run's recorded duration counts toward weekly work;
 its moving time, when available, can give a different pace in session
 detail. Label the two clocks separately. Do not combine an app distance
-with a watch duration to manufacture a pace.
+with a watch duration to manufacture a pace. Preserve the clock in the
+review evidence as well. For repeated sessions of one sport on the same
+day, group the observations by a reference local to the week so selecting
+citations out of order does not separate a measurement from its rating.
 
 The next review and layout keep the accepted run and ride instructions,
 including conditions for starting and whether a run followed a ride.

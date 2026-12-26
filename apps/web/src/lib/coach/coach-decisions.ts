@@ -115,10 +115,11 @@ export function pausedIn(phase: PhaseIntent, modality: Modality, weekStart: stri
 
 const advice = z.object({ action: z.enum(["continue", "progress", "adjust", "stop", "unknown"]), reason: words });
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const sessionEvidence = z.object({ date, sessionRef: z.string().regex(/^s\d+$/).optional() });
 const response = z.union([
-  z.object({ date, basis: z.literal("stated"), rpe: z.number().min(0).max(10), source: z.enum(["watch", "tapped", "session"]) }),
-  z.object({ date, basis: z.literal("measured"), distanceM: z.number().positive(), seconds: z.number().positive() }),
-  z.object({ date, basis: z.literal("measured"), lift: words, reps: positive.optional(), kg: z.number().nonnegative().optional(),
+  sessionEvidence.extend({ basis: z.literal("stated"), rpe: z.number().min(0).max(10), source: z.enum(["watch", "tapped", "session"]) }),
+  sessionEvidence.extend({ basis: z.literal("measured"), distanceM: z.number().positive(), seconds: z.number().positive(), timeBasis: z.enum(["moving", "recorded"]).optional() }),
+  sessionEvidence.extend({ basis: z.literal("measured"), lift: words, reps: positive.optional(), kg: z.number().nonnegative().optional(),
     metres: z.number().positive().optional(), seconds: z.number().positive().optional(), n: positive.optional() })
     .refine((set) => set.reps !== undefined || set.metres !== undefined || set.seconds !== undefined || !!set.kg),
 ]);

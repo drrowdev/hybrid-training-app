@@ -373,7 +373,7 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
       if (value.unit === "seconds" && typeof value.value === "number") durations.add(Math.round(value.value));
       Object.entries(value).forEach(([name, entry]) => {
         // An index in a reference name is not an observed quantity.
-        if (name !== "metric" || !("phrase" in value)) collect(entry, name);
+        if (name !== "sessionRef" && (name !== "metric" || !("phrase" in value))) collect(entry, name);
       });
     }
   };

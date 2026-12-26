@@ -7569,3 +7569,11 @@ guide at handoff because a saved guide for the date excluded every sport.
 Reproduced the same loss transferring cycling instead. Checked that the
 new leg reaches the weekly review once, with its original basis, alongside
 the unchanged guides for the other two legs.
+
+## [2026-12-26] evidence | Pair effort with the right clock
+
+DC-K4. Two equal-distance runs had different ratings and time bases. The
+review dropped the time basis, and selecting observations out of order
+lost which rating went with which run. Verified both export orders for
+running and cycling, retaining the pairing without passing activity IDs
+or treating a reference as a measured quantity.

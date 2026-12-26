@@ -359,7 +359,7 @@ describe("the weekly note", () => {
   });
 
   it("counts a number in a proposed change with the others, and tells the coach what the athlete answered to the ones before", () => {
-    expect(numbersNotGiven({ summary: "Fine.", questions: [], suggestion: null, change: "Hold the week to 412 minutes." }, JSON.stringify({ total: 400 }))).toEqual(["412"]);
+    expect(numbersNotGiven({ summary: "Fine.", questions: [], suggestion: null, change: "Hold the week to 412 minutes." }, JSON.stringify({ total: 400, sessionRef: "s412" }))).toEqual(["412"]);
     const brief = weeklyNoteBrief({ before, head, lived, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] });
     expect((brief.training as { weekly: Record<string, unknown> }).weekly["answeredChanges"]).toEqual([{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }]);
     expect((weeklyNoteBrief({ before, head, lived }).training as { weekly: Record<string, unknown> }).weekly).not.toHaveProperty("answeredChanges");
