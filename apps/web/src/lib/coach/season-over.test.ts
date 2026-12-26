@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import { MODALITIES } from "./progression-eval";
@@ -23,6 +23,30 @@ const next: Tell = { kind: "add-event", name: "Ride", date: "2027-09-04", eventK
 const head = headOf(roadmap.roadmap);
 
 describe("what the coach does once the last event is over", () => {
+  it("DC-K4: keeps an ongoing objective for the successor without inventing another block or a race", async () => {
+    const goal = { name: "Endurance", date: LAST_EVENT, kind: "run", goal: true, horizon: true, provenance: "reported" };
+    const told = intakeOf([goal]);
+    const prior = roadmapFor(told);
+    expect(seasonOver(headOf(prior.roadmap), AFTER)).toBe(true);
+    const askRedraw = vi.fn<Ask>(async (call) => {
+      const { roadmap } = JSON.parse(call.prepared.body).brief.training;
+      return { text: JSON.stringify({ id: "next", phases: [{ id: "build", from: roadmap.start, until: "2027-09-04", role: "build",
+        basis: "assumed", objective: "Ride and maintain running.", targets: { run: 60, bike: 120 }, longestSwimMetres: 1000 }] }),
+        costUsd: 0, inputTokens: 1, outputTokens: 1, requestId: null, manifest: call.prepared.manifest };
+    });
+    const result = await readReply({ raw: after, state: { intake: told, roadmap: prior, shared: true }, said: "A ride in September.", answering: null,
+      ask: async (call) => ({ text: JSON.stringify({ changes: [next], unclear: [] }), costUsd: 0, inputTokens: 1, outputTokens: 1, requestId: null, manifest: call.prepared.manifest }),
+      askRedraw });
+    const sent = JSON.parse(askRedraw.mock.calls[0]![0].prepared.body).brief.training.roadmap;
+    expect(sent.events).toMatchObject([{ date: "2027-09-04", kind: "ride" }]);
+    expect(sent.ongoingGoals).toMatchObject([{ name: goal.name, blockThrough: LAST_EVENT }]);
+    expect(sent.revising.current).toEqual([]);
+    if (result.status !== "read" || !result.considered.revised) throw new Error("No successor offered");
+    const current = headOf(result.considered.revised.roadmap);
+    expect(current.facts.events.map((event) => event.date)).toEqual([LAST_EVENT, "2027-09-04"]);
+    expect(current.skeleton.weeks.filter((w) => w.race).map((w) => w.weekStart)).toEqual(["2027-08-30"]);
+  });
+
   it("builds the athlete's facts for the weeks after it, which have no event in them, and says so", () => {
     const over = athleteSkeleton(after, intake, { asOf: AFTER });
     expect(over.ended).toBe(true);

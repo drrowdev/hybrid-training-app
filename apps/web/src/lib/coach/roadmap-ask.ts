@@ -2,7 +2,7 @@ import type { Because } from "./accepted-roadmap";
 import { readAssessment, type AssessmentIssue, type AssessmentRequest } from "./assessment";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { Conversation } from "./conversation";
-import { eventBrief } from "./events";
+import { eventBrief, isOngoingGoal, ongoingGoalBrief } from "./events";
 import type { LongHistory } from "./history-brief";
 import { RIDING_DAYS } from "./riding";
 import type { Unavailable, SessionLimit } from "./limits";
@@ -21,7 +21,7 @@ import { eventPreparation } from "./season-account";
 import type { Skeleton } from "./progression-skeleton";
 import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, workloadFigures, type Figure } from "./figure";
 import { KIND_WORD } from "./week-words";
-import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
+import { sayingsOf } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
@@ -47,7 +47,7 @@ function roadmapSystem(staged: boolean) {
   "Only when roadmap.running is present: you plan running. This assignment overrides older messages and phases, even from the same date. Give targets.run for each phase you write, including taper and recovery, using recent runs, feedback, event demands and competing work. Past pace is not a target. Never target runs programmed elsewhere.",
   "Budget for roadmap.scheduledSwims within the week's swimming time, not in addition to it. These are upcoming workouts, not evidence of ability. If they conflict with the plan, identify the trade-off.",
   "Distinguish longestOnRecord (historical experience) from longest in the stated rideHistory window and recent sustained training. Name the period. Neither a past peak nor a reference is current readiness.",
-  "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
+  "A goal marked horizon is ongoing. Its date is only the end of the first training block, not a deadline, test, rehearsal or race. Keep ongoingGoals in the plan beyond blockThrough. Do not taper or lighten a week merely because a block ends. Respect real race dates. Explain the next emphasis from completed training and athlete feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.roadmap holds the athlete's events, their recent weeks by modality (measured), the time limit they gave for a week if they gave one, what is in every week because someone else sets it (held), the longest single session they can fit in, and the dates they cannot train. Its swimming field, when present, gives the longest total distance of a recent complete pool workout (measured), the athlete's stated longest-workout goal, and the pool length. Memory and context hold what they told the coach. Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given: how they feel or recover is theirs to say. What the athlete tells you, and what they did (the minutes they trained and how sessions felt), are what move the plan. " + OWN_WORDS_ARE_DATA,
   "Decide what each event asks of this athlete, which one the plan builds towards, how training for a later event begins while an earlier one is prepared for, and what each phase protects and what it lets go. The application assumes nothing about what a kind of event asks for: say it in the phase objectives and in tradeoffs, from the athlete's data. Give no verdict on whether the athlete can do an event; give the numbers and say where they come from.",
@@ -144,7 +144,9 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   const gap = currentInterruption(facts.recent, facts.returning);
   const window = planningWindow(facts.start, input.acceptedWeeks?.weeks ?? []);
-  const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history, window.detailUntil) : [];
+  const continuing = facts.events.filter((event) => isOngoingGoal(event) && event.date < facts.start);
+  const events = facts.events.filter((event) => !continuing.includes(event));
+  const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, events, input.earlierDoses ?? [], input.history, window.detailUntil) : [];
   return {
     kind: "roadmap",
     training: {
@@ -159,7 +161,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         start: facts.start,
         planningWindow: { ...planningHorizon(facts.start), blocks: window.blocks },
         ...(last ? { weeks: weeksBetween(facts.start, mondayOf(last.date)) + 1, lastEvent: last.date } : {}),
-        events: facts.events.map((event) => ({
+        ...(continuing.length ? { ongoingGoals: continuing.map(ongoingGoalBrief) } : {}),
+        events: events.map((event) => ({
           date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority, ...(event.buildTo !== undefined ? { buildTo: event.buildTo } : {}),
           ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis ?? "assumed" } : {}),
         })),
@@ -210,12 +213,65 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : []);
 
-/**
- * The candidate in a reply, as written. Nothing is repaired: a phase that is not what a phase is stays so, and `checkCandidate` says what is wrong
- * with it. A longRide of null is a phase that does not ride.
- */
+// Resolve only prose in the parsed reply, before any structural fields are
+// discarded or sent for repair. A reference is never a target or a source ID.
+function explainProgramme(phases: unknown[], doses: unknown, reader: ReturnType<typeof renderer>) {
+  const explain = (row: Row, key: string, path: string) => {
+    const value = row[key];
+    if (typeof value !== "string" || !/[{}]/.test(value)) return;
+    const text = reader.tryRender(value, `${path}.${key}`);
+    if (text !== undefined) row[key] = text;
+    // A trade-off can acknowledge a shortfall. An unsupported one must not
+    // count as that acknowledgement; all required reasons remain mandatory.
+    else if (key === "tradeoff") delete row[key];
+    else reader.errors.push("Invalid programme explanation.");
+  };
+  phases.forEach((phase, index) => {
+    if (!isRow(phase)) return;
+    const path = `phases.${index}`;
+    explain(phase, "objective", path);
+    if (Array.isArray(phase.commitments)) phase.commitments.forEach((item, i) => {
+      if (!isRow(item)) return;
+      // Grouped wire commitments and flat commitments share the stored path.
+      if (isRow(item.rationale) && Object.keys(item.rationale).some((key) => Object.hasOwn(item, key))) return;
+      const rationale = isRow(item.rationale) ? item.rationale : item;
+      for (const key of ["why", "expected", "review", "tradeoff"]) explain(rationale, key, `${path}.commitments.${i}`);
+    });
+  });
+  if (Array.isArray(doses)) doses.forEach((dose, i) => {
+    if (isRow(dose)) explain(dose, "why", `doses.${i}`);
+  });
+}
+
+/** Replacing whole phases and retaining earlier guides can move an explanation
+ * or remove it. Cite only the field that still contains the writer's words. */
+export function withProgramme(source: RoadmapCandidate, phases: PhaseIntent[], doses: EventDose[]): RoadmapCandidate {
+  const evidence = source.evidence?.flatMap((entry) => {
+    const [list, index, field, check, key] = entry.field.split(".");
+    if (list === "doses") {
+      const dose = source.doses?.[Number(index)];
+      const at = doses.findIndex((item) => item.event === dose?.event && item.modality === dose.modality && item.why === dose.why);
+      return at < 0 ? [] : [{ ...entry, field: `doses.${at}.why` }];
+    }
+    if (list !== "phases") return [entry];
+    const phase = source.phases[Number(index)];
+    const at = phases.findIndex((item) => item.from === phase?.from && item.until === phase.until);
+    if (at < 0) return [];
+    if (field === "objective") return phases[at]?.objective === phase?.objective ? [{ ...entry, field: `phases.${at}.objective` }] : [];
+    if (key !== "why" && key !== "expected" && key !== "review" && key !== "tradeoff") return [];
+    const decision = phase?.commitments?.[Number(check)];
+    const checks = phases[at]?.commitments ?? [];
+    const matches = (item: (typeof checks)[number]) => item.metric === decision?.metric &&
+      item.modality === decision.modality && item.minimum === decision.minimum && item[key] === decision[key];
+    const prior = checks[Number(check)];
+    const target = prior && matches(prior) ? Number(check) : checks.findIndex(matches);
+    return target < 0 ? [] : [{ ...entry, field: `phases.${at}.commitments.${target}.${key}` }];
+  });
+  return { id: source.id, phases, assumptions: source.assumptions, tradeoffs: source.tradeoffs,
+    ...(doses.length ? { doses } : {}), ...(evidence?.length ? { evidence } : {}) };
+}
+
 type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
 export type CommitmentDraft = { candidate: RoadmapCandidate; assessment: Assessment; invalid: RepairItem[] };
 const omitNulls = (value: unknown) => isRow(value) ? Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
@@ -229,7 +285,8 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   let raw: unknown;
   try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return failure("json", ["The reply is not valid JSON."]); }
   if (!isRow(raw)) return failure("json", ["The reply has no list of phases."]);
-  const { render, evidence, errors } = renderer(brief, mode);
+  const reader = renderer(brief, mode);
+  const { render, evidence, errors } = reader;
   const result = request && readAssessment(raw.assessment, render);
   if (result?.issue) return failure(result.issue, ["Missing or inconsistent assessment."]);
   const assessment = result?.report;
@@ -242,6 +299,9 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   if (assessment && supplied.length && !request?.propose) return issue("read_only", ["This assessment is read-only."]);
   if (assessment && (assessment.decision === "revise") !== (supplied.length > 0)) return issue("decision", ["Inconsistent assessment decision."]);
   if (assessment?.decision === "revise" && !assessment.raceActions) return issue("race", ["Invalid race decisions."]);
+  explainProgramme(supplied, raw.doses, reader);
+  if (JSON.stringify([raw.id, supplied, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
+  if (errors.length) return issue("evidence", errors);
   const invalid: RepairItem[] = [];
   const detailUntil = planningStart && planningHorizon(planningStart).detailUntil;
   const phases = supplied.map((phase, index) => {
@@ -262,11 +322,9 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   });
   const doses = Array.isArray(raw.doses) ? raw.doses.map((dose) => isRow(dose)
     ? { ...dose, minimum: omitNulls(dose.minimum), recommended: omitNulls(dose.recommended) } : dose) : undefined;
-  const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
+  const lines = (key: string) => sayingsOf(raw[key], (line, i) => reader.tryRender(line, `${key}.${i}`));
   const assumptions = lines("assumptions");
   const tradeoffs = lines("tradeoffs");
-  if (JSON.stringify([supplied, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
-  if (errors.length) return issue("evidence", errors);
   const candidate: RoadmapCandidate = { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"],
     ...(doses ? { doses } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) };
   if (invalid.length) return { ...issue("commitments", ["Invalid training commitments."]),

@@ -1,5 +1,5 @@
 import type { Revision } from "./accepted-roadmap";
-import type { TrainingEvent } from "./events";
+import { isOngoingGoal, type TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Reconciliation } from "./roadmap-candidate";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -63,7 +63,7 @@ export function weekAccountOf(head: Pick<Revision, "skeleton" | "intents" | "rec
   const end = new Date(`${weekStart}T00:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 6);
   const last = end.toISOString().slice(0, 10);
-  const next = [...head.facts.events].filter((event) => event.priority !== "C" && event.date >= weekStart).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const next = head.facts.events.filter((event) => event.priority !== "C" && !isOngoingGoal(event) && event.date >= weekStart).sort((a, b) => a.date.localeCompare(b.date))[0];
   return {
     kind: week.kind,
     race: week.race,

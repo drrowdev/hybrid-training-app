@@ -5,15 +5,20 @@ import { weekChanges } from "./revision-reader";
 import type { PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { isCalendarDay } from "./tell";
 import { seasonOver, weekAheadStart } from "./note-start";
+import { relevantFrom } from "./events";
 import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
 import { planningHorizon } from "./planning-horizon";
 import { commitments, followUps } from "./coach-decisions";
 import { EXPLANATION_CHARS } from "./figure";
 
-/** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
+/** Bound older context, not the reasoning for the proposal being accepted. */
 const KEPT_SAYINGS = 30;
-const latest = (earlier: readonly string[], added: readonly string[] | undefined): string[] => [...new Set([...earlier, ...(added ?? [])])].slice(-KEPT_SAYINGS);
+function latest(earlier: readonly string[], added: readonly string[] | undefined): string[] {
+  const current = new Set(added);
+  const history = earlier.filter((line) => !current.has(line));
+  return [...history, ...current].slice(-Math.max(KEPT_SAYINGS, current.size));
+}
 
 /** The season state once a change is in: the revised roadmap, with what the coach said it changed and assumed added to what it said before. */
 export const stateWith = (state: RoadmapState, roadmap: AcceptedRoadmap, candidate: RoadmapCandidate): RoadmapState => ({
@@ -64,7 +69,7 @@ export function riseWarnings(now: Revision, options: { before?: Revision; until:
 export function seasonContext(head: Revision, today: string) {
   const fresh = seasonOver(head, today);
   const start = fresh ? weekAheadStart(today) : head.facts.start;
-  const events = (rows: RoadmapFacts["events"]) => fresh ? rows.filter((event) => event.date >= today && event.date >= start) : rows;
+  const events = (rows: RoadmapFacts["events"]) => fresh ? rows.filter((event) => relevantFrom(event, today) && relevantFrom(event, start)) : rows;
   return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => fresh ? { ...now, start, events: events(now.events) } : redrawFacts(now, head.facts) };
 }
 
@@ -75,18 +80,20 @@ export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts
   ...(head.level ? { level: head.level } : {}),
 });
 
-/** The most of what the coach says of a change that is kept with it, and the most of each: it is short, and what is kept is what the athlete was shown. */
-const MAX_SAYINGS = 6;
-/** Allow room for dates and units after expanding a writer's short measurement keys. */
-export const MAX_ASSUMPTION_CHARS = EXPLANATION_CHARS;
-export const MAX_SAYING_CHARS = 500;
 const MAX_ID_CHARS = 80;
 
-/** What the coach said of a change as a short list of sentences: whatever is not text is left out. */
-export const sayingsOf = (value: unknown, limit = MAX_SAYING_CHARS): string[] =>
-  (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "").slice(0, MAX_SAYINGS).map((entry) => entry.slice(0, limit)) : []);
-
-export const assumptionsOf = (value: unknown) => sayingsOf(value, MAX_ASSUMPTION_CHARS);
+/** Use the same budget when reading the writer and the saved proposal.
+ * Never cut off a qualification, or cite an explanation we did not keep. */
+export function sayingsOf(value: unknown, render: (text: string, index: number) => string | undefined = (text) => text): string[] {
+  const kept: string[] = [];
+  if (!Array.isArray(value)) return kept;
+  for (const line of value) {
+    if (typeof line !== "string" || !line.trim()) continue;
+    const text = render(line, kept.length);
+    if (text && text.length <= EXPLANATION_CHARS && !/[{}]/.test(text)) kept.push(text);
+  }
+  return kept;
+}
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

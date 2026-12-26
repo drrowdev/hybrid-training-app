@@ -15,6 +15,21 @@ describe("the phase of the weeks to an event", () => {
 });
 
 describe("what a week owes the events it trains for", () => {
+  it("DC-K4: recognizes both directions of a run/station transition inside the circuit, not a rest or another run", () => {
+    const run = { slug: "run-tempo", metres: 400, restSeconds: 0 };
+    const ski = { slug: "ski-erg", metres: 300, restSeconds: 0 };
+    const linked = (movements: Extract<CoachPart, { kind: "circuit" }>["movements"], rounds = 1) =>
+      !isolatedPractice({ weekStart: WEEK, reasons: [], days: { Mon: [{ modality: "hyrox", title: "Transitions", minutes: 30, intensity: "moderate",
+        parts: [{ kind: "circuit", name: "Transitions", rounds, movements }] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } }, "hyrox");
+    expect(linked([run, ski])).toBe(true);
+    expect(linked([{ ...run, restSeconds: 30 }, ski])).toBe(false);
+    expect(linked([{ ...run, role: "warmup" }, ski])).toBe(false);
+    expect(linked([run, { ...run, slug: "run-easy-z2" }])).toBe(false);
+    const wallBall = { slug: "wall-ball", reps: 8, restSeconds: 0 };
+    expect(linked([wallBall, run])).toBe(true);
+    expect(linked([{ ...run, restSeconds: 90 }, wallBall], 2)).toBe(true);
+  });
+
   it("DC-K4: recognises a continuous erg into a station or circuit, not separate sessions or a recovery break", () => {
     const erg: CoachPart = { kind: "cardio", slug: "row-erg", intensity: "z2", intervals: [{ label: "Row", effort: "easy", seconds: 480 }] };
     const carry: CoachPart = { kind: "movement", slug: "farmer-carry-kb", sets: 3, metres: 40, restSeconds: 60 };
@@ -143,9 +158,20 @@ describe("what a week owes the events it trains for", () => {
     expect(practiceOf([race], WEEK, "taper", { race: true })).toMatchObject({ sessions: {}, quality: 0 });
     expect(practiceOf([race], WEEK, "taper")?.quality).toBe(1);
     expect(practiceOf([event("triathlon", 10, { goal: true })], WEEK, "build", { external: ["bike", "run"] })?.sessions).toEqual({ swim: 2 });
-    expect(practiceOf([event("triathlon", 2, { goal: true, horizon: true })], WEEK, "build")?.events[0]).toMatchObject({ weeksOut: 2, phase: "base" });
+    expect(practiceOf([event("triathlon", 2, { goal: true, horizon: true })], WEEK, "build")?.events[0]).toMatchObject({ ongoing: true, phase: "base" });
     expect(practiceOf([event("hyrox", 10)], WEEK, "deload")?.lines).toEqual([]);
     expect(practiceOf([event("hyrox", 10)], WEEK, "build")?.lines).not.toEqual([]);
+  });
+
+  it("DC-K4: an ongoing goal keeps contributing after its block without a countdown or double-counting the ride", () => {
+    const goal = event("triathlon", -2, { goal: true, horizon: true });
+    const ride = event("ride", 5);
+    const next = practiceOf([goal, ride], WEEK, "build");
+    expect(next?.sessions).toEqual({ swim: 2, run: 2, bike: 2 });
+    expect(next?.events[0]).not.toHaveProperty("weeksOut");
+    expect(next?.events[1]).toMatchObject({ phase: "specific", weeksOut: 5 });
+    expect(practiceOf([{ ...goal, horizon: undefined }, ride], WEEK, "build")?.sessions).toEqual({ bike: 2 });
+    expect(practiceOf([goal, ride], WEEK, "build", { external: ["run"], discretionary: new Set(["swim"]) })?.sessions).toEqual({ bike: 2 });
   });
 
   it("is about the events that are planned, ahead and ask for something, and says nothing when there are none", () => {

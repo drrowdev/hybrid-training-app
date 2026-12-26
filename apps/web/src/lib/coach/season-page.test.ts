@@ -152,6 +152,15 @@ describe("the season page", () => {
     ]);
   });
 
+  it("keeps the goal editable after the initial block without marking its end as a race", () => {
+    const goal = { name: "Endurance", date: "2027-01-24", kind: "run", goal: true, horizon: true, provenance: "reported" };
+    const intake = { goals: { events: [goal, { name: "Ride", kind: "ride", date: "2027-05-16", provenance: "reported" }] } };
+    const season = { intake, roadmap: roadmapFor(intake) };
+    expect(page(season).events).toHaveLength(1);
+    const later = page({ ...season, today: "2027-01-25" });
+    expect(later.races[0]).toMatchObject({ date: goal.date, horizon: true, blockEnded: true, becomes: { eventKind: "run" } });
+  });
+
   it("has a goal as one, with the course it would carry to a race: only what the athlete stated of it is carried as lengths", () => {
     const goalPage = (entry: Record<string, unknown>) => {
       const told = { ...baseIntake, goals: { events: [{ name: "70.3 fitness", date: "2027-03-28", kind: "triathlon", goal: true, provenance: "reported", ...entry }] } };

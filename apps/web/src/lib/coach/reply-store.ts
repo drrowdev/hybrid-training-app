@@ -17,7 +17,7 @@ import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
 import type { Redraw } from "./season-redraw";
 import type { SeasonProposal } from "./season-proposal";
 import { weeklyAdjustment } from "./coach-decisions";
-import { assumptionsOf, phasesOf, sayingsOf } from "./season-state";
+import { phasesOf, sayingsOf } from "./season-state";
 import { restoreReasons, sharedReasons } from "./prescriptions";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
@@ -300,10 +300,7 @@ const STATUSES: readonly string[] = ["pending", "approved", "rejected", "stale",
 
 const becauseOf = (value: unknown): Because => (isRow(value) ? { ...(text(value["athleteSaid"]) ? { athleteSaid: text(value["athleteSaid"])! } : {}), ...(text(value["coachSuggested"]) ? { coachSuggested: text(value["coachSuggested"])! } : {}) } : {});
 
-/**
- * A kept redraw read back, or null when it is not one: what is damaged is not applied. What is kept of it is read as it is shown, so that nothing of another shape reaches the season: the phases are phases, and
- * what the coach said of them is a short list of sentences.
- */
+/** Read back the phases and complete explanations shown for approval. */
 function redrawOf(value: unknown): Redraw | null {
   if (!isRow(value) || !isRow(value["candidate"])) return null;
   const kept = value["candidate"];
@@ -311,7 +308,7 @@ function redrawOf(value: unknown): Redraw | null {
   if (!phases || phases.length === 0) return null;
   const evidence = storedEvidence.safeParse(kept.evidence);
   return {
-    candidate: { id: text(kept["id"]) ?? "model", phases, ...(evidence.success ? { evidence: evidence.data } : {}), ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: assumptionsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
+    candidate: { id: text(kept["id"]) ?? "model", phases, ...(evidence.success ? { evidence: evidence.data } : {}), ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: sayingsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
     because: becauseOf(value["because"]),
     ...(text(value["digest"]) ? { digest: text(value["digest"])! } : {}),
   };

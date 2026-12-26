@@ -15,9 +15,9 @@ import { correctionCause, RESOLVE_PLAN, withPrescription, type PlanRepair } from
 import { CoachProviderError, type CoachResult } from "./provider";
 import { demandChanged, eventIdOf, eventLegs, eventsFromIntake } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
-import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
-import { assumptionsOf, phasesOf, seasonContext, sayingsOf } from "./season-state";
+import { phasesOf, seasonContext } from "./season-state";
 import type { Ask } from "./week-run";
 import { scheduledSwims } from "./swim-plan";
 
@@ -145,10 +145,8 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     }
     doses.push(dose);
   }
-  const { doses: _written, ...drawn } = read.candidate;
-  void _written;
   return {
     status: "redrawn", costUsd,
-    redraw: { because, candidate: { ...drawn, phases: bindFollowUps(written.phases, current), assumptions: assumptionsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
+    redraw: { because, candidate: withProgramme(read.candidate, bindFollowUps(written.phases, current), doses) },
   };
 }

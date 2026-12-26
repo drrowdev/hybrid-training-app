@@ -86,6 +86,19 @@ Keep each session note and cardio cue whole up to the workout compiler's
 instead of cutting off the condition at the end. The overall weekly
 layout size guard still applies.
 
+The session instruction also travels with a lift or mixed workout. It
+appears once above the work in Today, details and the logger, or with
+the opening structured cardio. Keep the movement's own instructions.
+For transition review, runs and ergs inside a circuit count by the
+catalogued modality. Different movements with an explicit zero rest can
+link across rounds. A warm-up, a rest or a repeated run is not a link.
+
+For cycling, the weekly writer accepts up to the logger's ten-hour
+range, not the baseline generator's eight-hour long-ride target. A long
+session still warns, and lower athlete limits still apply. The calendar
+has two program slots per day: a reserved run uses one and a ride/run
+brick uses both. Issued pool workouts use the separate swim calendar.
+
 Use the existing week correction opportunity for missed preferences, a
 duplicate run today, unsupported pace or heart-rate targets, and hard work
 without preparation, recovery or an easy finish. The preceding ride can

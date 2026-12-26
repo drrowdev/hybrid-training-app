@@ -57,7 +57,8 @@ function json(text: string): unknown {
 
 const programmeReply = z.object({
   id: z.string(), phases: z.array(z.unknown()), doses: z.array(z.unknown()),
-  assumptions: z.array(z.string()), tradeoffs: z.array(z.string()),
+  // Optional explanations are checked line by line in parseCandidateReply.
+  assumptions: z.unknown(), tradeoffs: z.unknown(),
   assessment: seasonStrategy.omit({ direction: true, prescriptions: true }).optional(),
 }).strict();
 

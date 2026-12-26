@@ -151,7 +151,7 @@ describe("what the coach keeps of the conversation", () => {
     for (const damaged of [{ candidate: { id: "c2", phases: [] } }, { candidate: { id: "c2" } }, { candidate: "x" }, {}, "x", null, 5]) expect(read(damaged), JSON.stringify(damaged)).toBeNull();
   });
 
-  it("reads a kept redraw as it is shown: its phases are phases, what the coach said is a few short sentences, and what does not meet that is not applied", async () => {
+  it("reads a kept redraw with its complete explanations and rejects damaged phases", async () => {
     const { store, tables } = setup();
     await store.keep({ ...base, ...proposal, redraw });
     const row = tables["coach_proposals"]![0]!;
@@ -159,11 +159,10 @@ describe("what the coach keeps of the conversation", () => {
     const read = (kept: unknown) => parseProposal({ ...row, items: [{ ...item, redraw: kept }] });
     const phase = redraw.candidate.phases[0]!;
     const candidate = (over: Record<string, unknown>) => ({ ...redraw, candidate: { ...redraw.candidate, ...over } });
-    // What is not a list of text is none, and what is too long or too many is cut to what is shown.
     for (const said of ["a sentence", { no: 1 }, 5, null]) expect(read(candidate({ tradeoffs: said, assumptions: said }))!.redraw!.candidate).toMatchObject({ tradeoffs: [], assumptions: [] });
-    const wordy = read(candidate({ tradeoffs: [...Array.from({ length: 8 }, (_, index) => `${index}${"x".repeat(600)}`), 4, null], assumptions: ["Fine.", {}, "  "] }))!.redraw!.candidate;
-    expect(wordy.tradeoffs).toHaveLength(6);
-    expect(wordy.tradeoffs!.every((saying) => saying.length === 500)).toBe(true);
+    const tradeoffs = Array.from({ length: 32 }, (_, index) => `${index}${"x".repeat(600)} Only if comfortable.`);
+    const wordy = read(candidate({ tradeoffs: [...tradeoffs, 4, null], assumptions: ["Fine.", {}, "  "] }))!.redraw!.candidate;
+    expect(wordy.tradeoffs).toEqual(tradeoffs);
     expect(wordy.assumptions).toEqual(["Fine."]);
     const objective = `${"Continue the build. ".repeat(18)}Extend only if the previous ride felt comfortable.`;
     const long = read(candidate({ phases: [{ ...phase, id: "i".repeat(200), objective }] }))!.redraw!.candidate.phases[0]!;

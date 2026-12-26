@@ -135,6 +135,8 @@ function EventItem({ event, today, submit }: { event: EventCard; today: string; 
   const [priority, setPriority] = useState<"A" | "B" | "C">(event.priority);
   const [busy, setBusy] = useState(false);
   const changed = date !== event.date || priority !== event.priority;
+  const keepBlockEnd = event.horizon && date === event.date;
+  const canSave = changed && !busy && (keepBlockEnd || date >= today);
 
   const send = async (tells: Tell[]) => {
     setBusy(true);
@@ -144,7 +146,11 @@ function EventItem({ event, today, submit }: { event: EventCard; today: string; 
   };
   const save = (form: FormEvent) => {
     form.preventDefault();
-    if (!changed || date === "" || date < today || busy) return;
+    if (!canSave) return;
+    if (event.horizon) {
+      void send([{ kind: "change-event", date: event.date, ...(date !== event.date && { to: date }), priority }]);
+      return;
+    }
     const { buildTo, ...kept } = event.keeps;
     void send([
       ...(date !== event.date ? [{ kind: "remove-event", date: event.date } as const] : []),
@@ -153,23 +159,23 @@ function EventItem({ event, today, submit }: { event: EventCard; today: string; 
     ]);
   };
 
-  const calendar = (
+  const calendar = event.horizon ? null : (
     <div className={s.cal}><small>{event.month}</small><b>{event.dayOfMonth}</b>{event.away !== null && <em>{event.away} d</em>}</div>
   );
   if (editing && submit) {
     return (
       <div className={s.event} data-testid="overview-event">
         {calendar}
-        <form className={s.eventForm} autoComplete="off" onSubmit={save}>
+        <form className={s.eventForm} style={event.horizon ? { gridColumn: "1 / -1" } : undefined} autoComplete="off" onSubmit={save}>
           <h4>{event.name}</h4>
           <div className={s.row2}>
-            <input type="date" aria-label={`Date of ${event.name}`} value={date} min={today} onChange={(input) => setDate(input.target.value)} />
+            <input type="date" aria-label={event.horizon ? `Block end for ${event.name}` : `Date of ${event.name}`} value={date} min={keepBlockEnd ? undefined : today} onChange={(input) => setDate(input.target.value)} />
             <div className={s.seg} role="group" aria-label="Priority">
               {(event.goal ? (["A", "B"] as const) : (["A", "B", "C"] as const)).map((level) => <button key={level} type="button" aria-pressed={priority === level} onClick={() => setPriority(level)}>{level}</button>)}
             </div>
           </div>
           <div className={s.actions}>
-            <button type="submit" className="cp-btn primary" disabled={!changed || date === "" || date < today || busy}>Save</button>
+            <button type="submit" className="cp-btn primary" disabled={!canSave}>Save</button>
             <button type="button" className="cp-btn ghost" onClick={() => { setEditing(false); setDate(event.date); setPriority(event.priority); }} disabled={busy}>Cancel</button>
             <button type="button" className={`${s.link} ${s.spread}`} data-tone="danger" disabled={busy} onClick={() => void send([{ kind: "remove-event", date: event.date }])}>Remove</button>
           </div>
@@ -180,10 +186,10 @@ function EventItem({ event, today, submit }: { event: EventCard; today: string; 
   return (
     <div className={s.event} data-testid="overview-event">
       {calendar}
-      <div className={s.eventBody}>
+      <div className={s.eventBody} style={event.horizon ? { gridColumn: "1 / -1" } : undefined}>
         <h4>
           {event.name}
-          <span className={s.chip}>{event.goal ? "Goal" : `Priority ${event.priority}`}</span>
+          <span className={s.chip}>{event.horizon ? "Ongoing" : event.goal ? "Goal" : `Priority ${event.priority}`}</span>
           {submit && <button type="button" className={s.pen} aria-label={`Edit ${event.name}`} onClick={() => setEditing(true)}><IconPen /></button>}
         </h4>
         {event.lines.map((line) => <div key={line.label} className={s.eventLine2}><span>{line.label}</span><span>{line.value}</span></div>)}
@@ -229,7 +235,7 @@ export function SeasonSection({ model, submit }: { model: OverviewModel; submit?
           </ul>
         </div>
         <div className={s.panel}>
-          <h3>Events</h3>
+          <h3>{events.some((event) => event.goal) ? "Races and goals" : "Events"}</h3>
           <div className={s.events}>
             {events.map((event) => <EventItem key={event.id} event={event} today={model.today} {...(canEdit ? { submit } : {})} />)}
           </div>

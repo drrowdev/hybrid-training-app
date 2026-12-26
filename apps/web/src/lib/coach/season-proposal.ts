@@ -29,7 +29,7 @@ import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { correctionCause, detailedDifferences, eventProgressionGaps, improvesPlan, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
 import { hasSwimProgression, PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
-import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, type CommitmentDraft } from "./roadmap-ask";
+import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme, type CommitmentDraft } from "./roadmap-ask";
 import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repair";
 import { reviewRevision } from "./revision-review";
 import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
@@ -586,7 +586,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (failure) return failure;
       continue;
     }
-    const { doses: suggestions, ...proposed } = read.candidate;
+    const suggestions = read.candidate.doses;
     const evaluated = readDoses(suggestions, facts);
     const guides = assessment?.request.propose ? evaluated.doses.filter((guide) =>
       guide.basis === "assumed" && [guide.minimum, guide.recommended].every((level) =>
@@ -594,7 +594,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start).map((dose) =>
       dose.basis !== "assumed" ? dose : guides.find((guide) => guide.event === dose.event && guide.modality === dose.modality) ?? dose);
     const phases = bindFollowUps(bindPrescriptions(written.phases, required, inherited), inherited, followUps);
-    const candidate: RoadmapCandidate = { ...proposed, phases, ...(doses.length > 0 ? { doses } : {}) };
+    const candidate = withProgramme(read.candidate, phases, doses);
 
     const basis = basisOf(head.id, state.intake);
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);

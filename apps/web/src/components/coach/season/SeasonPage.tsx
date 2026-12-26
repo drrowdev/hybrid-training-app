@@ -40,7 +40,7 @@ const undoOnPage: UndoChange = (proposalId) => post("/api/coach/undo", { proposa
 export function SeasonPage({ model, send = sendToCoach, sendChange = sendChangeToCoach, undoChange = undoOnPage, onSent }: { model: SeasonPageModel; send?: SendToCoach; sendChange?: SendChange; undoChange?: UndoChange; onSent?: () => void }): ReactElement {
   const router = useRouter();
   const [notice, setNotice] = useState<string | null>(null);
-  const nextRace = model.races.find((race) => race.date >= model.weeks[model.now]!.start);
+  const nextRace = model.races.find((race) => !race.goal && race.date >= model.weeks[model.now]!.start);
 
   const tell = async (text: string): Promise<boolean> => {
     setNotice(null);

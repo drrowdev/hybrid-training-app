@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { figures, performanceFigures, renderer, storedSeasonEvidence } from "./figure";
+import { EXPLANATION_CHARS, figures, performanceFigures, renderer, storedSeasonEvidence } from "./figure";
 import type { ModalityProgress } from "./modality-progress";
 import { parseCandidateReply } from "./roadmap-ask";
-import { assumptionsOf, MAX_ASSUMPTION_CHARS } from "./season-state";
+import { sayingsOf } from "./season-state";
 import { parseWeeklyNote } from "./weekly-note";
 
 describe("held-out performance comparisons", () => {
@@ -21,12 +21,58 @@ describe("held-out performance comparisons", () => {
     const parsed = parseCandidateReply(JSON.stringify({ phases: [], assumptions }), brief);
     if ("errors" in parsed) throw new Error(parsed.errors.join());
     expect(parsed.candidate.assumptions![0]!.length).toBeGreaterThan(500);
-    expect(assumptionsOf(parsed.candidate.assumptions)).toEqual(parsed.candidate.assumptions);
+    expect(sayingsOf(parsed.candidate.assumptions)).toEqual(parsed.candidate.assumptions);
     const longer = parseCandidateReply(JSON.stringify({ phases: [], assumptions: [assumptions[0]!.repeat(2)] }), brief);
     if ("errors" in longer) throw new Error(longer.errors.join());
     expect(longer.candidate.assumptions).toEqual([parsed.candidate.assumptions![0]!.repeat(2)]);
-    expect(assumptionsOf(longer.candidate.assumptions)).toEqual(longer.candidate.assumptions);
-    expect(parseCandidateReply(JSON.stringify({ phases: [], assumptions: ["x".repeat(MAX_ASSUMPTION_CHARS) + "{{runEfficiency}}"] }), brief)).toHaveProperty("errors");
+    expect(sayingsOf(longer.candidate.assumptions)).toEqual(longer.candidate.assumptions);
+  });
+
+  it("discards a failed claim as a whole, without consuming the next explanation's evidence or shifting its citation", () => {
+    const assumptions = ["x".repeat(EXPLANATION_CHARS + 1), "x".repeat(EXPLANATION_CHARS - 20) + "{{runEfficiency}}"];
+    const tradeoffs = ["{{runEfficiency}} and {{unknown}} justify more running.".repeat(24), "{{malformed", "Compare {{bikeEfficiency}}."];
+    const parsed = parseCandidateReply(JSON.stringify({ phases: [], assumptions, tradeoffs }), brief);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.assumptions).toEqual([]);
+    expect(parsed.candidate.tradeoffs).toEqual([`Compare ${brief.health.figures!.bikeEfficiency!.phrase}.`]);
+    expect(parsed.candidate.evidence).toMatchObject([{ metric: "bikeEfficiency", field: "tradeoffs.0" }]);
+  });
+
+  it.each([false, true])("resolves grounded prose without changing the commitment (grouped: %s)", (grouped) => {
+    const measure = { modality: "run", metric: "minutes", timing: "weekly", minimum: 50 };
+    const rationale = { why: "Keep the existing volume.", expected: "Stay consistent.", review: "Check effort.", tradeoff: "Compare {{runEfficiency}}." };
+    const phases = [{ objective: "Consider {{bikeEfficiency}}.", targets: { run: 60 }, commitments: [{ ...measure, ...(grouped ? { rationale } : rationale) }] }];
+    const parsed = parseCandidateReply(JSON.stringify({ phases }), brief);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.phases).toEqual([{ objective: `Consider ${brief.health.figures!.bikeEfficiency!.phrase}.`, targets: { run: 60 },
+      commitments: [{ ...measure, ...rationale, tradeoff: `Compare ${brief.health.figures!.runEfficiency!.phrase}.` }] }]);
+    expect(parsed.candidate.evidence).toMatchObject([
+      { metric: "bikeEfficiency", field: "phases.0.objective" },
+      { metric: "runEfficiency", field: "phases.0.commitments.0.tradeoff" },
+    ]);
+  });
+
+  it("rejects figure tokens in decisions, ungrounded commitments and invalid minima even with a valid explanation", () => {
+    const token = "{{runEfficiency}}";
+    const commitment = { modality: "run", metric: "minutes", timing: "weekly", minimum: 50, why: token, expected: "Maintain.", review: "Check effort." };
+    for (const proposal of [
+      { phases: [{ targets: { run: token } }] },
+      { phases: [{ raceFocus: { source: token, why: "Practice." } }] },
+      { phases: [], doses: [{ minimum: { peakWeekMinutes: token } }] },
+      ...[{ minimum: token }, { minimum: 0 }, { why: "{{unavailable}}" }, { metric: token }].map((change) =>
+        ({ phases: [{ commitments: [{ ...commitment, ...change }] }] })),
+    ]) {
+      expect(parseCandidateReply(JSON.stringify({ ...proposal, tradeoffs: [token] }), brief)).toHaveProperty("errors");
+    }
+  });
+
+  it("does not count an unverifiable trade-off as acknowledgement of a shortfall", () => {
+    const commitment = { modality: "bike", metric: "minutes", timing: "weekly", minimum: 70, why: "Maintain.", expected: "Stay consistent.", review: "Check effort." };
+    const phases = [{ commitments: [{ ...commitment, tradeoff: "Reduce based on {{bikeEfficiency}} and {{unknown}}." }] }];
+    const parsed = parseCandidateReply(JSON.stringify({ phases }), brief);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.phases[0]!.commitments).toEqual([commitment]);
+    expect(parsed.candidate.evidence).toBeUndefined();
   });
 
   it("renders equal magnitudes with opposite signs in the same claim, naming both windows", () => {
