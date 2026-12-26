@@ -7,6 +7,7 @@ import { applyRequest } from "./reply-request";
 import { intake, roadmap } from "./reply-fixtures";
 import { headOf } from "./accepted-roadmap";
 import { weekBasisOf } from "./week-layout";
+import { matchWatch, plannedCardioOf, type PlannedRow } from "./watch-match";
 import { weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
@@ -65,7 +66,9 @@ it.each(["watch", "app", "paired"])("DC-K4: confirm a second run after logging t
     commit(args);
     return { data: {}, error: null };
   } });
-  const deps = { store, replies, today: FIRST, weeks: weekWriter(own, user), readExport: async () => ({ ok: true as const, payload: raw }) };
+  const writer = weekWriter(own, user);
+  const deps = { store, replies, today: FIRST, weeks: { ...writer, write: (args: Parameters<typeof writer.write>[0]) =>
+    writer.write({ ...args, now: new Date(raw.exported_at) }) }, readExport: async () => ({ ok: true as const, payload: raw }) };
   const apply = (token?: unknown) => applyRequest(deps, { proposalId, ...(token !== undefined && { confirm: { acceptOverlap: true, revision: token } }) });
   const first = await apply();
   expect(first.body).toMatchObject({ kind: "review", overlaps: [{ date: FIRST, title: expect.stringContaining("35") }] });
@@ -82,6 +85,13 @@ it.each(["watch", "app", "paired"])("DC-K4: confirm a second run after logging t
   expect((await apply(changed.body.revision)).body.kind).toBe("applied");
   expect(commit).toHaveBeenCalledTimes(1);
   expect(commit).toHaveBeenCalledWith(expect.objectContaining({ p_expected_revision: revision }));
+  const inserted: PlannedRow = commit.mock.calls[0]![0].p_args.p_planned_sessions[0];
+  const planned = plannedCardioOf({ ...inserted, id: "added", planned_at: null }, { startedOn: FIRST }, raw.profile.timezone)!;
+  const match = () => matchWatch({ planned: [planned], raw, linked: new Set(), rejected: new Set() });
+  expect(match()).toEqual([]);
+  raw.exported_at = `${FIRST}T20:00:00Z`;
+  raw.garmin_activities.push({ garmin_activity_id: 53, sport: "running", started_at: `${FIRST}T18:00:00Z`, duration_s: 1200 });
+  expect(match()).toMatchObject([{ by: { source: "activity", activityId: 53 } }]);
 });
 
 it("preflights replacement and a linked swim overlap before either write, and rechecks unrelated changes", async () => {

@@ -53,6 +53,12 @@ runs and schedule together. The database commit still checks its own
 schedule revision. Explicit double runs remain possible; outside runs and
 preserved calendar slots are not new Coach runs.
 
+Only a run explicitly added after an earlier one carries the confirmation
+time in its prescription. Automatic matching must not mark that new run
+done using the earlier activity. Ordinary workouts and historical entries
+remain matchable as before. When filling in past days, read from local
+midnight on Monday, which can fall on Sunday in UTC.
+
 For an app workout, the total distance and pace require a distance on
 every block. A watch run's recorded duration counts toward weekly work;
 its moving time, when available, can give a different pace in session

@@ -30,6 +30,8 @@ export type PlannedCardio = {
   title: string;
   /** The day it is planned for, the athlete's own. */
   date: string;
+  /** Only for an additional run confirmed after the athlete already ran. */
+  matchAfter?: number;
   /** What the coach planned, in minutes, when it said. */
   minutes: number | null;
   kind: GarminModality;
@@ -57,8 +59,11 @@ export function plannedCardioOf(row: PlannedRow, block: { startedOn: string }, t
   const kind = modality ? KIND_OF_MODALITY[modality] : undefined;
   if (!modality || !kind) return null;
   const planned = typeof coach["minutes"] === "number" && coach["minutes"] > 0 ? coach["minutes"] : typeof item.durationMin === "number" && item.durationMin > 0 ? item.durationMin : null;
+  const matchAfter = "matchAfter" in coach ? Date.parse(text(coach, "matchAfter") ?? "") : undefined;
+  if (matchAfter !== undefined && !Number.isFinite(matchAfter)) return null;
   return {
     id: row.id, title: row.title ?? "Session", date: row.planned_at ? localDate(row.planned_at, timeZone) : rowDate(block.startedOn, row),
+    ...(matchAfter !== undefined && { matchAfter }),
     minutes: planned, kind, modality, movementId: item.movementId && item.movementId.length > 0 ? item.movementId : null, partIndex: 0,
   };
 }
@@ -115,6 +120,7 @@ export function matchWatch(input: { planned: readonly PlannedCardio[]; raw: Row;
   for (const plan of planned) {
     for (const candidate of candidates) {
       if (candidate.kind !== plan.kind || candidate.day !== plan.date || candidate.minutes < MIN_MATCH_MINUTES) continue;
+      if (plan.matchAfter !== undefined && candidate.start <= plan.matchAfter) continue;
       pairs.push({ plan, candidate, gap: plan.minutes === null ? 0 : Math.abs(Math.log(candidate.minutes / plan.minutes)) });
     }
   }

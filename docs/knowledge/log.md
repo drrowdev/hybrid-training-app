@@ -7542,3 +7542,12 @@ for a paired run, renewed review for a new run despite an unchanged
 schedule revision, explicit confirmation, and preservation of an already
 touched slot. Checked cancel and confirm at 375 and 1280 pixels. No live
 workouts were read or written.
+
+## [2026-12-26] evidence | Keep the second run open
+
+DC-K4, ADR 0093. The post-save matcher could immediately credit a morning
+run to the second run the athlete had just confirmed. Verified from the
+actual schedule payload that earlier watch, app and paired runs no longer
+match the new entry and a later run does. Compared the first local Monday
+with the full export in Helsinki, UTC and Los Angeles; a UTC-only cutoff
+previously lost the first two Helsinki sessions.

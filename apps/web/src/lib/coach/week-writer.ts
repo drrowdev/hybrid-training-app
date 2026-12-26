@@ -139,7 +139,15 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & We
 
         if (preflight) return { status: "ready", reviewed: scope };
         const review: ScheduleReview = { revision: snapshot.revision, requestId, acceptOverlap: confirm?.acceptOverlap === true || (advice.overlaps.length > 0 && ahead.length === 0), ...(replaces ? { replaceBlockId: replaces.id } : {}) };
-        const inserted = plan.insertions.map(({ ref: _ref, date: _date, linkSessionId: _link, ...row }) => row);
+        // Matching runs immediately after the write. An explicitly additional
+        // run cannot be fulfilled by a workout that preceded its confirmation.
+        const matchAfter = runs.length ? (now ?? new Date()).toISOString() : null;
+        const inserted = plan.insertions.map(({ ref: _ref, date, linkSessionId: _link, ...row }) => {
+          const { prescription } = row;
+          const coachSession = prescription.meta?.coachSession;
+          if (!matchAfter || date !== today || coachSession?.modality !== "run") return row;
+          return { ...row, prescription: { ...prescription, meta: { ...prescription.meta, coachSession: { ...coachSession, matchAfter } } } };
+        });
         const metadata = { weeks: plan.weeks, days_per_week: daysPerWeekOf(plan.trainingDays), day_index_overrides: { days: plan.trainingDays, twoADay: plan.twoADay }, cardio_source: "internal", notes: NAME };
         const setup = { version: 1, source: "coach-weeks", startedOn: plan.startedOn };
         const result = coach

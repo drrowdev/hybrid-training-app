@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ymdToUtc } from "../dates";
 import { fromStrava } from "./training-summary";
 import { watchSessionIdOf } from "./watch-match-run";
 
@@ -24,7 +25,7 @@ export async function readRecord(own: SupabaseClient, userId: string, from: stri
   const profile = await own.from("profiles").select("timezone").eq("id", userId).maybeSingle();
   if (profile.error) return null;
   const timezone = typeof profile.data?.timezone === "string" && profile.data.timezone.length > 0 ? profile.data.timezone : "UTC";
-  const since = `${from}T00:00:00Z`;
+  const since = ymdToUtc(from, timezone).toISOString();
   const [activities, sessions] = await Promise.all([
     own.from("garmin_activities").select("garmin_activity_id, started_at, sport, duration_s, distance_m, summary").eq("user_id", userId).gte("started_at", since).order("started_at", { ascending: true }).limit(READ_LIMIT),
     own.from("sessions").select("id, title, performed_at, completed_at, deleted_at, duration_min, strava_activity_id").eq("user_id", userId).is("deleted_at", null).not("completed_at", "is", null).gte("performed_at", since).limit(READ_LIMIT),

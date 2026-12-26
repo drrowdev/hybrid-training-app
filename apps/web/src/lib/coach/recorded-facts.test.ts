@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DoneExercise } from "./done-before";
 import { partOfExercise, recordedOf } from "./recorded-facts";
+import { fakeClient } from "./fake-client";
+import { readRecord } from "./record-reader";
 
 type Row = Record<string, unknown>;
 const raw = (over: Row = {}): Row => ({ exported_at: "2027-01-21T10:00:00Z", profile: { timezone: "UTC" }, sessions: [], set_logs: [], cardio_logs: [], garmin_activities: [], ...over });
@@ -15,6 +17,22 @@ const TODAY = "2027-01-20";
 const recorded = (export_: Row, skip: Partial<typeof none> = {}, today = TODAY) => recordedOf(export_, undefined, WEEK, today, { ...none, ...skip });
 
 describe("what the athlete did on the days of the week that have gone", () => {
+  it.each(["Europe/Helsinki", "UTC", "America/Los_Angeles"])("DC-K4: the writer and full export agree at the start of Monday in %s", async (timezone) => {
+    const user_id = "owner";
+    const at = "2027-01-17T23:05:00Z";
+    const data = {
+      garmin_activities: [{ ...activity(1, at), user_id }],
+      sessions: [{ ...session("ride", "2027-01-17T22:15:00Z", { duration_min: 25 }), user_id }],
+      cardio_logs: [{ session_id: "ride", modality: "bike", duration_sec: 1500 }],
+    };
+    const { client } = fakeClient({ ...data, profiles: [{ id: user_id, timezone }], set_logs: [], planned_sessions: [] });
+    const read = await readRecord(client, user_id, WEEK, new Date(`${TODAY}T12:00:00Z`));
+    if (!read) throw new Error("Record unavailable");
+    const expected = recorded(raw({ ...data, profile: { timezone } }));
+    expect(expected).toHaveLength(timezone === "Europe/Helsinki" ? 2 : 0);
+    expect(recordedOf(read.raw, undefined, WEEK, TODAY, read)).toEqual(expected);
+  });
+
   it("is each run, ride and row the watch recorded, by the day it was on, with its length in whole minutes", () => {
     const export_ = raw({ garmin_activities: [activity(1, TUE), activity(2, MON, { sport: "cycling", duration_s: 3600 })] });
     expect(recorded(export_)).toEqual([
