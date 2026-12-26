@@ -23,6 +23,11 @@ keep the original assignment and season together. This checks completeness,
 not the size of the target. A temporary external schedule does not replace
 the athlete's separately recorded preferred days.
 
+When a sport returns to the Coach, a guide for that race leg can join
+the accepted guides for the other legs. Keep each earlier comparison;
+changing who plans running is not a reason to change the swim or bike
+guide. Missing guidance remains unknown, not an inferred minimum.
+
 The season writer receives dates, distances, intensity and estimated time
 for upcoming workouts from the active swim plan within the detail window.
 They count inside the swim allocation. An unusable optional correction can

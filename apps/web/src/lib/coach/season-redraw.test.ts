@@ -3,12 +3,14 @@ import { headOf, phasesFrom } from "./accepted-roadmap";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
 import { eventIdOf, eventsFromIntake, type TrainingEvent } from "./events";
-import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws, withResponse } from "./reply-fixtures";
+import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, roadmapFor, unusableRedraws, withResponse } from "./reply-fixtures";
 import { readDoses, type EventDose } from "./roadmap-candidate";
 import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
 import { redrawSeason } from "./season-redraw";
 import { DOSES_STAY } from "./season-proposal";
-import { consider } from "./reply";
+import { applyReply, consider, readChanges } from "./reply";
+import { livedAgainstRoadmap } from "./lived-vs-roadmap";
+import { weeklyNoteBrief } from "./weekly-note";
 import { syntheticExport } from "./synthetic-athlete";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import { applyTell, type Tell } from "./tell";
@@ -27,6 +29,32 @@ const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
 
 describe("drawing the season again for events that changed", () => {
+  it.each(["run", "bike"] as const)("DC-K4: taking over the %s leg of a triathlon keeps each other leg's guide through approval", async (modality) => {
+    const date = "2027-04-18";
+    const goals = intakeOf([{ name: "Spring tri", date, kind: "triathlon", priority: "A", provenance: "reported" }]);
+    const outside = applyTell(goals, { kind: "external-program", modality, days: ["Wed"] }, AS_OF);
+    const accepted = { intake: outside, shared: true, roadmap: roadmapFor(outside, { externalRuns: modality === "run" }) };
+    const before = headOf(accepted.roadmap.roadmap);
+    const other = modality === "run" ? "bike" : "run";
+    before.doses = [dose(date, "Earlier swim.", "swim"), dose(date, "Earlier land leg.", other)];
+    const phases = phasesFrom(before.intents, before.facts.start).map((phase) => ({ ...phase, targets: { ...phase.targets, [modality]: 60 } }));
+    const guide = { ...dose(date, "New leg.", modality), minimum: { peakWeekMinutes: 45 }, recommended: { peakWeekMinutes: 75 } };
+    const ask = asking(JSON.stringify({ id: "transfer", phases, doses: [dose(date, "Rewritten.", "swim"), guide, guide, dose(date, "Unrelated.", "strength")] }));
+    const tells: Tell[] = [{ kind: "clear-external-program", modality }];
+    const shown = await readChanges({ raw, state: accepted, tells, said: `Plan the ${modality} leg too.`, askRedraw: ask });
+    if (shown.status !== "read" || !shown.redraw) throw new Error(`No transfer: ${shown.status}`);
+    const applied = applyReply({ raw, state: accepted, tells, basis: shown.considered.basis, redraw: shown.redraw });
+    if (applied.status !== "ready" || !applied.considered.revised) throw new Error(applied.status);
+    const after = headOf(applied.considered.revised.roadmap);
+    expect(after.doses?.map((entry) => entry.why)).toEqual(["Earlier swim.", "Earlier land leg.", "New leg."]);
+    const review = weeklyNoteBrief({ before: after, head: after, lived: livedAgainstRoadmap(after, [], "2027-03-28") });
+    expect(review.training).toMatchObject({ weekly: { season: {
+      eventAsks: expect.arrayContaining([guide]),
+      preparation: expect.arrayContaining([expect.objectContaining({ modality,
+        guide: { basis: "assumed", comparisons: [expect.objectContaining({ minimum: 45, recommended: 75 })] } })]),
+    } } });
+  });
+
   it("DC-K4: a handoff brings the athlete's preferred run days and recent evidence into the season redraw", async () => {
     const ask = asking(hyroxRedraw());
     const days = [{ day: "Tue" as const }, { day: "Sun" as const, kind: "long" as const }];

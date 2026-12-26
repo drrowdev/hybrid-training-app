@@ -7561,3 +7561,11 @@ both directions against a confirmed additional run, the same records
 without that confirmation, and late logging. Also checked that a future
 watch start cannot complete a run and an evening in Los Angeles does not
 prompt for an effort already logged after UTC midnight.
+
+## [2026-12-26] evidence | Keep the new leg when a sport changes hands
+
+DC-K4, ADR 0093. A triathlon with swim and bike guides lost the new run
+guide at handoff because a saved guide for the date excluded every sport.
+Reproduced the same loss transferring cycling instead. Checked that the
+new leg reaches the weekly review once, with its original basis, alongside
+the unchanged guides for the other two legs.
