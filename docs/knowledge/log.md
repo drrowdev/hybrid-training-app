@@ -7369,3 +7369,12 @@ effort comparisons and event-specific review. Three offline 12-week controls
 compared answered questions, silence and a change in station practice.
 Do not count old recommendations as new decisions: changing the simulated
 record invalidated a figure reference in the original week 11 layout.
+
+## [2026-12-25] validation | Follow Coach prescriptions through calendar delivery
+
+DC-K4, ADR 0125: distinguished regular training from fixed bookings and
+preserved exact sets, added weight, side counts and coaching cues through
+validation. Checked station links against the ordered session rather than
+exercise names alone. All eight recorded layouts from five scenarios
+compiled offline, including both versions of the constrained week. These
+are saved replies exercised against new code, not fresh model decisions.

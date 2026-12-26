@@ -14,6 +14,22 @@ const week = "2027-01-18";
 const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
 
 describe("commitment verification", () => {
+  it("DC-K4: accepts redundant summaries only when they describe the entire ordered prescription", () => {
+    const exact = { ...decision, modality: "strength", metric: "movement", minimum: 1, slug: "bench-press-flat",
+      setPlan: [4, 4, 4].map((reps) => ({ reps, loadKg: 82.5 })), trainingDay: 1, restSeconds: 180 };
+    const invalid: RepairItem[] = [];
+    const read = splitCommitments([{ ...exact, sets: 3, reps: "4", loadKg: 82.5 }], 0, invalid);
+    expect(invalid).toEqual([]);
+    expect(read).toEqual([exact]);
+    expect(commitments.parse([{ ...exact, sets: 3 }])).toEqual(read);
+    for (const mismatch of [{ sets: 2 }, { reps: 5 }, { loadKg: 80 }, { reps: 4, setPlan: [{ reps: 4 }, { reps: 3 }] },
+      { loadKg: 82.5, setPlan: [{ reps: 4, loadKg: 82.5 }, { reps: 5 }] }]) {
+      expect(commitments.safeParse([{ ...exact, ...mismatch }]).success).toBe(false);
+    }
+    const varied = { ...exact, setPlan: [{ reps: 3, loadKg: 70 }, { reps: 6, loadKg: 60 }] };
+    expect(commitments.parse([{ ...varied, sets: 2 }])).toEqual([varied]);
+  });
+
   it("DC-K4: the last set alone cannot satisfy a full progression, including a held-out back-off set", () => {
     const change: Commitment = { ...decision, metric: "movement", modality: "strength", slug: "bench-press-flat", minimum: 1,
       setPlan: [4, 4, 5].map((reps) => ({ reps, loadKg: 80 })) };
@@ -29,6 +45,24 @@ describe("commitment verification", () => {
     expect(logged(60)).toBe("compromised");
     expect(logged(65)).toBe("fulfilled");
     expect(commitments.safeParse([{ ...change, sets: 1 }]).success).toBe(false);
+  });
+  it("DC-K4: a relative effort cannot verify kilograms or hide a different dose", () => {
+    for (const dose of [{ sets: 2, reps: 4, loadKg: 5 }, { setPlan: [{ reps: 4, loadKg: 5 }, { reps: 4, loadKg: 5 }] }]) {
+      const move: Commitment = { ...decision, modality: "strength", metric: "movement", minimum: 1,
+        slug: "weighted-pull-up", restSeconds: 120, ...dose };
+      const check = (load?: string, reps = 4, restSeconds = 120) => sessionCheck(move, week, [{
+        day: "Mon", modality: "strength", minutes: 30, parts: [
+          { kind: "movement", slug: move.slug!, role: "warmup", sets: 2, reps: 4, load: "5 kg", restSeconds: 120 },
+          { kind: "movement", slug: move.slug!, sets: 2, reps, load, restSeconds },
+        ],
+      }], "scheduled").status;
+      expect(check("RIR 3")).toBe("unknown");
+      expect(check("RIR 3", 3)).toBe("compromised");
+      expect(check("RIR 3", 4, 90)).toBe("compromised");
+      expect(check()).toBe("compromised");
+      expect(check("10 kg")).toBe("compromised");
+      expect(check("5 kg")).toBe("fulfilled");
+    }
   });
   it("counts distinct training days, not just sessions, and checks full-body coverage within each lift", () => {
     const rides = [ride(60), ride(25)];
@@ -83,6 +117,25 @@ describe("commitment verification", () => {
     expect(commitments.safeParse([{ ...move, metric: "sequence", then: "row" }]).success).toBe(true);
     expect(sessionCheck(move, week, [{ day: "Fri", modality: "strength", minutes: 25, logged: true,
       exercises: [{ slug: "lift", sets: [{ reps: 10, n: 2 }, { reps: 13 }] }] }], "logged").value).toBe(0);
+  });
+  it("DC-K4: a field repair keeps the exact ordered dose even with redundant summaries", () => {
+    const exact = { ...decision, modality: "strength", metric: "movement", minimum: 1, slug: "front-squat",
+      setPlan: [{ reps: 3, loadKg: 70 }, { reps: 6, loadKg: 60 }] };
+    const repair = (broken: object, patch: object) => {
+      const invalid: RepairItem[] = [];
+      const phase = headOf(roadmap.roadmap).intents[0]!;
+      const checks = splitCommitments([{ ...exact, sets: 2, ...broken }], 0, invalid);
+      return applyCommitmentRepair({ id: "test", phases: [{ ...phase, commitments: checks }] }, invalid,
+        JSON.stringify({ repairs: [{ ref: "c0", ...patch }] }));
+    };
+    expect(repair({ minimum: 0 }, { minimum: 1 })?.phases[0]?.commitments).toEqual([exact]);
+    expect(repair({ minimum: 0 }, { minimum: null })).toBeNull();
+    const broken = { timing: "week" };
+    expect(repair(broken, { commitment: { ...exact, sets: 2 } })?.phases[0]?.commitments).toEqual([exact]);
+    expect(repair(broken, { commitment: { ...exact, setPlan: undefined, sets: 2 } })).toBeNull();
+    expect(repair(broken, { commitment: { ...exact, setPlan: [...exact.setPlan].reverse() } })).toBeNull();
+    expect(repair({ ...broken, loadKg: 70 }, { commitment: exact })).toBeNull();
+    expect(repair({ setPlan: [{ reps: -1 }] }, { commitment: { ...exact, setPlan: undefined, sets: 2 } })).toBeNull();
   });
   it("binds repairs by reference across phases and rejects omissions, duplicates, new fields and phase edits", () => {
     const invalid: RepairItem[] = [];

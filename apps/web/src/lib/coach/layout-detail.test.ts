@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { withoutLiftRamps } from "./layout-detail";
+import { cleanParts, withoutLiftRamps } from "./layout-detail";
 import type { CoachPart, PartMovement } from "./session-parts";
 
 const part = (slug: string, role?: PartMovement["role"], extra: Partial<PartMovement> = {}): CoachPart => ({ kind: "movement", slug, sets: 3, reps: 5, ...(role ? { role } : {}), ...extra });
 const slugs = (parts: readonly CoachPart[]) => withoutLiftRamps(parts).map((entry) => (entry.kind === "movement" ? `${entry.slug}:${entry.role ?? "accessory"}` : entry.kind));
 const circuit: CoachPart = { kind: "circuit", name: "Carry", rounds: 3, movements: [{ slug: "farmer-carry-db", reps: 1, metres: 30 }] };
+
+it("keeps unilateral ranges and rejects ambiguous rep counts and cues that would lose instructions", () => {
+  const movement = part("reverse-lunge", "accessory");
+  expect(cleanParts([{ ...movement, reps: "8-10 per leg" }])).toMatchObject({ parts: [{ reps: "8-10/leg" }] });
+  expect(cleanParts([{ ...movement, reps: "6 or 8 per side" }])).toHaveProperty("problem");
+  expect(cleanParts([{ ...movement, load: "Band-assisted, RIR 2", notes: "x".repeat(200) }])).toHaveProperty("problem");
+});
 
 describe("the warm-ups of a session that are the coach's and not the application's", () => {
   it("leaves out a warm-up part of a lift the session has a main part of, wherever it is, and keeps it for a movement the session does not work (varying only the movement)", () => {

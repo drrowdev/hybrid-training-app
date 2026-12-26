@@ -404,3 +404,17 @@ inputs, not estimates of this athlete or a fitness model. Compare feedback
 with silence using the same workload and only observations through the
 question date. A changed request invalidates cached model evidence. Fixed
 workout fixtures test input delivery, not how the model would respond.
+
+**2026-12-25 — preserve the decision through delivery (DC-K4).**
+An ordered strength prescription can include redundant summaries only when
+they agree with every set. Keep the sequence through corrections. A relative
+effort cannot verify kilograms: ask once for the approved weight in an
+editable draft, never infer a missed load from an incomplete log. A known
+wrong load is not a better correction. Keep assistance and station cues as
+instructions rather than inventing an absolute load.
+
+Keep usual volume as context. Only fixed commitments and stated external
+volume reserve otherwise unscheduled time against a stated weekly maximum.
+Count issued workouts once. Linked station practice is a property of the
+written order and rests; warm-ups, recovery and variants of the same carry
+do not establish a transition. This says nothing about execution or pace.

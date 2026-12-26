@@ -44,6 +44,7 @@ export const TELL_SYSTEM = [
   "- remove-event: date.",
   "- change-event: date (YYYY-MM-DD) of an event in brief.training.state.events, and only what they changed: name, to (YYYY-MM-DD, its new day), priority (A, B or C). Moving, renaming or changing the priority of an event they have is change-event, never remove-event followed by add-event.",
   "- weekly-hours: hours, the most they can train in a week. Only when they said it as a limit: a level they want to be built towards is not a limit.",
+  "- commitment: modality, minutesPerWeek, what. commitmentsMinutesPerWeek is usual activity, including the fixed subset fixedMinutes. Set held:true only when they explicitly require keeping that time every week. Never reserve the remainder as extra time.",
   "- clear-weekly-hours: no fields, when they have no limit on the time they can train in a week or want the one they gave taken away.",
   '- build-to: date (YYYY-MM-DD) of an event in brief.training.state.events and level (minimum, recommended or none): which level of what the coach says that event asks they want to be built towards. "Build me to the minimum for the ride" is minimum.',
   '- session-limit: modality (strength, run, hyrox, swim, mobility or bike), maxMinutes, and days (a list of Mon, Tue, Wed, Thu, Fri, Sat, Sun) when it holds only on some days: the longest a single session of that kind can be. "I can\'t spend more than 90 minutes on the bike midweek" is bike, 90, Mon to Fri.',
@@ -82,7 +83,7 @@ export const TELL_TASK = "Turn what the athlete said into changes, as the system
 export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; /** The classes they told the coach of, each as they said it, and left out of their plan when they said so. */ classes?: readonly WatchRule["classes"][number][]; /** Modalities the athlete has assigned outside the Coach. */ externalPrograms?: readonly ExternalProgram[]; weeklyMinutes?: number; /** The pool they said they swim in. */ pool?: { poolM: number; from: string }; /** What they have kept of how they swim, each fact with the day they gave it. */ swim?: Record<string, unknown> | null; /** The distance goal for the total of their longest complete swim workout. */ swimSessionGoalMetres?: number; /** What they said they want of each sport. */ focus?: readonly Pick<Focus, "modality" | "stance" | "until">[]; /** The injuries on their list in the app. */ injuries?: readonly ActiveInjury[] };
 
 /** What the interpreter is given: their words, today, and what is already held, so a change can replace it. */
-export function tellBrief(said: string, today: string, state: TellState & { notes?: readonly string[] }, answering?: string, earlier?: readonly EarlierWords[], open?: string, revising?: { request: string | null; changes: readonly Tell[] }, evidence?: ReturnType<typeof replyContextOf>): SpecialistBrief {
+export function tellBrief(said: string, today: string, state: TellState & { notes?: readonly string[]; fixedMinutes?: Partial<Record<Modality, number>> }, answering?: string, earlier?: readonly EarlierWords[], open?: string, revising?: { request: string | null; changes: readonly Tell[] }, evidence?: ReturnType<typeof replyContextOf>): SpecialistBrief {
   return {
     kind: "tell",
     ...(evidence ? { garmin: evidence.garmin } : {}),
@@ -100,6 +101,7 @@ export function tellBrief(said: string, today: string, state: TellState & { note
         notes: state.notes ?? [],
         ...(state.unavailable && state.unavailable.length > 0 ? { unavailable: state.unavailable } : {}),
         ...(state.commitments && Object.keys(state.commitments).length > 0 ? { commitmentsMinutesPerWeek: state.commitments } : {}),
+        ...(state.fixedMinutes && Object.keys(state.fixedMinutes).length > 0 ? { fixedMinutes: state.fixedMinutes } : {}),
         ...(state.classes && state.classes.length > 0 ? { classes: state.classes } : {}),
         ...(state.externalPrograms && state.externalPrograms.length > 0 ? { externalPrograms: state.externalPrograms } : {}),
         ...(state.weeklyMinutes !== undefined ? { weeklyMinutes: state.weeklyMinutes } : {}),

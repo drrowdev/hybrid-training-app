@@ -20,6 +20,12 @@ function flatDecision(value: unknown) {
     delete fields.coverage;
   }
   if (typeof fields.reps === "string" && /^[1-9]\d*$/.test(fields.reps)) fields.reps = Number(fields.reps);
+  if (Array.isArray(fields.setPlan)) fields.setPlan = fields.setPlan.map((set) => {
+    if (!row(set) || set.loadKg !== null) return set;
+    const copy = { ...set };
+    delete copy.loadKg;
+    return copy;
+  });
   if (rationale === undefined) return fields;
   if (!row(rationale) || Object.keys(rationale).some((key) => !["why", "expected", "review", "tradeoff"].includes(key) || key in fields)) return value;
   return { ...fields, ...rationale };
@@ -45,11 +51,11 @@ function invalidPatch(code: "json" | "shape" | "reference" | "changed", item?: R
 
 export type RepairItem = {
   phase: number; index: number; ref: string;
-  fields: Record<string, string | number>;
+  fields: Partial<Record<Exclude<keyof Commitment, "setPlan">, string | number>> & Pick<Commitment, "setPlan">;
   errors: { field: string; code: string }[];
 };
 
-/** Retain only known scalar fields. Never forward or log unknown provider keys,
+/** Retain only known scalar fields and validated ordered sets. Never forward or log unknown provider keys,
  * raw exception messages, or the surrounding model response. */
 export function splitCommitments(value: unknown, phase: number, invalid: RepairItem[]) {
   const valid: Commitment[] = [];
@@ -64,7 +70,10 @@ export function splitCommitments(value: unknown, phase: number, invalid: RepairI
     const fields: RepairItem["fields"] = {};
     if (row(item)) for (const name of keys) {
       const field = item[name];
-      if (typeof field === "number" || typeof field === "string") fields[name] = field;
+      if (name === "setPlan") {
+        const plan = decisionFields.shape.setPlan.safeParse(field);
+        if (plan.success && plan.data) fields.setPlan = plan.data;
+      } else if (typeof field === "number" || typeof field === "string") fields[name] = field;
     }
     const errors = parsed.error.issues.map((issue) => ({
       field: keys.find((key) => key === issue.path[0]) ?? "commitment", code: issue.code,
@@ -107,7 +116,7 @@ function repairMinima(candidate: RoadmapCandidate, items: RepairItem[], raw: unk
     if (minimum === null) {
       const { minimum: original, ...fields } = item.fields;
       const rest = decisionFields.omit({ minimum: true }).safeParse(fields);
-      if (original !== 0 || !rest.success) return invalidPatch("shape", item, "minimum");
+      if (original !== 0 || !rest.success || fields.setPlan) return invalidPatch("shape", item, "minimum");
       const { modality, why, expected, review, tradeoff } = rest.data;
       notes.push([`${phase.from} · ${sportLabel(modality)}:`, why, expected, tradeoff, review].filter(Boolean).join(" "));
       omitted.set(item.phase, skipped + 1);
@@ -142,7 +151,15 @@ export function applyCommitmentRepair(candidate: RoadmapCandidate, items: Repair
       return null;
     }
     // Formatting repair cannot weaken a valid promise or change its scope.
+    const plan = item.fields.setPlan;
+    if (item.errors.some((issue) => issue.field === "setPlan") ||
+      JSON.stringify(plan) !== JSON.stringify(fixed.setPlan)) return invalidPatch("changed", item, "setPlan");
+    if (plan) {
+      const { sets, reps, loadKg } = item.fields;
+      if (!commitment.safeParse({ ...fixed, sets, reps, loadKg }).success) return invalidPatch("changed", item, "setPlan");
+    }
     for (const key of keys) {
+      if (key === "setPlan" || (fixed.setPlan && (key === "sets" || key === "reps" || key === "loadKg"))) continue;
       const prior = item.fields[key];
       if (item.errors.some((issue) => issue.field === key)) continue;
       const field = decisionFields.shape[key].safeParse(prior);

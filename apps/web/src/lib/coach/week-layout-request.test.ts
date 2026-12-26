@@ -18,7 +18,7 @@ import { storedSwimPlan } from "./swim-proposal-fixtures";
 import { decisionHistory } from "./planning-checks";
 import { swimPlanRows, SWIM_PLAN_ID } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
-import { retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
+import { layoutFits, retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
 import { planMovedPastTheWeek } from "./week-in-progress-fixtures";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest } from "./write-note-request";
@@ -212,7 +212,33 @@ it("DC-K4: checks the promised full-body days even when a split routine meets th
   }
 });
 
-it("DC-K4: repairs a missing pair of sets and writes the approved load and last set to the calendar", async () => {
+it("DC-K4: keeps added weight, assistance, side counts and station cues through the first calendar write", async () => {
+  const context = await setup({ reply: async () => result(answer({
+    Mon: [{ ...session("strength", 30), parts: [
+      { kind: "movement", slug: "weighted-pull-up", sets: 2, reps: "4", load: "+5 kg" },
+      { kind: "movement", slug: "bar-muscle-up", sets: 1, reps: 1, load: "Foot-assisted, RIR 3", notes: "Use the low bar." },
+      { kind: "movement", slug: "single-leg-rdl-bb", sets: 1, reps: "6 each side", load: "20 kg" },
+    ] }],
+    Sun: [{ ...session("hyrox", 15, "easy"), parts: [{ kind: "circuit", name: "Stations", rounds: 2, movements: [
+      { slug: "farmer-carry-kb", metres: 40, load: "Light; finish with grip to spare" },
+      { slug: "walking-lunge", reps: 8, load: "Bodyweight, RIR 4" },
+    ] }] }],
+  })) });
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(1);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  const { rows } = weekToRows(saved!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+  const items = rows.flatMap((row) => row.prescription.items);
+  const first = (slug: string) => items.find((item) => item.movementSlug === slug && item.kind !== "warmup");
+  expect(first("weighted-pull-up")?.targetWeightKg).toBe(5);
+  expect(first("bar-muscle-up")).toMatchObject({ targetRir: { min: 3 }, notes: "Foot-assisted. Use the low bar." });
+  expect(first("single-leg-rdl-bb")).toMatchObject({ reps: 6, meta: { authoredReps: "6/side" } });
+  expect(first("farmer-carry-kb")).toMatchObject({ notes: "Light; finish with grip to spare", distanceM: { min: 40 } });
+  expect(first("farmer-carry-kb")?.targetWeightKg).toBeUndefined();
+  expect(first("walking-lunge")).toMatchObject({ notes: "Bodyweight", targetRir: { min: 4 } });
+});
+
+it.each(["missing sets", "relative effort"])("DC-K4: repairs %s and writes the approved load and last set to the calendar", async (problem) => {
   const context = await setup();
   const accepted = structuredClone(roadmap);
   const slug = "bench-press-flat";
@@ -222,8 +248,9 @@ it("DC-K4: repairs a missing pair of sets and writes the approved load and last 
   await context.store.saveState({ roadmap: accepted });
   const group = (sets: number, reps: number) => ({ kind: "movement", slug, sets, reps, load: "80 kg", restSeconds: 150, role: "main" });
   let attempts = 0;
-  context.answer(async () => result(answer({ Mon: [{ ...session("strength", 30), parts:
-    ++attempts === 1 ? [group(1, 5)] : [group(2, 4), group(1, 5)] }] })));
+  const approved = [group(2, 4), group(1, 5)];
+  const draft = problem === "missing sets" ? [group(1, 5)] : approved.map((part) => ({ ...part, load: "RIR 2" }));
+  context.answer(async () => result(answer({ Mon: [{ ...session("strength", 30), parts: ++attempts === 1 ? draft : approved }] })));
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(attempts).toBe(2);
   const [saved] = await context.replies.weekProposals("1970-01-01", 1);
@@ -231,6 +258,24 @@ it("DC-K4: repairs a missing pair of sets and writes the approved load and last 
   expect(saved!.warnings.some((line) => line.includes("75 kg") && line.includes("1RM"))).toBe(true);
   expect(calendar.rows.find((row) => row.date === WEEK)?.prescription.items.filter((item) => item.kind === "main"))
     .toMatchObject([4, 4, 5].map((reps) => ({ reps, targetWeightKg: 80 })));
+});
+
+it("DC-K4: a correction with the wrong weight cannot replace a relative target", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const slug = "weighted-pull-up";
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "movement", modality: "strength", minimum: 1,
+    timing: "weekly", why: "Keep the load.", expected: "Hold effort.", review: "Check reps.", day: "Mon",
+    slug, sets: 2, reps: 5, loadKg: 5 }];
+  await context.store.saveState({ roadmap: accepted });
+  context.answer(async () => result(answer({ Mon: [{ ...session("strength", 30), parts: [
+    { kind: "movement", slug, sets: 2, reps: 5, load: context.calls.length === 1 ? "RIR 2" : "+10 kg" },
+  ] }] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(2);
+  const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(saved!.layout.days.Mon[0]?.parts).toMatchObject([{ slug, load: "RIR 2" }]);
+  expect(saved!.warnings.length).toBeGreaterThan(0);
 });
 
 it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {
@@ -946,6 +991,22 @@ describe("laying out the coming week on request", () => {
       const untold = await setup({ reply: async () => result(squats) });
       await weekLayoutRequest(untold.deps);
       expect(warningsOf(untold.tables)).toEqual([]);
+    });
+
+    it("DC-K4: only fixed bookings reserve unscheduled time at generation and acceptance", async () => {
+      const facts = (held: boolean) => ({ ...intake, availability: { maxWeeklyMinutes: 300, provenance: "reported" },
+        commitments: [{ modality: "swim", minutesPerWeek: 90, held, provenance: "reported" }] });
+      const reply = async () => result(answer({ Tue: [session("swim", 45, "easy")], Sat: [], Sun: [session("bike", 32, "easy")] }));
+      const flexible = await setup({ intake: facts(false), reply });
+      expect((await weekLayoutRequest(flexible.deps)).body.kind).toBe("made");
+      expect(flexible.calls).toHaveLength(1);
+      const [proposal] = await flexible.replies.weekProposals("1970-01-01", 1);
+      const head = headOf(roadmap.roadmap);
+      expect(layoutFits(proposal!.layout, head, facts(false), WEEK)).toBe(true);
+      expect(layoutFits(proposal!.layout, head, facts(true), WEEK)).toBe(false);
+      const fixed = await setup({ intake: facts(true), reply });
+      expect((await weekLayoutRequest(fixed.deps)).body.kind).toBe("refused");
+      expect(fixed.calls[1]?.task).toContain("337 min");
     });
 
     it("DC-K4: requests correction before offering a week over stated availability", async () => {

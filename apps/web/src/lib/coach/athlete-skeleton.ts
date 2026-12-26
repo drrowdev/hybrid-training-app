@@ -167,11 +167,12 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
  */
 export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?: boolean } = {}): RoadmapFacts {
   const limit = longRideCap(built.sessionLimits);
-  // The runs another coach programs are in every week whatever the roadmap says.
-  const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
+  // A regular running preference is not a booking. The external program's
+  // own volume is already included in held, independently of that preference.
+  const run = options.externalRuns ? built.externalPrograms.find((program) => program.modality === "run")?.minutesPerWeek : undefined;
   const classes = Math.max(built.held.mobility ?? 0, ...built.recent.slice(-4).map((week) => week.mobility ?? 0));
   return {
-    start: built.start, events: built.events, recent: built.recent, ...(built.returning ? { returning: built.returning } : {}), held: { ...built.held, ...(run > 0 ? { run } : {}) }, classes,
+    start: built.start, events: built.events, recent: built.recent, ...(built.returning ? { returning: built.returning } : {}), held: { ...built.held, ...(run ? { run: Math.max(run, built.held.run ?? 0) } : {}) }, classes,
     ...(built.externalPrograms.length > 0 ? { externalPrograms: built.externalPrograms } : {}),
     // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
     ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),

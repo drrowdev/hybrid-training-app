@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { athleteSkeleton } from "./athlete-skeleton";
+import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import { eventsFromIntake } from "./events";
 import { intakeToLedger, runSourceFromIntake } from "./intake";
 import { avoidFromIntake, limitOn, longRideCap, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
@@ -231,6 +231,12 @@ describe("what the plan takes from the athlete's own record", () => {
     const external = athleteSkeleton(raw, intake, { asOf: "2027-01-17" });
     expect(external.commitments.run).toBeGreaterThan(0);
     expect(external.held.run).toBe(external.commitments.run);
+    const regular = athleteSkeleton(raw, { ...intake, commitments: [
+      { modality: "run", minutesPerWeek: 240, held: false, provenance: "reported" },
+    ] }, { asOf: "2027-01-17", externalRuns: true });
+    expect(regular.commitments.run).toBe(240);
+    expect(roadmapFactsOf(regular, { externalRuns: true }).held?.run).toBe(regular.held.run);
+    expect(regular.held.run).toBeLessThan(240);
     const selfPlanned = { ...intake, runSchedule: { days: ["Wed", "Sat"], provenance: "reported" } };
     expect(athleteSkeleton(raw, selfPlanned, { asOf: "2027-01-17" }).held.run ?? 0).toBe(0);
   });

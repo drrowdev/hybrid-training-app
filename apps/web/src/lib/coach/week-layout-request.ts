@@ -41,7 +41,7 @@ import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
-import { decisionWarning, decisionsFor, discretionarySports, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
+import { decisionSessions, decisionWarning, decisionsFor, discretionarySports, hasMovement, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
@@ -343,7 +343,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       doneMinutes: Object.fromEntries(MODALITIES.map((kind) => [kind, soFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)])),
       approvedLifts: decisions, completedLiftDays: doneSoFar.filter((day) => day.sessions.some((s) => s.modality === "strength")).map((day) => day.day),
-      commitments: commitmentsFromIntake(state.intake),
+      fixedMinutes: commitmentsFromIntake(state.intake, { held: true }),
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
@@ -359,12 +359,22 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(checked.layout.days, pool)];
     const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
-    const missed = checks.flatMap((check, index) => (shortfall(check) || (check.status === "unknown" && !doneSoFar.length &&
-      isFullBody(check.decision.metric))) && (!check.decision.tradeoff || isFullBody(check.decision.metric)) &&
-      !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
-      ? [check.decision.metric === "pause" ? `Decision ${index + 1}: leave out ${check.decision.modality} this week. Preserve completed and fixed sessions.` :
-        `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${check.decision.minimum} (${check.decision.metric}).` +
-        (isFullBody(check.decision.metric) ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")] : []);
+    const prescribedKg = checks.map(({ decision }) => decision.loadKg !== undefined || decision.setPlan?.some((set) => set.loadKg !== undefined));
+    const missed = checks.flatMap((check, index) => {
+      const { decision } = check;
+      const fullBody = isFullBody(decision.metric);
+      if ((decision.tradeoff && !fullBody) || (decision.modality === "swim" && swimmingForLayout) ||
+        externalPrograms.some((p) => p.modality === decision.modality)) return [];
+      // A relative target can't verify kg. Correct the draft, never make up an unmeasured past lift.
+      if (check.status === "unknown" && prescribedKg[index] && decisionSessions(decision, actual).some((session) =>
+        !session.logged && session.parts?.length && hasMovement(session, decision) === null)) {
+        return [`Decision ${index + 1} in week.decisions: write the approved kilograms for each prescribed set, not a relative effort. Preserve completed work.`];
+      }
+      if (!shortfall(check) && !(check.status === "unknown" && !doneSoFar.length && fullBody)) return [];
+      return [decision.metric === "pause" ? `Decision ${index + 1}: leave out ${decision.modality} this week. Preserve completed and fixed sessions.` :
+        `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${decision.minimum} (${decision.metric}).` +
+        (fullBody ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")];
+    });
     const comparison = weekComparison(checked.layout, history, today);
     // A rise already reviewed in the roadmap still warns; only challenge new excess here.
     const reference = Math.max(week.total, comparison?.biggest ?? 0);
@@ -405,6 +415,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
     const gaps = [
       ...decisionGaps(checks),
+      // A known wrong dose is not an improvement over an unverifiable load.
+      ...checks.flatMap((check, index) => prescribedKg[index] && shortfall(check) ? [{ key: `wrongDose:${index}`, amount: 1 }] : []),
       { key: "unresolved", amount: missed.length },
       { key: "liftingTime", amount: fit?.excess ?? 0 },
       { key: "workingSets", amount: Number(fewerSets) },
