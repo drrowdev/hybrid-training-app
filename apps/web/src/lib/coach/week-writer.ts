@@ -1,4 +1,3 @@
-import type { Prescription } from "@hta/db";
 import { authoredCardioModality, trainingScheduleAdvice } from "@hta/domain";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -15,7 +14,7 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import { privateMovementRows } from "./movement-library";
 import type { CatalogMovement } from "./session-parts";
 import { linkPlanned } from "./watch-match-writer";
-import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten, type WeekWriteOutcome, type WeekPreflight } from "./week-write";
+import { daysPerWeekOf, notAddedOf, plannedRow, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten, type WeekWriteOutcome, type WeekPreflight } from "./week-write";
 
 const NAME = "Coach plan";
 const INSTANCE = { version: 2, source: "coach-weeks" };
@@ -34,10 +33,6 @@ const cardioDefaults = (): Map<(typeof CARDIO_KINDS)[number], string> => {
 };
 
 const blockRow = z.object({ id: z.string().uuid(), notes: z.string().nullable(), started_on: z.string(), weeks: z.number(), program_id: z.string().nullable(), program_kind: z.enum(["strength", "running", "hybrid"]).nullable() });
-const plannedRow = z.object({
-  id: z.string().uuid(), week_index: z.number(), day_index: z.number(), slot: z.string(), role: z.string(), prescription: z.custom<Prescription>((value) => typeof value === "object" && value !== null),
-  completed_session_id: z.string().nullable(), skipped_at: z.string().nullable(), planned_at: z.string().nullable(), notes: z.string().nullable(),
-});
 const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.string(), pattern: z.string(), metadata: z.record(z.unknown()).nullable() }).passthrough();
 
 /**

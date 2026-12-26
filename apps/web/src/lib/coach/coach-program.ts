@@ -134,9 +134,10 @@ const cardioPartOf = (slug: string, minutes: number, label: string): CoachPart =
 export function weekToRows(layout: WeekLayout, options: {
   today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string;
   recorded?: readonly RecordedSession[]; cardioSlug?: (modality: "run" | "bike" | "row") => string | undefined;
-}): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {
+}): { rows: CoachProgramRow[]; skipped: WeekSkip[]; sessions: Map<CoachProgramRow, LayoutSession> } {
   const rows: CoachProgramRow[] = [];
   const skipped: WeekSkip[] = [];
+  const sessions = new Map<CoachProgramRow, LayoutSession>();
   DAYS.forEach((day: Day, dayIndex) => {
     const date = addDaysToYmd(layout.weekStart, dayIndex);
     const buildable: { session: LayoutSession; parts: CoachPart[]; title: string; basis?: Basis; linkSessionId?: string }[] = [];
@@ -176,11 +177,14 @@ export function weekToRows(layout: WeekLayout, options: {
       const ref = `coach:${layout.weekStart}:${day}:${slot}`;
       const built = sessionRow(session, parts,
         { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog, basis);
-      if (built.row) rows.push(linkSessionId ? { ...built.row, linkSessionId } : built.row);
-      else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
+      if (built.row) {
+        const row = linkSessionId ? { ...built.row, linkSessionId } : built.row;
+        rows.push(row);
+        sessions.set(row, session);
+      } else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
     });
   });
-  return { rows, skipped };
+  return { rows, skipped, sessions };
 }
 
 /**

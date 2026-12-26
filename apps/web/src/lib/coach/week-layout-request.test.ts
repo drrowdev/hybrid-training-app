@@ -3,7 +3,7 @@ import { addDaysToYmd } from "../dates";
 import type { BlockRecord } from "./block-review";
 import { headOf, phasesFrom } from "./accepted-roadmap";
 import { blockWeeksOf, type Block } from "./block";
-import { weekToRows } from "./coach-program";
+import { COACH_PROGRAM_ID, weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
 import { resultsOf } from "./activity-result";
 import { sourceOf } from "./competition-review";
@@ -1124,6 +1124,24 @@ describe("laying out the coming week on request", () => {
     const itemOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { layout: WeekLayout; warnings: string[] }[])[0]!;
     const swimsIn = (layout: WeekLayout) => WEEK_DAYS.flatMap((day) => layout.days[day as keyof WeekLayout["days"]].filter((entry) => entry.modality === "swim").map((entry) => ({ day, entry })));
 
+    it("DC-K4: an issued plan that needs revision still reaches the swim planner in a paused zero-minute week", async () => {
+      const accepted = structuredClone(roadmap);
+      const head = headOf(accepted.roadmap);
+      head.skeleton.weeks[0]!.minutes.swim = 0;
+      head.intents[0]!.commitments = [{ modality: "swim", metric: "pause", timing: "weekly",
+        minimum: 0, from: WEEK, until: addDaysToYmd(WEEK, 6), why: "Pool closed.", expected: "Resume later.", review: "Check access." }];
+      const context = await setup({ export: withPlan(), reply: async () => result(JSON.stringify({ ask: ["When can you return to the pool?"] })),
+        intake: { ...intake, swimming: { pool: { lengthM: 25, provenance: "reported", reportedOn: "2027-01-17" } },
+          unavailable: [{ modality: "swim", from: "2027-01-27", until: "2027-01-27", provenance: "reported" }] } });
+      await context.store.saveState({ roadmap: accepted });
+      const swimAvailable = vi.fn(async () => true);
+      const response = await weekLayoutRequest({ ...context.deps, env: { ...env, COACH_WRITE_WEEKS: "1" }, scheduled: true,
+        scheduledSwim: { swimAvailable, previewSwim: vi.fn() } });
+      expect(swimAvailable).toHaveBeenCalledOnce();
+      expect(response.body.kind).toBe("swim_questions");
+      expect(await context.replies.weekProposals("1970-01-01", 1)).toEqual([]);
+    });
+
     it.each([false, true])("DC-K4: optional pool time needs no new plan and keeps issued workouts (issued: %s)", async (issued) => {
       const context = await setup({ export: issued ? withPlan() : raw });
       const accepted = structuredClone(roadmap);
@@ -1317,6 +1335,147 @@ describe("laying out the coming week on request", () => {
   });
 
   describe("a week that has begun", () => {
+    const today = "2027-01-19";
+    const budget = { ...intake, availability: { maxWeeklyMinutes: 120, provenance: "reported" } };
+    const withActivity = (sport: string, minutes: number, date = today) => ({
+      ...raw, exported_at: `${today}T18:00:00Z`,
+      garmin_activities: [...raw.garmin_activities as unknown[], { garmin_activity_id: 90001, started_at: `${date}T08:00:00Z`, sport, duration_s: minutes * 60 }],
+    });
+    const friday = async () => result(JSON.stringify({ days: { Fri: [session("bike", 90)] } }));
+
+    it.each(["cycling", "strength_training", "lap_swimming", "hyrox", "running", "indoor_rowing", "indoor_cardio"])(
+      "DC-K4: includes today's %s when planning against a stated weekly limit", async (sport) => {
+        const context = await setup({ intake: { ...budget, watchClassification: [{ sport: "indoor_cardio", provenance: "reported", otherwise: "hyrox",
+          classes: [{ name: "Class", weekday: "Tue", from: "07:00", to: "09:00" }] }] }, export: withActivity(sport, 60), reply: friday });
+        expect((await weekLayoutRequest(context.deps)).body.kind).toBe("refused");
+        expect(context.calls[1]?.task).toContain("150 min");
+        expect(proposals(context.tables)).toHaveLength(0);
+        const week = context.briefOf().training.week;
+        if (sport === "running") expect(week.running).toMatchObject({ completedRunsToday: [{ minutes: 60 }] });
+        else expect(week.completedToday).toMatchObject([{ minutes: 60 }]);
+      });
+
+    it("DC-K4: counts a paired ride once, ignores unfinished work and rechecks after a second workout during overlap review", async () => {
+      const record = withActivity("cycling", 30);
+      const ride = { id: "ride", performed_at: `${today}T08:00:00Z`, completed_at: `${today}T08:30:00Z`, duration_min: 30 };
+      const payload = { ...record, sessions: [...raw.sessions as unknown[], ride, { ...ride, id: "open", completed_at: null }],
+        cardio_logs: ["ride", "open"].map((session_id) => ({ session_id, modality: "bike", duration_sec: 1800 })) };
+      const context = await setup({ intake: budget, export: payload, reply: friday });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(context.briefOf().training.week.completedToday).toMatchObject([{ modality: "bike", minutes: 30 }]);
+      const write = vi.fn(async () => ({ status: "review" as const, revision: "a".repeat(32), replaces: null, replacesBlockId: null, overlaps: [] }));
+      const deps = { ...context.deps, today, weeks: { write } };
+      const proposalId = proposal!.id;
+      const first = await applyRequest(deps, { proposalId });
+      expect(first.body.kind).toBe("review");
+      payload.garmin_activities.push({ garmin_activity_id: 90002, started_at: `${today}T15:00:00Z`, sport: "cycling", duration_s: 1800 });
+      expect((await applyRequest(deps, { proposalId, confirm: { revision: first.body.revision, acceptOverlap: true } })).body)
+        .toMatchObject({ kind: "stale", reason: "stated" });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect((await context.replies.weekProposal(proposalId))?.status).toBe("stale");
+    });
+
+    it("DC-K4: today's outside run covers a recurring day, but not a specific second run the athlete named", async () => {
+      const elsewhere = { ...budget, runSchedule: { source: "Club", days: ["Tue"], provenance: "reported" } };
+      const done = await setup({ intake: elsewhere, export: withActivity("running", 30), reply: friday });
+      expect((await weekLayoutRequest(done.deps)).body.kind).toBe("made");
+      expect(done.briefOf().training.week.completedToday).toMatchObject([{ modality: "run", minutes: 30 }]);
+      const [proposal] = await done.replies.weekProposals("1970-01-01", 1);
+      expect((await applyRequest({ ...done.deps, today }, { proposalId: proposal!.id })).body.kind).toBe("applied");
+      const second = await setup({ intake: { ...elsewhere, toldRuns: [{ date: today, text: "Evening intervals", provenance: "reported" }] },
+        export: withActivity("running", 30), reply: friday });
+      expect((await weekLayoutRequest(second.deps)).body.kind).toBe("refused");
+    });
+
+    it("DC-K4: credits today's work to the approved decision without freezing the day on the card", async () => {
+      const context = await setup({ intake: budget, export: withActivity("strength_training", 30), reply: friday });
+      const accepted = structuredClone(roadmap);
+      const decision = { modality: "strength", metric: "minutes", timing: "weekly", minimum: 30,
+        why: "Keep pressing.", review: "Review next week.", expected: "Maintain strength." } as const;
+      headOf(accepted.roadmap).intents[0]!.commitments = [decision];
+      await context.store.saveState({ roadmap: accepted });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      expect(context.calls).toHaveLength(1);
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(proposal?.warnings.some((line) => line.includes(decision.why))).toBe(false);
+      expect(proposal?.done?.days).toEqual([]);
+      expect((await applyRequest({ ...context.deps, today }, { proposalId: proposal!.id })).body.kind).toBe("applied");
+    });
+
+    it.each(["moved", "started", "completed", "skipped"] as const)("DC-K4: a %s calendar slot is not a second new workout or evidence for a different decision", async (status) => {
+      const basis = validLayout();
+      basis.days.Mon = [];
+      basis.days.Tue = [{ modality: "bike", title: "Ride", minutes: 30, intensity: "easy",
+        parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Ride", effort: "easy", seconds: 1800 }] }] }];
+      const [row] = weekToRows(basis, { today, catalog: seedCatalog(), weekIndex: 0 }).rows;
+      const block = { id: "coach", program_id: COACH_PROGRAM_ID, started_on: WEEK, weeks: 1, status: "active" };
+      const planned = { ...row, block_id: block.id, id: "00000000-0000-4000-8000-0000000000a1", notes: null,
+        planned_at: status === "moved" ? "2027-01-21T10:00:00Z" : null,
+        completed_session_id: status === "completed" || status === "started" ? "ridden" : null, skipped_at: status === "skipped" ? `${today}T10:00:00Z` : null };
+      const record = { ...withActivity("cycling", status === "completed" ? 30 : 0), training_blocks: [block], planned_sessions: [planned],
+        sessions: [...raw.sessions as unknown[], ...(planned.completed_session_id ? [{ id: "ridden", performed_at: `${today}T08:00:00Z`, completed_at: status === "completed" ? `${today}T08:30:00Z` : null, duration_min: 30 }] : [])],
+        cardio_logs: [{ session_id: "ridden", modality: "bike", duration_sec: 1800 }] };
+      const before = structuredClone(record);
+      const context = await setup({ intake: budget, export: record, reply: async () => result(JSON.stringify({
+        days: { Tue: [session("strength", 50)], Fri: [session("bike", 90)] },
+      })) });
+      const accepted = structuredClone(roadmap);
+      const why = "Keep the second ride.";
+      headOf(accepted.roadmap).intents[0]!.commitments = [{ modality: "bike", metric: "sessions", minimum: 2,
+        timing: "weekly", why, review: "Review next week.", expected: "Keep practicing." }];
+      await context.store.saveState({ roadmap: accepted });
+      expect((await weekLayoutRequest({ ...context.deps, env: { ...env, COACH_WRITE_WEEKS: "1" } })).body.kind).toBe("made");
+      const week = context.briefOf().training.week;
+      expect(week.alreadyScheduled).toEqual(status === "moved" || status === "started" ? [{ day: status === "moved" ? "Thu" : "Tue", modality: "bike", minutes: 30 }] : undefined);
+      expect(week.completedToday).toEqual(status === "completed" ? [expect.objectContaining({ modality: "bike", minutes: 30 })] : undefined);
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(proposal?.warnings.some((line) => line.includes(why))).toBe(status === "skipped");
+      const write = vi.fn(async () => ({ status: "written" as const, added: [{ date: "2027-01-22", title: "Ride" }], notAdded: [] }));
+      expect((await applyRequest({ ...context.deps, today, weeks: { write } }, { proposalId: proposal!.id })).body.kind).toBe("applied");
+      expect(record).toEqual(before);
+    });
+
+    it("DC-K4: counts a completed swim and an outstanding issued swim once each, even with a fixed booking", async () => {
+      const pool = swimPlanRows({ start: WEEK, weekdays: [2, 5], weeks: 1 });
+      pool.swim_workouts[0]!.status = "completed";
+      for (const maxWeeklyMinutes of [119, 120]) {
+        const context = await setup({ intake: { ...budget, availability: { maxWeeklyMinutes },
+          commitments: [{ modality: "swim", minutesPerWeek: 75, held: true, provenance: "reported" }] },
+        export: { ...withActivity("swimming", 30), ...pool },
+        reply: async () => result(JSON.stringify({ days: { Fri: [session("swim", 45)], Sat: [session("bike", 45)] } })) });
+        expect((await weekLayoutRequest(context.deps)).body.kind).toBe(maxWeeklyMinutes === 120 ? "made" : "refused");
+        if (maxWeeklyMinutes === 120) {
+          const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+          expect(proposal!.layout.days.Fri).toMatchObject([{ setBy: "swim_plan", minutes: 45 }]);
+          expect((await applyRequest({ ...context.deps, today }, { proposalId: proposal!.id })).body.kind).toBe("applied");
+        }
+      }
+    });
+
+    it("DC-K4: the approval budget replaces elapsed prescriptions with actual work, not both or either by assumption", async () => {
+      for (const logged of [0, 30, 31]) {
+        const context = await setup({ intake: budget, export: withActivity("cycling", logged, WEEK) });
+        const layout = validLayout();
+        layout.days.Fri = [{ modality: "strength", title: "Lift", minutes: 90, intensity: "moderate" }];
+        const { proposalId } = await context.replies.keepWeek({ layout, basis: `${headOf(roadmap.roadmap).id}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
+        const write = vi.fn(async () => ({ status: "written" as const, added: [{ date: "2027-01-22", title: "Lift" }], notAdded: [] }));
+        const applied = await applyRequest({ ...context.deps, today, weeks: { write } }, { proposalId });
+        expect(applied.body.kind).toBe(logged > 30 ? "stale" : "applied");
+        expect(write).toHaveBeenCalledTimes(logged > 30 ? 0 : 1);
+      }
+    });
+
+    it("DC-K4: applies a session limit only on its dates at generation and again at approval", async () => {
+      const limit = { modality: "bike", maxMinutes: 60, from: "2027-01-20", until: "2027-01-21", provenance: "reported" };
+      const context = await setup({ intake: { ...intake, sessionLimits: [limit] }, reply: friday });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      expect(context.briefOf().training.week.sessionLimits).toMatchObject([{ from: limit.from, until: limit.until, days: ["Wed", "Thu"] }]);
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      await context.store.saveState({ intake: { ...intake, sessionLimits: [{ ...limit, until: "2027-01-22" }] } });
+      expect((await applyRequest(context.deps, { proposalId: proposal!.id })).body.kind).toBe("stale");
+    });
+
     // On Wednesday 20 January the athlete has done 65 min of strength and 40 of swimming, so the plan's strength 125, running 90, HYROX 5 and swimming 80 leave 60, 90, 5 and 40 for the days that remain.
     const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
     const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);

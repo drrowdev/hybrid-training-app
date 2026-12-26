@@ -1,29 +1,25 @@
 import type { Prescription } from "@hta/db";
+import { z } from "zod";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { planForwardOnlyRewrite } from "../platform/forward-rewrite";
 import { prescriptionCarriesUserState } from "../sessions/prescription-mutations";
-import { weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
+import { COACH_PROGRAM_ID, weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
+import { localDate, profileTimeZone } from "./effort-facts";
 import type { WatchRule } from "./garmin-modality";
 import type { runOverlaps } from "./layout-lived";
 import { MODALITIES } from "./progression-eval";
-import type { Modality } from "./plan-eval";
+import { DAYS, type Day, type Modality } from "./plan-eval";
+import { SESSION_WORD } from "./week-words";
 import type { CatalogMovement } from "./session-parts";
 import type { MovementSelections } from "./movement-review";
-import type { WeekLayout } from "./week-layout";
+import type { LayoutSession, WeekLayout } from "./week-layout";
 
 /** A planned session of the coach's program as the database holds it. */
-export type StoredWeekRow = {
-  id: string;
-  week_index: number;
-  day_index: number;
-  slot: string;
-  role: string;
-  prescription: Prescription;
-  completed_session_id: string | null;
-  skipped_at: string | null;
-  planned_at: string | null;
-  notes: string | null;
-};
+export const plannedRow = z.object({
+  id: z.string().uuid(), week_index: z.number(), day_index: z.number(), slot: z.string(), role: z.string(), prescription: z.custom<Prescription>((value) => typeof value === "object" && value !== null),
+  completed_session_id: z.string().nullable(), skipped_at: z.string().nullable(), planned_at: z.string().nullable(), notes: z.string().nullable(),
+});
+export type StoredWeekRow = z.infer<typeof plannedRow>;
 export type WriteBlock = { id: string; startedOn: string; weeks: number };
 
 export type WeekWritePlan = {
@@ -54,6 +50,58 @@ export type WeekWriteDecision =
 export const touched = (row: StoredWeekRow): boolean =>
   row.completed_session_id !== null || row.skipped_at !== null || row.planned_at !== null || (row.notes ?? "").trim() !== "" || prescriptionCarriesUserState(row.prescription);
 
+/** Only a protected slot or program reference can displace a new session. Neither a similar title nor the same sport on a date identifies it. */
+export function preservedWeek(raw: Record<string, unknown>, weekStart: string, today: string) {
+  const block = Array.isArray(raw.training_blocks) && raw.training_blocks.find((entry) =>
+    entry?.status === "active" && entry.deleted_at == null && entry.program_id === COACH_PROGRAM_ID);
+  if (!block || typeof block.started_on !== "string" || !Array.isArray(raw.planned_sessions)) return;
+  const monday = mondayOfYmd(block.started_on);
+  const weekIndex = daysBetweenYmd(monday, weekStart) / 7;
+  const zone = profileTimeZone(raw);
+  // The logger links a session when it starts. Until completed, reserve its slot as planned work.
+  const started = new Set((Array.isArray(raw.sessions) ? raw.sessions : []).flatMap((entry) =>
+    entry?.id && entry.deleted_at == null && entry.completed_at === null ? [entry.id] : []));
+  const existing: StoredWeekRow[] = [];
+  const kept: { day: Day; session: LayoutSession }[] = [];
+  for (const item of raw.planned_sessions) {
+    if (item?.block_id !== block.id || item.deleted_at != null) continue;
+    const parsed = plannedRow.safeParse(item);
+    if (!parsed.success || !touched(parsed.data)) continue;
+    const row = parsed.data;
+    if (row.week_index === weekIndex) existing.push(row);
+    if (row.skipped_at || (row.completed_session_id && !started.has(row.completed_session_id)) || row.role === "rest") continue;
+    const date = row.planned_at ? localDate(row.planned_at, zone) : rowDate(monday, row);
+    const day = DAYS[daysBetweenYmd(weekStart, date)];
+    const coach = row.prescription.meta?.coachSession;
+    const modality = MODALITIES.find((kind) => kind === coach?.modality);
+    if (day && date >= today && coach && modality && coach.minutes > 0 && !("recorded" in coach && coach.recorded)) {
+      kept.push({ day, session: { modality, minutes: coach.minutes, intensity: coach.intensity, title: SESSION_WORD[modality], held: true } });
+    }
+  }
+  if (!existing.length && !kept.length) return;
+  function remaining(days: WeekLayout["days"], catalog: readonly CatalogMovement[]) {
+    const built = weekToRows({ weekStart, days, reasons: [] }, { today, catalog, weekIndex,
+      cardioSlug: (kind) => catalog.find((entry) => entry.modality === kind)?.slug });
+    const rewrite = forwardRewrite(existing, built.rows, monday, today, weekIndex);
+    const inserted = new Set(rewrite.insertIndices);
+    const omitted = new Set(built.rows.flatMap((row, index) => inserted.has(index) ? [] : [built.sessions.get(row)]));
+    const left = { ...days };
+    for (const day of DAYS) left[day] = days[day].filter((session) => !omitted.has(session));
+    for (const { day, session } of kept) left[day].push(session);
+    return left;
+  }
+  return { kept: kept.map(({ day, session: { modality, minutes } }) => ({ day, modality, minutes })), remaining };
+}
+
+function forwardRewrite(mine: readonly StoredWeekRow[], rows: CoachProgramRow[], startedOn: string, today: string, weekIndex: number) {
+  const days = daysBetweenYmd(startedOn, today);
+  return planForwardOnlyRewrite({
+    currentWeekIndex: Math.floor(days / 7), currentDayIndex: ((days % 7) + 7) % 7, writeWeeks: weekIndex + 1,
+    existingFuture: mine.map((row) => ({ id: row.id, weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.prescription.programRef, touched: touched(row) })),
+    newSessions: rows.map((row) => ({ weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.ref })),
+  });
+}
+
 /**
  * What accepting a week's layout does to the coach's program, worked out from the program as it is. The first accepted week starts the program; a later one is added to it. Accepting the same week again
  * replaces only what the athlete has not touched, from today on, and a week before the program's first is not written. Nothing is written for a layout with no session the app can run.
@@ -81,12 +129,7 @@ export function planWeekWrite(input: {
   const mine = input.existing.filter((row) => row.week_index === weekIndex);
   const recordedDays = new Set(mine.map((row) => row.day_index));
   const goneRows = made.rows.filter((row) => row.date < today && !recordedDays.has(row.day_index));
-  const days = daysBetweenYmd(startedOn, today);
-  const rewrite = planForwardOnlyRewrite({
-    currentWeekIndex: Math.floor(days / 7), currentDayIndex: ((days % 7) + 7) % 7, writeWeeks: weekIndex + 1,
-    existingFuture: mine.map((row) => ({ id: row.id, weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.prescription.programRef, touched: touched(row) })),
-    newSessions: rows.map((row) => ({ weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.ref })),
-  });
+  const rewrite = forwardRewrite(mine, rows, startedOn, today, weekIndex);
   const insertions = [...rewrite.insertIndices.map((index) => rows[index]!), ...goneRows];
   for (const row of rows) {
     if (insertions.includes(row)) continue;

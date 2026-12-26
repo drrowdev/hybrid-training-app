@@ -28,11 +28,11 @@ export const runsOn = (sessions: readonly FusedSource[], date: string) =>
 
 /** A synced run may not have a calendar entry. Match any app copy by id,
  * never by date alone: there may be another workout on that day. */
-export function runOverlaps(raw: Row, layout: WeekLayout, today: string, rules: readonly WatchRule[]) {
+export function runOverlaps(raw: Row, layout: WeekLayout, today: string, rules: readonly WatchRule[], sources?: readonly FusedSource[]) {
   if (today < layout.weekStart || today > addDaysToYmd(layout.weekStart, 6) ||
     !layout.days[dayOf(today)].some((s) => s.modality === "run" && !s.held)) return [];
   const planned = rowsOf(raw.planned_sessions);
-  return runsOn(fusedSessionsWithSources(raw, rules), today).map(({ session, activity, minutes }) => {
+  return runsOn(sources ?? fusedSessionsWithSources(raw, rules), today).map(({ session, activity, minutes }) => {
     const sessionId = session ? text(session, "id") : null;
     const plan = sessionId && planned.find((row) => row.completed_session_id === sessionId && row.deleted_at == null);
     return {
@@ -88,6 +88,16 @@ export function livedSoFar(sessions: readonly FusedSource[], weekStart: string, 
     did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])),
     sessions: each.get(date) ?? [],
   }));
+}
+
+/** Today can have both completed and new sessions. The card's elapsed days still stop at yesterday. */
+export function completedWeek(sessions: readonly FusedSource[], weekStart: string, today: string, raw?: Row) {
+  const through = today < addDaysToYmd(weekStart, 6) ? today : addDaysToYmd(weekStart, 6);
+  const doneSoFar = livedSoFar(sessions, weekStart, addDaysToYmd(through, 1), raw);
+  const doneMinutes = Object.fromEntries(MODALITIES.map((kind) =>
+    [kind, doneSoFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)]));
+  const todaySessions = doneSoFar.find((day) => day.date === today)?.sessions ?? [];
+  return { doneSoFar, doneMinutes, todaySessions };
 }
 
 /** How many of the athlete's latest complete weeks their usual days are read over, at most. */

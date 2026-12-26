@@ -75,6 +75,7 @@ describe("guidelines: a week against the biggest of the last 8 (DC-K4: warned of
     const begun = [...steady, { day: addDaysToYmd(WEEK, 0), modality: "strength" as const, minutes: 200 }];
     expect(ids(guidelineFindings(layout({ Wed: [session("strength", 100)], Fri: [session("strength", 100)] }), { history: begun, today: addDaysToYmd(WEEK, 2) }))).toEqual(["week-rise"]);
     expect(ids(guidelineFindings(layout({ Wed: [session("strength", 60)], Fri: [session("strength", 60)] }), { history: begun, today: addDaysToYmd(WEEK, 2) }))).toEqual([]);
+    expect(ids(guidelineFindings(layout({ Mon: [session("strength", 80)], Fri: [session("strength", 60)] }), { history: begun, today: WEEK }))).toEqual(["week-rise"]);
   });
 
   it("says so when nothing is on record for the 8 weeks, and says nothing when the record is too short or empty", () => {
@@ -426,6 +427,7 @@ describe("guidelines: the sessions of a sport and the hard ones in the week", ()
     const ridden = [{ day: addDaysToYmd(WEEK, 1), modality: "bike" as const, minutes: 60 }];
     const week = layout({ Fri: [session("bike", 60)] });
     expect(ids(guidelineFindings(week, { history: ridden, today: thursday, practice: asks({ bike: 2 }) }))).toEqual([]);
+    expect(ids(guidelineFindings(week, { history: ridden, today: ridden[0]!.day, practice: asks({ bike: 2 }) }))).toEqual([]);
     expect(ids(guidelineFindings(week, { history: [], today: thursday, practice: asks({ bike: 2 }) }))).toEqual(["sport-frequency"]);
     expect(ids(guidelineFindings(week, { history: [], today: TODAY, practice: asks({}) }))).toEqual([]);
     // A log row with no minutes is not a session.

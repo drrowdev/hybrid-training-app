@@ -43,7 +43,8 @@ it.each(["watch", "app", "paired"])("DC-K4: confirm a second run after logging t
   const { client } = fakeClient();
   const store = coachStore(client, user);
   const replies = replyStore(client, client, user);
-  await store.saveState({ shared: true, intake, roadmap });
+  // Both logged runs and the deliberately additional 30-minute run fit exactly.
+  await store.saveState({ shared: true, intake: { ...intake, availability: { maxWeeklyMinutes: 80, provenance: "reported" } }, roadmap });
   const layout = week({ Mon: [{ title: "Easy run", modality: "run", intensity: "easy", minutes: 30,
     parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: 1800 }] }] }] });
   const { proposalId } = await replies.keepWeek({ layout, basis: weekBasisOf(headOf(roadmap.roadmap)), detail: true, warnings: [], costUsd: 0 });

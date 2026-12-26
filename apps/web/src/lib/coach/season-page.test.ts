@@ -294,6 +294,16 @@ describe("the season page", () => {
       expect(row(model, "Time", "limit-bike-SatSun")).toMatchObject({ value: "Cycling up to 90 min on Sat, Sun", remove: { tells: [{ kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }] } });
     });
 
+    it("distinguishes temporary limits from standing ones in the label and edit and remove actions", () => {
+      const base = { modality: "swim", provenance: "reported", maxMinutes: 60 };
+      const dates = { from: "2027-01-19", until: "2027-01-22" };
+      const model = page({ intake: { ...baseIntake, sessionLimits: [base, { ...base, maxMinutes: 30, ...dates }] } });
+      const limits = rows(model, "Time").filter((entry) => entry.edit?.kind === "limit");
+      expect(new Set(limits.map((limit) => limit.id)).size).toBe(2);
+      expect(limits[1]).toMatchObject({ value: expect.stringMatching(/30.*01-19.*01-22/), edit: dates,
+        remove: { tells: [{ kind: "clear-limit", modality: "swim", ...dates }] } });
+    });
+
     it("has the session limits and the days away they told it that have not ended, and none that have", () => {
       const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { from: "2026-12-01", until: "2026-12-05", provenance: "reported" }] };
       const model = page({ intake: told });
