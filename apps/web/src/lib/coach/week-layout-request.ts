@@ -21,7 +21,7 @@ import { movedRunDays, toldRunsInWeek, toldRunsOf } from "./told-runs";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { coachSessionOf } from "./done-detail";
-import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, runsOn, usualSessionsOf, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, earlierPractice, livedSoFar, programDaysFromExport, remainingPlan, runsOn, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { doneBeforeOf } from "./done-before";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
@@ -253,7 +253,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // The athlete's sessions from the watch and the app, which the week is read against what coaches do (`plan-guidelines.ts`): both the coach and the checks have the same record.
   const history: HistorySession[] = sessions.map(({ day, modality, minutes }) => ({ day, modality, minutes }));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);
-  const priorDecisions = decisionHistory(state.roadmap.roadmap, weekStart, garminEndsOn ? addDaysToYmd(garminEndsOn, -1) : today, live, sessions, raw);
+  const covered = garminEndsOn ? addDaysToYmd(garminEndsOn, -1) : today;
+  const priorDecisions = decisionHistory(state.roadmap.roadmap, weekStart, covered, live, sessions, raw);
   const lastWeekLayout = acceptedLayoutOf(live, addDaysToYmd(weekStart, -7))?.layout;
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone, { planningWeek: weekStart, state });
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
@@ -323,6 +324,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(swimmingForLayout ? { swimPlan: swimmingForLayout } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
+      earlierPractice: earlierPractice(live, addDaysToYmd(weekStart, -7), sessions, raw, covered),
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
       ...(strengthLoading ? { strengthLoading } : {}),

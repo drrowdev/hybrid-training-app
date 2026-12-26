@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { fusedSessions, fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
-import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, runOverlaps, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, earlierPractice, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, runOverlaps, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
 import { weekToRows } from "./coach-program";
@@ -33,6 +33,34 @@ it("DC-K4: an outside run reserves time without carrying Coach instructions into
   const held = { ...sess("run", 35), held: true as const, note: "Old condition", brick: true as const };
   const review = layoutVsLived(layoutOf(LAST, { Sat: [held] }), [], AS_OF);
   expect(review?.days[0]?.layout).toEqual([{ ...sess("run", 35), held: true }]);
+});
+
+it("DC-K4: keeps linked stations, lifting conditions and issued swim sets separate from evidence of completion", () => {
+  const circuit = { ...sess("hyrox", 30), note: "Stop if technique slips.", parts: [{ kind: "circuit" as const,
+    name: "Transitions", rounds: 3, movements: [{ slug: "farmer-carry-kb", metres: 40 }, { slug: "wall-ball", reps: 10 }] }] };
+  const lift = { ...sess("strength", 40), note: "Keep two reps in reserve." };
+  const swim = { ...sess("swim", 25), held: true as const, steps: ["10 x 50 m steady"], metres: 500 };
+  const review = (issued: boolean) => layoutVsLived(layoutOf(LAST, { Tue: [circuit, lift],
+    Sat: [{ ...swim, ...(issued && { setBy: "swim_plan" as const }) }] }), [], AS_OF);
+  expect(review(true)?.days).toMatchObject([{ layout: [circuit, lift], did: {} },
+    { layout: [{ ...swim, setBy: "swim_plan" }], did: {} }]);
+  expect(review(false)?.days[1]?.layout).toEqual([{ ...sess("swim", 25), held: true }]);
+});
+
+it("held out: a moved ride, a missing log and partial coverage are distinct against the same earlier prescription", () => {
+  const layout = layoutOf(LAST, { Sat: [{ ...sess("bike", 90), note: "Practise eating on the bike." }] });
+  const row = { status: "approved", weekStart: LAST, layout };
+  const ride = { started_at: `${AS_OF}T11:00:00Z`, sport: "cycling", garmin_activity_id: 1,
+    duration_s: 4800, distance_m: 32000, summary: { directWorkoutRpe: 70 } };
+  const history = (activities: typeof ride[], through = AS_OF) => {
+    const record = { exported_at: `${AS_OF}T20:00:00Z`, profile: { timezone: "UTC" }, garmin_activities: activities };
+    return earlierPractice([row, { ...row, status: "pending" }], "2027-01-18", fusedSessionsWithSources(record), record, through);
+  };
+  const [done] = history([ride]);
+  expect(done).toMatchObject({ prescribed: [{ date: "2027-01-16", minutes: 90 }],
+    logged: [{ date: AS_OF, minutes: 80, cardio: { distanceM: 32000 }, effort: { rpe: 7 } }] });
+  expect(history([])).toMatchObject([{ prescribed: done!.prescribed, logged: [], coverage: "complete" }]);
+  expect(history([ride], "2027-01-16")).toMatchObject([{ prescribed: done!.prescribed, logged: [], coverage: "incomplete" }]);
 });
 
 it("reviews a rescheduled ride and a skipped swim separately from the accepted days and the lived record", () => {

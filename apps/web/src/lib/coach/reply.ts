@@ -23,7 +23,7 @@ import type { AssessmentInput } from "./assessment";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
-import { detailedDifferences, improvesPlan, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
+import { detailedDifferences, improvesPlan, losesPreparation, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
 import { stableId, type PhaseIntent, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
@@ -519,35 +519,44 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
 
   try {
     let repair: PlanRepair | undefined;
+    const prior = headOf(roadmap.roadmap);
     let retryRunning = false;
-    let first: { considered: Considered; redraw: Redraw } | undefined;
+    let first: { considered: Considered; redraw: Redraw; revision: Revision } | undefined;
+    const offer = (considered: Considered, redraw: Redraw): ReplyRead =>
+      ({ status: "read", considered, redraw, unclear: input.unclear, costUsd, did: input.did, ...says });
     for (;;) {
       const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, retryRunning, conversation: input.conversation });
       if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
       // Only a complete, checked revision can survive an unusable optional correction.
       if (first && (redrawn.status === "failed" || redrawn.status === "refused")) {
         console.warn(JSON.stringify({ event: "coach_redraw_correction_unusable", code: redrawn.status === "failed" ? redrawn.code : redrawn.status }));
-        return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+        return offer(first.considered, first.redraw);
       }
       if (redrawn.status !== "redrawn") return finish(considered);
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
       if (drawn.redraw) {
-        if (first) return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+        if (first) return offer(first.considered, first.redraw);
         if (retryRunning) return finish(drawn);
         retryRunning = true;
         continue;
       }
       const revision = drawn.revised && headOf(drawn.revised.roadmap);
-      const prescription = revision ? prescriptionReview(headOf(roadmap.roadmap), revision) : null;
-      if (repair && first && revision && !improvesPlan(repair, prescription, revision)) {
-        return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+      const prescription = revision ? prescriptionReview(prior, revision, { redraw: true }) : null;
+      if (repair && first) {
+        if (!revision || drawn.effect !== "revision" || !drawn.digest) return offer(first.considered, first.redraw);
+        // Earlier preparation can change without moving the eventual peak.
+        // A deliberate trade-off may tie, never worsen a gap or lose a leg.
+        const allowEqual = !!repair.prescription.initialGaps?.length && drawn.reasons.length > 0;
+        if (!improvesPlan(repair, prescription, revision, { allowEqual }) || losesPreparation(first.revision, revision)) {
+          return offer(first.considered, first.redraw);
+        }
       }
-      if (!repair && !retryRunning && prescription && needsCorrection(prescription) && drawn.effect === "revision" && drawn.digest) {
-        first = { considered: drawn, redraw: { ...redrawn.redraw, digest: drawn.digest } };
+      if (!repair && !retryRunning && prescription && needsCorrection(prescription) && revision && drawn.effect === "revision" && drawn.digest) {
+        first = { considered: drawn, redraw: { ...redrawn.redraw, digest: drawn.digest }, revision };
         repair = { prescription, previous: redrawn.redraw.candidate };
         continue;
       }
-      if (drawn.effect === "revision" && drawn.digest) return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...says, redraw: { ...redrawn.redraw, digest: drawn.digest } };
+      if (drawn.effect === "revision" && drawn.digest) return offer(drawn, { ...redrawn.redraw, digest: drawn.digest });
       return finish(drawn);
     }
   } catch {

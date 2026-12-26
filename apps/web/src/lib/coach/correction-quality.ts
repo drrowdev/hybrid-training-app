@@ -3,7 +3,7 @@ import type { DecisionCheck } from "./coach-decisions";
 export type Gap = { key: string; amount: number };
 
 // One resolved problem cannot offset a new one in another week or sport.
-export function improves(before: Gap[], after: Gap[]) {
+export function improves(before: Gap[], after: Gap[], { allowEqual = false } = {}) {
   const byKey = (issues: Gap[]) => {
     const amounts = new Map<string, number>();
     for (const { key, amount } of issues) {
@@ -15,7 +15,7 @@ export function improves(before: Gap[], after: Gap[]) {
   const second = byKey(after);
   for (const [key, amount] of second) if (amount > (first.get(key) ?? 0)) return false;
   for (const [key, amount] of first) if (amount > (second.get(key) ?? 0)) return true;
-  return false;
+  return allowEqual;
 }
 
 export function decisionGaps(checks: DecisionCheck[]): Gap[] {

@@ -3,6 +3,7 @@ import { athleteSkeleton, correctedPlanningFacts, roadmapFactsOf } from "./athle
 import { assembleCoachContext } from "./context";
 import type { CoachState } from "./coach-state";
 import { exportDay } from "./effort-facts";
+import { storedEvidence } from "./figure";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { detailPhases } from "./planning-horizon";
@@ -110,10 +111,16 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     }), input.repair),
   }, { granted: true, garmin: true });
 
+  const compared = input.repair?.prescription.initialGaps?.length ? input.repair.previous : undefined;
   let result: CoachResult;
   try {
     const transfer = handoff ? ` ${input.retryRunning ? "The last draft omitted running targets. " : ""}The athlete just transferred running to you. All remaining phases are affected: replace them with explicit targets.run in minutes, zero for a deliberate pause. Previous external running instructions are history.` : "";
-    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${transfer}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
+    const scope = season.fresh
+      ? "Write all phases of the new season. The previous season is history only. Use compact JSON, short IDs and one short clause per explanation. Omit unused fields and repeated reasoning. Keep substantive commitments through detailUntil."
+      : PROPOSAL_TASK_ADDENDUM;
+    const comparison = compared
+      ? " Compare initialGaps against simulatedBuildBalance. These are estimates, not requirements. Check earlier investment, what yields, and support riding alongside the longest ride. Never add work solely to close a gap. Keep firstDraft doses by returning doses:[]. Explain remaining compromises and the decision needed. Only if keeping firstDraft intact, return just phases:[] and tradeoffs with your additional reasoning." : "";
+    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${scope}${transfer}${comparison}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
       stage: input.repair || input.retryRunning ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
@@ -125,6 +132,19 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const parsed = phasesOf(read.candidate.phases);
   const phases = parsed && detailPhases(parsed, facts.start);
   if (!phases || !bindRaceFocus(phases, raceReviews)) return { status: "failed", code: "not_read", costUsd };
+  if (compared && !phases.length) {
+    const prior = compared.tradeoffs ?? [];
+    const added = read.candidate.tradeoffs ?? [];
+    const citations = (read.candidate.evidence ?? []).flatMap((entry) => {
+      const [field, index] = entry.field.split(".");
+      return field === "tradeoffs" ? [{ ...entry, field: `tradeoffs.${prior.length + Number(index)}` }] : [];
+    });
+    const evidence = storedEvidence.safeParse([...(compared.evidence ?? []), ...citations]);
+    if (!added.length || !evidence.success) return { status: "failed", code: "not_read", costUsd };
+    return { status: "redrawn", costUsd, redraw: { because, candidate: {
+      ...compared, tradeoffs: [...prior, ...added], evidence: evidence.data,
+    } } };
+  }
   // No phase written is the season's phases standing as they are for the events as they now are. A season the coach never drew has no phases to stand in for, so what it writes is the whole of it.
   let written: ReturnType<typeof overwritePhases>;
   try {
@@ -136,7 +156,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
 
   // Preserve accepted guides. Taking over one leg can add its missing guide
   // even when the other legs already have guides for the same event.
-  const doses = [...earlierDoses];
+  const doses = [...(compared?.doses ?? earlierDoses)];
   for (const dose of readDoses(read.candidate.doses, facts).doses) {
     if (doses.some((item) => item.event === dose.event && item.modality === dose.modality)) continue;
     if (earlierDoses.some((item) => item.event === dose.event)) {
@@ -145,8 +165,13 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     }
     doses.push(dose);
   }
-  return {
-    status: "redrawn", costUsd,
-    redraw: { because, candidate: withProgramme(read.candidate, bindFollowUps(written.phases, current), doses) },
-  };
+  const candidate = withProgramme(read.candidate, bindFollowUps(written.phases, current), doses);
+  const retained = compared?.evidence?.filter((entry) => entry.field.startsWith("doses."));
+  if (retained?.length) {
+    const paths = new Set(retained.map((entry) => entry.field));
+    const evidence = storedEvidence.safeParse([...retained, ...(candidate.evidence ?? []).filter((entry) => !paths.has(entry.field))]);
+    if (!evidence.success) return { status: "failed", code: "not_read", costUsd };
+    candidate.evidence = evidence.data;
+  }
+  return { status: "redrawn", costUsd, redraw: { because, candidate } };
 }

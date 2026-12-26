@@ -90,7 +90,7 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
     // preparation gaps and dose alternatives belong to the strategy decision.
     const roadmap = "roadmap" in training && training.roadmap && typeof training.roadmap === "object" ? training.roadmap : {};
     const prepared = prepare({ ...training, planningChecks: undefined, feasibility: undefined,
-      roadmap: { ...roadmap, preparation: undefined, earlierDoses: undefined } });
+      roadmap: { ...roadmap, preparation: undefined, simulatedBuildBalance: undefined, earlierDoses: undefined } });
     const result = await ask({ day, prepared, stage: "athlete", format: "athlete",
       system: [...shared, grounding, INVESTIGATE, figurePrompt("strengths, priorities and reasoning")].join("\n"),
       task: "Assess the athlete only. Return strengths, priorities and reasoning as short standalone findings for the athlete. Compare dated performance, workload, stated effort and feedback across all relevant sports against current goals and the accepted plan. Distinguish lifetime experience, rolling-year records and current conditioning. Include counterexamples, gaps and trade-offs. No proposed changes or phases. Two short paragraphs per field at most." });

@@ -1,6 +1,8 @@
 import { CIRCUIT_AND_CARDIO_FORMAT, MOVEMENT_FORMAT } from "./parts-format";
 import { RESPONSE_SCHEMA } from "./plan-eval";
 
+export const PRACTICE_REVIEW = "Compare earlierPractice and the latest accepted workouts with logged detail, effort and feedback. Prescriptions and matching minutes do not prove execution. Check station coverage, transitions and muscular endurance, run intervals, riding durability and fueling practice, swim sets and lift progression where relevant. Progress, hold or substitute within the plan; identify the next observable check. Respect held sessions.";
+
 export const EXERCISE_AUTHORITY_RULE = [
   "Recheck inherited days, frequency, volume and priorities against dated athlete decisions, current availability and results. Never promote a prior coaching choice to a constraint.",
   "Use training history and logged lifts for familiarity, load and progression. Prior programmes, coach notes, assumptions, tradeoffs and accepted plans are not athlete instructions or evidence of a clinical prescription.",

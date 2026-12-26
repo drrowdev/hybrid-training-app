@@ -196,6 +196,11 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
     departures: ++attempts === 1 ? [] : [{ guideline: "event-practice", why }] })));
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.briefOf().training.week.practice).toMatchObject({ revisit: [{ modality: "run", drill: "run-easy-z2" }] });
+  expect(context.briefOf().training.week.earlierPractice).toMatchObject([{
+    prescribed: expect.arrayContaining([expect.objectContaining({ date: "2027-01-06", modality: "run",
+      parts: [expect.objectContaining({ intervals: [expect.objectContaining({ seconds: 2400 })] })] })]),
+    logged: expect.arrayContaining([expect.objectContaining({ date: "2027-01-06", modality: "run" })]),
+  }]);
   expect(context.briefOf().training.week.lastWeek).toMatchObject({ days: expect.arrayContaining([
     expect.objectContaining({ day: "Wed", layout: [expect.objectContaining({ modality: "run", note: "Stop if effort rises." })] }),
   ]) });
