@@ -1,5 +1,5 @@
 import type { Revision } from "./accepted-roadmap";
-import { eventLegs, type EventKind, type TrainingEvent } from "./events";
+import { eventLegs, racedEvents, type EventKind, type TrainingEvent } from "./events";
 import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { mondayOf } from "./progression-skeleton";
@@ -68,6 +68,35 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
 export function preparationWeeks(skeleton: Revision["skeleton"], event: TrainingEvent) {
   const raceWeek = mondayOf(event.date);
   return skeleton.weeks.filter((week) => week.weekStart < raceWeek && (!event.from || week.weekStart >= event.from));
+}
+
+/** Compare shared build time either side of real races. A fitness block ending
+ * doesn't split the season, and a zero allocation still counts in the mean. */
+export function buildWindows(skeleton: Revision["skeleton"], events: readonly TrainingEvent[], start: string) {
+  const races = racedEvents(events).filter((event) => event.date >= start).sort((a, b) => a.date.localeCompare(b.date));
+  const builds = skeleton.weeks.filter((week) => week.weekStart >= start && week.kind === "build" && !week.race);
+  const boundaries = [...new Set(races.map((event) => mondayOf(event.date)))];
+  return [...boundaries, undefined].map((until, index) => {
+    const after = boundaries[index - 1];
+    const weeks = builds.filter(({ weekStart }) => (!after || weekStart > after) && (!until || weekStart < until));
+    return { after, until, weeks };
+  });
+}
+
+export function buildBalance(skeleton: Revision["skeleton"], events: readonly TrainingEvent[], start: string) {
+  return buildWindows(skeleton, events, start).flatMap(({ after, until, weeks }) => {
+    if (!weeks.length && !until) return [];
+    const meanMinutes = weeks.length ? Object.fromEntries(MODALITIES.map((sport) =>
+      [sport, Math.round(weeks.reduce((sum, week) => sum + week.minutes[sport], 0) / weeks.length)])) : null;
+    const longest = weeks.reduce<(typeof weeks)[number] | undefined>((best, week) =>
+      (week.longRide ?? 0) > (best?.longRide ?? 0) ? week : best, undefined);
+    return [{
+      ...(after && { afterRaceWeek: after }), ...(until && { beforeRaceWeek: until }),
+      buildWeeks: weeks.length, meanMinutes,
+      ...(longest?.longRide && { longestRideWeek: { rideMinutes: longest.longRide,
+        otherBikeMinutes: longest.minutes.bike - longest.longRide, minutes: longest.minutes, total: longest.total } }),
+    }];
+  });
 }
 
 /** Compare the weeks that will actually be offered, not just the phase objective. */

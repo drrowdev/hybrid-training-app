@@ -7593,3 +7593,22 @@ before, during and after the April race and into the June cycling build.
 The fitness goal remained in the weekly inputs after the first block,
 with shared training counted once. These samples test delivery, not
 physiological outcomes or a complete season of live reviews.
+
+## [2026-12-26] evidence | Competing goals and sport-specific practice
+
+DC-K4, DC-R3, ADR 0096. A recorded synthetic proposal and a fresh review
+exposed a selection error: the writer shifted work earlier but the same
+event peaks meant its reasoning was discarded. Replaying both responses
+after the fix retained all 16 phase targets and 28 trade-offs. A separate
+fresh season initially timed out. With a more compact response request,
+one new 29-week season and its review completed within the existing request
+budget. All 16 phase targets, both original guides and 20 trade-offs
+survived. This is one successful run, not a latency guarantee.
+
+In five separate synthetic weekly cases, all 30 non-pool sessions reached
+the simulated calendar. With the same preceding ride, changing the reported
+effort and fueling experience changed the next long ride from 195 to 115
+minutes. The build included sled work and timed exit runs. Swim sets were
+already issued. The weekly samples used the earlier season, not a live
+rollout of the new one. These checks cover decisions and delivery, not race
+readiness or the athlete's actual response.

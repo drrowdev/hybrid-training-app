@@ -1,6 +1,6 @@
 import type { Revision } from "./accepted-roadmap";
 import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
-import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
+import { EXERCISE_AUTHORITY_RULE, PRACTICE_REVIEW } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
 import type { decisionHistory, planningChecks } from "./planning-checks";
 import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readDecisionReviews, weeklyAdjustment, type WeeklyAdjustment, type DecisionReview } from "./coach-decisions";
@@ -11,7 +11,7 @@ import { eventBrief, isOngoingGoal, ongoingGoalBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { currentInterruption, interruptionForBrief } from "./interruption";
-import { eventPreparation } from "./season-account";
+import { buildBalance, eventPreparation } from "./season-account";
 import { eventProgressionGaps } from "./prescription-review";
 import type { LongHistory } from "./history-brief";
 import type { LayoutVsLived } from "./layout-lived";
@@ -97,6 +97,8 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.raceReviews && "Earlier raceReviews are hypotheses. Check them against recent exercises and performance. Revisit only when evidence changes or a current session or block decision depends on them.",
     (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
+    isRow(weekly.season) && weekly.season.simulatedBuildBalance && "At a phase change, use simulatedBuildBalance privately to compare starting later work now with deferring it. Consider all ongoing goals. Raise only decisions that change current training.",
+    (weekly.earlierPractice || weekly.layout) && PRACTICE_REVIEW,
     weekly.running && "You now plan running. This assignment overrides earlier messages and old plans, even from the same date. Never defer to a former provider. Compare the planned intervals with logged duration, distance, effort and feedback. Totals do not prove interval completion. Explain how you will adapt the next run alongside other training.",
     isRow(weekly.layout) && weekly.layout.racePractice && "Compare layout.racePractice with calendar and dated exercise or interval evidence. An accepted session, similar minutes or a matching sport alone does not establish that the stimulus happened. Revisit a deferral or an unaddressed weakness when it changes the next decision.",
     weekly.eventWork && "For weekly.eventWork compare the event demands and latest athlete feedback with decisionHistory. Unknown delivery is not a miss. isolatedWeeks describes prescriptions, not results. Where appropriate substitute a familiar exercise or transition within existing work. Name the next observable check and what would change the decision, or explain the reason to defer. Do not assume recovery or add work to an external programme.",
@@ -146,6 +148,7 @@ export type WeeklyNoteInput = {
   read?: WeekRead | null;
   /** The layout of that week the coach proposed and the athlete accepted, against what they did. Nothing when none was accepted. */
   layout?: LayoutVsLived | null;
+  earlierPractice?: ReturnType<typeof import("./layout-lived").earlierPractice>;
   block?: BlockRecord | null;
   /** The day the watch's record ends, when Garmin could not be reached: the weeks in `lived` are those it covers to their last day. */
   recordEnds?: string;
@@ -237,6 +240,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
           ...Object.fromEntries(raceFigures.map((figure) => [figure.metric, figure])) } } : {}),
         ...(gap ? { interruption: interruptionForBrief(gap) } : {}),
         ...(input.layout ? { layout: input.layout } : {}),
+        ...(input.earlierPractice?.length ? { earlierPractice: input.earlierPractice } : {}),
         ...(delivery.length ? { delivery } : {}),
         ...(input.block ? { block: input.block } : {}),
         ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
@@ -248,6 +252,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
             minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
         }),
         season: {
+          ...(boundary && { simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start) }),
           ...(preparation.length ? { preparation } : {}),
           events: head.facts.events.filter((event) => !isOngoingGoal(event)).map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
           ...(ongoingGoals.length ? { ongoingGoals } : {}),

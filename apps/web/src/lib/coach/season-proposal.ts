@@ -636,7 +636,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const reductions = returnWarnings(reduced, grounded);
     const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
       guides.some((guide) => !doses.includes(guide)));
-    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions, ...progression]);
+    const prescription = prescriptionReview(head, now, { raceConflicts, conflicts: scheduled.filter(shortfall),
+      feasibility: [...introduced, ...reductions, ...progression] });
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { plan: { prescription, previous: read.candidate } } : {});
       if (failure) return failure;

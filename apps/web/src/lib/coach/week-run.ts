@@ -13,7 +13,7 @@ import type { StoredEffort } from "./reply-store";
 import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
-import { acceptedVsLived } from "./layout-lived";
+import { acceptedVsLived, earlierPractice } from "./layout-lived";
 import { aheadOfPlan, completeWeeks, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
@@ -161,6 +161,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
       postRace: closing ? undefined : postRaceContext(state.intake, athlete.history, roadmap, today, start, raw),
       completedWork: completedWork(raw, sessions, account.weeks.map(({ weekStart }) => weekStart)),
       decisionHistory: priorWork, eventWork,
+      earlierPractice: reviewed && earlierPractice(input.layouts ?? [], reviewed.weekStart, sessions, raw, covered ?? today, marks),
       ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
         Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),
       history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}),

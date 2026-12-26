@@ -68,7 +68,7 @@ describe("strategy through prescription and delivery", () => {
     expect(needsCorrection(review(), before)).toBe(true);
     proposed.skeleton.weeks[0]!.minutes[modality] = 95;
     const scheduled = sessionCheck(item!, from, [], "scheduled");
-    expect(needsCorrection(prescriptionReview(before, proposed, [], [scheduled]), before)).toBe(false);
+    expect(needsCorrection(prescriptionReview(before, proposed, { conflicts: [scheduled] }), before)).toBe(false);
   });
 
   it("DC-K4: summarises the strongest simultaneous weekly floor without hiding a fixed day, milestone or rationale", () => {

@@ -3,7 +3,7 @@ import { headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import { MODALITIES } from "./progression-eval";
 import { noteWritable, seasonOver, weekAheadStart } from "./note-start";
-import { applyReply, consider, NO_EVENT, readReply, REDRAW_FAILED } from "./reply";
+import { applyReply, consider, NO_EVENT, readChanges, readReply, REDRAW_FAILED } from "./reply";
 import { previewRecordOf } from "./reply-view";
 import { writeWeekNote, type Ask } from "./week-run";
 import { noteViewOf } from "./page-model";
@@ -23,6 +23,44 @@ const next: Tell = { kind: "add-event", name: "Ride", date: "2027-09-04", eventK
 const head = headOf(roadmap.roadmap);
 
 describe("what the coach does once the last event is over", () => {
+  it.each([
+    { minimum: 120, alternative: 200, selected: 160 },
+    { minimum: 240, alternative: 200, selected: 200 },
+    { minimum: 240, alternative: null, selected: 160 },
+    { minimum: 240, alternative: 160, selected: 160 },
+    { minimum: 240, alternative: 100, selected: 160 },
+  ])("DC-K4: compares a $minimum minute guide with the actual build and a $alternative minute alternative", async ({ minimum, alternative, selected }) => {
+    const goal = { name: "Endurance", date: LAST_EVENT, kind: "run", goal: true, horizon: true, provenance: "reported" };
+    const told = intakeOf([goal]);
+    const state = { intake: told, roadmap: roadmapFor(told), shared: true };
+    const askRedraw = vi.fn<Ask>(async ({ prepared, stage }) => {
+      const { roadmap } = JSON.parse(prepared.body).brief.training;
+      const correction = stage === "correction";
+      const draft = correction && alternative === null ? { phases: [], tradeoffs: ["Preserve running until the next review."] }
+        : { id: "new", phases: [{ id: "build", from: roadmap.start, until: "2027-09-04", role: "build",
+        basis: "assumed", objective: "Ride and maintain running.", targets: { run: 60, bike: correction ? alternative : 160 }, longestSwimMetres: 1000 }],
+        tradeoffs: correction ? ["Protect the run while monitoring the ride."] : ["Build riding time."],
+        doses: [{ event: "2027-09-04", modality: "bike", basis: "assumed", minimum: { peakWeekMinutes: correction ? 80 : minimum },
+          recommended: { peakWeekMinutes: 260 }, why: "Allow for endurance and support work." }] };
+      return { text: JSON.stringify(draft), inputTokens: 1, outputTokens: 1, costUsd: 0.01, requestId: null, manifest: prepared.manifest };
+    });
+    const result = await readChanges({ raw: after, state, tells: [next], said: "A ride in September.", askRedraw });
+    if (result.status !== "read" || !result.redraw || !result.considered.revised) throw new Error("No successor");
+    const offered = headOf(result.considered.revised.roadmap);
+    expect(askRedraw).toHaveBeenCalledTimes(minimum === 120 ? 1 : 2);
+    if (minimum === 240) {
+      const review = JSON.parse(askRedraw.mock.calls[1]![0].prepared.body).brief.training.prescription;
+      expect(review.initialGaps).toMatchObject([{ modality: "bike", minimum, plan: expect.any(Number) }]);
+      expect(review.simulatedBuildBalance).toMatchObject([{ beforeRaceWeek: "2027-08-30", meanMinutes: { run: expect.any(Number) } }]);
+    }
+    expect(offered.intents[0]?.targets.bike).toBe(selected);
+    expect(result.considered.reasons).toHaveLength(alternative === null ? 2 : 1);
+    if (alternative !== null) expect(result.considered.reasons).toEqual(
+      minimum === 240 && alternative >= 160 ? ["Protect the run while monitoring the ride."] : ["Build riding time."]);
+    expect(offered.doses?.[0]?.minimum.peakWeekMinutes).toBe(minimum);
+    expect(applyReply({ raw: after, state, tells: [next], basis: result.considered.basis, redraw: result.redraw }).status).toBe("ready");
+  });
+
   it("DC-K4: keeps an ongoing objective for the successor without inventing another block or a race", async () => {
     const goal = { name: "Endurance", date: LAST_EVENT, kind: "run", goal: true, horizon: true, provenance: "reported" };
     const told = intakeOf([goal]);

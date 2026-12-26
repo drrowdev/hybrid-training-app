@@ -6,8 +6,11 @@ import type { GarminModality, WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSession, type FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
+import { DETAIL_WEEKS } from "./planning-horizon";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession, type WeekLayout } from "./week-layout";
 import { localDate, profileTimeZone } from "./effort-facts";
+import { marksFromExport, statedEffort } from "./effort-ratings";
+import type { StoredEffort } from "./reply-store";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -189,8 +192,39 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   return out;
 }
 
-export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts" | "note" | "brick">;
+export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts" | "note" | "brick" | "steps" | "metres" | "setBy">;
 export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
+
+function prescribedSession({ modality, title, minutes, intensity, held, parts, note, brick, setBy, steps, metres }: LayoutSession): LaidSession {
+  const base = { modality, title, minutes, intensity };
+  if (held && !(modality === "swim" && setBy === "swim_plan")) return { ...base, held };
+  return { ...base, ...(held && { held, setBy }), ...(!held && parts?.length && { parts }),
+    ...(steps?.length && { steps }), ...(modality === "swim" && metres && { metres }),
+    ...(!held && note && { note }), ...(modality === "run" && brick && { brick }) };
+}
+
+/** Last week already travels alongside the log. Keep the preceding prescriptions
+ * separate: a session may have moved, been skipped or never reached the calendar. */
+export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, sessions: readonly FusedSource[],
+  raw: Row, covered: string, marks: readonly StoredEffort[] = marksFromExport(raw)) {
+  const latest = marks.toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  return Array.from({ length: DETAIL_WEEKS - 1 }, (_, i) => addDaysToYmd(lastWeek, (i + 1 - DETAIL_WEEKS) * 7)).flatMap((weekStart) => {
+    const layout = acceptedLayoutOf(kept, weekStart)?.layout;
+    if (!layout) return [];
+    const prescribed = DAYS.flatMap((day, i) => layout.days[day].map(prescribedSession)
+      .filter((session) => session.parts || session.steps || session.note || session.metres)
+      .map((session) => ({ date: addDaysToYmd(weekStart, i), ...session })));
+    if (!prescribed.length) return [];
+    const end = addDaysToYmd(weekStart, 6);
+    const logged = sessions.flatMap((source) => {
+      if (source.day < weekStart || source.day > end || source.day > covered) return [];
+      const done = loggedSessionOf(source, raw, true);
+      if (!done || !prescribed.some((session) => session.modality === done.modality)) return [];
+      return [{ date: source.day, ...coachSessionOf(done), effort: statedEffort(source, latest) }];
+    });
+    return [{ weekStart, prescribed, logged, coverage: end <= covered ? "complete" : "incomplete" }];
+  });
+}
 
 /**
  * The plan week's minutes by kind less what the athlete did on the days of it that have gone by, for a week laid out from the middle of it: the plan's minutes are for the whole week, and the days that remain are
@@ -224,12 +258,7 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
   DAYS.forEach((day, index) => {
     const date = addDaysToYmd(layout.weekStart, index);
     if (date > asOf) return;
-    const laid = layout.days[day].map(({ modality, title, minutes, intensity, held, parts, note, brick }): LaidSession => ({
-      modality, title, minutes, intensity, ...(held && { held }),
-      ...(!held && (modality === "strength" || modality === "run" || modality === "bike") && parts?.length && { parts }),
-      ...(!held && (modality === "run" || modality === "bike") && note && { note }),
-      ...(!held && modality === "run" && brick && { brick }),
-    }));
+    const laid = layout.days[day].map(prescribedSession);
     const did = lived.get(date) ?? {};
     for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
     for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;

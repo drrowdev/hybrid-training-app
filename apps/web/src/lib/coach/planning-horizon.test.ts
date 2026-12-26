@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { planningChecks, strengthFit } from "./planning-checks";
 import { planningWindow } from "./planning-horizon";
-import { needsCorrection, prescriptionReview } from "./prescription-review";
+import { buildBalance } from "./season-account";
+import { losesPreparation, needsCorrection, prescriptionReview } from "./prescription-review";
 import { raw, roadmap } from "./reply-fixtures";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import { weeklyNoteBrief } from "./weekly-note";
@@ -18,6 +19,40 @@ const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
+  it("held out: a better cycling peak cannot erase an ongoing triathlon leg after an earlier race", () => {
+    const first = structuredClone(head);
+    const race = weeks[3]!.weekStart;
+    first.facts.events = [{ date: weeks[1]!.weekStart, kind: "triathlon", priority: "B", goal: true, horizon: true },
+      { date: race, kind: "hyrox", priority: "A" }, { date: weeks[8]!.weekStart, kind: "ride", priority: "A" }];
+    for (const week of first.skeleton.weeks) week.minutes.swim = 45;
+    const next = structuredClone(first);
+    for (const week of next.skeleton.weeks) if (week.weekStart > race && week.weekStart < weeks[8]!.weekStart) {
+      week.minutes.bike += 20;
+      week.minutes.swim -= 20;
+    }
+    expect(losesPreparation(first, next)).toBe(false);
+    for (const week of next.skeleton.weeks) if (week.weekStart > race && week.weekStart < weeks[8]!.weekStart) week.minutes.swim = 0;
+    expect(losesPreparation(first, next)).toBe(true);
+  });
+
+  it("DC-K4: compares build work around races without treating an ongoing goal as a deadline or combining different peaks", () => {
+    const dates = weeks.map((week) => week.weekStart);
+    const events = [{ date: dates[5]!, priority: "A", kind: "ride" }, { date: dates[2]!, priority: "B", kind: "run", goal: true, horizon: true },
+      { date: dates[3]!, priority: "B", kind: "swim" }] as const;
+    const projected = [500, 0, 120, 300, 60, 0].map((bike, index) => ({
+      ...weeks[index]!, kind: index === 4 ? "recovery" as const : "build" as const, race: false, total: bike + 30,
+      minutes: { ...weeks[index]!.minutes, bike }, longRide: index === 2 ? 90 : 0,
+    }));
+    const balance = () => buildBalance({ ...head.skeleton, weeks: projected }, events, dates[1]!);
+    expect(balance()).toMatchObject([
+      { buildWeeks: 2, meanMinutes: { bike: 60 }, longestRideWeek: { rideMinutes: 90, otherBikeMinutes: 30, total: 150 } },
+      { buildWeeks: 0, meanMinutes: null },
+    ]);
+    projected[1]!.minutes.bike = 160;
+    projected[1]!.total = 190;
+    expect(balance()[0]).toMatchObject({ meanMinutes: { bike: 140 }, longestRideWeek: { otherBikeMinutes: 30, total: 150 } });
+  });
+
   it("DC-K4: flags discretionary event practice only in the affected weeks, retaining a real minimum", () => {
     const plan = structuredClone(head);
     const start = plan.facts.start;

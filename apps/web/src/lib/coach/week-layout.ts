@@ -1,6 +1,6 @@
 import { authoredRange } from "@hta/domain";
 import { movementReviewSchema, previewCatalog, type MovementReview } from "./movement-review";
-import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
+import { EXERCISE_AUTHORITY_RULE, PRACTICE_REVIEW } from "./coach-prompts";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
@@ -110,7 +110,8 @@ export const WEEK_LAYOUT_SYSTEM = [
   "With week.running you plan all runs. This supersedes earlier messages, even today: never defer to a former provider. Use preferredDays, phase, events, recent runs, prior intervals and feedback. Account for mixed work, bricks and leg loading. Do not repeat completedRunsToday. Prescribe by effort, not a guessed pace or heart rate.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Plan around the listed days, durations and intensities. An empty list means no remaining swims.",
-  "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. week.progression is a comparison, not permission to increase. For reviewEffort check the session mix and response before increasing work. Progress skill, dose or continuity where supported; otherwise explain the hold and the next check. Do not substitute unrelated work to match a total.",
+  "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. week.progression is a comparison, not permission to increase. For reviewEffort check the session mix and response before increasing work. Do not substitute unrelated work to match a total.",
+  PRACTICE_REVIEW,
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes (a day with two runs lists two), and did is the minutes of the day by kind. A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same. A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m. That is all that is known of those sessions, so say nothing of how heavy or hard they were beyond it. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
   "brief.training.week.usualSessions, when present, is measured from their record: for each kind of training they do, how many sessions a week they usually do (sessionsPerWeek) and how long one usually is (typicalMinutes), over their latest complete weeks. It says what they have done and is not a rule for this week. A kind that is missing has too few sessions in their record to say.",
@@ -180,6 +181,7 @@ export type LayoutBriefInput = {
   soFar?: readonly { day: Day; date: string; did: Partial<Record<Modality, number>>; sessions?: readonly CoachSession[] }[];
   /** The layout they accepted for last week against what they did. */
   lastWeek?: LayoutVsLived | null;
+  earlierPractice?: ReturnType<typeof import("./layout-lived").earlierPractice>;
   conversation?: Conversation | null;
   /** What their record shows they last did of the movements the coach may choose from: the loads in kilograms of a layout are worked out from it. */
   lastDone?: LastDoneMap;
@@ -306,6 +308,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.programDays && input.programDays.some((entry) => Object.keys(entry.days).length > 0) ? { programDays: input.programDays } : {}),
         ...(input.soFar && input.soFar.length > 0 ? { soFar: input.soFar } : {}),
         ...(input.lastWeek ? { lastWeek: input.lastWeek } : {}),
+        ...(input.earlierPractice?.length ? { earlierPractice: input.earlierPractice } : {}),
         ...(conversation ? { conversation } : {}),
         ...(input.lastDone && Object.keys(input.lastDone).length > 0 ? { lastDone: input.lastDone } : {}),
         ...(input.strengthLoading ? { strengthLoading: input.strengthLoading } : {}),
