@@ -1,8 +1,9 @@
 import type { Revision } from "./accepted-roadmap";
-import { sportLabel } from "./focus";
+import { SPORT, sportLabel } from "./focus";
+import { eventIdOf, eventLegs, racedEvents } from "./events";
 import { MODALITIES } from "./progression-eval";
 import { weekChanges, type WeekChange } from "./revision-reader";
-import { eventPreparation } from "./season-account";
+import { eventPreparation, preparationWeeks } from "./season-account";
 import { longestSwimByWeek, stableId, type RoadmapCandidate } from "./roadmap-candidate";
 import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
@@ -82,6 +83,27 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
   }));
   const preparation = eventPreparation(after.skeleton, after.facts.events, after.doses ?? [], undefined, window.detailUntil);
   const earlier = eventPreparation(before.skeleton, before.facts.events, before.doses ?? []);
+  // A new race leg can be missing without dropping any minutes from the prior
+  // plan. A training horizon isn't a race deadline.
+  const races = racedEvents(after.facts.events);
+  const priorRaces = racedEvents(before.facts.events);
+  const missingPreparation = preparation.flatMap(({ event, modality, peakBuildMinutes }) => {
+    if (peakBuildMinutes !== 0 || after.facts.externalPrograms?.some((p) => p.modality === modality)) return [];
+    const objective = races.find((item) => item.date === event && item.kind !== "general" && eventLegs(item).includes(modality));
+    if (!objective) return [];
+    const alreadyPlanned = priorRaces.some((item) => item.kind !== "general" &&
+      eventIdOf(item) === eventIdOf(objective) && eventLegs(item).includes(modality));
+    if (alreadyPlanned && !before.facts.externalPrograms?.some((p) => p.modality === modality)) return [];
+    const focus = after.facts.focus?.[modality];
+    const until = after.facts.focusUntil?.[modality];
+    const available = preparationWeeks(after.skeleton, objective).some(({ weekStart, kind, race }) => {
+      if (kind !== "build" || race || unavailableShare(after.unavailable, modality, weekStart) === 1) return false;
+      if ((focus === "pause" || focus === "maintain") && (!until || weekStart <= until)) return false;
+      const phase = after.intents.find((p) => p.from <= weekStart && p.until >= weekStart);
+      return !phase || !pausedIn(phase, modality, weekStart);
+    });
+    return available ? [{ event, modality }] : [];
+  });
   const newGaps = preparation.flatMap((leg) => {
     const prior = earlier.find((item) => item.event === leg.event && item.modality === leg.modality);
     return (leg.guide?.comparisons ?? []).flatMap((measure) => {
@@ -103,15 +125,15 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
         ? [{ from: phase.from, until: phase.until, modality }] : [];
     });
   });
-  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length && !displaced.length && !gaps.length && !feasibility.length) return null;
+  if (!cuts.length && !removed.length && !newGaps.length && !missingPreparation.length && !raceConflicts.length && !displaced.length && !gaps.length && !feasibility.length) return null;
   return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes, detailUntil: window.detailUntil,
     weeks: window.weeks, displaced, blocks: window.blocks, commitments: gaps, feasibility,
-    preparation };
+    preparation, ...(missingPreparation.length && { missingPreparation }) };
 }
 
 export function needsCorrection(review: ReturnType<typeof prescriptionReview>, accepted?: Revision) {
   if (!review) return false;
-  if (review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length ||
+  if (review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length || review.missingPreparation?.length ||
     review.feasibility.length || review.commitments.some((check) => !check.decision.tradeoff) ||
     review.newGaps.some((gap) => gap.event <= review.detailUntil)) return true;
   // A rationale written before interpolation cannot establish that the
@@ -144,6 +166,7 @@ function planGaps(review: ReturnType<typeof prescriptionReview>): Gap[] {
   }
   for (const gap of review.newGaps) gaps.push({ key: `event:${gap.event}:${gap.modality}:${gap.measure}`,
     amount: gap.plan === null ? Infinity : gap.before - gap.plan });
+  for (const gap of review.missingPreparation ?? []) gaps.push({ key: `missing:${gap.event}:${gap.modality}`, amount: 1 });
   for (const gap of review.feasibility) gaps.push({ key: `fit:${gap.weekStart}:${gap.warning}`, amount: 1 });
   for (const race of review.raceConflicts) gaps.push({ key: `race:${race}`, amount: 1 });
   return gaps;
@@ -179,6 +202,7 @@ export function prescriptionWarnings(review: ReturnType<typeof prescriptionRevie
       ? `${gap.event}: ${measure} drops from ${gap.before} to ${gap.plan} min, below the ${gap.minimum} min estimate.`
       : `${gap.event}: ${measure} decreases and is below the preparation estimate.`;
   }),
+    ...(review.missingPreparation ?? []).map(({ event, modality }) => `The plan has no ${SPORT[modality]} in the build weeks before ${event}.`),
     ...review.displaced.map(({ from, until, modality }) => `${from} to ${until}: ${sportLabel(modality)} drops out of this phase.`),
     ...review.removed.map(({ weekStart, modality, before }) => `${weekStart}: ${sportLabel(modality)} drops from ${before} min to zero.`),
     ...review.cuts.filter((cut) => cut.used || !review.removed.some((item) => item.weekStart === cut.weekStart && item.modality === cut.modality))

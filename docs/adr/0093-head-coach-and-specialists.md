@@ -25,11 +25,18 @@ the athlete's separately recorded preferred days.
 
 The season writer receives dates, distances, intensity and estimated time
 for upcoming workouts from the active swim plan within the detail window.
-They count inside the swim allocation. A timed-out optional correction can
+They count inside the swim allocation. An unusable optional correction can
 leave a checked first revision and its warnings in place. A missing run
 target is not a checked revision. If the watch no longer shows the old
 provider's volume, the transfer still releases the earlier reservation
 and keeps any independent booking.
+
+Compare new race demands against the proposed build weeks, not only the
+old weekly totals. A sport the athlete is starting can be missing without
+any decrease in minutes. If a newly required leg has no build time despite
+an available week, flag it for the same correction pass and warn if it
+remains absent. No minimum is imposed. Exclude outside programs, pauses,
+unavailable weeks, non-racing goals and events the athlete only fits in.
 
 The season, weekly review and layout share the same running context:
 reported preferences, recent app workouts and dated watch evidence in their

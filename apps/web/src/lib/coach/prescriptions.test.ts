@@ -20,6 +20,38 @@ const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "
 const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
 
 describe("strategy through prescription and delivery", () => {
+  it("DC-K4: checks a new triathlon leg only when a build week is available for it", () => {
+    const prior = structuredClone(original);
+    const date = weeks[3]!;
+    prior.facts.events = [{ date, priority: "A", kind: "ride" }];
+    for (const week of prior.skeleton.weeks) {
+      week.minutes.run = 0;
+      week.minutes.bike = 45;
+      week.minutes.swim = 30;
+    }
+    const next = structuredClone(prior);
+    next.facts.events = [{ date, priority: "A", kind: "triathlon" }];
+    const gaps = () => prescriptionReview(prior, next)?.missingPreparation ?? [];
+    expect(gaps()).toEqual([{ event: date, modality: "run" }]);
+    expect(prescriptionReview(next, next)?.missingPreparation).toBeUndefined();
+    next.facts.externalPrograms = [{ modality: "run", basis: "unknown" }];
+    expect(gaps()).toEqual([]);
+    next.facts.externalPrograms = [];
+    next.unavailable = [{ modality: "run", from, until: date }];
+    expect(gaps()).toEqual([]);
+    next.unavailable = [];
+    next.facts.focus = { run: "pause" };
+    expect(gaps()).toEqual([]);
+    next.facts.focusUntil = { run: from };
+    expect(gaps()).toHaveLength(1);
+    next.facts.events = [{ date, priority: "A", kind: "triathlon", goal: true, horizon: true }];
+    expect(gaps()).toEqual([]);
+    next.facts.events = [{ date, priority: "C", kind: "triathlon" }];
+    expect(gaps()).toEqual([]);
+    next.facts.events = [{ date: from, priority: "A", kind: "triathlon" }];
+    expect(gaps()).toEqual([]);
+  });
+
   it.each(["strength", "bike"] as const)("DC-K4: revisit a new or worse calculated %s gap, not an inherited compromise or scheduled shortfall", (modality) => {
     const before = structuredClone(original);
     const [item] = prescriptions.parse([{ ...lift, until: addDaysToYmd(from, 6), slotMinutes: null,

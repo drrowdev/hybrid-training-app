@@ -7523,3 +7523,12 @@ and distinct watch and app ratings. Season, week and review inputs counted
 one run and retained the dated effort. Two readers previously combined
 partial distance with the entire workout's time. The shared reader now
 omits that pace and distinguishes moving time from recorded duration.
+
+## [2026-12-26] evidence | A new race leg with no build time
+
+DC-K4, ADR 0093. A synthetic cyclist switching to a first 10K could receive
+13 weeks with no running and no warning because no prior running minutes
+were lost. A new race leg now prompts one review when the proposed build
+weeks omit it. Verified an improved draft, an unchanged draft and an
+unreadable correction, plus a separate triathlon case. A remaining gap
+warns without prescribing a dose or claiming what the athlete can do.
