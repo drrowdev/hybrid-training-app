@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isISODate } from "@hta/domain";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { activeBlock, blockHolds, blockIntent, type BlockWeek } from "./block";
 import { coachSessionOf } from "./done-detail";
@@ -8,11 +9,13 @@ import type { FusedSource, LoadWeek } from "./load-fusion";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { acceptedLayoutOf, type KeptLayout } from "./week-layout";
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = z.string().refine(isISODate);
 const observation = z.object({
   date: day, modality: z.string(), basis: z.enum(["measured", "stated"]), minutes: z.number(),
   lift: z.string().optional(), kg: z.number().optional(), reps: z.number().optional(), seconds: z.number().optional(), n: z.number().optional(),
-  distanceM: z.number().optional(), paceSecPerKm: z.number().optional(), secPer100m: z.number().optional(), rpe: z.number().optional(),
+  distanceM: z.number().optional(), timeBasis: z.enum(["moving", "recorded"]).optional(),
+  paceSecPerKm: z.number().optional(), secPer100m: z.number().optional(), rpe: z.number().min(0).max(10).optional(),
+  source: z.enum(["watch", "tapped"]).optional(),
 });
 type Observation = z.infer<typeof observation>;
 const advice = z.object({
@@ -27,8 +30,15 @@ export type BlockReview = z.infer<typeof storedBlockReview>;
 
 export function reviewForWeek(value: unknown, weekStart: string) {
   const review = storedBlockReview.safeParse(value);
-  return review.success && review.data.through === addDaysToYmd(weekStart, -1) ? review.data : null;
+  if (!review.success) return null;
+  const { from, through, action, evidence } = review.data;
+  if (through !== addDaysToYmd(weekStart, -1) || from > through || (action !== "unknown" && !evidence.length)) return null;
+  return evidence.every(({ date }) => date >= from && date <= through) ? review.data : null;
 }
+
+/** Stay below the outbound item limit and keep both ends of long blocks.
+ * Sample across dates rather than silently losing all the latest sessions. */
+const MAX_OBSERVATIONS = 96;
 
 /** Re-read the whole accepted block, including weeks that carry-forward has dropped. */
 export function blockRecord(input: {
@@ -63,16 +73,21 @@ export function blockRecord(input: {
         for (const set of exercise.sets) observations.push({ ...base, lift: exercise.slug, ...set });
       }
       if (cardio?.distanceM && cardio.seconds) {
-        const { distanceM, seconds, paceSecPerKm, secPer100m } = cardio;
-        observations.push({ ...base, distanceM, seconds, paceSecPerKm, secPer100m });
+        const { distanceM, seconds, timeBasis, paceSecPerKm, secPer100m } = cardio;
+        observations.push({ ...base, distanceM, seconds, timeBasis, paceSecPerKm, secPer100m });
       }
     }
   }
-  for (const { date, modality, minutes, rpe } of efforts?.sessions ?? []) {
-    if (observed(date)) observations.push({ date, modality, minutes, rpe, basis: "stated" });
+  for (const { date, modality, minutes, rpe, source } of efforts?.sessions ?? []) {
+    if (observed(date)) observations.push({ date, modality, minutes, rpe, source, basis: "stated" });
   }
+  observations.sort((a, b) => a.date.localeCompare(b.date));
+  const sample = observations.length > MAX_OBSERVATIONS
+    ? Array.from({ length: MAX_OBSERVATIONS }, (_, i) => observations[Math.round(i * (observations.length - 1) / (MAX_OBSERVATIONS - 1))]!)
+    : observations;
   return { from, through, complete, intent: block.intent, levers: block.levers, weeks,
-    observations: Object.fromEntries(observations.map((row, i) => [`b${i + 1}`, row])) };
+    ...(sample !== observations && { observationsSampled: true }),
+    observations: Object.fromEntries(sample.map((row, i) => [`b${i + 1}`, row])) };
 }
 
 export type BlockRecord = NonNullable<ReturnType<typeof blockRecord>>;

@@ -7,6 +7,8 @@ import { fusedSessionsWithSources, type FusedSession, type FusedSource } from ".
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import { DETAIL_WEEKS } from "./planning-horizon";
+import { comparableWork } from "./comparable-work";
+import { movementsOf } from "./layout-detail";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession, type WeekLayout } from "./week-layout";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
@@ -208,12 +210,16 @@ function prescribedSession({ modality, title, minutes, intensity, held, parts, n
 export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, sessions: readonly FusedSource[],
   raw: Row, covered: string, marks: readonly StoredEffort[] = marksFromExport(raw)) {
   const latest = marks.toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
-  return Array.from({ length: DETAIL_WEEKS - 1 }, (_, i) => addDaysToYmd(lastWeek, (i + 1 - DETAIL_WEEKS) * 7)).flatMap((weekStart) => {
+  const since = addDaysToYmd(lastWeek, (1 - DETAIL_WEEKS) * 7);
+  const prescribedIn = (weekStart: string) => {
     const layout = acceptedLayoutOf(kept, weekStart)?.layout;
     if (!layout) return [];
-    const prescribed = DAYS.flatMap((day, i) => layout.days[day].map(prescribedSession)
+    return DAYS.flatMap((day, i) => layout.days[day].map(prescribedSession)
       .filter((session) => session.parts || session.steps || session.note || session.metres)
       .map((session) => ({ date: addDaysToYmd(weekStart, i), ...session })));
+  };
+  const recent = Array.from({ length: DETAIL_WEEKS - 1 }, (_, i) => addDaysToYmd(since, i * 7)).flatMap((weekStart) => {
+    const prescribed = prescribedIn(weekStart);
     if (!prescribed.length) return [];
     const end = addDaysToYmd(weekStart, 6);
     const logged = sessions.flatMap((source) => {
@@ -224,6 +230,16 @@ export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, s
     });
     return [{ weekStart, prescribed, logged, coverage: end <= covered ? "complete" : "incomplete" }];
   });
+  const targets = [...recent.flatMap(({ prescribed }) => prescribed), ...prescribedIn(lastWeek)]
+    .map(({ modality, minutes, parts }) => ({ modality, minutes, slugs: [...new Set(movementsOf(parts ?? []).map(({ slug }) => slug))] }));
+  const older = comparableWork(sessions, raw, since, covered, targets, latest);
+  const samples = [...new Set(older.map(({ date }) => mondayOfYmd(date)))].sort().map((weekStart) => {
+    const logged = older.filter(({ date }) => mondayOfYmd(date) === weekStart);
+    const prescribed = prescribedIn(weekStart).filter((session) => logged.some((work) => work.modality === session.modality));
+    const included = JSON.stringify(prescribed).length <= 1500;
+    return { weekStart, prescribed: included ? prescribed : [], ...(!included && { prescriptionOmitted: true }), logged, coverage: "sample" };
+  });
+  return [...recent, ...samples];
 }
 
 /**

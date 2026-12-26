@@ -135,6 +135,10 @@ const nextCheck = z.object({ weekStart: date, criterion: words });
 export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional() }).array();
 export type DecisionReview = z.infer<typeof decisionReviews>[number];
 
+/** Changes in dose replace an earlier week's review, not another movement or slot. */
+export const decisionFamily = ({ modality, metric, timing, day, slug, then, trainingDay }: Commitment) =>
+  JSON.stringify([modality, metric, timing, day, slug, then, trainingDay]);
+
 /** Resolve advice against the latest due week, never against a model-supplied
  * result. A missing review must not erase the check from the weekly record. */
 export function readDecisionReviews(value: unknown, history: unknown, includeUnknown = false, upcoming: readonly string[] = []): DecisionReview[] {
@@ -144,8 +148,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   for (const item of history) {
     const row = shared.safeParse(item);
     if (!row.success) continue;
-    const { modality, metric, timing, day, slug, then, trainingDay } = row.data.decision;
-    const key = JSON.stringify([modality, metric, timing, day, slug, then, trainingDay]);
+    const key = decisionFamily(row.data.decision);
     // A new dose replaces the previous week's, but two doses can coexist.
     const current = latest.get(key);
     if (current && current.week > row.data.weekStart) continue;

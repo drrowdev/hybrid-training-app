@@ -8,7 +8,7 @@ import { commitments, type Commitment } from "./coach-decisions";
 // Planning conventions, not physiological limits. Roll with the first week
 // still being planned, never with the first week a proposed edit happens to touch.
 export const DETAIL_WEEKS = 4;
-const OUTLOOK_WEEKS = 12;
+export const OUTLOOK_WEEKS = 12;
 const RANGE_STEP_MINUTES = 30;
 
 export function planningHorizon(start: string) {

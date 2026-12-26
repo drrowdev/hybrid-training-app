@@ -1,23 +1,23 @@
+import { isISODate } from "@hta/domain";
+import { addDaysToYmd } from "../dates";
 import { movementsOf } from "./layout-detail";
 import { DAYS, type Modality } from "./plan-eval";
+import { OUTLOOK_WEEKS } from "./planning-horizon";
 import { MODALITIES } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { WeekLayout } from "./week-layout";
 import { z } from "zod";
 
-/**
- * The weeks the coach lays out as one block: the weeks of the season from the one being laid out to the first lighter one, at most `MAX_BLOCK_WEEKS`, with what the coach says rises across them (a lever for each kind of training
- * it sets) and the main lifts of the block's strength sessions. The weeks and their kinds are the season's, which the athlete accepted: the coach does not choose them. A block is the athlete's once they accept the week it was written
- * with, and every layout made for a week of it is given it and read against it (`block-lifts`).
- */
-export const MAX_BLOCK_WEEKS = 6;
+/** A proposed block may span the outlook, but never change the accepted weeks. */
+export const MAX_BLOCK_WEEKS = OUTLOOK_WEEKS;
+const WORKING_WAVE_WEEKS = 6;
 /** A block is two weeks or more: one week is only a week. */
 export const MIN_BLOCK_WEEKS = 2;
 export const MAX_LEVERS = 5;
 export const LEVER_CHARS = 200;
 export const MAX_BLOCK_LIFTS = 8;
 
-/** The kinds of week the season has that are lighter than the ones before them: a block ends with the first. */
+/** These end the strength wave, not necessarily the training block. */
 export const LIGHTER_KINDS: ReadonlySet<SkeletonKind> = new Set<SkeletonKind>(["deload", "taper", "recovery"]);
 const KINDS: readonly SkeletonKind[] = ["build", "deload", "taper", "recovery", "return"];
 
@@ -36,19 +36,36 @@ function intentOf(value: unknown) {
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 
-/** The weeks of a block that begins with `weekStart`: the season's weeks from it to the first lighter one, or `MAX_BLOCK_WEEKS` of them; none when the season has no such week. */
+/** The available prefix, not a prescribed block length. */
 export function blockWeeksOf(season: readonly BlockWeek[], weekStart: string): BlockWeek[] {
   const from = season.findIndex((week) => week.weekStart === weekStart);
   if (from < 0) return [];
   const weeks: BlockWeek[] = [];
   for (const week of season.slice(from, from + MAX_BLOCK_WEEKS)) {
+    if (week.weekStart !== addDaysToYmd(weekStart, weeks.length * 7)) break;
     weeks.push({ weekStart: week.weekStart, kind: week.kind });
-    if (LIGHTER_KINDS.has(week.kind)) break;
   }
   return weeks;
+}
+
+/** Preserve the original submaximal wave across a longer block, including after a rebase. */
+export function strengthWaveWeek(block: Block, weekStart: string): number {
+  let position = 1;
+  for (const week of block.weeks) {
+    if (week.weekStart === weekStart) return position;
+    position = LIGHTER_KINDS.has(week.kind) || position === WORKING_WAVE_WEEKS ? 1 : position + 1;
+  }
+  return 1;
+}
+
+/** Older replies did not choose a length. Keep their original boundary. */
+export function blockLength(weeks: readonly BlockWeek[], count?: unknown): number {
+  const available = Math.min(weeks.length, MAX_BLOCK_WEEKS);
+  if (typeof count === "number" && Number.isInteger(count) && count >= MIN_BLOCK_WEEKS && count <= available) return count;
+  const lighter = weeks.findIndex((week) => LIGHTER_KINDS.has(week.kind));
+  return Math.min(available, WORKING_WAVE_WEEKS, lighter < 0 ? available : lighter + 1);
 }
 
 /** The main lifts of a layout's strength sessions that the coach sets, each once, in the order they come. */
@@ -69,7 +86,8 @@ export function liftsOf(layout: WeekLayout): string[] {
  * `MIN_BLOCK_WEEKS`) or the block would have neither a lever nor a lift.
  */
 export function readBlock(raw: unknown, layout: WeekLayout, weeks: readonly BlockWeek[]): Block | null {
-  if (weeks.length < MIN_BLOCK_WEEKS) return null;
+  const count = blockLength(weeks, isRow(raw) ? raw.weekCount : undefined);
+  if (count < MIN_BLOCK_WEEKS) return null;
   const sets = new Set<Modality>(DAYS.flatMap((day) => layout.days[day].filter((session) => session.held !== true).map((session) => session.modality)));
   const levers: BlockLever[] = [];
   const said = isRow(raw) && Array.isArray(raw["levers"]) ? raw["levers"] : [];
@@ -82,7 +100,7 @@ export function readBlock(raw: unknown, layout: WeekLayout, weeks: readonly Bloc
     levers.push({ modality, lever: lever.length > LEVER_CHARS ? lever.slice(0, LEVER_CHARS).trimEnd() : lever });
   }
   const lifts = liftsOf(layout).slice(0, MAX_BLOCK_LIFTS);
-  return levers.length === 0 && lifts.length === 0 ? null : { weeks: weeks.map((week) => ({ ...week })), levers, lifts, ...intentOf(isRow(raw) ? raw.intent : undefined) };
+  return levers.length === 0 && lifts.length === 0 ? null : { weeks: weeks.slice(0, count).map(({ weekStart, kind }) => ({ weekStart, kind })), levers, lifts, ...intentOf(isRow(raw) ? raw.intent : undefined) };
 }
 
 /** A block as it is kept, read back, or null when what is kept is not one: it is left out and never drawn. */
@@ -90,7 +108,8 @@ export function blockOf(value: unknown): Block | null {
   if (!isRow(value) || !Array.isArray(value["weeks"]) || !Array.isArray(value["levers"]) || !Array.isArray(value["lifts"])) return null;
   const weeks: BlockWeek[] = [];
   for (const entry of value["weeks"]) {
-    if (!isRow(entry) || typeof entry["weekStart"] !== "string" || !YMD.test(entry["weekStart"]) || !KINDS.includes(entry["kind"] as SkeletonKind)) return null;
+    if (!isRow(entry) || typeof entry["weekStart"] !== "string" || !isISODate(entry["weekStart"]) || !KINDS.includes(entry["kind"] as SkeletonKind)) return null;
+    if (weeks.length && entry.weekStart !== addDaysToYmd(weeks.at(-1)!.weekStart, 7)) return null;
     weeks.push({ weekStart: entry["weekStart"], kind: entry["kind"] as SkeletonKind });
   }
   if (weeks.length < MIN_BLOCK_WEEKS || weeks.length > MAX_BLOCK_WEEKS) return null;
@@ -118,9 +137,10 @@ export const blockHolds = (block: Block, season: readonly BlockWeek[]): boolean 
  * open, gives no block, so a block is only the athlete's once they accepted the week it was written with.
  */
 export function activeBlock(kept: readonly { status: string; weekStart: string; block?: Block | undefined }[], weekStart: string, season: readonly BlockWeek[]): Block | null {
-  const found = kept.filter((entry) => entry.status === "approved" && entry.block !== undefined && entry.weekStart < weekStart && entry.block.weeks.some((week) => week.weekStart === weekStart)).at(-1)?.block;
+  const found = kept.findLast((entry) => entry.status === "approved" && entry.weekStart < weekStart)?.block;
+  if (!found?.weeks.some((week) => week.weekStart === weekStart)) return null;
   // The roadmap drops elapsed weeks on rebase, but they still count in the block's position.
-  return found !== undefined && blockHolds({ ...found, weeks: found.weeks.filter((week) => week.weekStart >= weekStart) }, season) ? found : null;
+  return blockHolds({ ...found, weeks: found.weeks.filter((week) => week.weekStart >= weekStart) }, season) ? found : null;
 }
 
 /** What the coach is told of the block under way for the week: where the week is in it, what the block's levers say rises, and its lifts. */

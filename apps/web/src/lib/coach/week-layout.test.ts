@@ -808,9 +808,9 @@ describe("what the coach is given of the week", () => {
       expect(trainingOf(weekLayoutBrief(plain))).not.toHaveProperty("block");
       expect(trainingOf(weekLayoutBrief(plain))).not.toHaveProperty("newBlock");
     }
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.block, when present, is the block under way: this is its week, its levers say what rises across its weeks and its lifts are the main lifts of its strength sessions/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.newBlock, when present, is the kinds of the weeks of the block this week begins: add block with, for each kind of training you set yourself, one short sentence saying what rises across them/);
-    expect(WEEK_LAYOUT_SYSTEM).toContain('"block": {"levers": [{"modality": string, "lever": string}], "intent": {"purpose": string, "stimulus": string, "expectedResponse": string, "criteria": string}} (only when brief.training.week.newBlock is present)');
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/intent, levers and main lifts of brief\.training\.week\.block/);
+    expect(WEEK_LAYOUT_SYSTEM).toContain("block.weekCount from 2 through newBlock.weeks.length");
+    expect(WEEK_LAYOUT_SYSTEM).toContain('"block": {"weekCount": integer, "levers": [{"modality": string, "lever": string}], "intent": {"purpose": string, "stimulus": string, "expectedResponse": string, "criteria": string}} (only when brief.training.week.newBlock is present)');
   });
 
   it("gives the coach how its main lifts are moving, with the plan's next weeks, and not the watch's effort or the swims; the plan's weeks only when it has some", () => {

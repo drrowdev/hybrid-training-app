@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addDaysToYmd } from "../dates";
-import type { BlockRecord } from "./block-review";
+import type { BlockRecord, BlockReview } from "./block-review";
 import { headOf, phasesFrom } from "./accepted-roadmap";
-import { blockWeeksOf, type Block } from "./block";
+import { blockLength, blockWeeksOf, type Block } from "./block";
 import { weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
 import { resultsOf } from "./activity-result";
@@ -196,11 +196,17 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
     departures: ++attempts === 1 ? [] : [{ guideline: "event-practice", why }] })));
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.briefOf().training.week.practice).toMatchObject({ revisit: [{ modality: "run", drill: "run-easy-z2" }] });
-  expect(context.briefOf().training.week.earlierPractice).toMatchObject([{
+  const practice = context.briefOf().training.week.earlierPractice;
+  if (!Array.isArray(practice)) throw new Error("Expected workout history");
+  const [recent, ...older] = practice;
+  expect(recent).toMatchObject({
     prescribed: expect.arrayContaining([expect.objectContaining({ date: "2027-01-06", modality: "run",
       parts: [expect.objectContaining({ intervals: [expect.objectContaining({ seconds: 2400 })] })] })]),
     logged: expect.arrayContaining([expect.objectContaining({ date: "2027-01-06", modality: "run" })]),
-  }]);
+  });
+  expect(older).toContainEqual(expect.objectContaining({ coverage: "sample", logged: expect.arrayContaining([
+    expect.objectContaining({ modality: "run", cardio: expect.objectContaining({ distanceM: 9000 }) }),
+  ]) }));
   expect(context.briefOf().training.week.lastWeek).toMatchObject({ days: expect.arrayContaining([
     expect.objectContaining({ day: "Wed", layout: [expect.objectContaining({ modality: "run", note: "Stop if effort rises." })] }),
   ]) });
@@ -2375,7 +2381,8 @@ describe("the block a week is one of", () => {
   type Item = { layout: WeekLayout; warnings: string[]; block?: { weeks: { weekStart: string; kind: string }[]; levers: { modality: string; lever: string }[]; lifts: string[] } };
   const itemOf = (tables: Record<string, Record<string, unknown>[]>, at = 0) => (proposals(tables)[at]!["items"] as Item[])[0]!;
   const season = headOf(roadmap.roadmap).skeleton.weeks.map(({ weekStart, kind }) => ({ weekStart, kind }));
-  const weeks = blockWeeksOf(season, WEEK);
+  const available = blockWeeksOf(season, WEEK);
+  const weeks = available.slice(0, blockLength(available));
   const withBlock = (block: unknown, over: Record<string, unknown[]> = {}) => JSON.stringify({ days: days(over), reasons: ["Two runs, one of them hard."], block });
   const levers = { levers: [{ modality: "strength", lever: "Top sets of the bench rise." }, { modality: "run", lever: "The long run grows by a few minutes." }, { modality: "hyrox", lever: "Not a session of this week." }] };
   /** A block the athlete accepted with the layout of the week before, which has this plan's weeks in it. */
@@ -2394,14 +2401,18 @@ describe("the block a week is one of", () => {
     await context.replies.decide(id, "approved");
     const original = structuredClone(itemOf(context.tables));
     expect(original.block).toMatchObject({ intent });
+    let previous: BlockReview | undefined;
     for (const [i, week] of weeks.entries()) {
       const asOf = addDaysToYmd(week.weekStart, 6);
       const readExport = async () => ({ ok: true as const, payload: syntheticExport({ asOf, benchPbOn: weeks.at(-1)!.weekStart }) });
       const records: BlockRecord[] = [];
+      const conversations: { blockReview?: BlockReview }[] = [];
       const outcome = await writeNoteRequest({
         ...context.deps, readExport, proposing: { replies: context.replies, day: String },
         ask: async (_, call) => {
-          const record: BlockRecord = JSON.parse(call.prepared.body).brief.training.weekly.block;
+          const weekly = JSON.parse(call.prepared.body).brief.training.weekly;
+          const record: BlockRecord = weekly.block;
+          conversations.push(weekly.conversation ?? {});
           records.push(record);
           const refs = Object.keys(record.observations).filter((key) => record.observations[key]!.lift === "bench-press-flat");
           const fewer = record.observations[refs.at(-1)!]!.reps! < record.observations[refs[0]!]!.reps!;
@@ -2413,9 +2424,11 @@ describe("the block a week is one of", () => {
       });
       expect(outcome.body).toEqual({ kind: "written" });
       expect(records).toHaveLength(1);
+      expect(conversations[0]?.blockReview).toEqual(previous);
       expect(records[0]).toMatchObject({ intent, complete: i === weeks.length - 1, from: WEEK, through: asOf });
       expect(records[0]!.weeks.map((row) => row.weekStart)).toEqual(weeks.slice(0, i + 1).map((row) => row.weekStart));
       const review = (await context.store.notes(1))[0]!.note.blockReview!;
+      previous = review;
       expect(review.action).toBe(i === weeks.length - 1 ? "replace" : "continue");
       expect(review.evidence.map((row) => row.date)).toEqual(weeks.slice(0, i + 1).map((row) => row.weekStart));
       if (review.complete) expect(review.evidence.at(-1)).toMatchObject({ kg: 95, reps: 3, basis: "measured" });
@@ -2438,9 +2451,16 @@ describe("the block a week is one of", () => {
     const context = await setup({ reply: async () => result(withBlock(levers)) });
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
     const week = context.briefOf().training.week;
-    expect(week["newBlock"]).toEqual({ weeks: weeks.map((entry) => entry.kind) });
+    expect(week["newBlock"]).toEqual({ weeks: available.map((entry) => entry.kind) });
     expect(week).not.toHaveProperty("block");
     expect(itemOf(context.tables).block).toEqual({ weeks, levers: [{ modality: "strength", lever: "Top sets of the bench rise." }, { modality: "run", lever: "The long run grows by a few minutes." }], lifts: ["bench-press-flat"] });
+  });
+
+  it("DC-K4: preserves the Coach's chosen horizon in the pending proposal, not model-supplied dates", async () => {
+    const context = await setup({ reply: async () => result(withBlock({ ...levers, weekCount: 7, weeks: [] })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(available.length).toBeGreaterThanOrEqual(7);
+    expect(itemOf(context.tables).block?.weeks).toEqual(available.slice(0, 7));
   });
 
   it("keeps the week without levers when the coach wrote none it could read, and never refuses it for them", async () => {
@@ -2482,7 +2502,7 @@ describe("the block a week is one of", () => {
       await accepted(context, under, status);
       await weekLayoutRequest(context.deps);
       expect(context.briefOf().training.week, String(status)).not.toHaveProperty("block");
-      expect(context.briefOf().training.week["newBlock"]).toEqual({ weeks: weeks.map((entry) => entry.kind) });
+      expect(context.briefOf().training.week["newBlock"]).toEqual({ weeks: available.map((entry) => entry.kind) });
     }
     const changed = await setup();
     await accepted(changed, { ...under, weeks: under.weeks.map((entry, index) => (index === 0 ? { ...entry, kind: entry.kind === "build" ? "deload" : "build" } : entry)) });

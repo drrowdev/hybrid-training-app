@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
-import { activeBlock, blockHolds, blockOf, blockPosition, blockWeeksOf, liftsOf, MAX_BLOCK_LIFTS, MAX_BLOCK_WEEKS, MAX_LEVERS, LEVER_CHARS, readBlock, underWayOf, type Block, type BlockWeek } from "./block";
+import { activeBlock, blockHolds, blockOf, blockPosition, blockWeeksOf, liftsOf, MAX_BLOCK_LIFTS, MAX_BLOCK_WEEKS, MAX_LEVERS, LEVER_CHARS, readBlock, strengthWaveWeek, underWayOf, type Block, type BlockWeek } from "./block";
 import { DAYS, type Day } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { CoachPart } from "./session-parts";
@@ -20,15 +20,34 @@ const week = layout({
 });
 
 describe("the weeks of a block", () => {
-  it("are the season's weeks from the one asked about to the first lighter one, which ends the block", () => {
-    expect(blockWeeksOf(seasonOf("build", "build", "build", "deload", "build"), START).map((entry) => entry.kind)).toEqual(["build", "build", "build", "deload"]);
-    expect(blockWeeksOf(seasonOf("build", "build", "build", "deload", "build"), addDaysToYmd(START, 14)).map((entry) => entry.kind)).toEqual(["build", "deload"]);
-    for (const lighter of ["deload", "taper", "recovery"] as const) expect(blockWeeksOf(seasonOf("build", lighter, "build"), START).map((entry) => entry.kind)).toEqual(["build", lighter]);
+  it("DC-K4: can choose a shorter or longer stimulus without changing a season week or the strength wave", () => {
+    const season = seasonOf("build", "build", "build", "deload", "build", "build", "build", "build", "build");
+    const available = blockWeeksOf(season, START);
+    const choose = (weekCount: unknown) => readBlock({ weekCount, weeks: [{ weekStart: "invented" }] }, week, available)!;
+    expect(choose(2).weeks).toEqual(season.slice(0, 2));
+    const long = choose(8);
+    expect(blockOf(long)?.weeks).toEqual(season.slice(0, 8));
+    expect(long.weeks.map(({ weekStart }) => strengthWaveWeek(long, weekStart))).toEqual([1, 2, 3, 4, 1, 2, 3, 4]);
+    for (const invalid of [undefined, "8", -1, 1, 3.5, 10]) expect(choose(invalid).weeks).toEqual(season.slice(0, 4));
+    expect(blockWeeksOf(season, season[2]!.weekStart)).toEqual(season.slice(2));
+    expect(blockWeeksOf([season[0]!, ...season.slice(2)], START)).toEqual([season[0]]);
+  });
+
+  it("held out: preserves the original default across taper and recovery, and restarts a full working wave", () => {
+    for (const lighter of ["taper", "recovery"] as const) {
+      const weeks = seasonOf("build", lighter, "return", "build");
+      expect(readBlock({}, week, weeks)?.weeks).toEqual(weeks.slice(0, 2));
+      expect(readBlock({ weekCount: 4 }, week, weeks)?.weeks).toEqual(weeks);
+    }
+    const weeks = seasonOf(...Array.from({ length: 8 }, () => "build" as const));
+    const block = readBlock({ weekCount: 8 }, week, weeks)!;
+    expect(weeks.map(({ weekStart }) => strengthWaveWeek(block, weekStart))).toEqual([1, 2, 3, 4, 5, 6, 1, 2]);
+    expect(readBlock({}, week, weeks)?.weeks).toEqual(weeks.slice(0, 6));
   });
 
   it("go on past a week that returns from a break, and stop at MAX_BLOCK_WEEKS when none is lighter", () => {
     expect(blockWeeksOf(seasonOf("return", "build", "deload"), START).map((entry) => entry.kind)).toEqual(["return", "build", "deload"]);
-    const long = blockWeeksOf(seasonOf(...Array.from({ length: 10 }, () => "build" as const)), START);
+    const long = blockWeeksOf(seasonOf(...Array.from({ length: MAX_BLOCK_WEEKS + 2 }, () => "build" as const)), START);
     expect(long).toHaveLength(MAX_BLOCK_WEEKS);
     expect(long.at(-1)!.weekStart).toBe(addDaysToYmd(START, 7 * (MAX_BLOCK_WEEKS - 1)));
   });
@@ -114,6 +133,7 @@ describe("a block as it is kept", () => {
 
   it("is none when what is kept is not one: no weeks, one week, too many, a week with no date or kind, a lever with no words or a kind that is not one, or a part missing", () => {
     const bad = (over: Record<string, unknown>) => blockOf({ ...block, ...over });
+    expect(bad({ weeks: [block.weeks[0], block.weeks[2]] })).toBeNull();
     for (const over of [{ weeks: [] }, { weeks: block.weeks.slice(0, 1) }, { weeks: seasonOf(...Array.from({ length: MAX_BLOCK_WEEKS + 1 }, () => "build" as const)) },
       { weeks: [{ weekStart: "Monday", kind: "build" }, { weekStart: START, kind: "build" }] }, { weeks: [{ weekStart: START, kind: "rest" }, { weekStart: START, kind: "build" }] }, { weeks: "x" },
       { levers: [{ modality: "strength", lever: "" }] }, { levers: [{ modality: "rowing", lever: "Up." }] }, { levers: [{ modality: "strength" }] }, { levers: "x" }, { lifts: "x" }]) expect(bad(over), JSON.stringify(over)).toBeNull();
@@ -157,6 +177,8 @@ describe("where a week is in a block, and the block under way", () => {
     const newer: Block = { ...block, lifts: ["bench-press-flat"] };
     expect(activeBlock([kept(), kept({ weekStart: at(1), block: newer })], at(2), season)).toBe(newer);
     expect(activeBlock([kept({ weekStart: at(1), block: newer }), kept()], at(2), season)).toBe(block);
+    expect(activeBlock([kept(), kept({ weekStart: at(1), block: undefined })], at(2), season)).toBeNull();
+    expect(activeBlock([kept(), kept({ weekStart: at(1), block: { ...newer, weeks: newer.weeks.slice(0, 2) } })], at(2), season)).toBeNull();
   });
 
   it("is none for a layout that was not accepted, for the week it was written with or a later one, for a week that is not in it, with no block, or when the season has changed", () => {

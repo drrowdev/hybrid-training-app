@@ -2,6 +2,7 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { activeBlock, underWayOf } from "./block";
 import { optionalForWeek } from "./coach-decisions";
+import { comparableWork } from "./comparable-work";
 import type { Conversation } from "./conversation";
 import { distanceFigures, figures, liftFigures, performanceFigures, plannedFigures, swimFigures, type Figure } from "./figure";
 import { loggedWork } from "./done-detail";
@@ -57,6 +58,7 @@ export function replyContextOf(
     .map(({ date, time, recordedAs, modality, recordedSeconds }) => ({ date, time, recordedAs, modality, recordedSeconds }));
   const sessions = fusedSessionsWithSources(raw, rules);
   const recordEnd = workoutEvidence.garmin?.recordEndsOn;
+  const older = comparableWork(sessions, raw, workoutEvidence.training.from, recordEnd && recordEnd < today ? recordEnd : today);
   const decisions = decisionHistory(roadmap, current, addDaysToYmd(recordEnd && recordEnd < current ? recordEnd : current, -1), layouts ?? [], sessions, raw);
   const strengthAndHyrox = sessions
     .filter(({ day, session, modality }) => day >= workoutEvidence.training.from && day <= today
@@ -127,6 +129,7 @@ export function replyContextOf(
       pastConversation: history?.conversation ?? null,
     },
     garmin: {
+      ...(older.length ? { comparableLoggedSample: older } : {}),
       ...(activities.length ? { activities } : {}),
       ...workoutEvidence.garmin,
       weeklyVolume,

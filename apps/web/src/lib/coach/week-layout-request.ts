@@ -3,7 +3,7 @@ import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { withOngoingGoals } from "./events";
-import { activeBlock, blockPosition, blockWeeksOf, MIN_BLOCK_WEEKS, readBlock } from "./block";
+import { activeBlock, blockWeeksOf, MIN_BLOCK_WEEKS, readBlock, strengthWaveWeek } from "./block";
 import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
@@ -277,7 +277,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     basis: program.basis,
   }));
   const otherExternalPrograms = externalPrograms.filter((program) => program.modality !== "run");
-  const strengthBlockWeek = underWay ? blockPosition(underWay, weekStart)?.week ?? 1 : 1;
+  const strengthBlockWeek = underWay ? strengthWaveWeek(underWay, weekStart) : 1;
   const strengthLoading = externalPrograms.some((program) => program.modality === "strength") ? undefined
     : strengthLoadingOf(raw, catalog, week.kind, strengthBlockWeek);
   const memory = intakeToLedger(state.intake, today);
@@ -566,7 +566,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(past, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
-    const block = underWay ?? (newBlock.length > 0 ? readBlock(resolved ? standing?.block : draft.block, checked.layout, newBlock) : null);
+    const block = underWay ?? readBlock(resolved ? { ...standing?.block, weekCount: standing?.block?.weeks.length } : draft.block, checked.layout, newBlock);
     const warnings = swimsMissing && !noPractice.has("swim") && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled" && check.decision.metric !== "optional").map(decisionWarning));

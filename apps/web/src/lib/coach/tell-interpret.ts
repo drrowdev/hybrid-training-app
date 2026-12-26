@@ -7,7 +7,6 @@ import { INVESTIGATE, performanceReply, RACE_FORMAT } from "./performance";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
-import { MAX_BLOCK_WEEKS as DEFAULT_GOAL_WEEKS } from "./block";
 import { STANCES, type Focus, type Stance } from "./focus";
 import type { SpecialistBrief } from "./outbound";
 import { figurePrompt, renderer, type Evidence } from "./figure";
@@ -23,6 +22,7 @@ import { HORIZON_GUIDANCE } from "./planning-horizon";
 /** What the coach says back when it is asked something: at most this many sentences, and this many characters. A bound on what is shown, not a statement of how long an answer should be. */
 export const REPLY_SENTENCES = 3;
 export const REPLY_MAX_CHARS = 700;
+const DEFAULT_GOAL_WEEKS = 6;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
