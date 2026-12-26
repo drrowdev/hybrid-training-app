@@ -25,11 +25,13 @@ describe("what was done before a layout began", () => {
   it("reads back the exercises and the cardio figures that are well formed, and leaves out what is not", () => {
     const kept = { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [
       { modality: "strength", minutes: 63, detail: { exercises: [{ slug: "bench-press-flat", sets: [{ reps: 5, kg: 90.456, n: 3 }, { seconds: 45 }] }] } },
-      { modality: "run", minutes: 38, detail: { cardio: { distanceM: 5080.4, seconds: 1880, avgHr: 146 } } },
+      { modality: "run", minutes: 38, detail: { cardio: { distanceM: 5080.4, seconds: 1880, avgHr: 146, timeBasis: "moving" } } },
+      { modality: "bike", minutes: 35, detail: { cardio: { seconds: 2100 } } },
     ] }] };
     expect(readDoneBefore(kept)).toEqual({ from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [
       { modality: "strength", minutes: 63, detail: { exercises: [{ slug: "bench-press-flat", sets: [{ reps: 5, kg: 90.46, n: 3 }, { seconds: 45 }] }] } },
-      { modality: "run", minutes: 38, detail: { cardio: { distanceM: 5080.4, seconds: 1880, avgHr: 146 } } },
+      { modality: "run", minutes: 38, detail: { cardio: { distanceM: 5080.4, seconds: 1880, avgHr: 146, timeBasis: "moving" } } },
+      { modality: "bike", minutes: 35, detail: { cardio: { seconds: 2100 } } },
     ] }] });
     const damaged = readDoneBefore({ from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [
       { modality: "strength", minutes: 63, detail: { exercises: [{ slug: "Bad Slug!", sets: [{ reps: 5 }] }, { slug: "no-sets", sets: [] }, { slug: "empty-sets", sets: [{ kg: 90 }, { reps: 0 }, { reps: 5000 }, "x"] }, { slug: "ok", sets: [{ reps: 5, kg: -3, n: 1000 }] }] } },

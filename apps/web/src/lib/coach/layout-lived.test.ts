@@ -246,8 +246,8 @@ describe("the layout they accepted against what they did", () => {
     const twoRuns = { ...raw, sessions: [], set_logs: [], garmin_activities: runs };
     const wednesday = layoutVsLived(accepted, fusedSessionsWithSources(twoRuns), AS_OF, twoRuns)!.days.find((entry) => entry.day === "Wed")!;
     expect(wednesday.sessions).toEqual([
-      { modality: "run", minutes: 43, cardio: { distanceM: 8000, seconds: 2580, avgHr: 146, paceSecPerKm: 323 } },
-      { modality: "run", minutes: 25, cardio: { distanceM: 5000, seconds: 1500, avgHr: 140, paceSecPerKm: 300 } },
+      { modality: "run", minutes: 43, cardio: { distanceM: 8000, seconds: 2580, timeBasis: "moving", avgHr: 146, paceSecPerKm: 323 } },
+      { modality: "run", minutes: 25, cardio: { distanceM: 5000, seconds: 1500, timeBasis: "moving", avgHr: 140, paceSecPerKm: 300 } },
     ]);
   });
 

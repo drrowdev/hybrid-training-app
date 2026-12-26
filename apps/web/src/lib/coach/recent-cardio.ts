@@ -67,10 +67,10 @@ export function recentCardioForReply(raw: Row, today: string, rules: readonly Wa
     if (!time || !isSport(sport)) continue;
     const entries = logs.get(id) ?? [];
     if (entries.some(fromStrava)) continue;
-    const cardio = loggedCardioOf(entries, true);
+    const cardio = loggedCardioOf(entries);
     if (cardio?.seconds === undefined) continue;
     app.set(id, { at: time.at, workout: {
-      date: time.date, modality: sport, seconds: cardio.seconds, timeBasis: "recorded",
+      date: time.date, modality: sport, seconds: cardio.seconds, timeBasis: cardio.timeBasis,
       ...(cardio.distanceM !== undefined ? { distanceM: cardio.distanceM } : {}),
     } });
   }
@@ -87,10 +87,10 @@ export function recentCardioForReply(raw: Row, today: string, rules: readonly Wa
       if (sport && isSport(sport) && !fromStrava(log)) (bySport.get(sport) ?? bySport.set(sport, []).get(sport)!).push(log);
     }
     for (const [modality, entries] of bySport) {
-      const cardio = loggedCardioOf(entries, true);
+      const cardio = loggedCardioOf(entries);
       if (!cardio?.seconds) continue;
       mixed.push({ at: time.at, workout: {
-        date: time.date, modality, seconds: cardio.seconds, timeBasis: "recorded", scope: "mixed-workout segment",
+        date: time.date, modality, seconds: cardio.seconds, timeBasis: cardio.timeBasis, scope: "mixed-workout segment",
         ...(cardio.distanceM !== undefined ? { distanceM: cardio.distanceM } : {}),
       } });
     }
@@ -107,12 +107,12 @@ export function recentCardioForReply(raw: Row, today: string, rules: readonly Wa
     const sameWorkout = logged?.modality === modality;
     if (!sameWorkout && rules?.some((rule) => rule.activityId === String(activity.garmin_activity_id))) app.delete(linkedId);
     if (!isSport(modality)) continue;
-    const { cardio: { seconds, distanceM }, moving } = watchCardioOf(activity);
+    const { seconds, distanceM, timeBasis } = watchCardioOf(activity);
     if (seconds === undefined && distanceM === undefined) continue;
     if (sameWorkout) app.delete(linkedId);
     watch.push({ at: time.at, workout: {
       date: time.date, modality,
-      ...(seconds !== undefined ? { seconds, timeBasis: moving ? "moving" : "recorded" } : {}),
+      ...(seconds !== undefined ? { seconds, timeBasis } : {}),
       ...(distanceM !== undefined ? { distanceM } : sameWorkout && logged.distanceM !== undefined ? { loggedDistanceM: logged.distanceM } : {}),
     } });
   }

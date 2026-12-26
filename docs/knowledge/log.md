@@ -7514,3 +7514,12 @@ it treated the scale denominator as another observation. Validate the
 rating against cited effort, allow an accepted comparison only in the
 next check, and discard an unsupported check without losing a supported
 assessment. Replayed the original replies, not regenerated ones.
+
+## [2026-12-26] evidence | Partial run distances and watch timing
+
+DC-K4, ADR 0093. Ten offline cases compared app-only runs with full and
+partial distances, linked watch recordings with and without distance,
+and distinct watch and app ratings. Season, week and review inputs counted
+one run and retained the dated effort. Two readers previously combined
+partial distance with the entire workout's time. The shared reader now
+omits that pace and distinguishes moving time from recorded duration.

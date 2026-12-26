@@ -38,6 +38,12 @@ intervals are not evidence that the athlete completed them. A run logged
 today counts against the remaining work and time, without being copied into
 the record of elapsed days.
 
+For an app workout, the total distance and pace require a distance on
+every block. A watch run's recorded duration counts toward weekly work;
+its moving time, when available, can give a different pace in session
+detail. Label the two clocks separately. Do not combine an app distance
+with a watch duration to manufacture a pace.
+
 The next review and layout keep the accepted run and ride instructions,
 including conditions for starting and whether a run followed a ride.
 These belong to the proposed work, not the observed sessions. A held run

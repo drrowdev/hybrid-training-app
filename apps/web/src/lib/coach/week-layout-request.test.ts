@@ -800,6 +800,26 @@ describe("laying out the coming week on request", () => {
     }
   });
 
+  it.each([null, 5550])("DC-K4: a linked run counts once and keeps moving pace separate from recorded pace (%s m)", async (distance_m) => {
+    const record = syntheticExport({ asOf: "2027-01-20" });
+    const at = "2027-01-20T08:00:00Z";
+    const logged = { id: "local-run", performed_at: at, completed_at: "2027-01-20T08:35:00Z", duration_min: 35, session_rpe: 9 };
+    const context = await setup({ export: { ...record, sessions: [...record.sessions as unknown[], logged],
+      cardio_logs: [{ session_id: logged.id, duration_sec: 2100, distance_km: "5.500", modality: "run" }],
+      garmin_activities: [{ started_at: at, duration_s: 2070, distance_m, garmin_activity_id: 1001, sport: "running",
+        summary: { movingDuration: 1960 } }] } });
+    await weekLayoutRequest(context.deps);
+    const brief = context.briefOf();
+    expect(brief.training.week.running).toMatchObject({ appRuns: [], completedRunsToday: [
+      { modality: "run", minutes: 35, cardio: { seconds: 1960, timeBasis: "moving", ...(distance_m && { paceSecPerKm: 353 }) } },
+    ] });
+    expect(brief.garmin?.running).toMatchObject({ timeBasis: "recorded",
+      recentRuns: [{ minutes: 35, paceSecPerKm: distance_m ? 373 : null }] });
+    expect(brief.garmin?.progress).toMatchObject({ exposure: { latest: expect.arrayContaining([
+      expect.objectContaining({ day: "2027-01-20", modality: "run", sessionRpe: 9, ratingSource: "session", metres: distance_m ?? 5500 }),
+    ]) } });
+  });
+
   it("DC-K4: a completed run meets today's preference and only the remaining running is planned", async () => {
     const context = await setup({ intake: { ...intake, runSchedule: { provenance: "reported", days: ["Wed", "Fri"] } },
       export: syntheticExport({ asOf: "2027-01-20" }),

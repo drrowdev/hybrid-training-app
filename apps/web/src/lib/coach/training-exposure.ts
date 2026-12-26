@@ -9,7 +9,7 @@ import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { efficiencyTrend, steadyEfficiency } from "./response-facts";
 import { kindOfSession } from "./run-kind";
 import { catalogFor } from "./movement-review";
-import { loggedSetMetres } from "./done-detail";
+import { loggedCardioOf, loggedSetMetres } from "./done-detail";
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
@@ -90,8 +90,7 @@ function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
     const shape = aerobic ? kindOfSession({ minutes, summary }) : null;
     const intervals = shape?.kind === "intervals" ? { source: shape.source, detail: shape.why } : undefined;
     const efficiency = aerobic && !intervals ? steadyEfficiency(modality, minutes * 60, summary) : null;
-    const distance = positive(activity?.distance_m) || (blocks.length && blocks.every((b) => positive(b.distance_km))
-      ? Math.round(blocks.reduce((total, block) => total + positive(block.distance_km), 0) * 1000) : 0);
+    const distance = positive(activity?.distance_m) || loggedCardioOf(blocks)?.distanceM;
     const previous = lastDay.get(modality);
     lastDay.set(modality, day);
     const detail = {
