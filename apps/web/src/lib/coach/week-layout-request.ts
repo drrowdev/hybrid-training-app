@@ -48,7 +48,7 @@ import { decisionHistory, strengthFit } from "./planning-checks";
 import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
 import { rebuildReview } from "./rebuild-review";
 import { decisionGaps, improves } from "./correction-quality";
-import { completedWork, MIN_LIFT_WEEKS, scheduledStrength, strengthComparison } from "./strength-work";
+import { completedWork, MIN_LIFT_WEEKS, scheduledStrength, strengthComparison, strengthContinuity } from "./strength-work";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -332,6 +332,10 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const billing = billingReplies(deps.replies, ledger);
   const checkLifting = decisions.some((item) => item.modality === "strength") &&
     !externalPrograms.some((program) => program.modality === "strength");
+  // The lived view stops at today. Don't compare a full draft to a week
+  // whose last strength session isn't in the supplied context yet.
+  const unseenLift = lastWeekLayout && DAYS.some((day, i) => addDaysToYmd(lastWeekLayout.weekStart, i) > today &&
+    lastWeekLayout.days[day].some((s) => s.modality === "strength"));
   const remaining = remainingPlan(week.minutes, soFar);
   const planLifting = checkLifting && (remaining.strength ?? 0) > 0 && strengthDetailDue(decisions);
   const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. sameDecisionAs references the prescription, not the outcome. Check week.decisions against completed and new work. trainingDay counts days of that sport from one. For setPlan schedule all working sets in order as separate parts, grouping only consecutive identical sets. Use loadKg in kg. Protect external work and limitations. Explain compromises and reassessment." : "";
@@ -420,6 +424,15 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         text: [...unchanged].map(([modality, reason]) => `${sportLabel(modality)}: ${reason}`).join(" ") }, departures));
     }
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), catalog) : null;
+    const changes = checkLifting && !noPractice.has("strength") && !unseenLift && !missing.length
+      ? strengthContinuity(lastWeek, actual, decisions, catalog) : [];
+    const unexplained = changes.length > 0 && !draft.departures?.some((entry) => entry.guideline === "strength-continuity");
+    if (changes.length) {
+      const detail = changes.slice(0, 3).join("; ") + (changes.length > 3 ? `; ${changes.length - 3} more` : "");
+      checked.warnings.push(findingLine({ id: "strength-continuity", held: false,
+        text: `Compared with last week’s strength plan: ${detail}.${unexplained ? " No reason given." : ""}` }, draft.departures ?? []));
+      if (unexplained) missed.push("Keep the other lifts, order and rests from lastWeek or explain the changes in departures under strength-continuity. Allow time for the work.");
+    }
     let fewerSets = false;
     if ((postRace || checkLifting) && !noPractice.has("strength") && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
       week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {
@@ -444,6 +457,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       { key: "unresolved", amount: missed.length },
       { key: "liftingTime", amount: fit?.excess ?? 0 },
       { key: "workingSets", amount: Number(fewerSets) },
+      ...(unexplained ? changes.map((change) => ({ key: `strengthContinuity:${change}`, amount: 1 })) : []),
       ...MODALITIES.filter((modality) => !noPractice.has(modality) && (remaining[modality] ?? 0) > 0 && !actual.some((session) => session.modality === modality))
         .map((modality) => ({ key: `absent:${modality}`, amount: 1 })),
     ];

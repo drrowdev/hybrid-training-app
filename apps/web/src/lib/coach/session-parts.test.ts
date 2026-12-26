@@ -90,6 +90,20 @@ describe("coach session parts", () => {
     expect(converted("heavy")).toEqual(["bad_load"]);
   });
 
+  it("DC-R3: keeps the unit on a direct circuit import and rejects ambiguous amounts", () => {
+    const imported = (load: string) => partsToAuthored([{ kind: "circuit", name: "Pair", rounds: 2, movements: [
+      { slug: "farmer-carry-db", metres: 20, load, notes: "Walk tall." }, { slug: "broad-jump", reps: 2 },
+    ] }], catalog, ids());
+    const { parts, problems } = imported("12.5 kg each hand");
+    expect(problems).toEqual([]);
+    const { items } = compileAuthoredWorkout({ id: "w", name: "Pair", weekday: 0, parts }, catalog);
+    expect(items.filter((item) => item.movementSlug === "farmer-carry-db")).toMatchObject(
+      [1, 2].map(() => ({ targetWeightKg: 12.5, notes: expect.stringMatching(/per hand.*Walk tall/) })));
+    for (const load of ["+5 kg per hand", "20 kg per side", "10-20 kg per hand"]) {
+      expect(imported(load).problems).toMatchObject([{ code: "bad_load" }]);
+    }
+  });
+
   it("reports what does not fit instead of repairing it", () => {
     const converted = partsToAuthored([
       { kind: "movement", slug: "made-up-lift", sets: 3, reps: "5" },

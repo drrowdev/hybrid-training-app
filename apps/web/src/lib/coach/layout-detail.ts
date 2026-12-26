@@ -21,6 +21,11 @@ const EFFORTS = ["easy", "steady", "hard", "recovery"] as const;
 const WHOLE_OR_RANGE = "a number from 1 or a range such as 8-10";
 const LOAD_FORMS = 'write "80 kg" or "RIR 2"';
 
+export function perImplementLoad(value: string) {
+  const match = /^(\d+(?:[.,]\d+)?)\s*kg(?:\s+(?:per|each)\s+|\s*\/\s*)(hand|dumbbell|kettlebell)$/i.exec(value.trim());
+  return match ? { load: `${match[1]} kg`, cue: `Load per ${match[2]!.toLowerCase()}` } : null;
+}
+
 /** A slug as a name to read, for a movement the catalog does not name. */
 export function readableSlug(slug: string): string {
   const words = slug.replace(/[-_]+/g, " ").trim();
@@ -81,7 +86,11 @@ function movementOf(raw: unknown, needSets: boolean): PartMovement | string {
     // a relative increase on another lift as an absolute target.
     if (isSystemLoadMovementSlug(out.slug)) load = load.replace(/^\+\s*(?=\d+(?:[.,]\d+)?\s*kg$)/i, "");
     const qualified = /^(body ?weight|bw|(?:[a-z]+[- ])?assisted)[,;]\s*(RIR\s+\d+(?:\s*[-–]\s*\d+)?)$/i.exec(load);
-    if (qualified) {
+    const perHand = perImplementLoad(load);
+    if (perHand) {
+      load = perHand.load;
+      cue = perHand.cue;
+    } else if (qualified) {
       cue = qualified[1]!;
       load = qualified[2]!;
     } else if ((out.metres || out.seconds) && /^(?:easy|light|moderate|heavy)(?:;\s*[a-z][a-z '-]*)?$/i.test(load)) {
@@ -203,7 +212,8 @@ export function partTexts(parts: readonly CoachPart[]): string[] {
 
 /** The kilograms of a load written as "80 kg"; null for RIR, bodyweight and anything else. */
 export function loadKg(load: string | undefined): number | null {
-  const match = /^(\d+(?:[.,]\d+)?)\s*kg$/i.exec(load?.trim() ?? "");
+  if (!load) return null;
+  const match = /^(\d+(?:[.,]\d+)?)\s*kg$/i.exec(perImplementLoad(load)?.load ?? load.trim());
   return match ? Number(match[1]!.replace(",", ".")) : null;
 }
 

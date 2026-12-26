@@ -17,6 +17,8 @@ export type SessionLine = {
 const span = (range: { min: number; max: number }) => range.min === range.max ? `${range.min}` : `${range.min}–${range.max}`;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 const partId = (item: PrescriptionItem) => typeof item.meta?.["authoredPartId"] === "string" ? item.meta["authoredPartId"] : "";
+const setGroup = (item: PrescriptionItem) => !item.circuit && item.distanceM && item.kind.startsWith("cardio_")
+  && typeof item.meta?.authoredMovementId === "string" ? item.meta.authoredMovementId : partId(item);
 
 function load(item: PrescriptionItem, loads: SessionLoads): { text: string; needsMax: boolean } {
   if (item.percentTm !== undefined) {
@@ -71,7 +73,7 @@ export function sessionLines(prescription: Prescription, loads: SessionLoads): S
   for (const item of prescription.items) {
     const split = item.circuit ? PER_ROUND.exec(partId(item)) : null;
     if (split) rounds.set(split[1]!, Math.max(rounds.get(split[1]!) ?? 0, Number(split[2]) + 1));
-    else if (!item.circuit && !item.kind.startsWith("cardio_")) sets.set(partId(item), (sets.get(partId(item)) ?? 0) + 1);
+    else if (!item.circuit && (item.distanceM || !item.kind.startsWith("cardio_"))) sets.set(setGroup(item), (sets.get(setGroup(item)) ?? 0) + 1);
   }
 
   const lines: SessionLine[] = [];
@@ -82,14 +84,12 @@ export function sessionLines(prescription: Prescription, loads: SessionLoads): S
     if (split ? Number(split[2]) > 0 : circuit && (circuit.round ?? 0) > 0) continue;
     const count = split ? rounds.get(split[1]!) ?? 1 : circuit?.rounds ?? 1;
     const group = circuit ? `${circuit.name} · ${count} ${count === 1 ? "round" : "rounds"}` : undefined;
-    if (item.kind.startsWith("cardio_")) {
-      lines.push(group && item.distanceM
-        ? strengthLine(item, 1, group, loads)
-        : cardioLine(item));
+    if (item.kind.startsWith("cardio_") && !(item.distanceM && (group || item.meta?.authoredMovementId))) {
+      lines.push(cardioLine(item));
       continue;
     }
     if (group) { lines.push(strengthLine(item, 1, group, loads)); continue; }
-    const id = partId(item);
+    const id = setGroup(item);
     if (counted.has(id)) continue;
     counted.add(id);
     lines.push(strengthLine(item, sets.get(id) ?? 1, undefined, loads));

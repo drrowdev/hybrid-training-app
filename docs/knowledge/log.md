@@ -7419,3 +7419,15 @@ responses produced unchanged calendars. PostgreSQL rehearsal verified
 seed parity, repeat application, private and existing global collisions,
 unused rollback and refusal for referenced slugs and IDs. No production
 write or new model evaluation.
+
+## [2026-12-26] decision | Keep station sets independent and check strength continuity
+
+DC-R3, DC-K4, ADR 0125. Accept standalone distance stations and preserve
+per-implement loads. Give the weekly review and layout the ordered strength
+prescription separately from logged work. Compare targeted changes with
+the accepted week and flag other changes for explanation or correction.
+Offline replay used 11 saved replies across five scenarios, including both
+versions of each strength layout. All seven layouts reached the simulated
+calendar independently; the three other scenarios retained their original
+calendar items. The replay checks interpretation and delivery, not how a
+fresh model responds to the new context. No paid calls or live writes.

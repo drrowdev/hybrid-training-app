@@ -6,6 +6,13 @@ const part = (slug: string, role?: PartMovement["role"], extra: Partial<PartMove
 const slugs = (parts: readonly CoachPart[]) => withoutLiftRamps(parts).map((entry) => (entry.kind === "movement" ? `${entry.slug}:${entry.role ?? "accessory"}` : entry.kind));
 const circuit: CoachPart = { kind: "circuit", name: "Carry", rounds: 3, movements: [{ slug: "farmer-carry-db", reps: 1, metres: 30 }] };
 
+it("DC-R3: preserves per-implement loads in circuits without inferring totals or accepting relative increases", () => {
+  const station = { slug: "farmer-carry-db", metres: 25 };
+  const read = (load: string, notes?: string) => cleanParts([{ ...circuit, movements: [{ ...station, load, notes }, station] }], true);
+  expect(read("17,5 kg/dumbbell")).toMatchObject({ parts: [{ movements: [{ load: "17,5 kg", notes: expect.stringContaining("per dumbbell") }, station] }] });
+  expect(read("20 kg per hand", "x".repeat(198))).toHaveProperty("problem");
+});
+
 it("keeps unilateral ranges and rejects ambiguous rep counts and cues that would lose instructions", () => {
   const movement = part("reverse-lunge", "accessory");
   expect(cleanParts([{ ...movement, reps: "8-10 per leg" }])).toMatchObject({ parts: [{ reps: "8-10/leg" }] });

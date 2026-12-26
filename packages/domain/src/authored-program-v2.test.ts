@@ -144,6 +144,24 @@ describe("DC-R3 executable circuits and cardio", () => {
     expect(new Set(items.map((item) => item.meta.authoredPartId)).size).toBe(6);
     expect(items[2]).toMatchObject({ targetRir: { min: 2, max: 3 }, meta: { restSeconds: 150 } });
   });
+  it("DC-R3: standalone distance stations log each effort independently without accepting machine work as sets", () => {
+    const drag = { id: "drag", slug: "sled-drag-backwards", displayName: "Backwards drag", pattern: "cardio" };
+    const compileSets = (movementId: string, sets: number | string) => compileAuthoredWorkout({ ...workout, parts: [
+      { id: "drag-part", kind: "movement", movement: { ...movement, movementId, sets, dose: { kind: "distance", metres: 12 },
+        load: { kind: "kg", value: 42.5 }, restSeconds: 75, notes: "Short steps." } },
+    ] }, [drag, run, ski]);
+    const { items } = compileSets(drag.id, 3);
+    expect(items).toHaveLength(3);
+    expect(new Set(items.map((item) => item.meta.authoredPartId)).size).toBe(3);
+    for (const item of items) {
+      expect(item.circuit).toBeUndefined();
+      expect(item).toMatchObject({ movementId: drag.id, distanceM: { min: 12, max: 12 }, targetWeightKg: 42.5,
+        notes: "Short steps.", meta: { restSeconds: 75 } });
+    }
+    expect(() => compileSets(drag.id, "2-3")).toThrow();
+    for (const machine of [run, ski]) expect(() => compileSets(machine.id, 2)).toThrow();
+  });
+
   it("DC-R3: preserves station weight, notes and immediate transitions in every round", () => {
     const sled = { id: "sled", slug: "sled-pull", displayName: "Sled Pull", pattern: "cardio" };
     const pull = { ...stations[0]!, movementId: sled.id, dose: { kind: "distance" as const, metres: 25 },

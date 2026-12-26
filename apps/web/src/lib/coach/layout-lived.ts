@@ -4,9 +4,9 @@ import type { DoneSession } from "./done-before";
 import { doneDetailOf, coachSessionOf, type CoachSession } from "./done-detail";
 import type { GarminModality } from "./garmin-modality";
 import type { FusedSession, FusedSource } from "./load-fusion";
-import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
+import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
-import { acceptedLayoutOf, type KeptLayout, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, type KeptLayout, type LayoutSession, type WeekLayout } from "./week-layout";
 import { localDate, profileTimeZone } from "./effort-facts";
 
 type Row = Record<string, unknown>;
@@ -170,7 +170,7 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   return out;
 }
 
-export type LaidSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; held?: true };
+export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts">;
 export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
 
 /**
@@ -205,7 +205,10 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
   DAYS.forEach((day, index) => {
     const date = addDaysToYmd(layout.weekStart, index);
     if (date > asOf) return;
-    const laid = layout.days[day].map((session): LaidSession => ({ modality: session.modality, title: session.title, minutes: session.minutes, intensity: session.intensity, ...(session.held ? { held: true as const } : {}) }));
+    const laid = layout.days[day].map(({ modality, title, minutes, intensity, held, parts }): LaidSession => ({
+      modality, title, minutes, intensity, ...(held && { held }),
+      ...(modality === "strength" && !held && parts?.length && { parts }),
+    }));
     const did = lived.get(date) ?? {};
     for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
     for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;

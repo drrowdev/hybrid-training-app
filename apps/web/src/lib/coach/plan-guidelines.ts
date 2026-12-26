@@ -14,7 +14,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -95,6 +95,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "working-sets", basis: "convention",
     rule: "In a build or return, explain fewer working sets by movement pattern than in most recent lifting weeks. Consider load, reps, effort and competing sessions.",
     source: "Review convention using the athlete's own logged sets, not a minimum dose.",
+  },
+  {
+    id: "strength-continuity", basis: "convention",
+    rule: "For targeted lift changes keep other work, order and rests from lastWeek.days[].layout[].parts unless you explain a change. These are prescriptions, not results. Allow time for rests.",
+    source: "Compare a targeted strength revision with the athlete’s accepted prescription, not a minute estimate.",
   },
 ];
 
