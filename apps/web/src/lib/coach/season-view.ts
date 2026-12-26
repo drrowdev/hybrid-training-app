@@ -52,7 +52,7 @@ export type DetailEdit =
   | { kind: "weekly"; hours: number | null }
   | { kind: "away"; modality: SeasonModality | null; from: string; until: string }
   /** The longest a session of a kind is, on the days named (every day when none). */
-  | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[] }
+  | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[]; from?: string; until?: string }
   | { kind: "injury"; id: string; name: string; severity: Severity }
   /** The days their runs are on, what each is when they said, and who sets them when someone does. */
   | { kind: "runs"; external: boolean; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }

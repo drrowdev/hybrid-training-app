@@ -290,9 +290,8 @@ function practiceFindings(layout: WeekLayout, input: GuidelineInput): Finding[] 
   const { practice } = input;
   if (!practice) return [];
   const out: Finding[] = [];
-  const from = startOf(layout.weekStart, input.today);
   const sessions = DAYS.flatMap((day) => layout.days[day]);
-  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day < from).length;
+  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day <= input.today).length;
   const short = (Object.entries(practice.sessions) as [Modality, number][])
     .map(([modality, least]) => ({ modality, least, have: sessions.filter((session) => session.modality === modality).length + recorded(modality) }))
     .filter((entry) => entry.have < entry.least);
@@ -313,8 +312,8 @@ function restDayFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   const from = startOf(layout.weekStart, input.today);
   const days = DAYS.map((day, index) => ({ day, date: addDaysToYmd(layout.weekStart, index) }));
   const recorded = (date: string): boolean => input.history.some((entry) => entry.day === date && LOADED.has(entry.modality) && entry.minutes > 0);
-  if (!days.every(({ day, date }) => (date < from ? recorded(date) : layout.days[day].length > 0))) return [];
-  const held = days.every(({ day, date }) => (date < from ? true : layout.days[day].some((session) => session.held === true)));
+  if (!days.every(({ day, date }) => (date <= input.today && recorded(date)) || (date >= from && layout.days[day].length > 0))) return [];
+  const held = days.every(({ day, date }) => (date <= input.today && recorded(date)) || layout.days[day].some((session) => session.held === true));
   return [{ id: "rest-day", held, text: "Every day this week has a session, so there's no day off. I usually leave at least one." }];
 }
 
@@ -352,9 +351,8 @@ function fallingLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding
 
 export function weekComparison(layout: WeekLayout, history: readonly HistorySession[], today: string) {
   if (!history.length) return null;
-  const from = startOf(layout.weekStart, today);
   const laid = Object.values(layout.days).flat().reduce((sum, session) => session.modality === "mobility" ? sum : sum + session.minutes, 0);
-  const total = minutesIn(history, layout.weekStart, from) + laid;
+  const total = minutesIn(history, layout.weekStart, addDaysToYmd(today, 1)) + laid;
   const before = priorWeeks(history, layout.weekStart, WEEK_RISE_WEEKS);
   const biggest = Math.max(...before);
   const first = history.reduce((earliest, entry) => (entry.day < earliest ? entry.day : earliest), history[0]!.day);

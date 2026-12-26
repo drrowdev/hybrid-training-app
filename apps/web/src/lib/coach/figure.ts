@@ -156,13 +156,13 @@ export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "s
   }
   // A claim stands or falls as a whole. Never keep the surrounding
   // advice, evidence or reference cost of a line we could not substantiate.
-  function tryRender(text: string, field: string) {
-    if (text.length > EXPLANATION_CHARS) return undefined;
+  function tryRender(text: string, field: string, limit = EXPLANATION_CHARS) {
+    if (text.length > limit) return undefined;
     const stage = stageOf(field);
     const count = counts.get(stage) ?? 0;
     const before = errors.length;
     const size = evidence.length;
-    const expanded = render(text, field, EXPLANATION_CHARS);
+    const expanded = render(text, field, limit);
     if (errors.length === before) return expanded;
     errors.length = before;
     evidence.length = size;

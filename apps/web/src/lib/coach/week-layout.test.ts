@@ -93,7 +93,7 @@ describe("reading the coach's answer as a layout", () => {
   });
 
   it("reports an answer that is not a layout, and repairs nothing", () => {
-    for (const text of ["no layout here", "{not json}", "[1]", JSON.stringify({ reasons: [] }), JSON.stringify({ days: [] }), JSON.stringify({ days: { Mon: "rest" } }), JSON.stringify({ days: { Mon: [{ modality: "run", minutes: 30, intensity: "easy" }] } }), JSON.stringify({ days: {}, reasons: "because" }), JSON.stringify({ days: {}, reasons: [1] })]) {
+    for (const text of ["no layout here", "{not json}", "[1]", JSON.stringify({ reasons: [] }), JSON.stringify({ days: [] }), JSON.stringify({ days: { Mon: "rest" } }), JSON.stringify({ days: { Mon: [{ modality: "run", minutes: 30, intensity: "easy" }] } })]) {
       expect(parseWeekLayout(text), text).toHaveProperty("errors");
     }
   });
@@ -114,8 +114,37 @@ describe("reading the coach's answer as a layout", () => {
     const read = parseWeekLayout(answer(week(), [long, ...Array.from({ length: 8 }, (_, index) => `Reason ${index}.`), "   "]));
     expect(MAX_REASONS_KEPT).toBe(3);
     expect("draft" in read && read.draft.reasons).toHaveLength(3);
-    expect("draft" in read && read.draft.reasons[0]).toHaveLength(MAX_REASON_CHARS);
+    expect("draft" in read && read.draft.reasons).toEqual(["Reason 0.", "Reason 1.", "Reason 2."]);
     expect(parseWeekLayout(JSON.stringify({ days: week() }))).toMatchObject({ draft: { reasons: [] } });
+  });
+
+  it("DC-K4: drops only optional ungrounded claims and keeps required explanations and workout conditions strict", () => {
+    const brief = weekLayoutBrief({ head, weekStart: WEEK, today: WEEK, unavailable: [], sessionLimits: [] });
+    const read = parseWeekLayout(JSON.stringify({ days: week(), reasons: [1, "{{invalid}}", "Allow for {{strengthPlan0}}."],
+      departures: [{ guideline: "long-run", why: "{{runPlan0}} {{missing}}" }, { guideline: "week-rise", why: "Review {{runPlan0}}." }] }), brief);
+    if ("errors" in read) throw new Error(read.errors.join());
+    expect(read.draft.evidence?.map(({ field }) => field)).toEqual(["reasons.0", "departures.0.why"]);
+    expect(read.draft.departures).toMatchObject([{ guideline: "week-rise" }]);
+    expect(checkLayout(read.draft, facts({ explain: true })).ok).toBe(true);
+    expect(checkLayout(drafted(week(), "Reduce intensity."), facts({ explain: true })).ok).toBe(true);
+    const malformed = { explanation: "unreadable" };
+    expect(checkLayout(drafted(week(), malformed), facts()).ok).toBe(true);
+    expect(checkLayout(drafted(week(), malformed), facts({ explain: true })).ok).toBe(false);
+    expect(checkLayout(drafted({}, [1]), facts()).ok).toBe(false);
+    expect(parseWeekLayout(answer({ Tue: [{ ...session("run", 40), note: ["Only if comfortable."] }] }))).toHaveProperty("errors");
+  });
+
+  it("keeps the race link and its evidence ahead of excess reasons, but never an unsupported race claim", () => {
+    const brief = weekLayoutBrief({ head, weekStart: WEEK, today: WEEK, unavailable: [], sessionLimits: [], reviewRace: true });
+    const read = (why: string) => parseWeekLayout(JSON.stringify({ days: week(), reasons: ["First.", "Second.", "{{strengthPlan0}}"],
+      raceApplication: { day: "Wed", title: "run session", why } }), brief);
+    const parsed = read("Use {{runPlan0}} for rhythm.");
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    const saved = layoutOf({ ...parsed.draft, weekStart: WEEK });
+    expect(saved?.reasons).toEqual(["First.", "Second.", expect.stringContaining("for rhythm.")]);
+    expect(saved?.evidence).toMatchObject([{ field: "raceApplication.why", metric: "runPlan0" }]);
+    expect(saved?.racePractice).toMatchObject({ day: "Wed", title: "run session" });
+    expect(read("{{missing}}")).toHaveProperty("errors");
   });
 });
 
@@ -287,6 +316,9 @@ describe("what a layout is held to", () => {
       shows(overLimit[0], "Tuesday", 45, 30);
       expect(layoutFits(planned, head, absent, "2027-01-17")).toBe(false);
       expect(layoutFits(planned, head, limited, "2027-01-17")).toBe(false);
+      const future = { ...intake, sessionLimits: [{ ...limited.sessionLimits[0]!, from: "2027-01-20", until: "2027-01-22" }] };
+      expect(layoutFits(planned, head, future, "2027-01-17")).toBe(true);
+      expect(layoutConflicts(planned, head, future, "2027-01-17")).toEqual([]);
       // A swim the coach wrote on the same day goes stale instead, since it can be written again somewhere else.
       const own = (checkLayout(drafted(week({ Tue: [session("swim", 40, "easy")] })), facts()) as { layout: WeekLayout }).layout;
       expect(layoutFits(own, head, absent, "2027-01-17")).toBe(false);

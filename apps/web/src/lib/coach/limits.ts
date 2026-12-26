@@ -1,4 +1,4 @@
-import { addDaysISO } from "@hta/domain";
+import { addDaysISO, isISODate } from "@hta/domain";
 import type { Day, Modality } from "./plan-eval";
 import { DAYS } from "./plan-eval";
 import type { Trigger } from "./triggers";
@@ -11,7 +11,7 @@ const live = (entry: Row, today: string) => entry["until"] === undefined || (typ
 const MODALITY_NAMES: readonly string[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 
 /** The longest a session of a kind may be, on the days it applies to (every day when none are named): what the athlete has told the coach they can spend. */
-export type SessionLimit = { modality: Modality; maxMinutes: number; days?: Day[] };
+export type SessionLimit = { modality: Modality; maxMinutes: number; days?: Day[]; from?: string; until?: string };
 
 /** The session limits the athlete has told the coach that are still in force, from `sessionLimits`. */
 export function sessionLimitsFromIntake(intake: Row, today: string): SessionLimit[] {
@@ -20,15 +20,21 @@ export function sessionLimitsFromIntake(intake: Row, today: string): SessionLimi
     if (!isRow(entry) || !reported(entry) || !live(entry, today)) continue;
     const minutes = entry["maxMinutes"];
     if (!MODALITY_NAMES.includes(entry["modality"] as string) || typeof minutes !== "number" || !(minutes > 0)) continue;
+    const { from, until } = entry;
+    if ((from !== undefined && (typeof from !== "string" || !isISODate(from))) ||
+      (until !== undefined && (typeof until !== "string" || !isISODate(until))) || (from && until && from > until)) continue;
     const days = Array.isArray(entry["days"]) ? DAYS.filter((day) => (entry["days"] as unknown[]).includes(day)) : [];
-    out.push({ modality: entry["modality"] as Modality, maxMinutes: minutes, ...(days.length > 0 && days.length < 7 ? { days } : {}) });
+    out.push({ modality: entry["modality"] as Modality, maxMinutes: minutes, ...(days.length > 0 && days.length < 7 ? { days } : {}),
+      ...(from && { from }), ...(until && { until }) });
   }
   return out;
 }
 
-/** The limit on a session of a kind on a day: the tightest of those that apply, or null when none does. */
-export function limitOn(limits: readonly SessionLimit[], modality: Modality, day: Day): number | null {
-  const applying = limits.filter((limit) => limit.modality === modality && (limit.days === undefined || limit.days.includes(day))).map((limit) => limit.maxMinutes);
+/** Without a calendar date (e.g. the season-wide ride cap), only permanent limits apply. */
+export function limitOn(limits: readonly SessionLimit[], modality: Modality, day: Day, date?: string): number | null {
+  const applying = limits.filter((limit) => limit.modality === modality && (limit.days === undefined || limit.days.includes(day))
+    && (!limit.from || (date !== undefined && date >= limit.from))
+    && (!limit.until || (date !== undefined && date <= limit.until))).map((limit) => limit.maxMinutes);
   return applying.length > 0 ? Math.min(...applying) : null;
 }
 
@@ -73,8 +79,8 @@ export function describeAbsence(entry: Unavailable): string {
   return `${entry.modality ?? "any training"} from ${entry.from} until ${entry.until}`;
 }
 
-export function describeWindow(entry: { from?: unknown; until?: unknown }): string {
-  return `${typeof entry.from === "string" ? ` from ${entry.from}` : ""}${typeof entry.until === "string" ? ` until ${entry.until}` : ""}`;
+export function describeWindow(entry: { from?: unknown; until?: unknown }, day = (date: string) => date): string {
+  return `${typeof entry.from === "string" ? ` from ${day(entry.from)}` : ""}${typeof entry.until === "string" ? ` until ${day(entry.until)}` : ""}`;
 }
 
 /**
@@ -114,5 +120,5 @@ export function unavailableShare(unavailable: readonly Unavailable[], modality: 
 /** What an athlete's statements of this kind are, in words, for the plain record the coach reads. */
 export function describeLimit(limit: SessionLimit): string {
   const days = limit.days ? ` on ${limit.days.join(", ")}` : "";
-  return `a ${limit.modality} session of at most ${limit.maxMinutes} minutes${days}`;
+  return `a ${limit.modality} session of at most ${limit.maxMinutes} minutes${days}${describeWindow(limit)}`;
 }

@@ -6,7 +6,7 @@ import type { RoadmapState } from "./coach-state";
 import { courseText, eventName, TRI_LABEL, withOngoingGoals } from "./events";
 import { injuryName, type ActiveInjury } from "./injuries";
 import { commitmentListFromIntake, isExternallyProgrammed, notesFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
-import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { avoidFromIntake, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { seasonInputOf } from "./page-model";
 import { planningHorizon, rangeLabel } from "./planning-horizon";
 import { DAYS, type Day } from "./plan-eval";
@@ -251,9 +251,11 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   else time.push({ id: "weekly", label: "Weekly time", value: null, basis: head.facts.maxWeeklyMinutes ? `Planned at ${hoursOf(head.facts.maxWeeklyMinutes)}` : null, edit: { kind: "weekly", hours: null } });
   for (const limit of sessionLimitsFromIntake(intake, today)) {
     const days = limit.days ?? [];
+    const window = { ...(limit.from && { from: limit.from }), ...(limit.until && { until: limit.until }) };
+    const dates = limit.from || limit.until ? `-${limit.from ?? ""}-${limit.until ?? ""}` : "";
     time.push({
-      id: `limit-${limit.modality}${days.length > 0 ? `-${days.join("")}` : ""}`, label: "Session length", value: `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${days.length > 0 ? ` on ${days.join(", ")}` : ""}`, basis: "You told it",
-      edit: { kind: "limit", modality: limit.modality, maxMinutes: limit.maxMinutes, days }, remove: { label: "Remove", tells: [{ kind: "clear-limit", modality: limit.modality, ...(days.length > 0 ? { days } : {}) }] },
+      id: `limit-${limit.modality}${days.length > 0 ? `-${days.join("")}` : ""}${dates}`, label: "Session length", value: `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${days.length > 0 ? ` on ${days.join(", ")}` : ""}${describeWindow(limit, day)}`, basis: "You told it",
+      edit: { kind: "limit", ...limit, days }, remove: { label: "Remove", tells: [{ kind: "clear-limit", modality: limit.modality, ...(days.length > 0 ? { days } : {}), ...window }] },
     });
   }
   const away = unavailableFromIntake(intake, today);

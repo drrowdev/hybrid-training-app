@@ -2367,6 +2367,24 @@ describe("applying a change the athlete was shown", () => {
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
   });
 
+  it("DC-K4: a chat limit retains its expiry through preview, approval and targeted removal", async () => {
+    const { deps, ask, store, replies } = await setup();
+    const limit = { kind: "session-limit", modality: "bike", maxMinutes: 35, until: "2027-01-20" } as const;
+    ask.mockResolvedValueOnce(answer(reading([limit])));
+    const proposalId = idOf(await tellRequest(deps, { text: "Keep rides to 35 minutes through Wednesday." }));
+    const proposal = await replies.proposal(proposalId);
+    expect(proposal?.tells).toEqual([limit]);
+    expect(proposal?.preview.lines[0]?.text).toContain("d:01-20");
+    expect((await store.state())!.intake.sessionLimits).toBeUndefined();
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    const state = (await store.state())!;
+    expect(state.intake.sessionLimits).toMatchObject([{ until: limit.until, maxMinutes: 35 }]);
+    expect(state.roadmap).toEqual(roadmap);
+    const cleared = await changeRequest(deps, { tells: [{ kind: "clear-limit", modality: "bike", until: limit.until }] });
+    expect(cleared.body.kind).toBe("applied");
+    expect((await store.state())!.intake.sessionLimits).toEqual([]);
+  });
+
   it("keeps the runs they told with what they told the coach and changes no week of the season, asking no model", async () => {
     const context = await setup();
     const told = [{ date: "2027-01-20", text: "2 km conversational, 6 \u00d7 400 m repeats" }, { date: "2027-01-23", text: "9 km conversational" }];
