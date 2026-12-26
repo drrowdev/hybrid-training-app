@@ -1,4 +1,4 @@
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, ymdToUtc } from "../dates";
 import { localDate, type EffortModality } from "./effort-facts";
 import { classifyActivity, type WatchRule } from "./garmin-modality";
 import { watchLinks } from "./load-fusion";
@@ -43,13 +43,14 @@ const rated = (session: Row): boolean => {
  * (`marked`). At most `limit`. Pure: `activities` are the watch's rows, `sessions`, `cardio` and `sets` the athlete's app rows that the application links to them.
  */
 export function effortAsks(input: {
-  activities: readonly unknown[]; sessions: readonly unknown[]; cardio: readonly unknown[]; sets: readonly unknown[];
+  activities: readonly unknown[]; sessions: readonly unknown[]; cardio: readonly unknown[]; sets: readonly unknown[]; planned?: readonly unknown[];
   marked: ReadonlySet<string>; timeZone: string; today: string; rules?: readonly WatchRule[]; limit?: number;
 }): EffortAsk[] {
   const from = addDaysToYmd(input.today, -EFFORT_ASK_DAYS);
   const activities = input.activities.filter(isRow);
   const links = watchLinks({
-    exported_at: `${addDaysToYmd(input.today, 1)}T00:00:00Z`, profile: { timezone: input.timeZone },
+    exported_at: ymdToUtc(addDaysToYmd(input.today, 1), input.timeZone).toISOString(), profile: { timezone: input.timeZone },
+    planned_sessions: input.planned,
     sessions: input.sessions.filter(isRow), cardio_logs: input.cardio.filter(isRow), set_logs: input.sets.filter(isRow), garmin_activities: activities,
   }, input.rules);
   const out: EffortAsk[] = [];

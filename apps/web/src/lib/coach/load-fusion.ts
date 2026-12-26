@@ -92,7 +92,7 @@ const OVERLAP_SAME_SESSION = 0.5;
  * whose time is only when it was logged (a workout the coach saved before the watch synced, or one logged after) and the one watch activity of the same sport on the same day that is not linked yet and whose length is within
  * {@link SAME_ACTIVITY_DURATION_RATIO} of it; the closest lengths pair first, and a session and an activity pair once. Pure, on the same export the coach summary reads.
  */
-export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[]): WatchLinks {
+export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[], pendingRunCutoffs: readonly number[] = []): WatchLinks {
   const timeZone = profileTimeZone(raw);
   const window = SAME_SESSION_MINUTES * 60_000;
   const until = Date.parse(text(raw, "exported_at") ?? "");
@@ -103,6 +103,17 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   const linkedActivities = new Set<Row>();
   const sessionOf = new Map<Row, Row>();
   const sessionByKey = new Map(sessions.map((session, index) => [sessionKey(session, index), session] as const));
+  const matchAfter = new Map<string, number>();
+  const runCutoffs = [...pendingRunCutoffs];
+  for (const plan of rowsOf(raw.planned_sessions)) {
+    const coach = isRow(plan.prescription) && isRow(plan.prescription.meta) ? plan.prescription.meta.coachSession : null;
+    if (plan.deleted_at != null || plan.skipped_at != null || !isRow(coach) || coach.modality !== "run" || !coach.matchAfter) continue;
+    const after = Date.parse(text(coach, "matchAfter") ?? "");
+    if (!Number.isFinite(after)) continue;
+    runCutoffs.push(after);
+    const id = text(plan, "completed_session_id");
+    if (id) matchAfter.set(id, after);
+  }
 
   const watchStarts = activities.map((activity) => Date.parse(text(activity, "started_at")!));
   // Match existing app sessions by the original recording. A corrected sport
@@ -166,7 +177,16 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     });
   });
   candidates.sort((a, b) => Number(b.sameSport) - Number(a.sameSport) || a.apart - b.apart || a.durationGap - b.durationGap || a.key.localeCompare(b.key));
-  for (const { key, activity } of candidates) pair(key, activity);
+  // Explicit links above win, but a guessed pair cannot cross an additional run's confirmation.
+  const eligible = (key: string, activity: Row) => {
+    if (!runCutoffs.length) return true;
+    const session = sessionByKey.get(key)!;
+    if (cardioSport.get(key) !== "run") return true;
+    const start = Date.parse(text(activity, "started_at")!);
+    const completed = Date.parse(text(session, "completed_at")!);
+    return start > (matchAfter.get(key) ?? -Infinity) && !runCutoffs.some((cutoff) => completed <= cutoff && cutoff < start);
+  };
+  for (const { key, activity } of candidates) if (eligible(key, activity)) pair(key, activity);
 
   const pairs: { key: string; activity: Row; ratio: number }[] = [];
   for (const { key, performedAt, sport, seconds: ownSeconds } of solo) {
@@ -174,6 +194,7 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     const day = localDate(performedAt, timeZone);
     for (const activity of byDay.get(day) ?? []) {
       const startedAt = text(activity, "started_at")!;
+      if (!eligible(key, activity)) continue;
       const seconds = num(activity, "duration_s")!;
       if (linkedActivities.has(activity) || classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone) !== sport) continue;
       const ratio = Math.max(seconds, ownSeconds) / Math.min(seconds, ownSeconds);

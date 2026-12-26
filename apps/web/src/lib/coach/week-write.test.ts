@@ -90,7 +90,8 @@ it.each(["watch", "app", "paired"])("DC-K4: confirm a second run after logging t
   const match = () => matchWatch({ planned: [planned], raw, linked: new Set(), rejected: new Set() });
   expect(match()).toEqual([]);
   raw.exported_at = `${FIRST}T20:00:00Z`;
-  raw.garmin_activities.push({ garmin_activity_id: 53, sport: "running", started_at: `${FIRST}T18:00:00Z`, duration_s: 1200 });
+  // The second run can be the same length as the first, even across devices.
+  raw.garmin_activities.push({ garmin_activity_id: 53, sport: "running", started_at: `${FIRST}T18:00:00Z`, duration_s: 2100 });
   expect(match()).toMatchObject([{ by: { source: "activity", activityId: 53 } }]);
 });
 

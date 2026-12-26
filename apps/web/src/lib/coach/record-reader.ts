@@ -37,7 +37,7 @@ export async function readRecord(own: SupabaseClient, userId: string, from: stri
   const [cardio, sets, linked, trashed] = await Promise.all([
     sessionIds.length > 0 ? own.from("cardio_logs").select("session_id, modality, duration_sec, distance_km, avg_hr_bpm, strava_activity_id, external_source").in("session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
     sessionIds.length > 0 ? own.from("set_logs").select("session_id, movement_id, weight_kg, external_load_kg, reps, set_kind, skipped, duration_sec, created_at").in("session_id", sessionIds).order("created_at", { ascending: true }).limit(READ_LIMIT * 10) : Promise.resolve({ data: [] as Row[], error: null }),
-    sessionIds.length > 0 ? own.from("planned_sessions").select("completed_session_id").eq("user_id", userId).in("completed_session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
+    sessionIds.length > 0 ? own.from("planned_sessions").select("completed_session_id, prescription").eq("user_id", userId).in("completed_session_id", sessionIds) : Promise.resolve({ data: [] as Row[], error: null }),
     activityIds.length > 0 ? own.from("sessions").select("id").eq("user_id", userId).not("deleted_at", "is", null).in("id", activityIds.map(watchSessionIdOf)) : Promise.resolve({ data: [] as Row[], error: null }),
   ]);
   if (cardio.error || sets.error || linked.error || trashed.error) return null;
@@ -53,6 +53,7 @@ export async function readRecord(own: SupabaseClient, userId: string, from: stri
   return {
     raw: {
       exported_at: now.toISOString(), profile: { timezone },
+      planned_sessions: linked.data ?? [],
       sessions: (sessions.data ?? []).filter((row) => !stravaLogged.has(String(row.id))), cardio_logs: cardio.data ?? [],
       set_logs: (sets.data ?? []).map((row) => ({ ...row, movement: { slug: slugOf.get(String(row.movement_id)) ?? null } })),
       garmin_activities: (activities.data ?? []).map((row) => ({ ...row, garmin_activity_id: Number(row.garmin_activity_id) })),

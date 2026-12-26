@@ -55,7 +55,10 @@ preserved calendar slots are not new Coach runs.
 
 Only a run explicitly added after an earlier one carries the confirmation
 time in its prescription. Automatic matching must not mark that new run
-done using the earlier activity. Ordinary workouts and historical entries
+done using the earlier activity. When one run is logged in the app and
+the other on the watch, similar durations cannot merge them across that
+confirmation or transfer an effort rating. Explicit recording links still
+take precedence. Ordinary workouts and historical entries
 remain matchable as before. When filling in past days, read from local
 midnight on Monday, which can fall on Sunday in UTC.
 

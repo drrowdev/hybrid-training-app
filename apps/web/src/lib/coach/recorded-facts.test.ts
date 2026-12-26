@@ -3,6 +3,9 @@ import type { DoneExercise } from "./done-before";
 import { partOfExercise, recordedOf } from "./recorded-facts";
 import { fakeClient } from "./fake-client";
 import { readRecord } from "./record-reader";
+import { matchWriter } from "./watch-match-writer";
+import { fakeWorkoutWriter } from "./workout-fake";
+import { matchWatch } from "./watch-match";
 
 type Row = Record<string, unknown>;
 const raw = (over: Row = {}): Row => ({ exported_at: "2027-01-21T10:00:00Z", profile: { timezone: "UTC" }, sessions: [], set_logs: [], cardio_logs: [], garmin_activities: [], ...over });
@@ -39,6 +42,26 @@ describe("what the athlete did on the days of the week that have gone", () => {
       { kind: "cardio", date: "2027-01-18", modality: "bike", minutes: 60, title: "Cycling" },
       { kind: "cardio", date: "2027-01-19", modality: "run", minutes: 32, title: "Running" },
     ]);
+  });
+
+  it("DC-K4: both calendar readers keep the morning activity after a separate evening run was linked", async () => {
+    const user_id = "owner";
+    const now = new Date(`${TODAY}T12:00:00Z`);
+    const { client } = fakeClient({
+      profiles: [{ id: user_id, timezone: "UTC" }], set_logs: [],
+      sessions: [{ ...session("evening", `${WEEK}T18:30:00Z`, { duration_min: 30 }), user_id }],
+      cardio_logs: [{ session_id: "evening", modality: "run", duration_sec: 1800 }],
+      garmin_activities: [{ ...activity(95, MON), user_id }],
+      planned_sessions: [{ user_id, completed_session_id: "evening", prescription: {
+        meta: { coachSession: { modality: "run", matchAfter: `${WEEK}T14:00:00Z` } },
+      } }],
+    });
+    const record = await readRecord(client, user_id, WEEK, now);
+    const facts = await matchWriter(client, user_id, fakeWorkoutWriter().writer).facts(WEEK, now);
+    if (!record || !facts) throw new Error("Record unavailable");
+    expect(recordedOf(record.raw, undefined, WEEK, TODAY, record)).toMatchObject([{ date: WEEK, modality: "run", minutes: 32 }]);
+    expect(matchWatch({ ...facts, planned: [{ id: "morning", title: "Run", date: WEEK, kind: "run", modality: "run",
+      minutes: 30, movementId: null, partIndex: 0 }] })).toMatchObject([{ by: { source: "activity", activityId: 95 } }]);
   });
 
   it("lists two runs of one day as two", () => {

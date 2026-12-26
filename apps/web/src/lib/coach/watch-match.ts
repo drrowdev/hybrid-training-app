@@ -99,12 +99,13 @@ export function matchWatch(input: { planned: readonly PlannedCardio[]; raw: Row;
     candidates.push({ kind: session.sport, day: localDate(session.performedAt, zone), minutes: session.seconds / 60, start: Date.parse(session.performedAt), by: { source: "session", sessionId: session.id } });
   }
   // An activity that is already one of the athlete's sessions is that session, and is a candidate through it.
-  const covered = watchLinks(raw, rules).activities;
+  const covered = watchLinks(raw, rules, planned.flatMap((plan) => plan.kind === "run" && plan.matchAfter !== undefined ? [plan.matchAfter] : [])).activities;
+  const until = Date.parse(text(raw, "exported_at") ?? "");
   for (const activity of rowsOf(raw["garmin_activities"])) {
     const id = num(activity, "garmin_activity_id");
     const startedAt = text(activity, "started_at");
     const seconds = num(activity, "duration_s");
-    if (covered.has(activity) || id === null || input.rejected.has(id) || !startedAt || seconds === null || seconds <= 0 || Number.isNaN(Date.parse(startedAt))) continue;
+    if (covered.has(activity) || id === null || input.rejected.has(id) || !startedAt || seconds === null || seconds <= 0 || !(Date.parse(startedAt) <= until)) continue;
     const kind = classifyActivity(text(activity, "sport") ?? "", startedAt, rules, zone, id);
     const distance = num(activity, "distance_m");
     candidates.push({

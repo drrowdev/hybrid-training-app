@@ -7551,3 +7551,13 @@ actual schedule payload that earlier watch, app and paired runs no longer
 match the new entry and a later run does. Compared the first local Monday
 with the full export in Helsinki, UTC and Los Angeles; a UTC-only cutoff
 previously lost the first two Helsinki sessions.
+
+## [2026-12-26] evidence | Two runs, one recorded on each device
+
+DC-K4, ADR 0093. Changing just the second watch run to the length of
+the first app run hid it from automatic matching. In the reverse order,
+an evening app rating could suppress the morning watch question. Verified
+both directions against a confirmed additional run, the same records
+without that confirmation, and late logging. Also checked that a future
+watch start cannot complete a run and an evening in Los Angeles does not
+prompt for an effort already logged after UTC midnight.
