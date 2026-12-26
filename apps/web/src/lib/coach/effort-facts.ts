@@ -1,4 +1,4 @@
-import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { addDaysToYmd, mondayOfYmd, ymdInTimezone } from "../dates";
 import { classifyActivity, type WatchRule } from "./garmin-modality";
 
 type Row = Record<string, unknown>;
@@ -43,7 +43,7 @@ type Session = { date: string; modality: EffortModality; minutes: number; load: 
 
 /** The athlete's own calendar date of an instant, so that a session after midnight where they live is on that day and not on the day before in UTC. */
 export function localDate(startedAt: string, timeZone: string): string {
-  try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(startedAt)); } catch { return startedAt.slice(0, 10); }
+  try { return ymdInTimezone(new Date(startedAt), timeZone); } catch { return startedAt.slice(0, 10); }
 }
 
 /** The time zone the profile holds, UTC when it holds none. */

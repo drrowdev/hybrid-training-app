@@ -7474,3 +7474,14 @@ Keep both the session and interval cues in the structured run or ride.
 Recompiled eight runs with unchanged intervals. Verified the conditional
 run in the Today and logger components at 375 and 1280 pixels. This shows
 a change in instructions, not a difference in scheduled volume.
+
+## [2026-12-26] evidence | Coach calendar conversion under load
+
+Hosted web tests repeatedly terminated without an assertion. The new
+running evidence also reads local dates for each activity. Reuse the
+central calendar formatter for consecutive dates in the same zone; never
+cache an athlete's dates. In the same eight-file Linux Vitest run with
+four CPUs, no cache and a 4096 MiB Node heap, GNU time reported maximum
+RSS of 6,809,368 KiB before and 418,668 KiB after, with elapsed time
+56.44 s and 18.01 s respectively. Both runs passed. These are local
+measurements, not proof of why the hosted jobs received SIGTERM.

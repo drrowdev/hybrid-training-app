@@ -26,6 +26,10 @@
  *     but the input/output are tz-agnostic strings.
  */
 
+// Coach exports convert thousands of instants in the same zone. Reuse one
+// formatter rather than allocating native ICU state per activity.
+let calendar: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 /**
  * Format a Date as YYYY-MM-DD in the given IANA timezone.
  *
@@ -34,12 +38,15 @@
  * the implementation handles arbitrary IANA zones and DST correctly.
  */
 export function ymdInTimezone(date: Date, tz: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  if (!calendar || calendar.zone !== tz) {
+    calendar = { zone: tz, formatter: new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }) };
+  }
+  return calendar.formatter.format(date);
 }
 
 /**
