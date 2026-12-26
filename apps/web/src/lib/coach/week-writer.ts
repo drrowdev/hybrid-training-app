@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { assertCatalogMovementAllowed, deriveLimitationsContext } from "../planner/limitations-context";
 import { CATALOG_SELECT, toCatalogMovement, type DbMovement } from "../planner/picker-catalog";
-import { commitTrainingSchedule, loadTrainingSchedule, scheduleRequestId, type ScheduleReview } from "../schedule/storage";
+import { commitTrainingSchedule, loadTrainingSchedule, scheduleInputHash, scheduleRequestId, type ScheduleReview } from "../schedule/storage";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { COACH_PROGRAM_ID } from "./coach-program";
 import { slugsOfParts } from "./layout-detail";
@@ -46,7 +46,7 @@ const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.
  * stops it from being written at all, such as an account the independent programs do not cover, leaves the week open for retry.
  */
 export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & WeekRemover {
-  async function run({ proposalId, layout, today, confirm, rules, now, reviewed }: Parameters<WeekWriter["write"]>[0], preflight: boolean): Promise<WeekWriteOutcome | WeekPreflight> {
+  async function run({ proposalId, layout, today, confirm, rules, now, reviewed, completedRuns }: Parameters<WeekWriter["write"]>[0], preflight: boolean): Promise<WeekWriteOutcome | WeekPreflight> {
       try {
         if (layout.movementReview) return { status: "failed" };
         const requestId = scheduleRequestId({ kind: "coach-week", proposalId });
@@ -112,20 +112,27 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & We
         // A day that has gone holds a row for the session that was done on it, so that session is what that row overlaps: only the days still to come are put to the athlete.
         const advice = trainingScheduleAdvice(snapshot.entries, plan.insertions.map((row) => row.date),
           target ? { source: "primary", programId: target.id, retainExistingOverlaps: coach !== null } : undefined);
-        const ahead = advice.overlaps.filter((entry) => entry.date >= today);
+        const runs = plan.insertions.some(({ date, prescription }) => date === today && prescription.meta?.coachSession?.modality === "run")
+          ? completedRuns ?? [] : [];
+        const ahead = advice.overlaps.filter((entry) => entry.date >= today && !runs.some((run) =>
+          (entry.source === "session" && entry.id === run.sessionId) || (entry.source === "primary" && entry.id === run.plannedId)));
         // A linked import changes the revision. Carry confirmation across only the expected swim changes, never a different replacement or another overlap.
         const linked = DAYS.flatMap((day, index) => layout.days[day].filter((session) => session.setBy === "swim_plan")
           .map((session) => ({ date: addDaysToYmd(layout.weekStart, index), title: session.title })))
           .filter((swim) => plan.insertions.some((row) => row.date === swim.date));
         const others = ahead.filter((entry) => entry.source !== "swim" || !linked.some((swim) => swim.date === entry.date));
-        const overlaps = preflight ? [...others, ...linked] : ahead;
+        const overlaps = [...(preflight ? [...others, ...linked] : ahead),
+          ...runs.map((run) => ({ date: today, title: `${run.minutes} min run already logged` }))];
         const replaces = target && !coach ? target : null;
-        const scope = JSON.stringify({ replaces: replaces?.id, others, linked });
+        const scope = JSON.stringify({ replaces: replaces?.id, others, linked, runs });
+        // The schedule revision alone doesn't change when a watch run arrives.
+        // Bind the confirmation to both, but keep the database's own revision for commit.
+        const revision = runs.length ? scheduleInputHash([snapshot.revision, proposalId, today, runs]).slice(0, 32) : snapshot.revision;
         const needsReview = replaces !== null || overlaps.length > 0;
-        const confirmed = (confirm?.revision === snapshot.revision || reviewed === scope) && (!replaces || confirm?.replaceBlockId === replaces.id) && (overlaps.length === 0 || confirm?.acceptOverlap === true);
+        const confirmed = (confirm?.revision === revision || reviewed === scope) && (!replaces || confirm?.replaceBlockId === replaces.id) && (overlaps.length === 0 || confirm?.acceptOverlap === true);
         if (needsReview && !confirmed) {
           return {
-            status: "review", revision: snapshot.revision, replaces: replaces ? replaces.notes ?? "Current program" : null, replacesBlockId: replaces?.id ?? null,
+            status: "review", revision, replaces: replaces ? replaces.notes ?? "Current program" : null, replacesBlockId: replaces?.id ?? null,
             overlaps: overlaps.map((entry) => ({ date: entry.date, title: entry.title })),
           };
         }

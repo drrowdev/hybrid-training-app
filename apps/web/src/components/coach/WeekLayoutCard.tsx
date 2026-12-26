@@ -159,7 +159,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
             {review.replaces && <p data-testid="coach-layout-replaces">This replaces your current program, {review.replaces}.</p>}
             {review.overlaps.length > 0 && (
               <>
-                <p>Already planned on these days:</p>
+                <p>Other workouts on these days:</p>
                 <ul>{review.overlaps.map((entry, i) => <li key={i} data-testid="coach-layout-overlap">{labelOf(entry.date)} · {entry.title}</li>)}</ul>
               </>
             )}

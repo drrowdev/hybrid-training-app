@@ -20,7 +20,7 @@ import { movedRunDays, toldRunsInWeek, toldRunsOf } from "./told-runs";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { coachSessionOf } from "./done-detail";
-import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualSessionsOf, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, runsOn, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { doneBeforeOf } from "./done-before";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
@@ -256,8 +256,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone, { planningWeek: weekStart, state });
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
   const past = livedSoFar(sessions, weekStart, today, raw);
-  const todayRuns = externalRuns || today < weekStart ? [] : livedSoFar(
-    sessions.filter((s) => s.day === today && s.modality === "run"), today, addDaysToYmd(today, 1), raw);
+  const todayRuns = externalRuns || today < weekStart ? [] : livedSoFar(runsOn(sessions, today), today, addDaysToYmd(today, 1), raw);
   const doneSoFar = [...past, ...todayRuns];
   const soFar = past.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   const remaining = remainingPlan(week.minutes, doneSoFar);

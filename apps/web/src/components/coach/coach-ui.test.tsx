@@ -477,7 +477,7 @@ describe("WeekLayoutCard", () => {
     const date = base.days[1]!.date;
     const replacing = card("open", { review: { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [{ date, title: "Easy swim" }] } });
     expect(replacing).toContain("This replaces your current program, Hybrid block.");
-    expect(replacing).toContain("Already planned on these days:");
+    expect(replacing).toContain('data-testid="coach-layout-overlap"');
     expect(replacing).toContain(`${base.days[1]!.dateLabel} · Easy swim`);
     expect(replacing).toContain('data-testid="coach-layout-confirm"');
     expect(replacing).toContain("Replace and add");

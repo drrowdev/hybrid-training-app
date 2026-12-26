@@ -45,6 +45,14 @@ intervals are not evidence that the athlete completed them. A run logged
 today counts against the remaining work and time, without being copied into
 the record of elapsed days.
 
+At acceptance, check the current export again for runs on the athlete's
+local day. A watch activity can arrive without a calendar revision. If
+another Coach run would actually be inserted today, show the completed
+run in the existing overlap review. Its confirmation covers the observed
+runs and schedule together. The database commit still checks its own
+schedule revision. Explicit double runs remain possible; outside runs and
+preserved calendar slots are not new Coach runs.
+
 For an app workout, the total distance and pace require a distance on
 every block. A watch run's recorded duration counts toward weekly work;
 its moving time, when available, can give a different pace in session

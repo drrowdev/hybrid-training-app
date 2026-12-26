@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeClient } from "./fake-client";
 import { weekWriter } from "./week-writer";
+import { coachStore } from "./coach-store";
+import { replyStore } from "./reply-store";
+import { applyRequest } from "./reply-request";
+import { intake, roadmap } from "./reply-fixtures";
+import { headOf } from "./accepted-roadmap";
+import { weekBasisOf } from "./week-layout";
 import { weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
@@ -30,6 +36,53 @@ const planOf = (decision: ReturnType<typeof planWeekWrite>) => {
   if (decision.status !== "plan") throw new Error(`not a plan: ${decision.status}`);
   return decision.plan;
 };
+
+it.each(["watch", "app", "paired"])("DC-K4: confirm a second run after logging today's run since the draft (%s)", async (source) => {
+  const user = "owner";
+  const { client } = fakeClient();
+  const store = coachStore(client, user);
+  const replies = replyStore(client, client, user);
+  await store.saveState({ shared: true, intake, roadmap });
+  const layout = week({ Mon: [{ title: "Easy run", modality: "run", intensity: "easy", minutes: 30,
+    parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: 1800 }] }] }] });
+  const { proposalId } = await replies.keepWeek({ layout, basis: weekBasisOf(headOf(roadmap.roadmap)), detail: true, warnings: [], costUsd: 0 });
+  const own = fakeClient({
+    engine_override_events: [], limitations: [], training_blocks: [],
+    movements: [{ user_id: null, id: "run", slug: "run-easy-z2", display_name: "Run", pattern: "cardio", metadata: { modality: "run" } }],
+  }).client;
+  const at = "2027-01-17T23:05:00Z"; // Monday in Helsinki.
+  const raw = { exported_at: `${FIRST}T16:00:00Z`, profile: { timezone: "Europe/Helsinki" },
+    sessions: source === "watch" ? [] : [{ id: "logged", performed_at: at, completed_at: `${FIRST}T00:00:00Z`, duration_min: 35 }],
+    cardio_logs: [{ session_id: "logged", modality: "run", duration_sec: 2100 }],
+    garmin_activities: source === "app" ? [] : [{ garmin_activity_id: 51, sport: "running", started_at: at, duration_s: 2100 }] };
+  const revision = "a".repeat(32);
+  const entries = source === "watch" ? [] : [{ date: FIRST, id: "logged", programId: null, source: "session", title: "Workout", state: "completed" }];
+  const commit = vi.fn();
+  Object.assign(own, { rpc: async (name: string, args: unknown) => {
+    if (name === "independent_programs_ready") return { data: true, error: null };
+    if (name === "training_schedule_snapshot") return { data: { revision, entries }, error: null };
+    if (name !== "independent_program_schedule_commit") throw new Error(name);
+    commit(args);
+    return { data: {}, error: null };
+  } });
+  const deps = { store, replies, today: FIRST, weeks: weekWriter(own, user), readExport: async () => ({ ok: true as const, payload: raw }) };
+  const apply = (token?: unknown) => applyRequest(deps, { proposalId, ...(token !== undefined && { confirm: { acceptOverlap: true, revision: token } }) });
+  const first = await apply();
+  expect(first.body).toMatchObject({ kind: "review", overlaps: [{ date: FIRST, title: expect.stringContaining("35") }] });
+  expect((await replies.weekProposal(proposalId))?.status).toBe("pending");
+  expect(commit).not.toHaveBeenCalled();
+  // A new watch activity does not change the database's schedule revision.
+  raw.garmin_activities.push({ garmin_activity_id: 52, sport: "running", started_at: `${FIRST}T13:00:00Z`, duration_s: 900 });
+  const changed = await apply(first.body.revision);
+  expect(changed.body.kind).toBe("review");
+  expect(changed.body.overlaps).toHaveLength(2);
+  expect(changed.body.revision).not.toBe(first.body.revision);
+  expect(commit).not.toHaveBeenCalled();
+  raw.garmin_activities.reverse();
+  expect((await apply(changed.body.revision)).body.kind).toBe("applied");
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(commit).toHaveBeenCalledWith(expect.objectContaining({ p_expected_revision: revision }));
+});
 
 it("preflights replacement and a linked swim overlap before either write, and rechecks unrelated changes", async () => {
   const user = "owner";

@@ -7532,3 +7532,13 @@ were lost. A new race leg now prompts one review when the proposed build
 weeks omit it. Verified an improved draft, an unchanged draft and an
 unreadable correction, plus a separate triathlon case. A remaining gap
 warns without prescribing a dose or claiming what the athlete can do.
+
+## [2026-12-26] evidence | A run logged after the week was proposed
+
+DC-K4, ADR 0093. With a synthetic calendar, accepting a pending run after
+a watch-only run wrote another run without confirmation. The writer now
+uses the latest app and watch records at acceptance. Verified one review
+for a paired run, renewed review for a new run despite an unchanged
+schedule revision, explicit confirmation, and preservation of an already
+touched slot. Checked cancel and confirm at 375 and 1280 pixels. No live
+workouts were read or written.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { fusedSessions, fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
-import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, runOverlaps, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
 import { weekToRows } from "./coach-program";
@@ -19,6 +19,15 @@ const layoutOf = (weekStart: string, days: Partial<Record<string, LayoutSession[
   weekStart, reasons, days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days } as WeekLayout["days"],
 });
 const accepted = layoutOf(LAST, { Mon: [sess("strength", 60)], Tue: [sess("swim", 40)], Wed: [sess("run", 45)], Thu: [sess("strength", 55)], Fri: [sess("run", 50)], Sat: [sess("swim", 40)], Sun: [sess("run", 30, "Easy run")] });
+
+it("DC-K4: reviews only a Coach run on the athlete's current day, not a placeholder or another week", () => {
+  const day = "2027-01-13";
+  const planned = (held: boolean) => layoutOf(LAST, { Wed: [{ ...sess("run", 45), ...(held && { held: true as const }) }] });
+  expect(runOverlaps(raw, planned(false), day, [])).toHaveLength(1);
+  expect(runOverlaps(raw, planned(true), day, [])).toEqual([]);
+  expect(runOverlaps(raw, planned(false), addDaysToYmd(day, -7), [])).toEqual([]);
+  expect(runOverlaps(raw, layoutOf(LAST, { Wed: [sess("bike", 45)] }), day, [])).toEqual([]);
+});
 
 it("DC-K4: an outside run reserves time without carrying Coach instructions into the review", () => {
   const held = { ...sess("run", 35), held: true as const, note: "Old condition", brick: true as const };

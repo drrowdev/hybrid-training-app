@@ -2,8 +2,8 @@ import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { DoneSession } from "./done-before";
 import { doneDetailOf, coachSessionOf, type CoachSession } from "./done-detail";
-import type { GarminModality } from "./garmin-modality";
-import type { FusedSession, FusedSource } from "./load-fusion";
+import type { GarminModality, WatchRule } from "./garmin-modality";
+import { fusedSessionsWithSources, type FusedSession, type FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession, type WeekLayout } from "./week-layout";
@@ -19,6 +19,25 @@ const count = (row: Row, key: string) => (typeof row[key] === "number" && Number
 export const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
 
 const dayOf = (date: string): Day => DAYS[isoWeekdayYmd(date)]!;
+
+export const runsOn = (sessions: readonly FusedSource[], date: string) =>
+  sessions.filter((s) => s.day === date && s.modality === "run" && s.minutes >= 0.5);
+
+/** A synced run may not have a calendar entry. Match any app copy by id,
+ * never by date alone: there may be another workout on that day. */
+export function runOverlaps(raw: Row, layout: WeekLayout, today: string, rules: readonly WatchRule[]) {
+  if (today < layout.weekStart || today > addDaysToYmd(layout.weekStart, 6) ||
+    !layout.days[dayOf(today)].some((s) => s.modality === "run" && !s.held)) return [];
+  const planned = rowsOf(raw.planned_sessions);
+  return runsOn(fusedSessionsWithSources(raw, rules), today).map(({ session, activity, minutes }) => {
+    const sessionId = session ? text(session, "id") : null;
+    const plan = sessionId && planned.find((row) => row.completed_session_id === sessionId && row.deleted_at == null);
+    return {
+      sessionId, plannedId: plan ? text(plan, "id") : null, minutes: Math.round(minutes),
+      startedAt: (activity && text(activity, "started_at")) ?? (session && text(session, "performed_at")) ?? "",
+    };
+  }).sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.minutes - b.minutes);
+}
 
 /** Minutes by day and kind, over the days from `from` to `to`, unrounded so that a week adds up as the weekly record adds it. */
 export function livedByDay(sessions: readonly FusedSession[], from: string, to: string): Map<string, Partial<Record<Modality, number>>> {
