@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { BlockRecord } from "./block-review";
-import { headOf } from "./accepted-roadmap";
+import { headOf, phasesFrom } from "./accepted-roadmap";
 import { blockWeeksOf, type Block } from "./block";
 import { weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
@@ -10,7 +10,7 @@ import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
 import { basisOf } from "./reply";
 import { intake, raw, roadmap, roadmapFor, withResponse } from "./reply-fixtures";
-import { applyRequest } from "./reply-request";
+import { applyRequest, changeRequest } from "./reply-request";
 import { addReviewedMovements, privateMovementRows } from "./movement-library";
 import { catalogFor, identifyMovements, movementOptions, planningCatalog, resolveMovements, type MovementSelections } from "./movement-review";
 import { logProblems } from "./workout-log";
@@ -660,11 +660,193 @@ describe("laying out the coming week on request", () => {
     }
   });
 
+  it("DC-K4, DC-R3: the Coach owns the intervals after handoff, preserves preferred days and rechecks the saved schedule", async () => {
+    const preferredDays = [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }];
+    const own = { ...intake, runSchedule: { days: preferredDays, provenance: "reported" },
+      toldRuns: [{ date: "2027-01-21", movedFrom: "2027-01-20", text: "Old club run" }] };
+    const context = await setup({ intake: own });
+    const intervals = [
+      { label: "Warm up", effort: "easy", seconds: 600 },
+      { label: "Strong", effort: "hard", seconds: 300 },
+      { label: "Jog", effort: "recovery", seconds: 120 },
+      { label: "Strong", effort: "hard", seconds: 300 },
+      { label: "Cool down", effort: "easy", seconds: 480 },
+    ];
+    const run = { ...session("run", 30), parts: [{ kind: "cardio", slug: "run-tempo", intensity: "threshold", intervals }] };
+    let attempt = 0;
+    context.answer(async () => result(answer({ Wed: ++attempt === 1 ? [] : [run], Fri: [session("run", 55, "easy")] })));
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(2);
+    expect(context.calls[1]!.task).toContain("run-plan");
+    const { training, garmin } = context.briefOf();
+    expect(training.week.running).toMatchObject({ plannedBy: "Coach", preferredDays });
+    expect(training.week).not.toHaveProperty("runs");
+    expect(JSON.stringify(training.week)).not.toContain("Old club run");
+    expect(garmin?.running).toMatchObject({ asOf: "2027-01-17", recentRuns: expect.arrayContaining([expect.objectContaining({ paceSecPerKm: expect.any(Number) })]) });
+    expect(JSON.stringify(garmin?.running)).not.toMatch(/avgBpm|hrBands|heartRate|activity_id/);
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    const layout = saved!.layout;
+    const catalog = seedCatalog();
+    const { rows } = weekToRows(layout, { today: WEEK, catalog, weekIndex: 0 });
+    const wed = rows.find((row) => row.date === "2027-01-20")!;
+    expect(wed.prescription.items[0]).toMatchObject({ movementSlug: "run-tempo", durationMin: 30,
+      meta: { modality: "run", intervals: intervals.map(({ effort, seconds }) => ({ effort, target: { seconds } })) } });
+    expect(wed.prescription.meta?.coachSession).not.toHaveProperty("setElsewhere");
+    const head = headOf(roadmap.roadmap);
+    expect(layoutFits(layout, head, own, WEEK, catalog)).toBe(true);
+    expect(layoutFits(layout, head, { ...own, runSchedule: { ...own.runSchedule, days: ["Tue"] } }, WEEK, catalog)).toBe(false);
+    expect(layoutFits(layout, head, { ...own, runSchedule: { ...own.runSchedule, source: "Club" } }, WEEK, catalog)).toBe(false);
+  });
+
+  it.each([true, false])("DC-K4: an incomplete running transfer gets one repair and never inherits old held minutes (repaired: %s)", async (repair) => {
+    const external = { ...intake, externalPrograms: [{ modality: "run", source: "Club", days: ["Tue", "Sun"], provenance: "reported" }] };
+    const previous = roadmapFor(external, { externalRuns: true });
+    // Some older plans kept numeric targets even while the club set every run.
+    for (const phase of headOf(previous.roadmap).intents) phase.targets.run = 90;
+    const context = await setup({ intake: external });
+    await context.store.saveState({ intake: external, roadmap: previous });
+    await context.replies.keep({ reading: "words", text: "The club plans my two runs. Keep both lifts.",
+      noteId: null, questionId: null, quote: null, costUsd: 0 });
+    const candidate = headOf(roadmap.roadmap);
+    const calls: string[] = [];
+    const change = await changeRequest({ ...context.deps, day: (ymd) => ymd, ask: async (_config, call) => {
+      calls.push(call.prepared.body);
+      const phases = structuredClone(phasesFrom(candidate.intents, candidate.facts.start));
+      if (calls.length === 1) phases.pop();
+      else if (!repair) for (const phase of phases) delete phase.targets.run;
+      return result(JSON.stringify({ id: "take-over", phases }));
+    } }, { tells: [{ kind: "clear-run-schedule" }] });
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[0]!).memory).toContainEqual(expect.objectContaining({ topic: "program_ownership",
+      data: expect.objectContaining({ plannedBy: "Coach", reportedOn: "2027-01-17" }) }));
+    expect(change.body.kind).toBe(repair ? "applied" : "blocked");
+    const saved = (await context.store.state())!;
+    if (repair) expect(headOf(saved.roadmap!.roadmap).intents.every((phase) => phase.targets.run !== undefined)).toBe(true);
+    else {
+      expect(saved.intake).toEqual(external);
+      expect(headOf(saved.roadmap!.roadmap).id).toBe(headOf(previous.roadmap).id);
+    }
+  });
+
+  it.each([
+    { complete: true, seconds: 60, retry: false },
+    { complete: true, seconds: 115, retry: true },
+    { complete: false, seconds: 60, retry: true },
+  ])("DC-K4: only a checked handoff can stand without a correction (complete: $complete, $seconds seconds left)", async ({ complete, seconds, retry }) => {
+    const external = { ...intake, runSchedule: { source: "Club", days: ["Tue", "Sun"], provenance: "reported" } };
+    const context = await setup({ intake: external });
+    await context.store.saveState({ intake: external, roadmap: roadmapFor(external, { externalRuns: true }) });
+    const candidate = headOf(roadmap.roadmap);
+    const phases = structuredClone(phasesFrom(candidate.intents, candidate.facts.start));
+    for (const phase of phases) {
+      phase.targets.swim = 0;
+      if (!complete) delete phase.targets.run;
+    }
+    const stages: (string | undefined)[] = [];
+    const change = await changeRequest({ ...context.deps, deadline: Date.now() + seconds * 1000, day: (ymd) => ymd, ask: async (_config, call) => {
+      stages.push(call.stage);
+      if (call.stage === "correction") throw new CoachProviderError("timeout", "No time left");
+      return result(JSON.stringify({ id: "transfer", phases }));
+    } }, { tells: [{ kind: "clear-run-schedule" }] });
+    expect(stages).toEqual(retry ? ["proposal", "correction"] : ["proposal"]);
+    expect(change.body.kind).toBe(complete ? "applied" : "blocked");
+    if (complete) expect(change.body.lines).toContainEqual(expect.objectContaining({ tone: "warn" }));
+    else expect((await context.store.state())!.intake).toEqual(external);
+  });
+
+  it("DC-K4: saving the handoff replaces held running in the season and proposes real runs for separate acceptance", async () => {
+    const preferred = [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }];
+    const external = { ...intake, runSchedule: { source: "Club", days: preferred, provenance: "reported" } };
+    const from = roadmapFor(external, { externalRuns: true });
+    const context = await setup({ intake: external });
+    await context.store.saveState({ intake: external, roadmap: from });
+    expect(headOf(from.roadmap).facts.held?.run).toBeGreaterThan(0);
+    const candidate = headOf(roadmap.roadmap);
+    const change = await changeRequest({ ...context.deps, day: (ymd) => ymd,
+      ask: async () => result(JSON.stringify({ id: "take-over", phases: phasesFrom(candidate.intents, candidate.facts.start) })) },
+    { tells: [{ kind: "run-schedule", days: preferred }] });
+    expect(change.body).toMatchObject({ kind: "applied" });
+    const head = headOf((await context.store.state())!.roadmap!.roadmap);
+    expect(head.facts.held?.run).toBeUndefined();
+    expect(head.facts.externalPrograms?.some((p) => p.modality === "run")).not.toBe(true);
+    expect(head.skeleton.weeks.some((w) => w.minutes.run > 0)).toBe(true);
+    expect((await context.replies.weekProposals("1970-01-01", 1))).toEqual([]);
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    const [pending] = await context.replies.weekProposals("1970-01-01", 1);
+    expect(pending?.status).toBe("pending");
+    expect(pending?.layout.days.Wed[0]?.parts?.[0]).toMatchObject({ kind: "cardio", intervals: [{ seconds: 2700 }] });
+    expect(pending?.layout.days.Wed[0]?.held).toBeUndefined();
+  });
+
+  it("DC-K4: app running survives absent or stale watch coverage without manufacturing zero weeks", async () => {
+    const record = syntheticExport({ asOf: "2027-01-17" });
+    const session = { id: "local-run", performed_at: "2027-01-15T09:00:00Z", completed_at: "2027-01-15T09:35:00Z", duration_min: 35 };
+    const app = { ...record, sessions: [...record.sessions as unknown[], session],
+      cardio_logs: [{ session_id: session.id, duration_sec: 2100, distance_km: 6, modality: "run" }] };
+    for (const watch of [false, true]) {
+      const context = await setup({ export: { ...app, garmin_activities: watch ? [{
+        started_at: "2027-01-06T09:00:00Z", fetched_at: "2027-01-07T08:00:00Z", duration_s: 2400,
+        distance_m: 7000, garmin_activity_id: 1001, sport: "running",
+      }] : [] } });
+      await weekLayoutRequest(context.deps);
+      const brief = context.briefOf();
+      expect(brief.training.week.running).toMatchObject({ appRuns: [{ date: "2027-01-15", seconds: 2100, distanceM: 6000 }] });
+      if (watch) expect(brief.garmin?.running).toMatchObject({ recordEndsOn: "2027-01-07",
+        weeks: [{ weekStart: "2027-01-04", runs: 1, minutes: 40, partial: true }] });
+      else expect(brief.garmin?.running).toBeUndefined();
+    }
+  });
+
+  it("DC-K4: a completed run meets today's preference and only the remaining running is planned", async () => {
+    const context = await setup({ intake: { ...intake, runSchedule: { provenance: "reported", days: ["Wed", "Fri"] } },
+      export: syntheticExport({ asOf: "2027-01-20" }),
+      reply: async () => result(answer({ Mon: [], Tue: [], Wed: [], Fri: [session("run", 50, "easy")] })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(1);
+    expect(context.briefOf().training.week.running).toMatchObject({
+      completedRunsToday: [{ modality: "run", minutes: 40 }], remainingRunMinutes: 50,
+    });
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    expect(saved!.layout.days.Wed).toEqual([]);
+    expect(saved!.done?.days.map((d) => d.date)).not.toContain("2027-01-20");
+  });
+
+  it.each(["interval", "notes", "title"])("DC-K4: challenges a numeric running target in the %s before calendar delivery", async (field) => {
+    const context = await setup();
+    let count = 0;
+    context.answer(async () => {
+      const invented = ++count === 1;
+      const run = { ...session("run", 40, "easy"), title: invented && field === "title" ? "Hold 165 bpm" : "Easy",
+        parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2",
+          notes: invented && field === "notes" ? "Aim for 160–165 bpm." : "Stay conversational.",
+          intervals: [{ label: invented && field === "interval" ? "Hold 3:05/km" : "Easy", effort: "easy", seconds: 2400 }] }] };
+      return result(answer({ Wed: [run] }));
+    });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(2);
+    expect(context.calls[1]!.task).toContain("run-plan");
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    expect(JSON.stringify(weekToRows(saved!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 }))).not.toMatch(/165 bpm|3:05/);
+  });
+
+  it("DC-K4: accepts and shows a deliberate departure instead of forcing an extra run", async () => {
+    const why = "You asked for less impact after the race.";
+    const context = await setup({ intake: { ...intake, runSchedule: { days: ["Wed", "Fri"], provenance: "reported" } },
+      reply: async () => result(JSON.stringify({ days: days({ Wed: [] }), reasons: [], departures: [{ guideline: "run-plan", why }] })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(1);
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    expect(saved!.warnings.some((line) => line.includes(why))).toBe(true);
+    expect(saved!.layout.days.Wed).toEqual([]);
+  });
+
   it("does not write a run when someone else sets the athlete's runs, and places theirs as held; when they do not, the coach's runs stand", async () => {
     const elsewhere = { ...intake, runSchedule: { source: "the club", days: ["Wed", "Fri"], provenance: "reported" } };
     const authored = await setup({ intake: elsewhere });
     expect(await weekLayoutRequest(authored.deps)).toEqual({ status: 200, body: { kind: "refused" } });
     expect(authored.briefOf().training.week["runs"]).toMatchObject({ setElsewhere: true, by: "the club", days: ["Wed", "Fri"] });
+    expect(authored.briefOf().training.week).not.toHaveProperty("running");
+    expect(authored.briefOf().garmin).not.toHaveProperty("running");
     expect(proposals(authored.tables)).toHaveLength(0);
 
     const held = await setup({ intake: elsewhere, reply: async () => result(answer({ Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] })) });
@@ -1077,9 +1259,12 @@ describe("laying out the coming week on request", () => {
     const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
 
     it("is read against what is left of the plan's week, so that days that match it with what they did are not warned of, and no modality is warned of from the start of the week either", async () => {
-      const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
+      const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20", noRunsFrom: "2027-01-20" }), reply: async () => result(remaining) });
       expect(await weekLayoutRequest(midweek.deps)).toEqual({ status: 200, body: { kind: "made" } });
       expect(warningsOf(midweek.tables)).toEqual([]);
+      const afterRun = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
+      expect((await weekLayoutRequest(afterRun.deps)).body.kind).toBe("made");
+      expect(warningsOf(afterRun.tables)).toContainEqual(expect.stringMatching(/190.*155/));
       // The same days laid out when the week is only beginning: the plan's split by modality is a guide, and none of it is a warning.
       const monday = await setup({ export: syntheticExport({ asOf: "2027-01-18" }), reply: async () => result(remaining) });
       await weekLayoutRequest(monday.deps);

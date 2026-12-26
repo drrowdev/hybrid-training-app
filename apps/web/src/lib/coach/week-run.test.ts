@@ -459,6 +459,10 @@ describe("the weekly note: the week is carried forward by the application and th
     const own = asking();
     await week(SECOND, own);
     expect((JSON.parse(own.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("runs");
+    expect(own.mock.calls[0]![0].prepared.payload.brief).toMatchObject({
+      training: { weekly: { running: { plannedBy: "Coach" } } }, garmin: { running: { recentRuns: expect.any(Array) } },
+    });
+    expect(ask.mock.calls[0]![0].prepared.payload.brief?.garmin).not.toHaveProperty("running");
   });
   it("gives the coach the efforts the athlete rated, on their watch and in the app, each once with where it came from, and nothing of them when none was rated", async () => {
     const raw = syntheticExport({ asOf: SECOND }) as { garmin_activities: { started_at: string; sport: string; summary: Record<string, unknown> }[] };

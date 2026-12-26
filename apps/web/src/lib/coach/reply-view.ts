@@ -79,8 +79,8 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "replace-note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
     case "clear-note": return `Remove note: ${tell.text.replace(ISO, (iso) => day(iso))}`;
     case "no-restrictions": return "No pain or restrictions";
-    case "run-schedule": return `Runs on ${tell.days.map((entry) => (entry.kind ? `${entry.day} (${entry.kind})` : entry.day)).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
-    case "clear-run-schedule": return "No set run days";
+    case "run-schedule": return `${tell.source ? "Runs on" : "Coach plans your runs on"} ${tell.days.map((entry) => (entry.kind ? `${entry.day} (${entry.kind})` : entry.day)).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
+    case "clear-run-schedule": return "Coach plans your runs with no set days";
     case "external-program": return `${sportLabel(tell.modality)} programmed elsewhere${tell.source ? ` by ${tell.source}` : ""}${onDays(tell.days)}${tell.minutesPerWeek !== undefined ? `, ${tell.minutesPerWeek} min a week` : ""}`;
     case "clear-external-program": return `${sportLabel(tell.modality)} planned by the Coach`;
     case "commitment": return `${sportLabel(tell.modality)} ${tell.minutesPerWeek} min a week${tell.what ? `, ${tell.what}` : ""}${tell.held ? ", every week" : ""}`;

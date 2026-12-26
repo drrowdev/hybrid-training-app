@@ -1,6 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { classifyActivity, type WatchRule } from "./garmin-modality";
-import { profileTimeZone } from "./effort-facts";
+import { classifyActivity, isLeftOut, type WatchRule } from "./garmin-modality";
+import { exportDay, localDate, profileTimeZone } from "./effort-facts";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,12 +64,16 @@ type Run = { date: string; minutes: number; km: number | null; pace: number | nu
 
 function runsFromExport(raw: Record<string, unknown>, asOf: string, from: string, rules?: readonly WatchRule[]): Run[] {
   const out: Run[] = [];
+  const zone = profileTimeZone(raw);
+  const cutoff = Date.parse(text(raw, "exported_at") ?? "");
   for (const row of rowsOf(raw["garmin_activities"])) {
     const startedAt = text(row, "started_at");
-    if (!startedAt || classifyActivity(text(row, "sport") ?? "", startedAt, rules, profileTimeZone(raw), row.garmin_activity_id) !== "run") continue;
+    const sport = text(row, "sport") ?? "";
+    if (!startedAt || !Number.isFinite(Date.parse(startedAt)) || Date.parse(startedAt) > cutoff || isLeftOut(sport, startedAt, rules, zone) ||
+      classifyActivity(sport, startedAt, rules, zone, row.garmin_activity_id) !== "run") continue;
     const durationS = num(row, "duration_s");
-    if (!startedAt || durationS === null || durationS <= 0) continue;
-    const date = startedAt.slice(0, 10);
+    if (durationS === null || durationS <= 0) continue;
+    const date = localDate(startedAt, zone);
     if (date > asOf || date < from) continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
     const meters = num(row, "distance_m");
@@ -92,8 +96,7 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
  * zones. Pure; reads a personal export and sends nothing.
  */
 export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverride?: string, rules?: readonly WatchRule[]): RunnerProfile {
-  const exportedAt = typeof raw["exported_at"] === "string" ? (raw["exported_at"] as string) : null;
-  const asOf = asOfOverride ?? exportedAt?.slice(0, 10) ?? "";
+  const asOf = asOfOverride ?? exportDay(raw) ?? "";
   const firstWeek = mondayOfYmd(addDaysToYmd(asOf, -(PROFILE_WEEKS - 1) * 7));
   const runs = runsFromExport(raw, asOf, firstWeek, rules);
 

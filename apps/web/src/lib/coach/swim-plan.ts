@@ -11,7 +11,7 @@ import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import { decisionsFor, sessionCheck, shortfall } from "./coach-decisions";
-import { planningHorizon } from "./planning-horizon";
+import { DETAIL_WEEKS, planningHorizon } from "./planning-horizon";
 import { limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn } from "./limits";
 import { watchRulesFromIntake } from "./intake";
 
@@ -194,6 +194,13 @@ export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, to
     }
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
+}
+
+/** The same pool time the layout will reserve, not a new target or evidence of completion. */
+export function scheduledSwims(raw: Row, start: string, today: string, intake: Row) {
+  return Array.from({ length: DETAIL_WEEKS }, (_, i) => addDaysToYmd(start, 7 * i)).flatMap((weekStart) =>
+    swimPlanWeek(raw, weekStart, today, intake)?.sessions.map(({ date, minutes, metres, intensity }) =>
+      ({ date, estimatedMinutes: minutes, metres, intensity })) ?? []);
 }
 
 /**

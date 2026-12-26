@@ -3,7 +3,7 @@ import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
-import { noteKey } from "./intake";
+import { isExternallyProgrammed, noteKey, runScheduleFromIntake } from "./intake";
 import { resultsOf, type ActivityResult } from "./activity-result";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
@@ -479,8 +479,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       ? [...programs, { modality: "run", source, days: days.map((entry) => entry.day), ...stamp }]
       : programs;
   } else if (tell.kind === "clear-run-schedule") {
-    if (!isRow(next["runSchedule"])) throw new TellError("There are no run days to remove.");
-    delete next["runSchedule"];
+    if (!runScheduleFromIntake(next).length && !isExternallyProgrammed(next, "run")) throw new TellError("There are no run days to remove.");
+    // Keep the date of the handoff even when there are no preferred days.
+    next["runSchedule"] = { days: [], ...stamp };
     const programs = (Array.isArray(next["externalPrograms"]) ? next["externalPrograms"] : []).filter((entry) => !(isRow(entry) && entry["modality"] === "run"));
     if (programs.length === 0) delete next["externalPrograms"];
     else next["externalPrograms"] = programs;
@@ -497,11 +498,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       const kept = programs.filter((entry) => !(entry["modality"] === tell.modality && entry["provenance"] === "reported"));
       if (kept.length === 0) delete next["externalPrograms"];
       else next["externalPrograms"] = kept;
-      if (hasLegacyRunOwner && legacySchedule) {
-        const schedule = { ...legacySchedule };
-        delete schedule["source"];
-        if (Array.isArray(schedule["days"]) && schedule["days"].length > 0) next["runSchedule"] = { ...schedule, ...stamp };
-        else delete next["runSchedule"];
+      if (tell.modality === "run") {
+        const preferred = runScheduleFromIntake(next);
+        next["runSchedule"] = { days: preferred.length ? preferred : runScheduleFromIntake(intake), ...stamp };
       }
     } else {
       const source = tell.source?.trim();

@@ -292,11 +292,23 @@ describe("the season page", () => {
       expect(rows(model, "Time").filter((entry) => entry.label === "Away").map((entry) => entry.value)).toEqual(["01-24 – 01-31"]);
     });
 
+    it("can return running to the Coach even when the outside plan has no name or weekdays", () => {
+      const told = { ...baseIntake, externalPrograms: [{ modality: "run", provenance: "reported" }] };
+      const runs = row(page({ intake: told }), "In your week", "runs")!;
+      expect(runs.edit).toMatchObject({ kind: "runs", external: true, source: null, days: [] });
+      const own = applyTell(told, runs.remove!.tells[0]!, "2027-01-17");
+      expect(own.externalPrograms).toBeUndefined();
+      const preferred = applyTell(own, { kind: "run-schedule", days: [{ day: "Tue" }] }, "2027-01-17");
+      expect(row(page({ intake: preferred }), "In your week", "runs")?.edit).toMatchObject({
+        external: false, days: [{ day: "Tue", kind: null }],
+      });
+    });
+
     it("has the runs another coach sets, and the injuries on their list with when they started", () => {
       const told = { ...baseIntake, runSchedule: { provenance: "reported", source: "Runna", days: [{ day: "Wed", kind: "quality" }, "Sat"] } };
       expect(row(page({ intake: told }), "In your week", "runs")).toMatchObject({
-        value: "Wed (quality) and Sat, set in Runna",
-        edit: { kind: "runs", source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: null }] },
+        value: expect.stringContaining("Runna"),
+        edit: { kind: "runs", external: true, source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: null }] },
         remove: { tells: [{ kind: "clear-run-schedule" }] },
       });
       const injury: ActiveInjury = { id: "i1", region: "knee", kind: "Knee strain", severity: "moderate", side: "left", muscles: [], startedOn: "2027-01-12T10:00:00Z" };

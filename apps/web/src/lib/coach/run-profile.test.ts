@@ -9,6 +9,17 @@ const run = (day: string, minutes: number, km: number, avg: number, max: number,
 const exported = (activities: object[]) => ({ exported_at: "2027-01-17T18:00:00Z", garmin_activities: activities });
 
 describe("runner profile", () => {
+  it("DC-K4: dates a run locally and ignores later activity and an excluded class", () => {
+    const record = {
+      exported_at: "2027-01-17T23:15:00Z", profile: { timezone: "Europe/Helsinki" },
+      garmin_activities: ["22:05", "23:45"].map((time) => ({ ...run("2027-01-17", 30, 5, 145, 160), started_at: `2027-01-17T${time}:00Z` })),
+    };
+    expect(runnerProfileFromExport(record).recentRuns.map((r) => r.date)).toEqual(["2027-01-18"]);
+    expect(runnerProfileFromExport(record, "2027-01-17").recentRuns).toEqual([]);
+    expect(runnerProfileFromExport(record, undefined, [{ sport: "running", otherwise: "run",
+      classes: [{ name: "Class", weekday: "Mon", from: "00:00", to: "01:00", ignored: true }] }]).recentRuns).toEqual([]);
+  });
+
   it("reads the fictional athlete's volume, longest run, typical pace and how far the data supports zones", () => {
     const profile = runnerProfileFromExport(syntheticExport({ asOf: "2027-01-17" }));
     expect(profile.recentWeeklyMinutes).toBe(90);

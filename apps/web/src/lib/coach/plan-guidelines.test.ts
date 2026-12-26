@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
 import { DAYS, type Day } from "./plan-eval";
-import { fallingLifts, findingLine, GUIDELINES, guidelineFindings, recentFacts, weeksWithoutLighterBefore, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, findingLine, GUIDELINES, guidelineFindings, recentFacts, runPlanChanges, weeksWithoutLighterBefore, type HistorySession } from "./plan-guidelines";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
 import type { LiftReading } from "./lift-progress";
@@ -23,6 +23,28 @@ const layout = (days: Partial<Record<Day, LayoutSession[]>>): WeekLayout => ({ w
 /** A week of strength sessions on Monday, Wednesday and Friday that comes to `minutes`. */
 const strengthWeek = (minutes: number): WeekLayout => layout({ Mon: [session("strength", minutes / 3)], Wed: [session("strength", minutes / 3)], Fri: [session("strength", minutes / 3)] });
 const ids = (found: ReturnType<typeof guidelineFindings>) => found.map((finding) => finding.id);
+
+it("DC-K4: a completed run only satisfies today's preference, not later runs", () => {
+  const preferences = [{ day: "Mon", kind: null }, { day: "Thu", kind: null }] as const;
+  expect(runPlanChanges(layout({}), preferences, WEEK, [], true, true)).toHaveLength(1);
+  expect(runPlanChanges(layout({ Thu: [session("run", 35)] }), preferences, WEEK, [], true, true)).toEqual([]);
+});
+
+it("DC-K4: checks the actual running intervals and exempts elapsed or unavailable preferred days", () => {
+  const check = (efforts: ("easy" | "hard" | "steady" | "recovery")[], repeats = 1, intensity: "z2" | "threshold" = "z2", brick = false) => runPlanChanges(layout({
+    Thu: [session("run", 30, { ...(brick && { brick: true }), parts: [{ kind: "cardio", slug: "run-tempo", intensity, repeats,
+      intervals: efforts.map((effort) => ({ label: "Run", effort, seconds: 300 })) }] })],
+    Sat: [session("run", 50)],
+  }), [{ day: "Mon", kind: null }, { day: "Wed", kind: null }, { day: "Thu", kind: "quality" }, { day: "Sat", kind: "long" }],
+  "2026-12-08", [{ from: "2026-12-09", until: "2026-12-09", modality: "run" }], true);
+  expect(check(["easy", "hard", "recovery", "hard", "easy"])).toEqual([]);
+  expect(check(["easy", "hard", "hard", "easy"])).toHaveLength(1);
+  expect(check(["hard"], 3)).toHaveLength(2);
+  expect(check(["easy"])).toHaveLength(1);
+  expect(check(["steady"])).toHaveLength(1);
+  expect(check(["steady"], 1, "threshold")).toHaveLength(1);
+  expect(check(["steady", "easy"], 1, "threshold", true)).toEqual([]);
+});
 
 describe("guidelines: a week against the biggest of the last 8 (DC-K4: warned of, never refused)", () => {
   // A lighter week among them, so that the weeks are not also long without one.
@@ -374,7 +396,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts", "event-practice", "working-sets", "strength-continuity"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts", "event-practice", "working-sets", "strength-continuity", "run-plan"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 

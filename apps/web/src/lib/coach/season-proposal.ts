@@ -14,7 +14,7 @@ import { watchRecordEnds } from "./garmin-health";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
-import { swimRevisionOf } from "./swim-plan";
+import { scheduledSwims, swimRevisionOf } from "./swim-plan";
 import { swimStartOf } from "./swim-choice";
 import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
 import { planningChecks, scheduledChecks } from "./planning-checks";
@@ -43,7 +43,7 @@ import { bindPrescriptions, decisionSections, primaryDecisions, strategyErrors }
 import type { DayLabel } from "@/components/coach/coach-view";
 
 // Keep enough time for a full rewrite, not just the start of one.
-const MIN_WEEKLY_CORRECTION_MS = 75_000;
+export const MIN_SEASON_CORRECTION_MS = 75_000;
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
@@ -312,7 +312,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     rebuildReview: incomplete ? undefined : rebuildReview(state.roadmap.roadmap, built.history, today, input.conversation),
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
-    rideHistory: built.rideHistory,
+    rideHistory: built.rideHistory, coachRunning: built.coachRunning,
+    scheduledSwims: scheduledSwims(raw, facts.start, today, state.intake),
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
     revising: { current: phasesFrom(head.intents, head.facts.start), lived, because: request, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
   });
@@ -655,7 +656,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
     const contradictory = required.length && prescription?.commitments.some(({ basis, decision }) =>
       basis === "calculated" && !decision.tradeoff && decision.from);
-    const timeForCorrection = input.correctionDeadline === undefined || input.correctionDeadline - Date.now() >= MIN_WEEKLY_CORRECTION_MS;
+    const timeForCorrection = input.correctionDeadline === undefined || input.correctionDeadline - Date.now() >= MIN_SEASON_CORRECTION_MS;
     if (prescription && (!repair || patchedFirst) && (timeForCorrection || contradictory) && needsCorrection(prescription, stage || adjustment ? head : undefined)) {
       repair = { plan: { prescription, previous: { ...read.candidate, phases: scoped } }, ...(!contradictory ? { original: { assessment: advice } } : {}),
         ...(patchedFirst ? { afterPatch: true } : {}) };

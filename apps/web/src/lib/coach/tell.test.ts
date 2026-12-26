@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake } from "./events";
-import { externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, swimSessionGoalFromIntake } from "./intake";
+import { coachRunChoice, externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, swimSessionGoalFromIntake } from "./intake";
 import { buildSkeleton } from "./progression-skeleton";
 import { MODALITIES } from "./progression-eval";
 import { applyTell, compareSkeletons, describeTell, TellError, warningsOf, type Tell } from "./tell";
@@ -207,6 +207,15 @@ describe("the runs the athlete tells the coach that someone else sets", () => {
 });
 
 describe("modalities the athlete assigns elsewhere", () => {
+  it("DC-K4: restores preferred runs rather than a temporary provider's different days", () => {
+    const days = [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }] as const;
+    const own = applyTell(INTAKE, { kind: "run-schedule", days: [...days] }, TODAY);
+    const outside = applyTell(own, { kind: "external-program", modality: "run", days: ["Tue", "Sun"] }, TODAY);
+    expect(coachRunChoice(outside, TODAY)).toBeUndefined();
+    const back = applyTell(outside, { kind: "clear-external-program", modality: "run" }, "2026-12-01");
+    expect(coachRunChoice(back, "2026-12-01")).toMatchObject({ preferredDays: days, reportedOn: "2026-12-01" });
+  });
+
   it.each(MODALITIES)("keeps %s outside the Coach until the athlete assigns it back", (modality) => {
     const assigned = applyTell(INTAKE, { kind: "external-program", modality }, TODAY);
     expect(isExternallyProgrammed(assigned, modality)).toBe(true);

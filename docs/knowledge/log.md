@@ -7431,3 +7431,57 @@ versions of each strength layout. All seven layouts reached the simulated
 calendar independently; the three other scenarios retained their original
 calendar items. The replay checks interpretation and delivery, not how a
 fresh model responds to the new context. No paid calls or live writes.
+
+## [2026-12-26] decision | Coach-owned running from season to workout
+
+DC-K4, DC-R3, DC-D3, ADR 0093. Explicit ownership and preferred run days
+now reach planning, review and executable workouts. External runs stay
+reserved until handoff. Offline critique identified old season ownership,
+same-day work, unsupported target, interval structure and stale coverage
+cases. Rehearsed the handoff with synthetic data, keeping calendar approval
+separate. No athlete settings or accepted weeks were changed.
+
+## [2026-12-26] evidence | Running handoff and competing swim time
+
+DC-K4, ADR 0093. A synthetic Azure redraw followed older same-day club
+messages instead of the saved handoff. Both incomplete drafts now leave
+the prior season intact on replay. The revised request produced explicit
+running targets for all 12 phases across 25 weeks, but an optional
+correction timed out and the draft underestimated scheduled pool time.
+The season now sees issued swims in its detail window. A checked first
+draft retains its warnings on timeout. Offline replay preserved the run
+intervals through two simulated calendar weeks; it does not establish new
+model judgement or validate a live athlete's plan.
+
+## [2026-12-26] decision | Leave enough time for a season rewrite
+
+DC-K4, DC-R3. Two optional running redraw corrections ran out of time
+with 59 and 65 seconds remaining. Use the existing 75-second season
+correction allowance for a second full draft when the first is usable.
+Missing targets still require repair or the transfer stays unapplied.
+The next synthetic season included the six scheduled swims. Its first
+weekly layout used prose for station loads and needed a second call.
+Circuit and standalone movements now share the same optional load format;
+the parser still rejects ambiguous weights.
+
+## [2026-12-26] evidence | Conditional runs reach the workout
+
+DC-K4, DC-R3. In a matched synthetic trial, a missed midweek run followed
+by a comfortable or unusually hard outing produced the same planned
+minutes. Only the harder arm made Saturday conditional on Wednesday
+feeling normal. That condition was on the proposal, not the workout.
+Keep both the session and interval cues in the structured run or ride.
+Recompiled eight runs with unchanged intervals. Verified the conditional
+run in the Today and logger components at 375 and 1280 pixels. This shows
+a change in instructions, not a difference in scheduled volume.
+
+## [2026-12-26] evidence | Coach calendar conversion under load
+
+Hosted web tests repeatedly terminated without an assertion. The new
+running evidence also reads local dates for each activity. Reuse the
+central calendar formatter for consecutive dates in the same zone; never
+cache an athlete's dates. In the same eight-file Linux Vitest run with
+four CPUs, no cache and a 4096 MiB Node heap, GNU time reported maximum
+RSS of 6,809,368 KiB before and 418,668 KiB after, with elapsed time
+56.44 s and 18.01 s respectively. Both runs passed. These are local
+measurements, not proof of why the hosted jobs received SIGTERM.

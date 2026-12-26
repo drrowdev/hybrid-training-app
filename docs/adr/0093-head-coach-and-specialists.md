@@ -1,9 +1,49 @@
 # ADR 0093: A head coach with specialists, and the running specialist
 
 Date: 2026-11-23
-Status: Built and run offline on a fictional athlete, seven cases, six
-iterations, and once on the owner's real plan (runs only). It is wired into the
-head coach's plan flow in the test scripts, not into the app. Nothing here shows a run is physiologically right for anyone.
+Status: The separate specialist remains an evaluation tool. The app's head
+coach now plans running in the same calls as the rest of training. Nothing
+here shows a run is physiologically right for anyone.
+
+## In-app running (2026-12-26, DC-K4, DC-R3, DC-D3)
+
+The Season run form distinguishes who plans running from the athlete's
+preferred days and session types. An explicit outside assignment still
+reserves runs. Handing running back requires a season redraw even on older
+plans that stored only reserved minutes. A week remains a separate proposal.
+Changing ownership or preferred days invalidates a draft made before it.
+
+The saved choice is dated even when the athlete clears all preferred days.
+It takes precedence over older conversation, including messages from the
+same day. When running comes back to the Coach, strip inherited running
+targets before combining the phases. A complete transfer needs an explicit
+target for each remaining phase (including zero for a pause). Use the
+existing correction opportunity once; if the draft is still incomplete,
+keep the original assignment and season together. This checks completeness,
+not the size of the target. A temporary external schedule does not replace
+the athlete's separately recorded preferred days.
+
+The season writer receives dates, distances, intensity and estimated time
+for upcoming workouts from the active swim plan within the detail window.
+They count inside the swim allocation. A timed-out optional correction can
+leave a checked first revision and its warnings in place. A missing run
+target is not a checked revision. If the watch no longer shows the old
+provider's volume, the transfer still releases the earlier reservation
+and keeps any independent booking.
+
+The season, weekly review and layout share the same running context:
+reported preferences, recent app workouts and dated watch evidence in their
+respective consent tiers. Missing watch weeks are not zero training. Accepted
+intervals are not evidence that the athlete completed them. A run logged
+today counts against the remaining work and time, without being copied into
+the record of elapsed days.
+
+Use the existing week correction opportunity for missed preferences, a
+duplicate run today, unsupported pace or heart-rate targets, and hard work
+without preparation, recovery or an easy finish. The preceding ride can
+prepare a brick. Surface remaining differences on the proposal. An absence,
+limitation or athlete-stated limit still takes precedence. Do not import the
+prototype's volume ceilings, pace assumptions or extra calls into production.
 
 ## Why
 

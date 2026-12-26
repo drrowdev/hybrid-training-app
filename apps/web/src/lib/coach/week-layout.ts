@@ -106,6 +106,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   RESPONSE_GUIDANCE,
   "week.decisions are due now. For pause omit new sessions of that sport; optional requires no sessions. Preserve completed work, fixed sessions and external programmes. fullBodyDays counts distinct days with a lower-body movement, press and pull in one session. slotMinutes reserves time including rests; it does not measure effectiveness.",
   "If brief.training.week.runs exists, someone else programs running. Do not prescribe runs. Place confirmed runs on runs.days with held: true; omit undated ones and explain. runs.guessed days are optional predictions, not commitments. runs.told, when present, is what the athlete told you of the run on a day of this week: preserve its day, minutes and effort, plan around it and only pair it with a ride as a brick if its contents are known. Use brief.garmin.runsByDay for usual intensity when consistent, otherwise the stated kind.",
+  "With week.running you plan all runs. This supersedes earlier messages, even today: never defer to a former provider. Use preferredDays, phase, events, recent runs, prior intervals and feedback. Account for mixed work, bricks and leg loading. Do not repeat completedRunsToday. Prescribe by effort, not a guessed pace or heart rate.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Plan around the listed days, durations and intensities. An empty list means no remaining swims.",
   "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. week.progression is a comparison, not permission to increase. For reviewEffort check the session mix and response before increasing work. Progress skill, dose or continuity where supported; otherwise explain the hold and the next check. Do not substitute unrelated work to match a total.",
@@ -143,6 +144,9 @@ export function retryTask(reasons: readonly string[]): string {
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
+  coachRunning?: import("./athlete-skeleton").CoachRunning;
+  completedRunsToday?: readonly CoachSession[];
+  remainingRunMinutes?: number;
   postRace?: import("./post-race").PostRace;
   rebuildReview?: ReturnType<typeof import("./rebuild-review").rebuildReview>;
   completedWork?: ReturnType<typeof import("./strength-work").completedWork>;
@@ -266,6 +270,8 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
     training: {
       ...figures([...plannedFigures(week ? [{ ...week, optional: [...discretionary] }] : []), ...liftFigures(input.progress)]),
       week: {
+        ...(!runs && input.coachRunning && { running: { ...input.coachRunning.training,
+          ...(input.completedRunsToday && { completedRunsToday: input.completedRunsToday, remainingRunMinutes: input.remainingRunMinutes }) } }),
         today, weekStart, firstDay, days,
         ...(input.postRace ? { postRace: input.postRace } : {}),
         ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
@@ -307,8 +313,9 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       },
     },
     ...(response.health ? { health: { progress: response.health, ...figures(performance.health) } } : {}),
-    ...(response.garmin || reviewEffort.length || input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
+    ...(response.garmin || reviewEffort.length || input.usualDays || input.recent || input.garminEndsOn || input.coachRunning?.garmin || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
       ? { garmin: { ...figures(performance.garmin), ...(reviewEffort.length ? { reviewEffort } : {}),
+        ...(!runs && input.coachRunning?.garmin && { running: input.coachRunning.garmin }),
         ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
@@ -900,6 +907,7 @@ export function runDaysOf(intake: Record<string, unknown>, usual: readonly Day[]
 }
 
 export function runBasisOf(intake: Record<string, unknown>, weekStart: string): string {
+  if (!isExternallyProgrammed(intake, "run")) return stableId(["coach", runScheduleFromIntake(intake)]);
   const runs = toldRunsOf(intake);
   return stableId([runScheduleFromIntake(intake), toldRunsInWeek(runs, weekStart), movedRunDays(runs, weekStart)]);
 }

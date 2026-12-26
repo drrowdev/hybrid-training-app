@@ -72,7 +72,9 @@ export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: Roadm
   // The season's own held minutes, in the order it kept them, with only the ones the words changed read from the record.
   const held: Partial<ModalityMinutes> = { ...(head.held ?? {}) };
   for (const key of MODALITIES) {
-    if (same(before.held?.[key], after.held?.[key])) continue;
+    // When recent volume is unknown, both snapshots can omit the former provider's reservation.
+    const outside = (facts: RoadmapFacts) => facts.externalPrograms?.some((program) => program.modality === key) ?? false;
+    if (outside(before) === outside(after) && same(before.held?.[key], after.held?.[key])) continue;
     const minutes = after.held?.[key];
     if (minutes !== undefined && minutes > 0) held[key] = minutes;
     else delete held[key];
@@ -261,7 +263,9 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // Compare the intake on both sides, not legacy revisions missing the original distance.
   const changedDemand = after.events.some((event) => event.priority !== "C" && event.date >= season.start
     && before.events.some((old) => old.date === event.date && demandChanged(old, event)));
-  const patched = changedDemand ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
+  // Older seasons held running minutes without recording the owner.
+  const patched = changedDemand || externalRuns !== externalRunsAfter
+    ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
@@ -275,6 +279,12 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
 
   const { redraw } = input;
   if (!redraw) return { ...blocked(REDRAW_FAILED, warnings), redraw: true };
+  // Missing targets inherit old minutes, which cannot represent a transfer
+  // from a provider's reserved slots to an explicitly planned season.
+  if (externalRuns && !externalRunsAfter && (!redraw.candidate.phases.length ||
+    redraw.candidate.phases.some((phase) => phase.targets.run === undefined))) {
+    return { ...blocked("The new season is missing running targets. Try planning your runs again.", warnings), redraw: true };
+  }
   // What the weeks come to is the season as the coach drew it for the events as they now are, held to the same checks as any revision: the athlete's events and limits are the told intake's, and the weeks
   // the season was worked out from stay as they were. A season that cannot be worked out at all, as a stored one that was damaged cannot, is one that could not be redrawn.
   let drawn: ReturnType<typeof reviseRoadmap>;
@@ -509,18 +519,29 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
 
   try {
     let repair: PlanRepair | undefined;
+    let retryRunning = false;
     let first: { considered: Considered; redraw: Redraw } | undefined;
     for (;;) {
-      const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, conversation: input.conversation });
+      const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, retryRunning, conversation: input.conversation });
       if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
+      // Only a complete, checked revision can survive an optional correction timeout.
+      if (first && redrawn.status === "failed" && redrawn.code === "timeout") {
+        return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+      }
       if (redrawn.status !== "redrawn") return finish(considered);
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
+      if (drawn.redraw) {
+        if (first) return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
+        if (retryRunning) return finish(drawn);
+        retryRunning = true;
+        continue;
+      }
       const revision = drawn.revised && headOf(drawn.revised.roadmap);
       const prescription = revision ? prescriptionReview(headOf(roadmap.roadmap), revision) : null;
       if (repair && first && revision && !improvesPlan(repair, prescription, revision)) {
         return { status: "read", ...first, unclear: input.unclear, costUsd, did: input.did, ...says };
       }
-      if (!repair && prescription && needsCorrection(prescription) && drawn.effect === "revision" && drawn.digest) {
+      if (!repair && !retryRunning && prescription && needsCorrection(prescription) && drawn.effect === "revision" && drawn.digest) {
         first = { considered: drawn, redraw: { ...redrawn.redraw, digest: drawn.digest } };
         repair = { prescription, previous: redrawn.redraw.candidate };
         continue;

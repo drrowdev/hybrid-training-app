@@ -49,6 +49,17 @@ describe("the runs they say are on set days (DC-K4: what the athlete says is the
     expect(() => tell({}, { kind: "clear-run-schedule" })).toThrow("no run days");
   });
 
+  it("DC-K4: the intake determines a handoff even when the season predates explicit ownership", () => {
+    const runner = { ...baseIntake, runSchedule: { source: "Club", days: ["Tue", "Sat"], provenance: "reported" } };
+    const legacy = roadmapFor(runner, { externalRuns: true });
+    delete headOf(legacy.roadmap).facts.externalPrograms;
+    const changes: Tell[] = [{ kind: "run-schedule", days: [{ day: "Tue" }] }, { kind: "clear-run-schedule" },
+      { kind: "clear-external-program", modality: "run" }];
+    for (const change of changes) {
+      expect(consider({ raw, intake: runner, roadmap: legacy, tells: [change], today: AS_OF })).toMatchObject({ redraw: true, revised: null });
+    }
+  });
+
   it("moves the season when who sets the runs changes: taking it away stops holding the runs, and giving it holds them", () => {
     const runner = { ...baseIntake, runSchedule: { source: "Runna", days: ["Wed", "Sat"], provenance: "reported" } };
     const season = roadmapFor(runner, { externalRuns: true });

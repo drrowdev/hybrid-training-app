@@ -92,6 +92,13 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
       expect(toldFacts(head, record, words)).toEqual({ ...base, held: { run: 90, swim: 45 }, maxWeeklyMinutes: 360, maxLongRideMinutes: 180, longRideShare: 0.4 });
     });
 
+    it.each([undefined, 25])("DC-K4: a transfer releases stale outside volume when the watch has no recent runs, keeping only the separate booking (%s)", (booked) => {
+      const current = { ...base, held: booked ? { run: booked } : {} };
+      const outside = { ...current, externalPrograms: [{ modality: "run" as const, basis: "unknown" as const }] };
+      expect(toldFacts(head, outside, outside).held).toEqual(head.held);
+      expect(toldFacts(head, outside, current).held).toEqual({ swim: 30, ...current.held });
+    });
+
     it("drop a limit the words took away and a held minute they took to nothing", () => {
       const record = { ...base, held: { run: 90, swim: 30 }, maxWeeklyMinutes: 600, maxLongRideMinutes: 240, longRideShare: 0.5 };
       const words = { ...base, held: { run: 90, swim: 0 } };
