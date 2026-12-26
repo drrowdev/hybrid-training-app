@@ -322,16 +322,28 @@ const RUN_PICK_LABEL: Record<RunPick, string> = { any: "Run", quality: "Quality 
 
 /** The days their runs are on, what each is, and who sets them when someone does. */
 export function RunsForm({ current = null, submit, onCancel }: FormProps & { current?: Extract<DetailEdit, { kind: "runs" }> | null }): ReactElement {
+  const [external, setExternal] = useState(current?.external ?? false);
   const [source, setSource] = useState(current?.source ?? "");
   const [picks, setPicks] = useState<Partial<Record<Day, RunPick>>>(Object.fromEntries((current?.days ?? []).map((entry) => [entry.day, entry.kind ?? "any"])));
   const [busy, setBusy] = useState(false);
   const chosen = DAYS.filter((day) => picks[day] !== undefined);
-  const valid = chosen.length > 0;
+  const valid = external ? !!source.trim() && chosen.length > 0 : chosen.length > 0 || current !== null;
   const toggle = (day: Day) => setPicks((held) => { const next = { ...held }; if (next[day] !== undefined) delete next[day]; else next[day] = "any"; return next; });
-  const tell = (): Tell => ({ kind: "run-schedule", days: chosen.map((day) => ({ day, ...(picks[day] !== "any" ? { kind: picks[day] as "quality" | "long" } : {}) })), ...(source.trim() !== "" ? { source: source.trim() } : {}) });
+  const tell = (): Tell => chosen.length === 0 ? { kind: "clear-run-schedule" } : {
+    kind: "run-schedule", days: chosen.map((day) => {
+      const kind = picks[day];
+      return kind && kind !== "any" ? { day, kind } : { day };
+    }), ...(external ? { source: source.trim() } : {}),
+  };
   return (
     <Frame label="Runs" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit([tell()]); if (!sent) setBusy(false); }}>
-      <MultiChips label="Days" options={DAYS.map((day) => ({ value: day, label: day }))} value={chosen} onPick={toggle} />
+      <Chips label="Planned by" options={[{ value: "coach", label: "Coach" }, { value: "external", label: "Another plan" }]}
+        value={external ? "external" : "coach"} onPick={(value) => { if (value) setExternal(value === "external"); }} />
+      {external && <label className={styles.field}>
+        <span>Plan name</span>
+        <input type="text" required maxLength={RUN_SOURCE_MAX} value={source} onChange={(event) => setSource(event.target.value)} autoComplete="off" />
+      </label>}
+      <MultiChips label={external ? "Run days" : "Preferred days"} options={DAYS.map((day) => ({ value: day, label: day }))} value={chosen} onPick={toggle} />
       {chosen.map((day) => (
         <label key={day} className={styles.field}>
           <span>{day}</span>
@@ -340,10 +352,6 @@ export function RunsForm({ current = null, submit, onCancel }: FormProps & { cur
           </select>
         </label>
       ))}
-      <label className={styles.field}>
-        <span>Set in</span>
-        <input type="text" maxLength={RUN_SOURCE_MAX} value={source} onChange={(event) => setSource(event.target.value)} autoComplete="off" />
-      </label>
     </Frame>
   );
 }

@@ -3,7 +3,7 @@ import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
-import { noteKey } from "./intake";
+import { isExternallyProgrammed, noteKey } from "./intake";
 import { resultsOf, type ActivityResult } from "./activity-result";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
@@ -479,7 +479,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       ? [...programs, { modality: "run", source, days: days.map((entry) => entry.day), ...stamp }]
       : programs;
   } else if (tell.kind === "clear-run-schedule") {
-    if (!isRow(next["runSchedule"])) throw new TellError("There are no run days to remove.");
+    if (!isRow(next["runSchedule"]) && !isExternallyProgrammed(next, "run")) throw new TellError("There are no run days to remove.");
     delete next["runSchedule"];
     const programs = (Array.isArray(next["externalPrograms"]) ? next["externalPrograms"] : []).filter((entry) => !(isRow(entry) && entry["modality"] === "run"));
     if (programs.length === 0) delete next["externalPrograms"];

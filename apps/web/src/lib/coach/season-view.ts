@@ -54,7 +54,7 @@ export type DetailEdit =
   | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[] }
   | { kind: "injury"; id: string; name: string; severity: Severity }
   /** The days their runs are on, what each is when they said, and who sets them when someone does. */
-  | { kind: "runs"; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }
+  | { kind: "runs"; external: boolean; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }
   | { kind: "commitment"; modality: SeasonModality; minutesPerWeek: number; what: string | null; held: boolean }
   /** A class at a time, the name the watch gives the sport it records it as, and whether it is left out of their plan. */
   | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport: string; sports: DetailSport[]; ignored: boolean }

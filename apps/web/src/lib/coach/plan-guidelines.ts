@@ -1,11 +1,14 @@
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { liftsOf } from "./block";
+import type { StatedRun } from "./intake";
+import { unavailableOn, type Unavailable } from "./limits";
 import type { GarminModality } from "./garmin-modality";
 import { loadKg, movementsOf, readableSlug } from "./layout-detail";
 import { isLighterWeek, LIGHTER_BASELINE_WEEKS, LIGHTER_SHARE } from "./lighter-week";
 import type { LiftProgress } from "./lift-progress";
 import { DAYS, type Day, type Modality } from "./plan-eval";
-import type { CatalogMovement, CoachPart } from "./session-parts";
+import { targetsIn } from "./run-checks";
+import { intensityOfCardioParts, type CatalogMovement, type CoachPart } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
 import { DAY_NAME, listOf } from "./week-words";
 
@@ -14,7 +17,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity" | "run-plan";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -101,6 +104,11 @@ export const GUIDELINES: readonly Guideline[] = [
     rule: "For targeted lift changes keep other work, order and rests from lastWeek.days[].layout[].parts unless you explain a change. These are prescriptions, not results. Allow time for rests.",
     source: "Compare a targeted strength revision with the athlete’s accepted prescription, not a minute estimate.",
   },
+  {
+    id: "run-plan", basis: "convention",
+    rule: "For Coach runs, explain departures from preferred days or roles. Prepare and finish easily around hard work and recover between hard repeats.",
+    source: "Athlete-stated preferences and running session structure from ADR 0093, not a required dose.",
+  },
 ];
 
 export const GUIDELINE_IDS: readonly GuidelineId[] = GUIDELINES.map((guideline) => guideline.id);
@@ -168,6 +176,46 @@ export function recentFacts(history: readonly HistorySession[], weekStart: strin
 }
 
 export type Finding = { id: GuidelineId; text: string; /** Set by someone else, so the coach's reason does not apply to it. */ held: boolean };
+
+/** DC-K4: a preferred quality day is not an instruction to push through fatigue. */
+export function runPlanChanges(layout: WeekLayout, preferences: readonly StatedRun[], today: string,
+  unavailable: readonly Unavailable[], building: boolean, ranToday = false): string[] {
+  const changes: string[] = [];
+  const runs = DAYS.flatMap((day) => layout.days[day].filter((s) => s.modality === "run" && !s.held)
+    .map((session) => ({ day, session })));
+  for (const { day, kind } of preferences) {
+    const date = addDaysToYmd(layout.weekStart, DAYS.indexOf(day));
+    if (date < today || (date === today && ranToday) || unavailableOn(unavailable, "run", date)) continue;
+    const onDay = runs.filter((r) => r.day === day);
+    if (!onDay.length) changes.push(`There’s no run on your preferred ${DAY_NAME[day]}.`);
+    else if (building && kind === "long" && !onDay.some((r) => runs.every((other) => other.session.minutes <= r.session.minutes))) {
+      changes.push(`${DAY_NAME[day]} is your preferred long run day, but the longest run is on another day.`);
+    } else if (building && kind === "quality" && onDay.every(({ session }) => intensityOfCardioParts(session.parts ?? []) !== "hard")) {
+      changes.push(`${DAY_NAME[day]} has no quality intervals or tempo work.`);
+    }
+  }
+  for (const { day, session } of runs) {
+    const part = session.parts?.[0];
+    if (part?.kind !== "cardio") continue;
+    if (ranToday && addDaysToYmd(layout.weekStart, DAYS.indexOf(day)) === today) {
+      changes.push("You already logged a run today. This adds another.");
+    }
+    const targets = targetsIn([session.title, session.note, part.notes, ...part.intervals.map((i) => i.label)].join("\n"));
+    if (targets.paces.length || targets.heart.length) {
+      changes.push(`${DAY_NAME[day]}’s run includes an unverified ${targets.paces.length && targets.heart.length ? "pace and heart rate" : targets.paces.length ? "pace" : "heart rate"} target. Use effort instead.`);
+    }
+    if (intensityOfCardioParts([part]) !== "hard") continue;
+    const easy = (effort?: string) => effort === "easy" || effort === "recovery";
+    if ((!session.brick && !easy(part.intervals[0]?.effort)) || !easy(part.intervals.at(-1)?.effort)) {
+      changes.push(`${DAY_NAME[day]}’s hard run is missing an easy start or finish.`);
+    }
+    if (part.intervals.some((interval, i) => interval.effort === "hard" && part.intervals[i - 1]?.effort === "hard") ||
+        ((part.repeats ?? 1) > 1 && part.intervals[0]?.effort === "hard" && part.intervals.at(-1)?.effort === "hard")) {
+      changes.push(`${DAY_NAME[day]} has consecutive hard intervals without recovery.`);
+    }
+  }
+  return changes;
+}
 
 const round = (value: number): number => Math.round(value);
 const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);

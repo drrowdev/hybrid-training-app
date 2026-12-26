@@ -34,7 +34,7 @@ import { swimAskAnswered } from "./swim-ask";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
-import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, weekComparison, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, runPlanChanges, weekComparison, type HistorySession } from "./plan-guidelines";
 import { materialWeekGap } from "./week-read";
 import { eventWorkToReview, isolatedPractice, practiceOf, practiceToRevisit, singleEasyDrill } from "./practice";
 import { sportLabel } from "./focus";
@@ -255,11 +255,15 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const lastWeekLayout = acceptedLayoutOf(live, addDaysToYmd(weekStart, -7))?.layout;
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone, { planningWeek: weekStart, state });
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
-  const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
-  const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
+  const past = livedSoFar(sessions, weekStart, today, raw);
+  const todayRuns = externalRuns || today < weekStart ? [] : livedSoFar(
+    sessions.filter((s) => s.day === today && s.modality === "run"), today, addDaysToYmd(today, 1), raw);
+  const doneSoFar = [...past, ...todayRuns];
+  const soFar = past.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
+  const remaining = remainingPlan(week.minutes, doneSoFar);
   // The days their runs are on, which a run placed as held has to be on: what they said, the days of a run they told of, and what their record shows. Of those the record alone only suggests a day: it is told so, and a run there is not required.
   const toldRuns = externalRuns ? toldRunsInWeek(toldRunsOf(state.intake), weekStart) : [];
-  const moved = movedRunDays(toldRunsOf(state.intake), weekStart);
+  const moved = externalRuns ? movedRunDays(toldRunsOf(state.intake), weekStart) : [];
   const statedRuns = runScheduleFromIntake(state.intake).filter((run) => !moved.includes(run.day));
   const statedRunDays = externalRuns ? statedRuns.map((run) => run.day) : [];
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays, toldRuns.map((run) => run.day)).filter((day) => !moved.includes(day)) : [];
@@ -306,7 +310,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     brief: weekLayoutBrief({
       postRace,
       rebuildReview: rebuild,
-      completedWork: recentWork,
+      completedWork: recentWork, coachRunning: athlete.coachRunning,
+      ...(todayRuns.length && { completedRunsToday: todayRuns.flatMap((day) => day.sessions.map(coachSessionOf)),
+        remainingRunMinutes: remaining.run ?? 0 }),
       decisionHistory: priorDecisions,
       eventWork,
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, raceReviews, reviewRace, raceFocus: focus,
@@ -336,7 +342,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // whose last strength session isn't in the supplied context yet.
   const unseenLift = lastWeekLayout && DAYS.some((day, i) => addDaysToYmd(lastWeekLayout.weekStart, i) > today &&
     lastWeekLayout.days[day].some((s) => s.modality === "strength"));
-  const remaining = remainingPlan(week.minutes, soFar);
   const planLifting = checkLifting && (remaining.strength ?? 0) > 0 && strengthDetailDue(decisions);
   const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. sameDecisionAs references the prescription, not the outcome. Check week.decisions against completed and new work. trainingDay counts days of that sport from one. For setPlan schedule all working sets in order as separate parts, grouping only consecutive identical sets. Use loadKg in kg. Protect external work and limitations. Explain compromises and reassessment." : "";
   const pool = swimmingForLayout?.sessions.map(({ day, date, metres }) => {
@@ -369,7 +374,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remaining, avoid: athlete.avoid,
       ...(week.longRide !== undefined && !noPractice.has("bike") ? { longRide: week.longRide } : {}),
       catalog: checking, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
-      doneMinutes: Object.fromEntries(MODALITIES.map((kind) => [kind, soFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)])),
+      doneMinutes: Object.fromEntries(MODALITIES.map((kind) => [kind, doneSoFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)])),
       approvedLifts: decisions, completedLiftDays: doneSoFar.filter((day) => day.sessions.some((s) => s.modality === "strength")).map((day) => day.day),
       fixedMinutes: commitmentsFromIntake(state.intake, { held: true }),
       ...(!resolution && strengthLoading ? { strengthLoading } : {}),
@@ -381,7 +386,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(lastWeekLayout ? { lastWeekEndedHeavyLegs: lastWeekLayout.days.Sun.some((session) => (session.modality === "strength" || session.modality === "hyrox") && session.parts !== undefined && hasHeavyLegs(session.parts, catalog)) } : {}),
     });
     if (!checked.ok) return { ok: false as const, code: "refused" as const, reasons: checked.reasons };
-    if (externalRuns) checked.layout.runBasis = runBasisOf(state.intake, weekStart);
+    checked.layout.runBasis = runBasisOf(state.intake, weekStart);
     const { skipped } = weekToRows(checked.layout, { today, catalog: checking, weekIndex: 0 });
     const failures = skipped.filter((entry) => entry.reason === "cannot_build" || (entry.reason === "no_parts" && entry.modality !== "mobility"));
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
@@ -423,6 +428,13 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       checked.warnings.push(findingLine({ id: "event-practice", held: false,
         text: [...unchanged].map(([modality, reason]) => `${sportLabel(modality)}: ${reason}`).join(" ") }, departures));
     }
+    const runChanges = externalRuns ? [] : runPlanChanges(checked.layout,
+      noPractice.has("run") || !remaining.run || week.race ? [] : statedRuns, today, unavailable, building, todayRuns.length > 0);
+    const unexplainedRuns = runChanges.length > 0 && !draft.departures?.some((entry) => entry.guideline === "run-plan");
+    if (runChanges.length) {
+      checked.warnings.push(findingLine({ id: "run-plan", held: false, text: runChanges.join(" ") }, draft.departures ?? []));
+      if (unexplainedRuns) missed.push(`Recheck runs or explain the trade-off under run-plan. Respect symptoms and availability. ${runChanges.join(" ")}`);
+    }
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), catalog) : null;
     const changes = checkLifting && !noPractice.has("strength") && !unseenLift && !missing.length
       ? strengthContinuity(lastWeek, actual, decisions, catalog) : [];
@@ -457,6 +469,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       { key: "unresolved", amount: missed.length },
       { key: "liftingTime", amount: fit?.excess ?? 0 },
       { key: "workingSets", amount: Number(fewerSets) },
+      ...(unexplainedRuns ? runChanges.map((change) => ({ key: `running:${change}`, amount: 1 })) : []),
       ...(unexplained ? changes.map((change) => ({ key: `strengthContinuity:${change}`, amount: 1 })) : []),
       ...MODALITIES.filter((modality) => !noPractice.has(modality) && (remaining[modality] ?? 0) > 0 && !actual.some((session) => session.modality === modality))
         .map((modality) => ({ key: `absent:${modality}`, amount: 1 })),
@@ -532,7 +545,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // The plan was read before the model was asked, and the athlete may have changed it, or turned sharing off, since: a layout of a week that is not the plan's now is paid for and not kept.
     const now = await deps.store.state();
     if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis
-      || (externalRuns && checked.layout.runBasis !== runBasisOf(now.intake, weekStart))
+      || checked.layout.runBasis !== runBasisOf(now.intake, weekStart)
       || ((resolution || deps.scheduled && writable) && basisOf(head.id, now.intake) !== swimBasis)) {
       await billing.keepCost(costUsd, "week").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
@@ -546,7 +559,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       questions: [], suggestion: null,
     }, JSON.stringify({ given, layout: sessions.map((session) => ({ ...session, note: undefined })) }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
-    const done = doneBeforeOf(doneSoFar, weekStart, today);
+    const done = doneBeforeOf(past, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
     const block = underWay ?? (newBlock.length > 0 ? readBlock(resolved ? standing?.block : draft.block, checked.layout, newBlock) : null);
     const warnings = swimsMissing && !noPractice.has("swim") && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))

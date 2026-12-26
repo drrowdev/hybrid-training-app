@@ -312,7 +312,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     rebuildReview: incomplete ? undefined : rebuildReview(state.roadmap.roadmap, built.history, today, input.conversation),
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
-    rideHistory: built.rideHistory,
+    rideHistory: built.rideHistory, coachRunning: built.coachRunning,
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
     revising: { current: phasesFrom(head.intents, head.facts.start), lived, because: request, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
   });

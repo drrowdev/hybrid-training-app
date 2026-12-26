@@ -96,6 +96,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.raceReviews && "Earlier raceReviews are hypotheses. Check them against recent exercises and performance. Revisit only when evidence changes or a current session or block decision depends on them.",
     (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
+    weekly.running && "You plan running. Compare accepted run intervals with the logged duration, distance, effort and feedback. Do not infer interval completion from a total or recovery from pace. Explain how the next run changes alongside other training.",
     isRow(weekly.layout) && weekly.layout.racePractice && "Compare layout.racePractice with calendar and dated exercise or interval evidence. An accepted session, similar minutes or a matching sport alone does not establish that the stimulus happened. Revisit a deferral or an unaddressed weakness when it changes the next decision.",
     weekly.eventWork && "For weekly.eventWork compare the event demands and latest athlete feedback with decisionHistory. Unknown delivery is not a miss. isolatedWeeks describes prescriptions, not results. Where appropriate substitute a familiar exercise or transition within existing work. Name the next observable check and what would change the decision, or explain the reason to defer. Do not assume recovery or add work to an external programme.",
     weekly.block && 'Compare weekly.block.intent against delivered work and observed response. Add "blockReview":{"assessment":string,"action":"continue"|"extend"|"shorten"|"replace"|"unknown","next":string,"refs":string[]}. Action is a recommendation, not proof of adaptation. Apply criteria to comparable efforts on different dates; cite up to eight observation keys. Missing subjective details do not invalidate measured trends. If weeks are missing or no decision is supported, use unknown and identify the missing evidence. Explain the next stimulus and why without figures. Summarize for the athlete; request approval via change. At season end assess only, action unknown.',
@@ -114,6 +115,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
 export type AnsweredChange = { proposedOn: string; change: string; answer: "accepted" | "declined" };
 
 export type WeeklyNoteInput = {
+  coachRunning?: import("./athlete-skeleton").CoachRunning;
   postRace?: PostRace;
   rebuildReview?: ReturnType<typeof rebuildReview>;
   completedWork?: ReturnType<typeof completedWork>;
@@ -206,6 +208,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
     training: {
       ...figures(liftFigures(input.progress)),
       weekly: {
+        ...(input.coachRunning && { running: input.coachRunning.training }),
         today: lived.asOf,
         planningWindow: planningHorizon(start),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
@@ -254,7 +257,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.runs ? { runs: { setElsewhere: true, ...(input.runs.source ? { by: input.runs.source } : {}), days: input.runs.days, told: input.runs.told } } : {}),
       },
     },
-    ...(garminProgress || input.recordEnds ? { garmin: { ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]), ...(garminProgress ? { progress: garminProgress } : {}), ...(input.recordEnds ? { endsOn: input.recordEnds, ...(input.lastTried ? { lastTried: input.lastTried } : {}) } : {}) } } : {}),
+    ...(garminProgress || input.recordEnds || input.coachRunning?.garmin ? { garmin: { ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]),
+      ...(input.coachRunning?.garmin && { running: input.coachRunning.garmin }), ...(garminProgress ? { progress: garminProgress } : {}), ...(input.recordEnds ? { endsOn: input.recordEnds, ...(input.lastTried ? { lastTried: input.lastTried } : {}) } : {}) } } : {}),
     ...(healthProgress ? { health: { progress: healthProgress, ...figures(performance.health) } } : {}),
   };
 }

@@ -44,6 +44,7 @@ function roadmapSystem(staged: boolean) {
   PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs, assumptions and any assessment explanations"),
   RESPONSE_GUIDANCE,
+  "When roadmap.running is present you plan the runs. Progress frequency, long-run endurance and quality across phases from dated running evidence, event demands and competing work. Respect preferred days, interruptions and feedback. Past pace is not a target.",
   "Distinguish longestOnRecord (historical experience) from longest in the stated rideHistory window and recent sustained training. Name the period. Neither a past peak nor a reference is current readiness.",
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
@@ -88,6 +89,7 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
 export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a future week or give a figure for it only through planningWindow.detailUntil. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
+  coachRunning?: import("./athlete-skeleton").CoachRunning;
   postRace?: PostRace;
   rebuildReview?: ReturnType<typeof rebuildReview>;
   returnReview?: ReturnType<typeof import("./post-race").returnReductions>;
@@ -146,6 +148,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     training: {
       ...figures(training),
       roadmap: {
+        ...(input.coachRunning && { running: input.coachRunning.training }),
         ...(input.postRace ? { postRace: { ...input.postRace, review: input.returnReview ?? [] } } : {}),
         ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
@@ -192,7 +195,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
-    ...(shownProgress.garmin || response.garmin || input.rideHistory?.longestOnRecord ? { garmin: {
+    ...(shownProgress.garmin || response.garmin || input.rideHistory?.longestOnRecord || input.coachRunning?.garmin ? { garmin: {
+      ...(input.coachRunning?.garmin && { running: input.coachRunning.garmin }),
       ...(input.rideHistory?.longestOnRecord ? { rideHistory: { ...input.rideHistory, windowDays: RIDING_DAYS, basis: "measured" } } : {}),
       progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...rideRecordFigures(input.rideHistory), ...performance.garmin, ...swimFigures(input.progress?.swim?.weeks),
         ...workloadFigures(input.progress?.athleteProfile)]),

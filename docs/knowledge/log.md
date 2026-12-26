@@ -7431,3 +7431,12 @@ versions of each strength layout. All seven layouts reached the simulated
 calendar independently; the three other scenarios retained their original
 calendar items. The replay checks interpretation and delivery, not how a
 fresh model responds to the new context. No paid calls or live writes.
+
+## [2026-12-26] decision | Coach-owned running from season to workout
+
+DC-K4, DC-R3, DC-D3, ADR 0093. Explicit ownership and preferred run days
+now reach planning, review and executable workouts. External runs stay
+reserved until handoff. Offline critique identified old season ownership,
+same-day work, unsupported target, interval structure and stale coverage
+cases. Rehearsed the handoff with synthetic data, keeping calendar approval
+separate. No athlete settings or accepted weeks were changed.

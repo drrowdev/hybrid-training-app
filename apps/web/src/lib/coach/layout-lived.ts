@@ -207,7 +207,7 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
     if (date > asOf) return;
     const laid = layout.days[day].map(({ modality, title, minutes, intensity, held, parts }): LaidSession => ({
       modality, title, minutes, intensity, ...(held && { held }),
-      ...(modality === "strength" && !held && parts?.length && { parts }),
+      ...((modality === "strength" || modality === "run") && !held && parts?.length && { parts }),
     }));
     const did = lived.get(date) ?? {};
     for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;

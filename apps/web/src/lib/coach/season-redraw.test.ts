@@ -26,6 +26,19 @@ const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
 
 describe("drawing the season again for events that changed", () => {
+  it("DC-K4: a handoff brings the athlete's preferred run days and recent evidence into the season redraw", async () => {
+    const ask = asking(hyroxRedraw());
+    const days = [{ day: "Tue" as const }, { day: "Sun" as const, kind: "long" as const }];
+    const external = applyTell(intake, { kind: "run-schedule", source: "Club", days }, AS_OF);
+    const own = applyTell(external, { kind: "clear-external-program", modality: "run" }, AS_OF);
+    await redraw(ask, { told: own, said: "Plan running too." });
+    expect(sentTo(ask)).toMatchObject({ running: { plannedBy: "Coach", preferredDays: days } });
+    expect(ask.mock.calls[0]![0].prepared.payload.brief?.garmin).toMatchObject({ running: { asOf: AS_OF, recentRuns: expect.any(Array) } });
+    const elsewhere = asking(hyroxRedraw());
+    await redraw(elsewhere, { told: external });
+    expect(sentTo(elsewhere)).not.toHaveProperty("running");
+  });
+
   it("DC-K4: moving an event preserves a dated review even if the writer replaces the phase and supplies its own criterion", async () => {
     const accepted = structuredClone(state);
     const first = headOf(accepted.roadmap.roadmap).intents[0]!;

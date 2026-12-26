@@ -267,10 +267,12 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   const fixed: SeasonDetailRow[] = [];
   const runs = runScheduleFromIntake(intake);
   const source = runSourceFromIntake(intake);
-  if (runs.length > 0) {
+  const external = isExternallyProgrammed(intake, "run");
+  if (runs.length > 0 || external) {
+    const days = listOf(runs.map((run) => run.kind ? `${run.day} (${run.kind})` : run.day));
     fixed.push({
-      id: "runs", label: "Runs", value: `${listOf(runs.map((run) => (run.kind ? `${run.day} (${run.kind})` : run.day)))}${source ? `, set in ${source}` : ""}`, basis: "You told it",
-      edit: { kind: "runs", source: source ?? null, days: runs.map((run) => ({ day: run.day, kind: run.kind })) }, remove: { label: "Remove", tells: [{ kind: "clear-run-schedule" }] },
+      id: "runs", label: "Runs", value: [external ? source ?? "Another plan" : "Coach", days].filter(Boolean).join(" · "), basis: "You told it",
+      edit: { kind: "runs", external, source: source ?? null, days: runs }, remove: { label: "Remove", tells: [{ kind: "clear-run-schedule" }] },
     });
   }
   for (const entry of commitmentListFromIntake(intake)) {
@@ -291,7 +293,7 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   }
   groups.push({
     title: "In your week", rows: fixed,
-    adds: [...(runs.length === 0 ? [{ id: "add-runs", label: "Add run days", form: { kind: "runs" as const } }] : []), { id: "add-commitment", label: "Add a regular session", form: { kind: "commitment" as const } }, ...(sports.length > 0 ? [{ id: "add-class", label: "Add a class", form: { kind: "class" as const, sports } }] : [])],
+    adds: [...(!external && runs.length === 0 ? [{ id: "add-runs", label: "Add run days", form: { kind: "runs" as const } }] : []), { id: "add-commitment", label: "Add a regular session", form: { kind: "commitment" as const } }, ...(sports.length > 0 ? [{ id: "add-class", label: "Add a class", form: { kind: "class" as const, sports } }] : [])],
   });
 
   const told = new Map(focusFromIntake(intake).map((focus) => [focus.modality, focus]));

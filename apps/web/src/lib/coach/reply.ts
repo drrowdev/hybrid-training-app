@@ -261,7 +261,9 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // Compare the intake on both sides, not legacy revisions missing the original distance.
   const changedDemand = after.events.some((event) => event.priority !== "C" && event.date >= season.start
     && before.events.some((old) => old.date === event.date && demandChanged(old, event)));
-  const patched = changedDemand ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
+  // Older seasons held running minutes without recording the owner.
+  const patched = changedDemand || externalRuns !== externalRunsAfter
+    ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);

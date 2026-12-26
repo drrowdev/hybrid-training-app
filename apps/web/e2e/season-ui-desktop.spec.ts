@@ -301,6 +301,16 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Sat"] }]);
   });
 
+  test("changing who plans running keeps the chosen days and roles without the previous provider", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const runs = details(page).getByRole("form", { name: "Runs" });
+    await until(() => details(page).getByRole("button", { name: /Change runs/ }).click(), () => expect(runs).toBeVisible({ timeout: 1_000 }));
+    await runs.getByRole("button", { name: "Coach", exact: true }).click();
+    await expect(runs.getByRole("textbox")).toHaveCount(0);
+    await runs.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "run-schedule", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: "long" }] }]);
+  });
+
   test("the runs and the regular sessions in their week are changed or taken away, and a class is moved by giving up the old one", async ({ page }) => {
     await page.goto(PREVIEW);
     await until(() => details(page).getByRole("button", { name: /Change runs/ }).click(), () => expect(details(page).getByRole("form", { name: "Runs" })).toBeVisible({ timeout: 1_000 }));

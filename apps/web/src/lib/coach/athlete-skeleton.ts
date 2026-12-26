@@ -2,7 +2,8 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake, plannedEvents, type TrainingEvent } from "./events";
 import { externalRunMinutes, withStatedRunDays } from "./external-runs";
 import { garminSummaryFromExport } from "./garmin-summary";
-import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
+import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, runScheduleFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
+import { recentCardioForReply } from "./recent-cardio";
 import { fusedSessionsWithSources, fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import { resultsOf } from "./activity-result";
 import type { Day } from "./plan-eval";
@@ -64,6 +65,7 @@ export type AthleteSkeleton = {
   /** The programs he is running in the app: the week the date falls in, what each week prescribes, how much was logged against it, and the Test week against what his sets show. */
   program: ProgramFacts[];
   runner: RunnerProfile;
+  coachRunning?: CoachRunning;
   commitments: Partial<ModalityMinutes>;
   held: Partial<ModalityMinutes>;
   /** Modalities the athlete has assigned elsewhere, with only stated or measured weekly volume. */
@@ -85,6 +87,29 @@ export type AthleteSkeleton = {
   /** Total distance of the recent longest complete pool workout, a stated workout-total goal, and the pool length when known. */
   swimming: NonNullable<RoadmapFacts["swimming"]>;
 };
+
+export type CoachRunning = ReturnType<typeof coachRunningOf>;
+
+// Keep the athlete's preferences and app logs apart from watch evidence.
+// A fastest lap or a watch-derived heart-rate band is not a training target.
+function coachRunningOf(raw: Row, intake: Row, runner: RunnerProfile, rules: ReturnType<typeof watchRulesFromIntake>) {
+  const recent = recentCardioForReply(raw, runner.asOf, rules);
+  const through = recent.garmin?.recordEndsOn ?? runner.recentRuns[0]?.date;
+  return {
+    training: {
+      plannedBy: "Coach", preferredDays: runScheduleFromIntake(intake),
+      appRunsFrom: recent.training.from,
+      appRuns: recent.training.sessions.filter((session) => session.modality === "run"),
+    },
+    garmin: runner.recentRuns.length && through ? {
+      asOf: runner.asOf, recordEndsOn: recent.garmin?.recordEndsOn,
+      weeks: runner.weeks.filter((week) => week.weekStart <= through && week.runs > 0)
+        .map(({ weekStart, runs, minutes }) => ({ weekStart, runs, minutes, ...(addDaysToYmd(weekStart, 6) >= through && { partial: true }) })),
+      longestRun: runner.longestRun, typicalPaceSecPerKm: runner.typicalPaceSecPerKm,
+      recentRuns: runner.recentRuns.map(({ date, km, minutes, paceSecPerKm }) => ({ date, km, minutes, paceSecPerKm })),
+    } : undefined,
+  };
+}
 
 /**
  * The volume skeleton for an athlete from their export and what they have told the coach: their recent weeks and watch load, the events they train
@@ -154,6 +179,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const skeleton = withFocus(withAbsences(planned, unavailable), { focus, focusUntil }, held);
   return {
     skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules, { history, asOf: options.asOf }), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
+    ...(!externalPrograms.some((program) => program.modality === "run") && { coachRunning: coachRunningOf(raw, intake, runner, rules) }),
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
     rideHistory: { asOf: riding.asOf, longest: riding.longest, longestOnRecord: riding.longestOnRecord },
