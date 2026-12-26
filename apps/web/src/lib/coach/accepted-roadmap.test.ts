@@ -268,8 +268,14 @@ describe("what the season reaches against what the coach asked and what the even
     expect(limited.reconciled.at(-1)).toMatchObject({ proposed: 90, used: 85, because: "session limit" });
     const heldOut = plan(175, 160, { longRideShare: 0.8 }).skeleton;
     expect(heldOut.weeks.at(-1)?.longRide).toBe(160);
-    const reduced = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-08" }]);
-    expect(reduced.weeks.at(-1)?.longRide).toBe(150);
+    const partial = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-08" }]);
+    expect(partial).toEqual(heldOut);
+    const closed = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-14" }]);
+    expect(closed.weeks.at(-1)?.longRide).toBeUndefined();
+    expect(closed.weeks.at(-1)?.minutes.bike).toBe(0);
+    const midweek = structuredClone(heldOut);
+    midweek.phases.at(-1)!.endDate = "2027-02-10";
+    expect(withAbsences(midweek, [{ from: "2027-02-08", until: "2027-02-10" }]).weeks.at(-1)?.total).toBe(0);
   });
   it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
     const own = seasonAccount(headOf(startFromCandidateOrBaseline(undefined, context()).roadmap));
@@ -619,6 +625,21 @@ describe("a change the athlete tells the coach is the next revision, and the ear
     expect(tiny.committed).toBe(false);
     if (!tiny.committed) { expect(tiny.reason).toBe("failed"); expect(tiny.detail.join(" ")).toMatch(/audit\/over_stated_time: Week 2026-11-30 is 75 min, the athlete said they have 30/); }
     expect(first.revisions).toHaveLength(1);
+  });
+
+  it("DC-K4: freeing time does not silently raise a reduced plan, but an explicit new proposal can", () => {
+    const first = start();
+    const limited = committed(patchRoadmap(first, change("less", "r1", {
+      facts: { ...FACTS, maxWeeklyMinutes: 340 }, statedWeeklyMinutes: 340,
+    })));
+    const moreTime = committed(patchRoadmap(limited, change("more", "r2")));
+    expect(peak(moreTime, (week) => week.total)).toBeLessThanOrEqual(340);
+    const proposed = candidate();
+    proposed.phases = proposed.phases.map((phase) => phase.role === "build"
+      ? { ...phase, targets: { ...phase.targets, bike: (phase.targets.bike ?? 0) + 30 } } : phase);
+    const approved = committed(reviseRoadmap(moreTime, { ...change("approved", "r3"), candidate: proposed }));
+    expect(peak(approved, (week) => week.total)).toBeGreaterThan(340);
+    expect(peak(moreTime, (week) => week.total)).toBeLessThanOrEqual(340);
   });
 
   it("does not patch a change of what the plan is for: an event added, moved or removed, or a start before the plan began, needs the coach to propose the season again, and says what changed", () => {
@@ -1331,14 +1352,23 @@ describe("a stop in the middle of a roadmap", () => {
     expect(headOf(next.roadmap).skeleton.weeks[0]!.minutes.run).toBe(110);
   });
 
-  it("keeps the accepted deload after a missed week and deducts partial stops only once", () => {
+  it("DC-K4: a partial stop neither cuts a future build nor silently restores a legacy reduction", () => {
     const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-14", kind: "run", priority: "B" }], recent: Array.from({ length: 12 }, () => ({ run: 150 })) };
     const plan = { id: "ease", phases: [phase("build", facts.start, "2027-01-24", { run: 150 }), phase("deload", "2027-01-25", "2027-01-31", { run: 110 }), phase("build", "2027-02-01", "2027-02-14", { run: 160 })] };
     for (const unavailable of [[], [{ from: "2027-02-01", until: "2027-02-02" }]]) {
       const original = accepted(acceptCandidate(plan, context({ unavailable }, facts))).roadmap;
       const next = patchRoadmap(original, { base: "r1", id: "return", at: "2027-01-25", facts: { ...facts, start: "2027-01-25", recent: [...facts.recent, { run: 0 }] }, unavailable });
       if (!next.committed) throw new Error(next.reason);
-      expect(headOf(next.roadmap).skeleton.weeks.map((week) => week.minutes.run)).toEqual([110, unavailable.length ? 95 : 135, 160]);
+      expect(headOf(next.roadmap).skeleton.weeks.map((week) => week.minutes.run)).toEqual([110, 135, 160]);
+      expect(headOf(next.roadmap).unavailable).toEqual(unavailable);
+      const prior = headOf(original);
+      prior.skeleton = structuredClone(prior.skeleton);
+      const reduced = prior.skeleton.weeks[2]!;
+      reduced.minutes.run = reduced.total = reduced.effort = 95;
+      const legacy = patchRoadmap(original, { base: "r1", id: "carry", at: "2027-01-25", facts: headOf(next.roadmap).facts, unavailable });
+      if (!legacy.committed) throw new Error(legacy.reason);
+      expect(headOf(legacy.roadmap).skeleton.weeks[1]!.minutes.run).toBe(95);
+      expect(prior.plain.weeks[2]!.minutes.run).toBe(135);
     }
   });
   type Written = { candidate: RoadmapCandidate; facts: RoadmapFacts };

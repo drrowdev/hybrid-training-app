@@ -324,11 +324,13 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
     expect(judged(planOf(adjusted, (index, kind) => (kind === "swim" && index === 4 ? 2.2 : 1)), adjusted)).toEqual([expect.stringContaining(`budget_deviation ${weekOf(4)}`)]);
   });
 
-  it("covers the days of a week it holds for, in proportion, and only the kind it was told of", () => {
+  it("DC-K4: leaves partial weeks to scheduling and combines overlapping closures only for the affected sport", () => {
     const threeDays: Unavailable[] = [{ modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(2), 2) }];
     const adjusted = withAbsences(plain, threeDays);
-    expect(adjusted.weeks[2]!.minutes).toEqual({ ...plain.weeks[2]!.minutes, swim: Math.round((plain.weeks[2]!.minutes.swim * 4) / 7 / 5) * 5 });
-    expect(sameBefore(adjusted, plain, 2)).toBe(true);
+    expect(adjusted).toEqual(plain);
+    const closed = withAbsences(plain, [...threeDays, { from: addDaysISO(weekOf(2), 2), until: addDaysISO(weekOf(2), 6) }]);
+    expect(closed.weeks[2]!.minutes).toEqual({ ...plain.weeks[2]!.minutes, swim: 0 });
+    expect(closed.weeks.slice(3)).toEqual(plain.weeks.slice(3));
     expect(contractFindings(adjusted, events, history, START, undefined, threeDays)).toEqual([]);
   });
 

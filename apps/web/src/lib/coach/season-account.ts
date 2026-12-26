@@ -1,5 +1,7 @@
 import type { Revision } from "./accepted-roadmap";
-import { eventLegs, racedEvents, type EventKind, type TrainingEvent } from "./events";
+import { fullyUnavailable } from "./absences";
+import { eventLegs, isOngoingGoal, plannedEvents, racedEvents, relevantFrom, type EventKind, type TrainingEvent } from "./events";
+import { reviewExclusion } from "./lived-vs-roadmap";
 import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { mondayOf } from "./progression-skeleton";
@@ -67,7 +69,35 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
 
 export function preparationWeeks(skeleton: Revision["skeleton"], event: TrainingEvent) {
   const raceWeek = mondayOf(event.date);
-  return skeleton.weeks.filter((week) => week.weekStart < raceWeek && (!event.from || week.weekStart >= event.from));
+  return skeleton.weeks.filter((week) => (isOngoingGoal(event) || week.weekStart < raceWeek) && (!event.from || week.weekStart >= event.from));
+}
+
+/** Compare the same remaining dates before and after the weekly roll. These
+ * are opportunities, not sessions owed or estimates of race readiness. */
+export function goalOutlook(before: Revision, head: Revision, detailUntil: string) {
+  const start = head.facts.start;
+  const previous = new Map(before.skeleton.weeks.map((week) => [week.weekStart, week]));
+  const end = head.skeleton.phases?.at(-1)?.endDate;
+  return plannedEvents(head.facts.events).filter((event) => relevantFrom(event, start) && (!event.from || event.from <= start)).map((event) => {
+    const builds = preparationWeeks(head.skeleton, event).filter((week) => week.weekStart >= start && week.kind === "build" && !week.race);
+    const legs = event.kind === "general" ? [] : eventLegs(event).map((modality) => {
+      const available = builds.filter(({ weekStart }) => !fullyUnavailable(head.unavailable, modality, weekStart, end)
+        && reviewExclusion(head, weekStart, modality) !== "pause");
+      const allocated = available.filter((week) => week.minutes[modality] > 0);
+      const earlier = available.map((week) => previous.get(week.weekStart)?.minutes[modality]);
+      return {
+        modality, currentConstraint: reviewExclusion(head, start, modality),
+        availableBuildWeeks: available.length, allocatedBuildWeeks: allocated.length,
+        inDetail: allocated.filter((week) => week.weekStart <= detailUntil).length,
+        firstAllocation: allocated[0]?.weekStart ?? null,
+        ...(earlier.length && earlier.every((minutes) => minutes !== undefined) ? {
+          changeInBuildMinutes: available.reduce((sum, week, i) => sum + week.minutes[modality] - earlier[i]!, 0),
+        } : {}),
+      };
+    });
+    return { ...(isOngoingGoal(event) ? { ongoing: event.name ?? event.kind } : { event: event.date }), basis: "derived from remaining plan; provisional",
+      kind: event.kind, priority: event.priority, remainingBuildWeeks: builds.length, legs };
+  });
 }
 
 /** Compare shared build time either side of real races. A fitness block ending
@@ -110,10 +140,10 @@ export function eventPreparation(skeleton: Revision["skeleton"], events: readonl
       const rides = modality === "bike" ? builds.flatMap((week) => week.longRide == null || (detailUntil && week.weekStart > detailUntil) ? [] : [{
         weekStart: week.weekStart, longRide: week.longRide, supportMinutes: week.minutes.bike - week.longRide,
       }]) : [];
-      const dose = doses.find((item) => item.event === event.date && item.modality === modality);
+      const dose = !isOngoingGoal(event) && doses.find((item) => item.event === event.date && item.modality === modality);
       const prior = history?.modalities[modality];
       return {
-        event: event.date, modality, basis: "derived from remaining plan",
+        event: event.date, ...(isOngoingGoal(event) && { ongoing: true }), modality, basis: "derived from remaining plan",
         buildWeeks: builds.length,
         ...(rides.length ? { rides } : {}),
         firstBuildMinutes: builds[0]?.minutes[modality] ?? null,

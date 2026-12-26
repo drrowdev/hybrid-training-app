@@ -79,7 +79,11 @@ it.each(["2027-01-24", "2027-01-31"])("DC-K4: a fitness block ending on Sunday i
   const rolled = await week(addDaysToYmd(date, 7), later, state({ intake: goals, roadmap: result.roadmap }));
   if (rolled.status !== "done") throw new Error(rolled.status);
   expect(headOf(rolled.roadmap.roadmap).facts.events[0]).toMatchObject({ date: SECOND, horizon: true });
-  expect(JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly).not.toHaveProperty("reviewGoals");
+  const weekly = JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly;
+  expect(weekly).not.toHaveProperty("reviewGoals");
+  expect(weekly.season.goalOutlook).toMatchObject([{ ongoing: block.name, legs: [{ modality: "swim" }, { modality: "bike" }, { modality: "run" }] },
+    { event: "2027-04-16" }, { event: "2027-09-04" }]);
+  expect(weekly.observedTraining.at(-1)).toMatchObject({ weekStart, planned: head.skeleton.weeks[0]!.minutes, logged: expect.any(Object) });
 });
 
 it("DC-K4: restores a reported ongoing goal after a legacy roll, but never a past race or a removed goal", async () => {
@@ -139,6 +143,33 @@ it("DC-K4: carries the same return evidence from a weekly note into a proposed s
   expect(outcome.roadmap).toEqual(snapshot);
 });
 
+it("DC-K4: shows accepted sessions alongside the original season and log, never a pending replacement or stale sync", async () => {
+  const current = state();
+  const prior = structuredClone(current);
+  const weekStart = "2027-01-18";
+  const layout = (status: string, minutes: number) => ({ status, weekStart, layout: { weekStart, reasons: [],
+    days: { Mon: [{ modality: "run" as const, intensity: "easy" as const, title: "Steady", minutes }],
+      Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } } });
+  const raw = syntheticExport({ asOf: SECOND, noRunsFrom: weekStart });
+  const read = async (stale: boolean) => {
+    const ask = asking();
+    const result = await writeWeekNote({ raw, state: current, ask, layouts: [layout("approved", 25), layout("pending", 60)],
+      ...(stale && { record: { endsOn: SECOND } }) });
+    if (result.status !== "done") throw new Error(result.status);
+    return JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly;
+  };
+  const complete = await read(false);
+  expect(complete.observedTraining).toMatchObject([{ weekStart, planned: headOf(prior.roadmap!.roadmap).skeleton.weeks[0]!.minutes,
+    acceptedLayout: { run: 25 }, logged: { run: 0 } }]);
+  expect(complete.rebuildReview.sports).toContainEqual(expect.objectContaining({ modality: "run",
+    recent: expect.arrayContaining([expect.objectContaining({ weekStart, acceptedMinutes: 25 })]) }));
+  const stale = await read(true);
+  expect(stale).not.toHaveProperty("observedTraining");
+  expect(stale).not.toHaveProperty("aheadOfPlan");
+  expect(stale).not.toHaveProperty("decisions");
+  expect(current).toEqual(prior);
+});
+
 it("DC-K4: carries only observation-linked decision advice into later planning without changing the plan", async () => {
   const initial = state();
   const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
@@ -174,6 +205,21 @@ describe("competition follow-through", () => {
     development: "{{race0Difference0}} after the carry; the split alone cannot establish why.",
     next: "After recovery, practise a solo carry into an easy run.", check: "Compare equal-distance repeats at the same effort." };
   const report = { raceReviews: [review], change: "Plan a controlled transition practice." };
+  it("held out: a reported race can inform an ongoing objective after block end without making its intervention evergreen", async () => {
+    const goal = { kind: "hyrox", goal: true, horizon: true, name: "Station skill", date: FIRST, provenance: "reported" };
+    const told = { goals: { events: [goal, intake.goals.events[1]] }, activityResults: [race] };
+    const ask = asking(note(report));
+    const result = await week(SECOND, ask, state({ intake: told, roadmap: kept(FIRST, told) }));
+    if (result.status !== "done") throw new Error(JSON.stringify(result));
+    expect(ask.mock.calls[0]![0].prepared.payload.brief?.training).toMatchObject({ weekly: {
+      races: [{ nextEvent: { name: goal.name, blockThrough: FIRST } }],
+    } });
+    const use = (date: string) => racePlanning(result.roadmap.raceReviews, told, eventsFromIntake(told), date);
+    expect(use("2027-01-31")).toMatchObject([{ next: review.next }]);
+    goal.date = "2027-03-14";
+    expect(use("2027-01-31")).toMatchObject([{ next: review.next }]);
+    expect(use("2027-05-16")).toEqual([]);
+  });
   const strategy = { ref: "start0", expectation: "Aim to hold an even effort in the winter pairs.", premise: "Comparable solo station times are unknown.",
     pacing: "Start at the effort you rehearsed.", nutrition: "Use your practised drinks.", taper: "Shorten the final practice." };
 

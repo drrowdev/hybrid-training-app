@@ -2,7 +2,7 @@ import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import type { LoadWeek } from "./load-fusion";
 import type { AcceptedRoadmap } from "./accepted-roadmap";
-import { aheadOfPlan, describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
+import { aheadOfPlan, describeLived, livedAgainstRoadmap, observedTraining } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 
@@ -13,7 +13,7 @@ const week = (weekStart: string, minutes: Partial<ModalityMinutes>, kind = "buil
 };
 const roadmap = (weeks: ReturnType<typeof week>[], start = weeks[0]!.weekStart) => ({ facts: { start }, skeleton: { weeks } as unknown as Skeleton }) as Parameters<typeof livedAgainstRoadmap>[0];
 /** A roadmap with the one revision that held `weeks`, made the day it began. */
-const lineage = (weeks: ReturnType<typeof week>[], start = weeks[0]!.weekStart) => ({ revisions: [{ at: start, facts: { start }, skeleton: { weeks } }] }) as unknown as AcceptedRoadmap;
+const lineage = (weeks: ReturnType<typeof week>[], start = weeks[0]!.weekStart) => ({ revisions: [{ at: start, facts: { start }, skeleton: { weeks }, intents: [], unavailable: [] }] }) as unknown as AcceptedRoadmap;
 const loaded = (weekStart: string, byModality: LoadWeek["byModality"]): LoadWeek => ({ weekStart, sessions: 3, minutes: Object.values(byModality).reduce((sum, value) => sum + (value ?? 0), 0), byModality });
 
 describe("what the athlete has done above the plan, week after week", () => {
@@ -28,7 +28,7 @@ describe("what the athlete has done above the plan, week after week", () => {
 
   it("is the modalities above the plan in each of the last three complete weeks, with the plan's minutes a week and theirs as means, and not the one that was at the plan", () => {
     const found = aheadOfPlan(lineage(plan), done(above, above, above, above), "2026-11-29");
-    expect(found).toEqual({ weeks: 3, since: "2026-11-09", modalities: [{ modality: "run", planned: 60, did: 85 }, { modality: "bike", planned: 100, did: 130 }] });
+    expect(found).toEqual({ weeks: 3, since: "2026-11-09", weekStarts: plan.slice(1).map((row) => row.weekStart), modalities: [{ modality: "run", planned: 60, did: 85 }, { modality: "bike", planned: 100, did: 130 }] });
   });
 
   it("is changed by one input: a week at the plan, or short of the minutes or of the share, in one modality takes it out", () => {
@@ -49,12 +49,27 @@ describe("what the athlete has done above the plan, week after week", () => {
     expect(aheadOfPlan(lineage(small), done({}, { run: 13 }, { run: 13 }, { run: 13 }), "2026-11-29")).toBeNull();
   });
 
-  it("is nothing when the weeks are not enough, one is not over, an easier week breaks the run, or the record has no week", () => {
+  it("DC-K4: skips an observed deload but never bridges missing coverage or counts it towards a rise", () => {
     expect(aheadOfPlan(lineage(plan.slice(0, 2)), done(above, above), "2026-11-29")).toBeNull();
     expect(aheadOfPlan(lineage(plan.slice(0, 3)), done(above, above, above), "2026-11-21")).toBeNull();
     const eased = [plan[0]!, plan[1]!, week("2026-11-16", { run: 60, bike: 100, strength: 90 }, "deload"), plan[3]!];
-    expect(aheadOfPlan(lineage(eased), done(above, above, above, above), "2026-11-29")).toBeNull();
+    const record = done(above, above, {}, above);
+    expect(aheadOfPlan(lineage(eased), record, "2026-11-29")).toMatchObject({
+      weekStarts: ["2026-11-02", "2026-11-09", "2026-11-23"], modalities: [{ did: 85 }, { did: 130 }],
+    });
+    record[2]!.unavailable = true;
+    expect(aheadOfPlan(lineage(eased), record, "2026-11-29")).toBeNull();
     expect(aheadOfPlan(lineage(plan), [], "2026-11-29")).toBeNull();
+  });
+
+  it("held out: extra time against the season is not extra time against the accepted layout or external work", () => {
+    const accepted = lineage(plan);
+    const record = done(above, above, above, above);
+    const compare = () => aheadOfPlan(accepted, record, "2026-11-29", new Set(),
+      observedTraining(accepted, record, "2026-11-29", "2026-11-30", () => ({ run: 85, bike: 90 })));
+    expect(compare()?.modalities).toEqual([{ modality: "bike", planned: 90, did: 130 }]);
+    accepted.revisions[0]!.facts.externalPrograms = [{ modality: "bike", basis: "stated" }];
+    expect(compare()).toBeNull();
   });
 
   it("does not count a modality the plan did not hold, whatever they did", () => {
@@ -66,7 +81,7 @@ describe("what the athlete has done above the plan, week after week", () => {
     // Each review keeps only the weeks from the one just gone: no revision holds three complete weeks, as the one at the head after a review never does.
     const starts = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"];
     const reviewed = {
-      revisions: starts.map((start, index) => ({ at: addDaysISO(start, -1), facts: { start }, skeleton: { weeks: plan.slice(index) } })),
+      revisions: starts.map((start, index) => ({ at: addDaysISO(start, -1), facts: { start }, skeleton: { weeks: plan.slice(index) }, intents: [], unavailable: [] })),
     } as unknown as AcceptedRoadmap;
     const head = { revisions: reviewed.revisions.slice(-1) } as unknown as AcceptedRoadmap;
     const record = done(above, above, above, above);
@@ -96,7 +111,7 @@ describe("what the athlete did against the roadmap", () => {
   const planned = [week("2026-11-02", { strength: 120, run: 60, bike: 60 }), week("2026-11-09", { strength: 120, run: 60, bike: 80 }), week("2026-11-16", { strength: 100, run: 60, bike: 100 }, "deload")];
 
   it("counts a complete week from the record by modality, the watch's row as HYROX and its class as mobility, and a week with nothing in it as nothing done", () => {
-    const record = [loaded("2026-11-02", { strength: 100, run: 58, bike: 40, row: 10, class: 20 }), loaded("2026-11-16", { strength: 100, run: 60, bike: 100 })];
+    const record = [loaded("2026-11-02", { strength: 100, run: 58, bike: 40, row: 10, class: 20 }), { ...loaded("2026-11-09", {}), sessions: 0 }, loaded("2026-11-16", { strength: 100, run: 60, bike: 100 })];
     const account = livedAgainstRoadmap(roadmap(planned), record, "2026-11-22");
     expect(account.weeks.map((entry) => entry.weekStart)).toEqual(["2026-11-02", "2026-11-09", "2026-11-16"]);
     expect(account.weeks[0]).toMatchObject({ plannedTotal: 240, livedTotal: 228, lived: { strength: 100, run: 58, bike: 40, hyrox: 10, mobility: 20 } });
@@ -104,6 +119,9 @@ describe("what the athlete did against the roadmap", () => {
     expect(account.weeks[2]).toMatchObject({ livedTotal: 260, plannedTotal: 260, kind: "deload" });
     expect(account.plannedTotal).toBe(760);
     expect(account.livedTotal).toBe(488);
+    const missing = livedAgainstRoadmap(roadmap(planned), [record[0]!, record[2]!], "2026-11-22");
+    expect(missing.weeks.map((row) => row.weekStart)).toEqual(["2026-11-02", "2026-11-16"]);
+    expect(missing.plannedTotal).toBe(500);
   });
 
   it("leaves out a week not yet over and a week before the revision began, and the same athlete doing half gives half", () => {

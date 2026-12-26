@@ -158,8 +158,38 @@ describe("the weekly note", () => {
     expect(brief().season.eventAsks).toEqual([]);
     expect(brief().season).not.toHaveProperty("preparation");
     expect(brief().season).toMatchObject({ events: [{ date: "2027-04-16" }] });
+    expect(brief().season).toMatchObject({ goalOutlook: [{ event: "2027-04-16", remainingBuildWeeks: 5,
+      legs: [{ modality: "hyrox", allocatedBuildWeeks: 0 }] }] });
     expect(brief().held).toEqual({ mobility: 75 });
     expect(brief()).not.toHaveProperty("unavailable");
+  });
+
+  it("DC-K4: weighs later opportunities on an ordinary week, including a continuing goal but not past races or deferred goals", () => {
+    const now = revision([week("2026-11-23", { run: 45 }), week("2026-11-30", {}, "deload"),
+      week("2027-01-04", { bike: 80, swim: 30 }), week("2027-01-11", { run: 45, bike: 120 })], head.facts.start);
+    now.facts.events = [
+      { kind: "run", priority: "A", date: "2026-11-15" },
+      { kind: "triathlon", name: "Endurance", priority: "B", date: "2026-11-08", goal: true, horizon: true },
+      { kind: "ride", priority: "A", date: "2027-01-15" },
+      { kind: "swim", priority: "B", date: "2027-02-01", goal: true, from: "2027-01-18" },
+      { kind: "general", priority: "B", date: "2027-03-01" },
+    ];
+    now.unavailable = [{ modality: "swim", from: "2026-11-23", until: "2026-11-29" }];
+    const was = structuredClone(now);
+    was.skeleton.weeks[0]!.minutes.run = 60;
+    was.skeleton.weeks[2]!.minutes.bike = 55;
+    const brief = weeklyNoteBrief({ before: was, head: now, lived });
+    expect(brief.training).toMatchObject({ weekly: { season: { goalOutlook: [
+      { ongoing: "Endurance", remainingBuildWeeks: 3, legs: [
+        { modality: "swim", availableBuildWeeks: 2, inDetail: 0, firstAllocation: "2027-01-04" },
+        { modality: "bike", changeInBuildMinutes: 25 }, { modality: "run", changeInBuildMinutes: -15 },
+      ] },
+      { event: "2027-01-15", remainingBuildWeeks: 2, legs: [{ modality: "bike", allocatedBuildWeeks: 1 }] },
+      { event: "2027-03-01", legs: [] },
+    ] } } });
+    expect(brief.training).not.toHaveProperty("weekly.season.preparation");
+    expect(brief.training).not.toHaveProperty("weekly.racePreparation");
+    expect(brief.training).not.toHaveProperty("weekly.figures");
   });
 
   it("holds nothing of sleep, variability, resting heart rate or stress, and the instructions leave how the athlete is to the athlete", () => {

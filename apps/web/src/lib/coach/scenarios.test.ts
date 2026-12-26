@@ -277,6 +277,23 @@ describe("a season for an athlete the coach was not built around, Sunday after S
     for (const review of planned(await seasonOf("external"))) for (const week of review.weeks) expect(week.minutes["run"], `${review.day} ${week.weekStart}`).toBe(OTHERS_RUN);
   });
 
+  it("DC-K4: a missed cycling block stays visible across lighter weeks without filling the gap or increasing a later week", async () => {
+    const reviews = planned(await season({ ...CYCLIST, behaviour: (week) =>
+      week <= weekIndex(CYCLIST.first) ? CYCLIST_WEEK : without(CYCLIST_WEEK, "cycling") }));
+    const builds = reviews.filter((review) => review.weeks[0]?.kind === "build");
+    const flagged = builds.filter((review) => found(review.body, (row) =>
+      row.modality === "bike" && row.reason === "repeated shortfall").length > 0);
+    expect(reviews.at(-1)?.day).toBe(seasonOverOn(CYCLIST));
+    expect(builds.length).toBeGreaterThan(3);
+    expect(flagged.map((review) => review.day)).toEqual(builds.slice(2).map((review) => review.day));
+    for (const review of flagged) {
+      const earlier = reviews[reviews.indexOf(review) - 1]!;
+      const prior = new Map(earlier.weeks.map((week) => [week.weekStart, week.minutes.bike]));
+      for (const week of review.weeks) expect(week.minutes.bike).toBeLessThanOrEqual(prior.get(week.weekStart)!);
+      expect(found(review.body, (row) => Array.isArray(row.goalOutlook)).length).toBe(1);
+    }
+  });
+
   it("tells the coach, once, what an athlete who has done more than the plan for weeks has taken on, as measured", async () => {
     const told = planned(await seasonOf("improver")).flatMap((review) => found(review.body, (value) => "aheadOfPlan" in value).map((value) => value["aheadOfPlan"] as { weeks: number; basis: string; modalities: { modality: string; planned: number; did: number }[] }));
     expect(told.length).toBeGreaterThan(0);

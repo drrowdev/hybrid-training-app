@@ -151,7 +151,7 @@ describe("intake to memory", () => {
     expect(when("limitation", "neck")).toBe("2026-12-20");
     expect(when("preference", "mornings only")).toBe("2026-10-12");
     expect(when("preference", "sled work")).toBe("2026-10-20");
-    expect(when("preference", "dropped and not made up")).toBe("2026-11-30");
+    expect(when("preference", "run from 2026-12-26 until 2026-12-30")).toBe("2026-11-30");
     expect(when("schedule", "allowed")).toBe("2026-08-01");
     expect(when("goal", "x")).toBe("2026-12-20");
   });
