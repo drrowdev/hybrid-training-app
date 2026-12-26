@@ -43,14 +43,15 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
   const { detailUntil } = planningHorizon(head.facts.start);
   const changed = [];
   let accounted = 0;
-  for (const { weekStart, minutes } of head.skeleton.weeks) {
-    if (weekStart < start || !remaining.some((row) => String(row.scheduled_date) >= weekStart &&
-      String(row.scheduled_date) <= addDaysToYmd(weekStart, 6))) continue;
+  for (const { weekStart } of head.skeleton.weeks) {
+    if (weekStart < start) continue;
     const issued = swimPlanWeek(raw, weekStart, today, intake)?.sessions;
-    if (!issued?.length || issued.some((swim) => !swim.metres)) return null;
+    if (!issued) continue;
+    if (issued.some((swim) => !swim.metres)) return null;
     accounted += issued.length;
-    if (!minutes.swim || weekStart > detailUntil) continue;
-    const target = current.get(weekStart);
+    const swimming = (revision: typeof head) => decisionsFor(revision.intents, weekStart).filter((item) => item.modality === "swim");
+    const paused = swimming(head).some((item) => item.metric === "pause");
+    const target = paused || weekStart > detailUntil ? null : current.get(weekStart);
     const conflicts = issued.filter(({ day, date, minutes }) => {
       const limit = limitOn(limits, "swim", day);
       return unavailableOn(unavailable, "swim", date) || (limit !== null && minutes > limit);
@@ -59,20 +60,26 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
     const distance = target && target > before && (revised?.get(weekStart) ?? 0) > before &&
       issued.every((swim) => swim.metres! < target);
     const sessions = issued.map((swim) => ({ ...swim, modality: "swim" as const }));
-    const gaps = (revision: typeof head) => decisionsFor(revision.intents, weekStart)
-      .filter((item) => item.modality === "swim" && item.minimum > 0 &&
-        shortfall(sessionCheck(item, weekStart, sessions, "scheduled")));
+    const gaps = (revision: typeof head) => swimming(revision).filter((item) => shortfall(sessionCheck(item, weekStart, sessions, "scheduled")));
     const old = comparable ? gaps(previous) : [];
     const acceptedGaps = comparable ? gaps(accepted) : [];
     const unmet = gaps(head).filter((item) => {
-      const same = (other: typeof item) => other.metric === item.metric && other.day === item.day && other.minimum >= item.minimum;
+      if (item.metric === "pause") return true;
+      const same = (other: typeof item) => other.metric === item.metric && other.day === item.day && other.minimum >= item.minimum &&
+        (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0);
       return acceptedGaps.some(same) && !old.some(same);
     });
-    if (distance || unmet.length || conflicts.length) changed.push({ weekStart, targetMetres: target ?? null, issued, unmet,
+    // A lower accepted frequency invites a new proposal, not a cap on visits.
+    const frequency = (revision: typeof head) => Math.max(0, ...swimming(revision)
+      .filter((item) => !item.day && (item.metric === "sessions" || item.metric === "trainingDays")).map((item) => item.minimum));
+    const visits = frequency(head);
+    const reduced = comparable && visits > 0 && frequency(accepted) === visits && frequency(previous) > visits && issued.length > visits;
+    if (distance || unmet.length || conflicts.length || reduced) changed.push({ weekStart, targetMetres: target ?? null, issued, unmet,
+      ...(reduced ? { reducedVisits: visits } : {}),
       ...(conflicts.length ? { conflicts } : {}) });
   }
   if (accounted !== remaining.length || !changed.length) return null;
-  const lastDate = remaining.map((row) => String(row.scheduled_date)).sort().at(-1)!;
+  const lastDate = [changed.at(-1)!.weekStart, ...remaining.map((row) => String(row.scheduled_date))].sort().at(-1)!;
   return { ...changed[0]!, changes: changed.slice(1), lastDate };
 }
 
@@ -164,7 +171,7 @@ function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): Pl
   return {
     day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout, metresPerMinute),
     ...(pool.unit === "m" ? { metres: Math.round(workout.totalLengths * pool.numerator / pool.denominator) } : {}),
-    intensity: INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
+    intensity: workout.snapshot.versions.generator === SWIM_COURSE_VERSION ? intensityOfSwim(workout) : INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
   };
 }
 
@@ -211,14 +218,14 @@ export function scheduledSwims(raw: Row, start: string, today: string, intake: R
 export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "sessionMinutes" | "start">, weekStart: string, today: string): SwimPlanWeek {
   const end = addDaysToYmd(weekStart, 6);
   const swims = plan.preview.weeks.flatMap((week) => week.swims);
-  if (plan.start > end || !swims.some((swim) => swim.date >= weekStart)) return null;
+  if (plan.start > end || !plan.preview.weeks.some((week) => week.startDate <= end && addDaysToYmd(week.startDate, 6) >= weekStart)) return null;
   const from = today > weekStart ? today : weekStart;
   const sessions = swims.flatMap((swim): PlanSwim[] => {
     if (swim.date < from || swim.date > end) return [];
     const day = DAYS[daysBetweenYmd(weekStart, swim.date)];
     const read = readSteps(swim.lines.slice(0, MAX_STEPS));
     if (!day || !("steps" in read) || !read.steps || read.steps.length === 0) return [];
-    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: swim.intensity ?? "moderate", lines: read.steps }];
+    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: swim.intensity ?? "moderate", lines: read.steps, ...(swim.metres ? { metres: swim.metres } : {}) }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
 }

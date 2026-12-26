@@ -319,7 +319,10 @@ export function acceptedVsLived(kept: readonly KeptLayout[], weekStart: string, 
     calendar.push({ date, modality, fromLayout, ...(count(coach, "minutes") > 0 ? { minutes: count(coach, "minutes") } : {}),
       status: row["skipped_at"] ? "skipped" : row["completed_session_id"] ? "completed" : "scheduled" });
   }
+  const inactive = new Set(rowsOf(raw["swim_plans"]).flatMap((plan) =>
+    typeof plan.id === "string" && ["finished", "archived", "paused"].includes(String(plan.status)) ? [plan.id] : []));
   for (const swim of rowsOf(raw["swim_workouts"])) {
+    if (swim.status === "scheduled" && typeof swim.plan_id === "string" && inactive.has(swim.plan_id)) continue;
     const date = text(swim, "scheduled_date");
     if (date && date >= weekStart && date <= end) calendar.push({ date, modality: "swim", status: text(swim, "status") ?? "unknown" });
   }

@@ -4,7 +4,7 @@ import { parseSwimCourseFile } from "../course-file";
 import { planPrivateSwimCourse } from "../course-planning";
 import { syntheticCourse } from "./course-fixtures";
 import { swimFixture } from "./fixtures";
-import { isPrivateSwimPlan, requireGeneratedSwimPlan, swimWorkoutDateRange } from "../model";
+import { courseWeekRequests, isPrivateSwimPlan, requireGeneratedSwimPlan, swimScheduleWeeks, swimWorkoutDateRange } from "../model";
 import { addDaysToYmd } from "@/lib/dates";
 import { deriveSwimWeekCandidate, persistedSwimPlan } from "../queries";
 import { readFileSync } from "node:fs";
@@ -46,6 +46,33 @@ describe("DC-SW1/SW3/SW4/SW5 private course file", () => {
     expect(result.preview.weeks.map((week) => week.total)).toEqual(["700 m", "350 m"]);
     expect(result.definition).not.toHaveProperty("initialDose");
     expect(result.workouts.every((row) => row.definition.provisional === false)).toBe(true);
+  });
+  it("DC-SW3: retains source positions and empty weeks with different visit days, including when resumed", () => {
+    const source = syntheticCourse();
+    const dated = parseSwimCourseFile(JSON.stringify({ ...source, weekdaysByWeek: [[1, 4], [], [4]],
+      weeks: [source.weeks[0], { workouts: [] }, source.weeks[1]] }));
+    const result = prepare(dated);
+    expect(result.workouts.map((row) => [row.scheduled_date, row.definition.slotId])).toEqual([
+      ["2026-09-14", "course-0-0"], ["2026-09-17", "course-0-1"], ["2026-10-01", "course-2-0"],
+    ]);
+    expect(result.preview.weeks[1]).toMatchObject({ startDate: "2026-09-21", workouts: [] });
+    const { weekdays, weekdaysByWeek } = result.definition.schedule;
+    const resumed = courseWeekRequests("2026-10-05", 3, weekdays, weekdaysByWeek);
+    expect(resumed.map((week) => week.slots.map((slot) => slot.dateISO))).toEqual([["2026-10-05", "2026-10-08"], [], ["2026-10-22"]]);
+    for (const invalid of [[[1, 4], [], [4, 1]], [[1, 4], []], [[1, 1], [], [4]], [[1, 4], [], [7]]]) {
+      expect(() => parseSwimCourseFile(JSON.stringify({ ...dated, weekdaysByWeek: invalid }))).toThrow();
+    }
+    expect(() => prepare({ ...dated, weekdaysByWeek: [[1, 4], [], [5]] })).toThrow();
+    expect(() => parseSwimCourseFile(JSON.stringify({ ...dated, weeks: [{ workouts: [] }], weekdaysByWeek: [[]] }))).toThrow();
+  });
+  it("DC-SW3: a one-week dated course keeps an empty storage tail outside its active dates", () => {
+    const source = syntheticCourse();
+    const result = prepare(parseSwimCourseFile(JSON.stringify({ ...source, weeks: source.weeks.slice(0, 1), weekdaysByWeek: [[1, 4]] })));
+    expect(swimScheduleWeeks(result.definition.schedule)).toBe(1);
+    expect(result.endsOn).toBe("2026-09-20");
+    expect(result.preview.weeks).toHaveLength(1);
+    expect(result.workouts).toHaveLength(2);
+    expect(result.definition.schedule).toMatchObject({ weeks: 2, weekdaysByWeek: [[1, 4], []] });
   });
   it.each([0, 1, 2, 3, 4, 5, 6])("M4 DC-SW7 materializes a future week-two primary overlap without another swim (start offset %s)", (offset) => {
     const startDate = addDaysToYmd("2026-09-14", offset);

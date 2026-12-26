@@ -33,9 +33,14 @@ export const swimCourseSchema = z.object({
   title: text.max(100),
   source: z.object({ reference: text.max(500), edition: text.max(100) }).strict(),
   weeks: z.array(z.object({
-    workouts: z.array(swimCourseWorkoutSchema).min(1).max(7),
-  }).strict()).min(2).max(16),
-}).strict() satisfies z.ZodType<SwimCourse>;
+    workouts: z.array(swimCourseWorkoutSchema).max(7),
+  }).strict()).min(1).max(16),
+  weekdaysByWeek: z.array(z.array(z.number().int().min(0).max(6)).max(7)).max(16).optional(),
+}).strict().refine(({ weeks, weekdaysByWeek }) => {
+  if (!weekdaysByWeek) return weeks.length >= 2 && weeks.every((week) => week.workouts.length > 0);
+  return weekdaysByWeek.length === weeks.length && weeks.some((week) => week.workouts.length > 0)
+    && weekdaysByWeek.every((days, i) => days.length === weeks[i]!.workouts.length && new Set(days).size === days.length);
+}) satisfies z.ZodType<SwimCourse>;
 
 export function parseSwimCourseFile(text: string): SwimCourse {
   if (new TextEncoder().encode(text).byteLength > MAX_SWIM_COURSE_BYTES) {

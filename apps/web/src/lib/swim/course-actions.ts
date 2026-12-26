@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { SWIM_COURSE_VERSION, formatPoolCourse, formatSwimDistance, swimCourseWorkoutTitle } from "@hta/domain";
 import { compileSwimCourseWorkout } from "@hta/engine";
-import { addDaysToYmd } from "@/lib/dates";
 import type { ActionResult } from "@/lib/offline/outbox-core";
 import { swimCourseWorkoutSchema } from "./course-file";
 import { privateSwimCourseAvailable } from "./course-capability";
@@ -150,7 +149,7 @@ export async function importPrivateSwimCourse(
       scheduleReview: { revision: preview.scheduleRevision!, requestId, acceptOverlap: form.get("acceptOverlap") === "on" },
       scheduleInput: requestInput,
       startedOn: input.startDate,
-      endsOn: addDaysToYmd(input.startDate, planned.definition.schedule.weeks * 7 - 1),
+      endsOn: planned.endsOn,
       definition: planned.definition, workouts: planned.workouts,
       state: {
         version: 1, observations: [], acceptedCalibration: null,
