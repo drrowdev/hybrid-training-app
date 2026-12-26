@@ -184,7 +184,7 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
   await context.store.saveState({ roadmap: accepted });
   for (const weekStart of ["2027-01-04", "2027-01-11"]) {
     const layout = validLayout(weekStart);
-    layout.days.Wed = [{ modality: "run", title: "Easy run", intensity: "easy", minutes: 40,
+    layout.days.Wed = [{ modality: "run", title: "Easy run", intensity: "easy", minutes: 40, note: "Stop if effort rises.",
       parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ effort: "easy", label: "Easy", seconds: 2400 }] }] }];
     const { proposalId } = await context.replies.keepWeek({ layout, basis: weekStart, warnings: [], detail: true, costUsd: 0 });
     await context.replies.decide(proposalId, "approved");
@@ -196,6 +196,9 @@ it("DC-K4: an event-specific build reconsiders a repeated easy prescription and 
     departures: ++attempts === 1 ? [] : [{ guideline: "event-practice", why }] })));
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.briefOf().training.week.practice).toMatchObject({ revisit: [{ modality: "run", drill: "run-easy-z2" }] });
+  expect(context.briefOf().training.week.lastWeek).toMatchObject({ days: expect.arrayContaining([
+    expect.objectContaining({ day: "Wed", layout: [expect.objectContaining({ modality: "run", note: "Stop if effort rises." })] }),
+  ]) });
   expect(context.calls[1]?.task).toContain("event-practice");
   const [pending] = await context.replies.weekProposals("1970-01-01", 1, ["pending"]);
   expect(pending?.warnings).toContainEqual(expect.stringContaining(why));

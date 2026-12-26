@@ -20,6 +20,12 @@ const layoutOf = (weekStart: string, days: Partial<Record<string, LayoutSession[
 });
 const accepted = layoutOf(LAST, { Mon: [sess("strength", 60)], Tue: [sess("swim", 40)], Wed: [sess("run", 45)], Thu: [sess("strength", 55)], Fri: [sess("run", 50)], Sat: [sess("swim", 40)], Sun: [sess("run", 30, "Easy run")] });
 
+it("DC-K4: an outside run reserves time without carrying Coach instructions into the review", () => {
+  const held = { ...sess("run", 35), held: true as const, note: "Old condition", brick: true as const };
+  const review = layoutVsLived(layoutOf(LAST, { Sat: [held] }), [], AS_OF);
+  expect(review?.days[0]?.layout).toEqual([{ ...sess("run", 35), held: true }]);
+});
+
 it("reviews a rescheduled ride and a skipped swim separately from the accepted days and the lived record", () => {
   const layout = layoutOf(LAST, { Mon: [{ ...sess("bike", 30), parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Ride", effort: "easy", seconds: 1800 }] }] }] });
   const { rows } = weekToRows(layout, { proposalId: "p1", weekIndex: 0, today: LAST, catalog: seedCatalog() });

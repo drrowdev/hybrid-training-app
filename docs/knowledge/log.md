@@ -7485,3 +7485,11 @@ four CPUs, no cache and a 4096 MiB Node heap, GNU time reported maximum
 RSS of 6,809,368 KiB before and 418,668 KiB after, with elapsed time
 56.44 s and 18.01 s respectively. Both runs passed. These are local
 measurements, not proof of why the hosted jobs received SIGTERM.
+
+## [2026-12-26] evidence | Remember the conditions of the accepted run
+
+DC-K4, ADR 0093. After calendar delivery the following review kept the
+intervals but lost the condition for doing Saturday's run. Replayed both
+matched prescriptions through the accepted-week reader. Their distinct
+instructions now reach review and replanning as planned work. An unlogged
+ride and transition run remain unobserved; an outside run stays reserved.

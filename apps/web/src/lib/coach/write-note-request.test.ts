@@ -795,6 +795,29 @@ describe("the coach's record of the week it laid out, in the note that reviews i
     expect(bodies[0]).not.toContain("PRIVATE REASON");
   });
 
+  it("DC-K4: a conditional brick not in the log stays a prescription, not an observed run", async () => {
+    const condition = "Skip the run if the ride feels harder than usual.";
+    const { deps, weekly, bodies } = await setup(async (replies) => {
+      const week = layout("2027-01-18");
+      week.days.Sun = [
+        { modality: "bike", title: "Ride", minutes: 30, intensity: "easy",
+          parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: 1800 }] }] },
+        { modality: "run", title: "Transition", minutes: 10, intensity: "easy", brick: true, note: condition,
+          parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: 600 }] }] },
+      ];
+      const { proposalId } = await replies.keepWeek({ layout: week, basis: "r1:2027-01-18", warnings: [], costUsd: 0, detail: true });
+      await replies.decide(proposalId, "approved");
+    });
+    expect((await writeNoteRequest(deps)).body.kind).toBe("written");
+    const sunday = weekly().layout!.days.find((day) => day.day === "Sun");
+    expect(sunday).toMatchObject({ did: {}, layout: [
+      { modality: "bike", parts: [{ intervals: [{ seconds: 1800 }] }] },
+      { modality: "run", brick: true, note: condition, parts: [{ intervals: [{ seconds: 600 }] }] },
+    ] });
+    expect(sunday?.sessions).toBeUndefined();
+    expect(bodies[0]).not.toContain("PRIVATE REASON");
+  });
+
   it("is given the latest layout accepted for the week when a late duplicate was accepted beside it", async () => {
     const duplicated = async (replies: ReturnType<typeof replyStore>) => { await accepted("2027-01-18")(replies); };
     const { deps, weekly, tables } = await setup(duplicated);

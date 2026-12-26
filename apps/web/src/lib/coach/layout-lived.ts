@@ -170,7 +170,7 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   return out;
 }
 
-export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts">;
+export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts" | "note" | "brick">;
 export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
 
 /**
@@ -205,9 +205,11 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
   DAYS.forEach((day, index) => {
     const date = addDaysToYmd(layout.weekStart, index);
     if (date > asOf) return;
-    const laid = layout.days[day].map(({ modality, title, minutes, intensity, held, parts }): LaidSession => ({
+    const laid = layout.days[day].map(({ modality, title, minutes, intensity, held, parts, note, brick }): LaidSession => ({
       modality, title, minutes, intensity, ...(held && { held }),
-      ...((modality === "strength" || modality === "run") && !held && parts?.length && { parts }),
+      ...(!held && (modality === "strength" || modality === "run" || modality === "bike") && parts?.length && { parts }),
+      ...(!held && (modality === "run" || modality === "bike") && note && { note }),
+      ...(!held && modality === "run" && brick && { brick }),
     }));
     const did = lived.get(date) ?? {};
     for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
