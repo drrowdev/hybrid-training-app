@@ -456,3 +456,19 @@ limits and the executable remaining week. An approval to add an exercise is
 not approval to schedule the week: save a new pending proposal, supersede the
 old one and keep calendar acceptance separate. If the library write succeeds
 but the draft write fails, an identical retry reuses the saved exercise.
+
+**2026-12-26 — preserve station sets and strength context (DC-R3, DC-K4).**
+An independent distance station is not a circuit. Keep its sets consecutive,
+each with a distinct cardio log identity, and show the prescription once.
+Preserve an explicit per-hand or per-implement kilogram amount and its unit
+without doubling it. Running and machine intervals still use cardio parts.
+
+The review and week writer receive the previous accepted strength parts in
+order, separately from completed sets. A prescribed rest is not a measured
+rest. When a strength movement commitment is due, compare the checked draft
+with comparable prior sessions in training order. Grouped and split sets
+are equivalent. A targeted change does not excuse other changes in order,
+sets, load, reps or rest. Use the existing correction opportunity to ask for
+restoration or a `strength-continuity` explanation, not an extra round.
+Show remaining differences with the reason, or flag its absence. Never
+silently copy old work over a new prescription or hard-block a departure.

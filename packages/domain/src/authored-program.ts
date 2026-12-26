@@ -192,6 +192,11 @@ export interface AuthoredPrescriptionItem {
   };
 }
 
+/** The cardio logger records an additional weight for sled stations. */
+export function isLoadedStationSlug(slug: string | null | undefined): boolean {
+  return typeof slug === "string" && slug.startsWith("sled-");
+}
+
 /** The cardio kinds the builder can place, from the way the movement catalog names a machine or surface. */
 export function authoredCardioModality(value: unknown): "run" | "bike" | "row" | "ski" | null {
   if (value === "running" || value === "run") return "run";
@@ -404,18 +409,25 @@ export function compileAuthoredWorkout(
       : load?.kind === "kg" ? { targetWeightKg: Number(load.value) }
         : load?.kind === "rir" ? { targetRir: authoredRange(load.value, 10) } : {};
     if (selected.pattern === "cardio") {
-      if (!circuit || movement.dose.kind !== "distance") throw new Error("Add running or machine intervals as a cardio part.");
+      const station = isLoadedStationSlug(selected.slug) || selected.slug === "burpee-broad-jump";
+      if (movement.dose.kind !== "distance" || (!circuit && !station)) throw new Error("Add running or machine intervals as a cardio part.");
+      const sets = authoredRange(circuit?.rounds ?? effective.sets, 20);
+      if (!Number.isInteger(sets.max) || sets.min !== sets.max || sets.min < 1) {
+        throw new Error("Give a whole number of distance sets.");
+      }
       const metres = movement.dose.metres;
       const detail = [`${metres} m`, formatAuthoredLoad(load), movement.restSeconds ? `rest ${movement.restSeconds} s` : "no rest"].filter(Boolean).join(" · ");
       const segments = [{ label: selected.displayName, detail }];
       if (movement.notes) segments.push({ label: "Note", detail: movement.notes });
-      return Array.from({ length: circuit.rounds }, (_, round) => ({
+      return Array.from({ length: sets.max }, (_, round) => ({
         movementId: selected.id, movementSlug: selected.slug, movementName: selected.displayName,
         kind: "cardio_threshold", distanceM: { min: metres, max: metres }, ...targets,
         ...(movement.notes ? { notes: movement.notes } : {}),
-        circuit: { ...circuit, round },
+        ...(circuit ? { circuit: { ...circuit, round } } : {}),
         cardioPlan: { summary: selected.displayName, meta: "", segments, effort: "" },
-        meta: { authoredPartId: partId, authoredMovementId: movement.id, restSeconds: movement.restSeconds, ...(selected.modality ? { modality: selected.modality } : {}) },
+        // Each independent distance has its own cardio log and completion state.
+        meta: { authoredPartId: circuit ? partId : `${partId}:set:${round}`, authoredMovementId: movement.id,
+          restSeconds: movement.restSeconds, ...(selected.modality ? { modality: selected.modality } : {}) },
       }));
     }
     const sets = authoredRange(effective.sets, 20);

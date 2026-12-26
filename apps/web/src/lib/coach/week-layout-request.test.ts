@@ -265,6 +265,45 @@ it.each(["missing sets", "relative effort"])("DC-K4: repairs %s and writes the a
     .toMatchObject([4, 4, 5].map((reps) => ({ reps, targetWeightKg: 80 })));
 });
 
+it.each(["restore", "explain", "unresolved", "unchanged"])("DC-K4: a targeted adjustment checks the rest of the accepted strength work (%s)", async (mode) => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  const slug = "bench-press-flat";
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "movement", modality: "strength", minimum: 1,
+    timing: "weekly", why: "One extra rep.", expected: "Hold effort.", review: "Compare sets.", trainingDay: 1, slug,
+    setPlan: [4, 4, 5].map((reps) => ({ reps, loadKg: 80 })), restSeconds: 180 }];
+  await context.store.saveState({ roadmap: accepted });
+  const bench = (sets: number, reps: number) => ({ kind: "movement" as const, slug, sets, reps, restSeconds: 180, load: "80 kg" });
+  const row = (sets: number, restSeconds: number) => ({ kind: "movement" as const, slug: "cable-row-seated", sets, reps: 8,
+    load: "40 kg", restSeconds, notes: "Pause at the ribs." });
+  const previous = validLayout("2027-01-11");
+  previous.days.Mon[0]!.parts = [bench(3, 4), row(2, 150)];
+  const { proposalId } = await context.replies.keepWeek({ layout: previous, basis: "previous", warnings: [], costUsd: 0, detail: true });
+  await context.replies.decide(proposalId, "approved");
+  const why = "Shorter rowing rests leave time for the next session.";
+  let calls = 0;
+  context.answer(async () => {
+    calls++;
+    const rest = mode === "unchanged" || (mode === "restore" && calls === 2) ? 150 : 90;
+    const parts = [bench(2, 4), bench(1, 5), row(1, rest), row(1, rest)];
+    return result(JSON.stringify({ days: days({ Mon: [{ ...session("strength", 20), parts }], Thu: [] }),
+      reasons: [], departures: mode === "explain" ? [{ guideline: "strength-continuity", why }] : [] }));
+  });
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.briefOf().training.week.lastWeek).toMatchObject({ days: expect.arrayContaining([expect.objectContaining({
+    layout: [expect.objectContaining({ parts: previous.days.Mon[0]!.parts })],
+  })]) });
+  expect(calls).toBe(mode === "restore" || mode === "unresolved" ? 2 : 1);
+  if (calls === 2) expect(context.calls[1]!.task).toContain("strength-continuity");
+  const [pending] = await context.replies.weekProposals("1970-01-01", 1);
+  const restChanges = pending!.warnings.filter((line) => line.includes("150 to 90"));
+  expect(restChanges).toHaveLength(mode === "explain" || mode === "unresolved" ? 1 : 0);
+  if (mode === "explain") expect(restChanges[0]).toContain(why);
+  const saved = weekToRows(pending!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+  expect(saved.rows[0]!.prescription.items.map((item) => item.meta?.restSeconds)).toEqual(
+    [180, 180, 180, ...(mode === "explain" || mode === "unresolved" ? [90, 90] : [150, 150])]);
+});
+
 it("DC-K4: a correction with the wrong weight cannot replace a relative target", async () => {
   const context = await setup();
   const accepted = structuredClone(roadmap);

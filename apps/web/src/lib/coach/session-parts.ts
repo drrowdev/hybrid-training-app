@@ -3,6 +3,7 @@ import {
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
+import { perImplementLoad } from "./layout-detail";
 import type { Day, PlanSession, CoachPlan } from "./plan-eval";
 import { triggeredBy, type MovementFacts, type Trigger } from "./triggers";
 
@@ -106,8 +107,9 @@ export function partsToAuthored(
     const entry = bySlug.get(part.slug);
     if (!entry) { problems.push({ code: "unknown_slug", detail: part.slug }); return null; }
     let load: AuthoredMovement["load"] = null;
-    // "Bodyweight" says there is no external load, which is what no load means; any other words are the model's to fix.
-    try { load = part.load && !/^(bodyweight|body weight|bw|none)$/i.test(part.load.trim()) ? parseAuthoredLoad(part.load) : null; }
+    // Program imports can come straight here without the weekly layout parser.
+    const perHand = typeof part.load === "string" ? perImplementLoad(part.load) : null;
+    try { load = part.load && !/^(bodyweight|body weight|bw|none)$/i.test(part.load.trim()) ? parseAuthoredLoad(perHand?.load ?? part.load) : null; }
     catch { problems.push({ code: "bad_load", detail: `${part.slug}: "${part.load}" is not a load: write "80 kg" or "RIR 2", or leave it out` }); }
     let sets: string = String(circuit ? 1 : part.sets ?? "");
     try { authoredRange(sets, SETS_MAX); } catch { problems.push({ code: "bad_sets", detail: `${part.slug}: ${String(part.sets)}` }); sets = "1"; }
@@ -124,7 +126,7 @@ export function partsToAuthored(
     return {
       id: newId(), movementId: entry.id, role: kind === "warmup" ? "accessory" : kind, sets, dose, load,
       restSeconds: Number.isInteger(part.restSeconds) && part.restSeconds! >= 0 ? part.restSeconds! : restSecondsForKind(kind),
-      notes: typeof part.notes === "string" ? part.notes.slice(0, 500) : "",
+      notes: [perHand?.cue, typeof part.notes === "string" ? part.notes : ""].filter(Boolean).join(". ").slice(0, 500),
     };
   };
 

@@ -5,7 +5,9 @@ import { athleteProfile, decisionChecks } from "./athlete-profile";
 import { workloadFigures } from "./figure";
 import { rebuildReview } from "./rebuild-review";
 import { postRaceContext, returnReductions, returnWarnings } from "./post-race";
-import { scheduledStrength, strengthComparison } from "./strength-work";
+import { scheduledStrength, strengthComparison, strengthContinuity } from "./strength-work";
+import type { Commitment, DecisionSession } from "./coach-decisions";
+import type { LayoutVsLived } from "./layout-lived";
 import type { LoadWeek } from "./load-fusion";
 import { roadmap } from "./reply-fixtures";
 
@@ -15,6 +17,26 @@ const logged = (i: number, run: number, bike = 0): LoadWeek => ({
   weekStart: date(i), minutes: run + bike, sessions: 3, byModality: { run, bike },
 });
 const response = { lifts: [], swim: null, response: null };
+
+it("DC-K4: changing one pull-up set does not authorise a different squat, order or second training day", () => {
+  const pull = { kind: "movement" as const, slug: "weighted-pull-up", sets: 1, reps: 5, load: "5 kg", restSeconds: 120 };
+  const squat = { ...pull, slug: "front-squat", reps: 6, load: "60 kg" };
+  const first = { modality: "strength" as const, minutes: 25, title: "Lift", intensity: "moderate" as const, parts: [pull, squat] };
+  const last: LayoutVsLived = { weekStart: start, week: {}, days: [
+    { date: start, day: "Mon", layout: [first], did: {} },
+    { date: addDaysToYmd(start, 3), day: "Thu", layout: [first], did: {} },
+  ] };
+  const decision: Commitment = { metric: "movement", modality: "strength", timing: "weekly", trainingDay: 1, minimum: 1,
+    slug: pull.slug, setPlan: [{ reps: 6, loadKg: 5 }], why: "Easier.", expected: "Progress.", review: "Check effort." };
+  const changed = { ...pull, reps: 6 };
+  const compare = (parts: DecisionSession["parts"], second = first.parts) => strengthContinuity(last,
+    [{ ...first, day: "Tue", parts }, { ...first, day: "Fri", parts: second }], [decision]);
+  expect(compare([changed, squat])).toEqual([]);
+  expect(compare([squat, changed])).toHaveLength(1);
+  expect(compare([changed, { ...squat, load: "65 kg" }])).toHaveLength(1);
+  expect(compare([changed, squat], [changed, squat])).toHaveLength(1);
+  expect(compare([changed, { ...squat, restSeconds: 0 }])).toHaveLength(1);
+});
 
 describe("rebuilding after a disruption", () => {
   function scenario() {
