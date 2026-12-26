@@ -438,3 +438,21 @@ sets in both midweek planning and retrospective review. A logged load does
 not prove the distance copied from the prescription, and a round marker does
 not prove a station split. Without measured rest, report matching work
 separately: it can inform adjustments but cannot establish progression.
+
+**2026-12-26 — resolve missing movements before accepting the week (DC-K4, DC-V1).**
+Resolve a unique catalogue name or identifier after formatting normalization.
+Do not infer identity from similarity. For an otherwise usable draft, spend
+at most the existing correction attempt on movement options. Invalid, late or
+missing options leave the draft available for an explicit library choice.
+An independent programming error still gets the normal correction attempt.
+
+A pending movement review is not executable. A proposed addition needs a
+matching supported strength reference for equipment, anatomy and loading,
+and explicit athlete approval. Do not create a new movement for uncertain
+mechanics, specialised loading or high-strain work. Store approved entries
+in the existing owner's movements table with private instructions in metadata.
+Do not write the shared catalogue or global instruction table. Recheck current
+limits and the executable remaining week. An approval to add an exercise is
+not approval to schedule the week: save a new pending proposal, supersede the
+old one and keep calendar acceptance separate. If the library write succeeds
+but the draft write fails, an identical retry reuses the saved exercise.

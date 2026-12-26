@@ -8,6 +8,7 @@ export function seedCatalog(): CatalogMovement[] {
     id: movement.slug, slug: movement.slug, displayName: movement.displayName, pattern: String(movement.pattern),
     modality: authoredCardioModality((movement.metadata as { modality?: unknown } | undefined)?.modality),
     ...(movement.equipment ? { equipment: movement.equipment } : {}),
+    ...(movement.highStrainTendon && { highStrainTendon: true }),
     ...(movement.primaryRegion ? { primaryRegion: movement.primaryRegion } : {}),
     ...(movement.secondaryRegions ? { secondaryRegions: movement.secondaryRegions as readonly string[] } : {}),
     ...(movement.primaryMuscles ? { primaryMuscles: movement.primaryMuscles } : {}),

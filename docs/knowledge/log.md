@@ -7390,3 +7390,12 @@ cardio markers, distance-only sets and historical layout compatibility;
 covered them with synthetic records. All eight recorded layouts passed
 offline, as did the Linux web suite (12,699 passed, 37 skipped). This tests
 delivery and interpretation, not fresh coaching judgment or live logging.
+
+## [2026-12-26] decision | Keep the week when an exercise is missing
+
+DC-K4, DC-V1, ADR 0125. Resolve unambiguous names, otherwise keep the week
+for a choice between a checked alternative, a private addition and a library
+search. Require an explicit choice and separate acceptance of the revised
+week. Offline checks covered stale choices, injury and equipment exclusions,
+midweek resolution, retained doses and reuse in planning and logging. The
+browser rehearsal used synthetic exercises and no live library writes.

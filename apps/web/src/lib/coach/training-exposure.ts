@@ -8,7 +8,7 @@ import { isLeftOut, type WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { efficiencyTrend, steadyEfficiency } from "./response-facts";
 import { kindOfSession } from "./run-kind";
-import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogFor } from "./movement-review";
 import { loggedSetMetres } from "./done-detail";
 
 type Row = Record<string, unknown>;
@@ -36,7 +36,7 @@ function bySession(value: unknown) {
 function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
   const sets = bySession(raw.set_logs);
   const cardio = bySession(raw.cardio_logs);
-  const catalog = new Map(sharedSeedCatalog().map((move) => [move.slug, move]));
+  const catalog = new Map(catalogFor(raw).map((move) => [move.slug, move]));
   const lastDay = new Map<string, string>();
   const marks = marksFromExport(raw).toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
   return (source: FusedSource) => {

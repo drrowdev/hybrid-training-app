@@ -5,7 +5,7 @@ import { contextInputFromExport } from "./export-input";
 import { lastDoneFromExport } from "./last-done";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError } from "./provider";
-import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogFor } from "./movement-review";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import type { Ask } from "./week-run";
 import { checkWorkoutLog, parseWorkoutLog, workoutLogBrief, WORKOUT_LOG_SYSTEM, WORKOUT_LOG_TASK, type CheckedLog } from "./workout-log";
@@ -28,7 +28,7 @@ export async function readWorkoutLog(input: { raw: Record<string, unknown>; said
   const { raw, said, ask } = input;
   const today = input.today ?? exportDay(raw);
   if (!today) return { status: "failed", code: "no_date", costUsd: 0 };
-  const catalog = input.catalog ?? sharedSeedCatalog();
+  const catalog = input.catalog ?? catalogFor(raw);
   const lastDone = lastDoneFromExport(raw, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({

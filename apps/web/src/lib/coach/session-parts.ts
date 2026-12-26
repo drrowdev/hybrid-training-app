@@ -7,7 +7,7 @@ import type { Day, PlanSession, CoachPlan } from "./plan-eval";
 import { triggeredBy, type MovementFacts, type Trigger } from "./triggers";
 
 /** What the coach may prescribe from: the app's own movements, with what a limitation check needs. */
-export type CatalogMovement = AuthoredCatalogMovement & Partial<Omit<MovementFacts, "slug" | "pattern">> & { equipment?: string };
+export type CatalogMovement = AuthoredCatalogMovement & Partial<Omit<MovementFacts, "slug" | "pattern">> & { equipment?: string; highStrainTendon?: boolean };
 
 export type PartMovement = {
   slug: string;

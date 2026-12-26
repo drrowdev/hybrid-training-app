@@ -3,7 +3,7 @@ import { isRunId } from "./ids";
 import { readableSlug } from "./layout-detail";
 import { lastDoneFromExport } from "./last-done";
 import type { ReplyDeps, ReplyRequest } from "./reply-request";
-import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogFor } from "./movement-review";
 import { editedLog, parseWorkoutEdit } from "./workout-edit";
 import { workoutHashOf } from "./workout-hash";
 import { logWarnings } from "./workout-log";
@@ -34,7 +34,7 @@ export async function editRequest(deps: EditDeps, body: unknown): Promise<ReplyR
     if (!exported.ok) return reply(503, "failed", { code: "export" });
     const today = deps.today ?? exportDay(exported.payload);
     if (!today) return reply(503, "failed", { code: "no_date" });
-    const catalog = sharedSeedCatalog();
+    const catalog = catalogFor(exported.payload);
     const edited = editedLog(proposal.log, edit, catalog, today);
     if (!edited.ok) return reply(200, "refused");
     if (workoutHashOf(edited.log) === proposal.hash) return reply(200, "unchanged");

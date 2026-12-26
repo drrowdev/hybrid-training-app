@@ -1,4 +1,5 @@
 import { authoredRange } from "@hta/domain";
+import { movementReviewSchema, previewCatalog, type MovementReview } from "./movement-review";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
@@ -60,7 +61,7 @@ export type LayoutSession = {
   steps?: string[];
 };
 type RacePractice = { defer: true } | { day: Day; title: string; partSlug?: string };
-export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string; racePractice?: RacePractice };
+export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string; racePractice?: RacePractice; movementReview?: MovementReview; departures?: Departure[] };
 type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
 export type WeekScheduling = "accepted" | "scheduled" | "partial" | "off" | "not_scheduled" | "replayed";
@@ -119,7 +120,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   CIRCUIT_AND_CARDIO_FORMAT,
   'In a session\'s parts a movement\'s role can also be "warmup": what prepares for the work and is not work itself, which is the drills that get the body ready and an easier version of a lift that comes later in the session (the bodyweight version before the weighted one). Write them first, in the order they are done, and mark each one. Never write warm-up sets of a lift that you also give working sets of: the application adds the athlete\'s own ramp before every main lift, and a ramp you write is left out. The session reads warm-up, main lifts, accessories: "main" is only the one or two lifts the session is built around, and "accessory" is all the rest, supplemental volume included.',
   `brief.training.week.ahead, when present, is the plan's next weeks: each with its kind, its minutes by modality and its total, and event when one falls in it. Check progress.lifts. A lift whose reading is falling is held at what it was last taken to and not raised. brief.training.week.block, when present, is the block under way: this is its week, its levers say what rises across its weeks and its lifts are the main lifts of its strength sessions; follow its intent. brief.training.week.newBlock, when present, is the kinds of the weeks of the block this week begins: add block with, for each kind of training you set yourself, one short sentence saying what rises across them or stays level. In block.intent give purpose, stimulus, expectedResponse and criteria in under 200 characters each. Choose a comparison available from the logs, not solely a feeling or an unrecorded detail. Use conversation.blockReview as advice, not evidence or approval.`,
-  "Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that their memory says is available, and none that the limitations name. brief.training.week.lastDone, when present, is what their record shows they last did of a movement, by slug, over the last ten weeks: on is the day, sets and reps are the working sets at topKg in that session (reps is missing when they were logged by time or distance), and heaviestKg is the heaviest working set in the window. It is what they did, and not what they can do. Work a load in kilograms out from lastDone, rounded to 2.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms. The exercises of a session add up to its minutes, rests and warm-up included, and its title is a short name: the detail lives in the parts or the steps.",
+  "Use slugs from the catalog field (each line is slug|pattern|equipment|modality) and only available equipment. Respect limitations. Only if a specific strength exercise is needed and absent, propose its full name as a lowercase hyphenated slug for review. brief.training.week.lastDone, when present, is what their record shows they last did of a movement, by slug, over the last ten weeks: on is the day, sets and reps are the working sets at topKg in that session (reps is missing when they were logged by time or distance), and heaviestKg is the heaviest working set in the window. It is what they did, and not what they can do. Work a load in kilograms out from lastDone, rounded to 2.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms. The exercises of a session add up to its minutes, rests and warm-up included, and its title is a short name: the detail lives in the parts or the steps.",
   "For main rep-based lifts in brief.training.week.strengthLoading.targets, omit load only to use the saved 1RM target with referenceReps or fewer. If that would raise a falling lift, or the athlete needs lighter work or more reps, give a lower weight based on lastDone or use RIR. Explain the adjustment in notes. Do not schedule a max test.",
   `Guidelines are what coaches do, and a guide and not a rule: ${guidelineLines().join(" ")} brief.garmin.recent, when present, is the athlete's own record the guidelines are measured against: weeklyMinutes is each of their last eight complete weeks in minutes, oldest first, biggestWeekMinutes is the biggest of them, longestRunMinutes is their longest run of the last thirty days (null when they had none), and weeksWithoutLighter is how many weeks in a row before this one were not a lighter week (null when their record does not say). You may lay out a week that departs from a guideline when what they told you, their record or the plan's week calls for it, and code does not refuse it. Code checks every layout against the guidelines and shows the athlete each one it departs from. For each departure add an entry to departures: the guideline's id and a short reason in the second person that says what rests on it. A departure with no entry is shown to the athlete without a reason; a run that someone else sets is shown with the figures and no reason asked for.`,
   "A brick is a ride followed straight away by a run on the same day: write it as the ride and then the run, two sessions in that order, the run with \"brick\": true, each with its own title, minutes and detail. A brick is read as one session when the day's busyness and spacing are counted. Whether a week has one, and how long and how hard its two parts are, is yours to decide from the athlete's event, their record and what they told you. A triathlon in events carries its course (the swim in metres, the ride and the run in kilometres, and where each length comes from) or says it is not known: a length that is not known is never assumed, and the race is never described as one they can or cannot do.",
@@ -445,7 +446,11 @@ export function layoutOf(value: unknown): WeekLayout | null {
       racePractice = { day, title: use.title, ...(typeof use.partSlug === "string" ? { partSlug: use.partSlug } : {}) };
     }
   }
-  return { weekStart: value["weekStart"], days, reasons, ...(racePractice ? { racePractice } : {}), ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
+  const review = movementReviewSchema.optional().safeParse(value.movementReview);
+  if (!review.success) return null;
+  return { weekStart: value["weekStart"], days, reasons,
+    ...(review.data && { movementReview: review.data, departures: departuresOf(value.departures) }),
+    ...(racePractice ? { racePractice } : {}), ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
 }
 
 /* ─────────── what code holds the layout to ─────────── */
@@ -945,7 +950,7 @@ export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFac
   const stated = statedFactsOf(head, intake, from);
   // Past sessions still count toward weekly time, but new limits only apply going forward.
   const checked = checkLayout(layout, {
-    weekStart: layout.weekStart, ...stated, ...(catalog ? { catalog, avoid } : {}),
+    weekStart: layout.weekStart, ...stated, ...(catalog ? { catalog: layout.movementReview ? previewCatalog(layout, layout.movementReview, catalog) : catalog, avoid } : {}),
     sessionLimits: stated.sessionLimits.map((limit) => ({ ...limit, days: (limit.days ?? DAYS).filter(ahead) })),
     runDays: DAYS.filter((day) => !ahead(day) || !moved.includes(day)),
     ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}),

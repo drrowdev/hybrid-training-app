@@ -27,8 +27,8 @@ import { detailedDifferences, improvesPlan, needsCorrection, prescriptionReview,
 import { stableId, type PhaseIntent, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
-import { seedCatalog } from "./seed-catalog";
-import { catalogLines, type CatalogMovement } from "./session-parts";
+import { catalogFor } from "./movement-review";
+import { catalogLines } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, REPLY_MAX_CHARS, sayingOf, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
 import { possibleRecordedResult, recordings, resolveActivity } from "./activity-result";
@@ -61,8 +61,6 @@ function skeletonOf(raw: Row, intake: Row, options: { asOf: string; externalRuns
   }
 }
 
-let catalog: CatalogMovement[] | null = null;
-const movementCatalog = (): CatalogMovement[] => (catalog ??= seedCatalog());
 
 /**
  * The facts a reply works the season out from: those the season was written from, with only what the athlete's words changed in them. What the record has shown since, which is the length and days of the runs
@@ -200,6 +198,7 @@ const restriction = (tell: Tell) => tell.kind === "unavailable" || tell.kind ===
  */
 export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; tells: readonly Tell[]; today: string; redraw?: Redraw; healthOnly?: boolean }): Considered {
   const { raw, intake, roadmap, today } = input;
+  const catalog = catalogFor(raw);
   const externalRuns = isExternallyProgrammed(intake, "run");
   const head = headOf(roadmap.roadmap);
   const basis = basisOf(head.id, intake);
@@ -222,7 +221,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
           throw new TellError("The Garmin activity changed. Please select it again.");
         }
       }
-      told = applyTell(told, tell, today, movementCatalog(), world);
+      told = applyTell(told, tell, today, catalog, world);
       taken.push(named(shown, world.injuries));
     } catch (error) {
       if (!(error instanceof TellError)) throw error;
@@ -231,7 +230,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   }
   if (taken.length === 0) return none(taken, refused);
 
-  const effects = taken.flatMap((tell) => (tell.kind === "injury" ? (reachLine(injuryReach({ region: tell.region, muscles: tell.muscles }, movementCatalog())) ?? []) : []));
+  const effects = taken.flatMap((tell) => (tell.kind === "injury" ? (reachLine(injuryReach({ region: tell.region, muscles: tell.muscles }, catalog)) ?? []) : []));
   if (input.healthOnly && taken.every((tell) => isRecordTell(tell) || restriction(tell))) {
     return { basis, taken, refused, effect: "intake", blocked: null, warnings: ["The season hasn't been updated. Review the remaining sessions."], told, revised: null, ahead: [], ...undrawn(), effects, healthOnly: true };
   }
@@ -348,7 +347,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const evidence = replyContextOf(record, today, state.roadmap.roadmap, watchRules, input.history);
   const context = input.discussion ? { ...evidence, training: { ...evidence.training, pendingProposal: input.discussion } } : evidence;
   const prepared = prepareModelPayload({
-    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
+    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(catalogFor(raw)),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
       events: season.events(eventsFromIntake(state.intake, rideKmh === null ? {} : { rideKmh })), sessionLimits: sessionLimitsFromIntake(state.intake, today),

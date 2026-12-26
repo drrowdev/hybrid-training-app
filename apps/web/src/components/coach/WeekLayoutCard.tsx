@@ -9,6 +9,7 @@ import { WeekWhy } from "./WeekWhy";
 import { detailKeysOf, sectionsOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import { listOf } from "@/lib/coach/week-words";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
+import { MovementPicker } from "@/components/movement-picker";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
 
@@ -108,6 +109,10 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
   defaultOpen?: boolean;
 }): ReactElement {
   const [pending, setPending] = useState(false);
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [searching, setSearching] = useState<Record<string, boolean>>({});
+  const gaps = week.movementReview;
+  const additions = gaps?.some((gap) => choices[gap.slug] === "add");
   const [declined, setDeclined] = useState<WeekReviewView | null>(null);
   const keys = detailKeysOf(week);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(defaultOpen ? keys : []));
@@ -118,7 +123,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
   const accept = async (confirm?: WeekWriteConfirm) => {
     setPending(true);
     try {
-      await onAccept(confirm);
+      await onAccept(gaps ? { movements: gaps.map(({ slug }) => ({ slug, choice: choices[slug]! })) } : confirm);
     } finally {
       setPending(false);
     }
@@ -161,6 +166,47 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
           </div>
         )}
       </header>
+      {week.status === "open" && gaps?.map(({ slug, name, sessions, addition, alternative, alternativeName }) => {
+        const choose = (value: string, search = false) => {
+          setChoices((current) => ({ ...current, [slug]: value }));
+          setSearching((current) => ({ ...current, [slug]: search }));
+        };
+        const selected = choices[slug];
+        const search = (!addition && !alternativeName) || searching[slug] === true;
+        return (
+          <fieldset key={slug} className={styles.missing} disabled={pending}>
+            <legend>{addition?.name ?? name}</legend>
+            <p>{sessions.join(", ")}</p>
+            <p>This exercise isn’t in your library.</p>
+            {addition && (
+              <div className={styles.proposed}>
+                <label>
+                  <input type="radio" name={`${uid}-${slug}`} checked={!search && selected === "add"} onChange={() => choose("add")} />
+                  Add to my library
+                </label>
+                <p>{addition.variation ? "Variation of" : "Similar to"} {addition.referenceName}</p>
+                <p>{addition.equipment} · {addition.loading === "bodyweight" ? "Bodyweight" : "External weight"}</p>
+                <p>Likely muscles: {addition.muscles.join(", ")}</p>
+                <ol>{addition.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+              </div>
+            )}
+            {alternative && alternativeName && (
+              <label>
+                <input type="radio" name={`${uid}-${slug}`} checked={!search && selected === alternative} onChange={() => choose(alternative)} />
+                Use {alternativeName}
+              </label>
+            )}
+            {(addition || alternativeName) && (
+              <label>
+                <input type="radio" name={`${uid}-${slug}`} checked={search} onChange={() => choose("", true)} />
+                Choose another exercise
+              </label>
+            )}
+            {search && <MovementPicker name={`${uid}-search-${slug}`} placeholder="Search your library"
+              onChange={(entry) => choose(entry?.slug ?? "", true)} />}
+          </fieldset>
+        );
+      })}
       {week.status === "open" && (
         <div className={styles.actions}>
           {review ? (
@@ -172,8 +218,9 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
             </>
           ) : (
             <>
-              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={() => accept()} disabled={pending}>
-                {pending ? <span className={thread.spin} role="status" aria-label="Accepting" /> : "Accept"}
+              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={() => accept()}
+                disabled={pending || gaps?.some(({ slug }) => !Object.hasOwn(choices, slug) || !choices[slug])}>
+                {pending ? <span className={thread.spin} role="status" aria-label="Saving" /> : gaps ? additions ? "Add and review week" : "Review updated week" : "Accept"}
               </button>
               <button type="button" className="cp-btn ghost" data-testid="coach-layout-not-now" onClick={onNotNow} disabled={pending}>Not now</button>
             </>

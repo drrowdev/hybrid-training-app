@@ -10,6 +10,11 @@ import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
 import { basisOf } from "./reply";
 import { intake, raw, roadmap, roadmapFor, withResponse } from "./reply-fixtures";
+import { applyRequest } from "./reply-request";
+import { addReviewedMovements, privateMovementRows } from "./movement-library";
+import { catalogFor, identifyMovements, movementOptions, planningCatalog, resolveMovements, type MovementSelections } from "./movement-review";
+import { logProblems } from "./workout-log";
+import { CUSTOM_EMPTY_PRESET } from "../settings/equipment-presets";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore } from "./reply-store";
 import { seedCatalog } from "./seed-catalog";
@@ -626,6 +631,14 @@ describe("laying out the coming week on request", () => {
     const held = await setup({ intake: elsewhere, reply: async () => result(answer({ Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] })) });
     expect(await weekLayoutRequest(held.deps)).toEqual({ status: 200, body: { kind: "made" } });
     expect(JSON.stringify(proposals(held.tables)[0]!["items"])).toContain('"held":true');
+    const stray = await setup({ intake: elsewhere, reply: async () => result(answer({
+      Wed: [{ ...session("run", 45), held: true, parts: [{ kind: "cardio", slug: "club-run", intensity: "z2",
+        intervals: [{ label: "Run", seconds: 2700, effort: "easy" }] }] }],
+      Fri: [{ ...session("run", 45, "hard"), held: true }],
+    })) });
+    expect((await weekLayoutRequest(stray.deps)).body.kind).toBe("made");
+    expect((await stray.replies.weekProposals("1970-01-01", 1))[0]?.layout.movementReview).toBeUndefined();
+    expect(stray.calls).toHaveLength(1);
 
     const own = await setup();
     expect(await weekLayoutRequest(own.deps)).toEqual({ status: 200, body: { kind: "made" } });
@@ -1379,20 +1392,169 @@ describe("what comes of the model's answer", () => {
     const bad = answer({ Mon: [session("yoga", 30)] });
     const lies = { Mon: [{ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "scap-pull-up", role: "main", sets: 3, reps: "8", load: "RIR 2", restSeconds: 90 }] }] };
 
-    it("asks the coach once more with what was wrong, and keeps the second answer when it can be used: a layout the athlete would have had to ask for again", async () => {
+    it("DC-K4: repairs only the missing exercise and never accepts or rewrites the week during the choice", async () => {
       const context = await setup();
       let asks = 0;
-      context.answer(async () => result(++asks === 1 ? answer(lies) : answer(), 0.12));
+      context.answer(async () => result(++asks === 1 ? answer(lies) : JSON.stringify({
+        movements: [{ slug: "scap-pull-up", alternative: "scapular-pull-up" }],
+      }), 0.12));
       expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
       expect(context.calls).toHaveLength(2);
       expect(context.calls[0]!.task).toBe(WEEK_LAYOUT_TASK);
-      expect(context.calls[1]!.task).toBe(retryTask(["Mon session 1: unknown_slug: scap-pull-up"]));
-      expect(context.calls[1]!.task).toMatch(/unknown_slug: scap-pull-up/);
-      // The same instructions and the same record are sent again: only the task differs.
-      expect(context.calls[1]!.system).toBe(context.calls[0]!.system);
+      expect(context.calls[1]!.task).toContain("scap-pull-up");
       expect(context.calls[1]!.body).toBe(context.calls[0]!.body);
       expect(proposals(context.tables)).toHaveLength(1);
+      const [old] = await context.replies.weekProposals("1970-01-01", 5);
+      expect(old!.layout.movementReview).toEqual([{ slug: "scap-pull-up", alternative: "scapular-pull-up" }]);
+      const save = vi.fn(async () => true);
+      const write = vi.fn();
+      const deps = { ...context.deps, weeks: { write }, resolveMovements: (id: string, choices: MovementSelections) =>
+        weekLayoutRequest({ ...context.deps, resolution: { id, choices, save } }) };
+      expect((await applyRequest(deps, { proposalId: old!.id })).body.kind).toBe("blocked");
+      const choose = (choice: string) => applyRequest(deps, { proposalId: old!.id, confirm: { movements: [{ slug: "scap-pull-up", choice }] } });
+      expect((await choose("add")).body.kind).toBe("blocked");
+      expect((await choose("scapular-pull-up")).body.kind).toBe("revised");
+      expect((await choose("scapular-pull-up")).body.kind).toBe("stale");
+      const [next] = await context.replies.weekProposals("1970-01-01", 5, ["pending"]);
+      expect(next!.layout.movementReview).toBeUndefined();
+      expect(next!.layout.days.Mon[0]?.parts).toMatchObject([{ slug: "scapular-pull-up", sets: 3, reps: "8", restSeconds: 90 }]);
+      expect(next!.layout.days.Thu).toEqual(old!.layout.days.Thu);
+      expect(save).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(context.calls).toHaveLength(2);
       expect(spent(context.tables)).toEqual([{ costUsd: 0.24, for: "week" }]);
+    });
+
+    it("resolves an exact display name or formatting alias including circuit stations without another call", async () => {
+      const context = await setup({ reply: async () => result(answer({ Mon: [{ ...session("strength", 25), parts: [
+        { kind: "movement", slug: "Bench Press (flat)", sets: 2, reps: 4, load: "RIR 3" },
+        { kind: "circuit", name: "Pair", rounds: 3, movements: [
+          { slug: "FARMER_CARRY_KB", metres: 20 }, { slug: "plank", seconds: 40 },
+        ] },
+      ] }] })) });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      const [pending] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(pending!.layout.days.Mon[0]?.parts).toMatchObject([{ slug: "bench-press-flat" },
+        { movements: [{ slug: "farmer-carry-kb" }, { slug: "plank" }] }]);
+      expect(pending!.layout.movementReview).toBeUndefined();
+      expect(context.calls).toHaveLength(1);
+    });
+
+    it("DC-K4: ambiguous names require a choice, and changing exercises never transfers a weight or technique note", () => {
+      const catalog = seedCatalog();
+      const name = "Paused press";
+      const aliases = ["press-a", "press-b"].map((slug) => ({ ...catalog[0]!, slug, displayName: name }));
+      const layout = validLayout();
+      layout.days.Mon[0]!.parts = [{ kind: "movement", slug: name, sets: 2, reps: 6, restSeconds: 120, load: "60 kg", notes: "Original cue" }];
+      const gaps = identifyMovements(layout, [...catalog, ...aliases]);
+      expect(gaps).toEqual([{ slug: "paused-press" }]);
+      const option = { slug: "paused-press", alternative: "bench-press-flat", addition: {
+        name, reference: "bench-press-flat", variation: false, steps: ["Set up.", "Press."], loading: "external",
+      } };
+      const read = (value: unknown) => movementOptions(JSON.stringify(value), gaps, layout, catalog, raw, []);
+      expect(read({ movements: [option, option] })).toEqual(gaps);
+      expect(read({ movements: [option], days: {} })).toEqual(gaps);
+      expect(read({ movements: [{ ...option, addition: { ...option.addition, reference: "row-erg" } }] })[0]?.addition).toBeUndefined();
+      layout.movementReview = read({ movements: [option] });
+      expect(layout.movementReview[0]?.addition?.variation).toBe(false);
+      const picked = resolveMovements(layout, [{ slug: option.slug, choice: "bench-press-flat" }], catalog, raw, []);
+      expect(picked?.draft.days.Mon[0]?.parts).toEqual([{ kind: "movement", slug: "bench-press-flat", sets: 2, reps: 6, restSeconds: 120 }]);
+      expect(picked?.additions).toEqual([]);
+      expect(layout.days.Mon[0]?.parts[0]).toHaveProperty("load", "60 kg");
+    });
+
+    it("keeps a draft usable midweek and does not reapply the loading wave to unrelated lifts", async () => {
+      const original = answer({ Wed: lies.Mon, Thu: [{ ...session("strength", 30), parts: [
+        { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: 4, notes: "Keep the pause." },
+      ] }] });
+      const context = await setup({ reply: async () => result(original) });
+      expect((await weekLayoutRequest({ ...context.deps, deadline: Date.now() + 60_000 })).body.kind).toBe("made");
+      expect(context.calls).toHaveLength(1);
+      const [first] = await context.replies.weekProposals("1970-01-01", 1);
+      const resolution = { id: first!.id, choices: [{ slug: "scap-pull-up", choice: "scapular-pull-up" }], save: vi.fn() };
+      const readExport = async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-19" }) });
+      expect((await weekLayoutRequest({ ...context.deps, readExport, resolution })).body.kind).toBe("revised");
+      const [next] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(next!.layout.days.Mon).toEqual([]);
+      expect(next!.layout.days.Wed[0]?.parts?.[0]).toMatchObject({ slug: "scapular-pull-up" });
+      expect(next!.layout.days.Thu).toEqual(first!.layout.days.Thu);
+      expect(resolution.save).not.toHaveBeenCalled();
+      expect(context.calls).toHaveLength(1);
+    });
+
+    it("DC-K4: a missing accessory cannot suppress the retry for an approved lift", async () => {
+      const context = await setup();
+      const accepted = structuredClone(roadmap);
+      headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "movement", modality: "strength", minimum: 1,
+        timing: "weekly", slug: "bench-press-flat", day: "Mon", sets: 3, reps: 4, loadKg: 80,
+        why: "Keep the press.", expected: "Maintain.", review: "Compare." }];
+      await context.store.saveState({ roadmap: accepted });
+      context.answer(async () => result(answer({ Mon: [{ ...session("strength", 30), parts: [
+        { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: 4, load: context.calls.length === 1 ? "RIR 3" : "80 kg" },
+        { kind: "movement", slug: context.calls.length === 1 ? "scap-pull-up" : "scapular-pull-up", sets: 2, reps: 8 },
+      ] }] })));
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      expect(context.calls[1]?.task).toContain("scap-pull-up");
+      const [week] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(week!.layout.days.Mon[0]?.parts?.[0]).toMatchObject({ load: "80 kg" });
+      expect(week!.layout.movementReview).toBeUndefined();
+    });
+
+    it("DC-K4: a reviewed variation becomes private, reusable and loggable only after explicit approval", async () => {
+      const slug = "pause-goblet-squat";
+      const addition = { name: "Pause goblet squat", reference: "goblet-squat", variation: true,
+        steps: ["Hold the weight at your chest.", "Pause at the bottom, then stand."], loading: "external" };
+      const context = await setup();
+      context.deps.env = { ...env, COACH_WRITE_WEEKS: "1" };
+      const ref = seedCatalog().find((m) => m.slug === addition.reference)!;
+      context.tables.movements = [{ id: "ref", slug: ref.slug, user_id: null, pattern: ref.pattern, equipment: ref.equipment,
+        primary_region: ref.primaryRegion, primary_muscles: ref.primaryMuscles, secondary_regions: ref.secondaryRegions, secondary_muscles: ref.secondaryMuscles }];
+      context.tables.limitations = [];
+      const body = answer({ Tue: [], Sat: [], Mon: [{ ...session("strength", 25), parts: [
+        { kind: "movement", slug, role: "accessory", sets: 2, reps: 6, load: "RIR 3" },
+      ] }] });
+      context.answer(async () => result(context.calls.length === 1 ? body : JSON.stringify({ movements: [{ slug, addition }] })));
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      const [pending] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(pending!.layout.movementReview?.[0]?.addition).toEqual(addition);
+      expect(context.tables.movements).toHaveLength(1);
+      const choices = [{ slug, choice: "add" }];
+      expect(resolveMovements(pending!.layout, choices, seedCatalog(), raw, [{ label: "Avoid squats", patterns: ["squat"] }])).toBeNull();
+      expect(resolveMovements(pending!.layout, choices, seedCatalog(), { profile: { equipment: CUSTOM_EMPTY_PRESET } }, [])).toBeNull();
+      const save = vi.fn((requests: Parameters<typeof addReviewedMovements>[2]) => addReviewedMovements(context.client, A, requests));
+      const resolve = () => weekLayoutRequest({ ...context.deps, resolution: { id: pending!.id, choices, save } });
+      context.tables.limitations.push({ user_id: A, region: ref.primaryRegion, kind: "pain", resolved_at: null });
+      expect((await resolve()).body.kind).toBe("blocked");
+      expect(context.tables.movements).toHaveLength(1);
+      context.tables.limitations.length = 0;
+      expect((await resolve()).body.kind).toBe("revised");
+      expect(context.calls).toHaveLength(2);
+      const key = `coach-${slug}`;
+      const own = context.tables.movements.slice(1);
+      expect(own).toMatchObject([{ user_id: A, slug: key, metadata: { coachMovement: addition } }]);
+      const saved = await privateMovementRows(context.client, A, [key]);
+      expect(saved).toHaveLength(1);
+      expect(await privateMovementRows(context.client, "someone-else", [key])).toEqual([]);
+      const catalog = catalogFor({ custom_movements: saved });
+      const again = validLayout();
+      again.days.Mon[0]!.parts = [{ kind: "movement", slug, sets: 2, reps: 6 }];
+      expect(identifyMovements(again, catalog)).toEqual([]);
+      expect(again.days.Mon[0]!.parts[0]).toMatchObject({ slug: key });
+      expect(planningCatalog({ custom_movements: saved, profile: { equipment: CUSTOM_EMPTY_PRESET } }).some((m) => m.slug === key)).toBe(false);
+      const [next] = await context.replies.weekProposals("1970-01-01", 1, ["pending"]);
+      expect(next!.layout.movementReview).toBeUndefined();
+      expect(weekToRows(next!.layout, { today: WEEK, catalog, weekIndex: 0 }).rows[0]?.prescription.items[0])
+        .toMatchObject({ movementSlug: key, reps: 6, targetRir: { min: 3 } });
+      expect(logProblems({ date: WEEK, time: null, title: "Lower", exercises: [{ slug: key,
+        sets: [{ reps: 6, kg: 20, seconds: null, metres: null, rpe: null }] }], cardio: [], notes: null }, catalog)).toEqual([]);
+      expect((await resolve()).body.kind).toBe("stale");
+      expect(context.tables.movements).toHaveLength(2);
+      expect(await addReviewedMovements(context.client, A, [{ slug: key, addition: pending!.layout.movementReview![0]!.addition! }])).toBe(true);
+      expect(context.tables.movements).toHaveLength(2);
+      const apply = { ...context.deps, readExport: async () => ({ ok: true as const, payload: { ...raw, custom_movements: saved } }),
+        weeks: { write: vi.fn(async () => ({ status: "written" as const, added: [{ date: WEEK, title: "Lower" }], notAdded: [] })) } };
+      expect((await applyRequest(apply, { proposalId: next!.id })).body.kind).toBe("applied");
+      expect(apply.weeks.write).toHaveBeenCalledOnce();
     });
 
     it("asks again after an answer that could not be read, saying why, and not after one that was used", async () => {
@@ -1792,11 +1954,10 @@ describe("what each session of the layout is", () => {
     expect(weekToRows(plan, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 }).rows[0]?.prescription.items[0]).toMatchObject({ targetWeightKg: 55 });
   });
 
-  it("refuses a strength session with no exercises, a swim with no steps and a movement that is not in the catalog, and counts what was paid; the same layout with its detail is made", async () => {
+  it("refuses missing detail, but preserves the complete draft for a movement the Coach couldn't resolve", async () => {
     const refusals: [string, string][] = [
       ["no exercises", answer({ Mon: [{ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate" }] })],
       ["no steps", answer({ Tue: [{ modality: "swim", title: "Swim", minutes: 40, intensity: "easy" }] })],
-      ["a movement that is not in the catalog", week([...usual, move("made-up-lift", "RIR 2")])],
     ];
     for (const [what, text] of refusals) {
       const context = await setup({ export: exported, reply: async () => result(text, 0.09) });
@@ -1804,6 +1965,11 @@ describe("what each session of the layout is", () => {
       expect(proposals(context.tables), what).toHaveLength(0);
       expect(spent(context.tables), what).toEqual([{ costUsd: 0.18, for: "week" }]);
     }
+    const missing = await setup({ export: exported, reply: async () => result(week([...usual, move("made-up-lift", "RIR 2")]), 0.09) });
+    expect((await weekLayoutRequest(missing.deps)).body.kind).toBe("made");
+    expect(itemOf(missing.tables).layout.movementReview).toEqual([{ slug: "made-up-lift" }]);
+    expect(itemOf(missing.tables).layout.days.Mon[0]?.parts).toHaveLength(usual.length + 1);
+    expect(spent(missing.tables)).toEqual([{ costUsd: 0.18, for: "week" }]);
     const whole = await setup({ export: exported, reply: async () => result(week(usual)) });
     expect(await weekLayoutRequest(whole.deps)).toEqual({ status: 200, body: { kind: "made" } });
   });

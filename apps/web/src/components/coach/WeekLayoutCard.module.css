@@ -26,6 +26,24 @@
   border-radius: 4px;
 }
 .head .accepted { margin-top: 4px; }
+.missing {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+  font: 14px/1.45 var(--cp-font-sans);
+  overflow-wrap: anywhere;
+}
+.missing legend { padding: 0; font-size: 16px; font-weight: 600; }
+.missing p { margin: 4px 0; color: var(--cp-text-soft); }
+.missing label { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
+.missing input[type="radio"] { margin: 0; width: 18px; height: 18px; min-height: 0; flex-shrink: 0; accent-color: var(--cp-accent); }
+.missing input[type="text"] { min-height: 44px; }
+.missing input:focus-visible { outline: 2px solid var(--cp-accent) !important; outline-offset: 2px; }
+.proposed { margin: 10px 0; padding: 3px 12px 12px; border: 1px solid var(--cp-border); border-radius: 10px; }
+.proposed:has(:checked) { border-color: var(--cp-accent); }
+.proposed ol { list-style: decimal; padding-left: 20px; margin: 10px 0 0; }
+.proposed li + li { margin-top: 4px; }
 .accepted button {
   padding-inline: 10px;
   white-space: nowrap;

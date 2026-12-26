@@ -123,13 +123,17 @@ export function MovementPicker({
       <input
         ref={inputRef}
         type="text"
+        aria-label={placeholder}
         value={query}
         autoComplete="off"
         placeholder={placeholder}
         onFocus={openList}
         onChange={(e) => {
           setQuery(e.target.value);
-          if (selected) setSelected(null);
+          if (selected) {
+            setSelected(null);
+            onChange?.(null);
+          }
           openList();
         }}
         style={{

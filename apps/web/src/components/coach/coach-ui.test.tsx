@@ -342,6 +342,17 @@ describe("WeekLayoutCard", () => {
   const card = (status: "open" | "accepted" | "dismissed" = "open", over: Partial<ReturnType<typeof weekLayoutFixture>> = {}) =>
     renderToStaticMarkup(<WeekLayoutCard week={{ ...weekLayoutFixture(status), ...over }} onAccept={noop} onNotNow={noop} />);
 
+  it("offers a library choice without preselecting a permanent addition or accepting the week", () => {
+    const html = card("open", { movementReview: [{ slug: "pause-goblet-squat", name: "Pause goblet squat", sessions: ["Mon · Strength"], alternative: "goblet-squat", alternativeName: "Goblet Squat",
+      addition: { name: "Pause goblet squat", reference: "goblet-squat", variation: true, loading: "external",
+        referenceName: "Goblet Squat", equipment: "Dumbbell", muscles: ["Quads"], steps: ["Hold the weight.", "Pause."] } }] });
+    expect(html).toMatch(/data-testid="coach-layout-accept"[^>]*disabled/);
+    expect(html.match(/type="radio"/g)).toHaveLength(3);
+    expect(html).not.toContain("checked=");
+    expect(html).toContain("Pause goblet squat");
+    expect(html).toContain("Hold the weight.");
+  });
+
   it("draws the swimming plan its swims are the plan's of as a line that opens to what the plan rests on and its weeks of swims, with no way to accept or leave it apart from the week; and nothing of one when it has none", () => {
     const swim = swimPlanFixture("open");
     const html = card("open", { swim });
