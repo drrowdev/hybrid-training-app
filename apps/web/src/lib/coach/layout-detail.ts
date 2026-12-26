@@ -9,6 +9,8 @@ export const MAX_STATIONS = 30;
 export const MAX_STEPS = 8;
 export const STEP_CHARS = 100;
 export const PART_NOTE_CHARS = 200;
+/** Session and cardio cues can end in a condition for starting or stopping. */
+export const WORKOUT_CUE_CHARS = 500;
 const NAME_CHARS = 60;
 
 type Row = Record<string, unknown>;
@@ -148,7 +150,12 @@ function partOf(raw: unknown): CoachPart | string {
     if (problem) return problem;
     const out: CoachPart = { kind: "cardio", slug: raw["slug"], intensity: raw["intensity"] as "z2", intervals: intervals as PartInterval[] };
     if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > 50) return "repeats is not a whole number from 1 to 50"; out.repeats = raw["repeats"]; }
-    if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return "notes is not text"; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
+    if (!absent(raw["notes"])) {
+      if (typeof raw["notes"] !== "string") return "notes is not text";
+      const notes = raw["notes"].trim();
+      if (notes.length > WORKOUT_CUE_CHARS) return `shorten cardio notes to ${WORKOUT_CUE_CHARS} characters`;
+      if (notes) out.notes = notes;
+    }
     return out;
   }
   return "kind is not one of movement, circuit, cardio";

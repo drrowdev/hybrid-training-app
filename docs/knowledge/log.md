@@ -7493,3 +7493,13 @@ intervals but lost the condition for doing Saturday's run. Replayed both
 matched prescriptions through the accepted-week reader. Their distinct
 instructions now reach review and replanning as planned work. An unlogged
 ride and transition run remain unobserved; an outside run stays reserved.
+
+## [2026-12-26] evidence | Carry complete conditions into the third week
+
+DC-K4, ADR 0093. Replaying stored synthetic replies exposed a ride cue
+cut off mid-word and a run condition missing its final pain clause. Five
+previously clipped run and ride prescriptions now reach the scheduled
+workout whole. Across eight offline three-week scenarios the review and
+next layout inputs retained the accepted condition and actual effort,
+distinguished the logged ride from the omitted run, and included a reason
+only if supplied. This checks the inputs, not a fresh model decision.

@@ -43,6 +43,11 @@ including conditions for starting and whether a run followed a ride.
 These belong to the proposed work, not the observed sessions. A held run
 does not carry a Coach prescription.
 
+Keep each session note and cardio cue whole up to the workout compiler's
+500-character allowance. A longer instruction goes back for correction
+instead of cutting off the condition at the end. The overall weekly
+layout size guard still applies.
+
 Use the existing week correction opportunity for missed preferences, a
 duplicate run today, unsupported pace or heart-rate targets, and hard work
 without preparation, recovery or an easy finish. The preceding ride can

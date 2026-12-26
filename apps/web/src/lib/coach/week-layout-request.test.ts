@@ -814,6 +814,27 @@ describe("laying out the coming week on request", () => {
     expect(saved!.done?.days.map((d) => d.date)).not.toContain("2027-01-20");
   });
 
+  it.each(["session", "cardio"])("DC-K4: retries an oversized %s cue and keeps the complete condition through scheduling", async (field) => {
+    const context = await setup();
+    const condition = "Start only if the earlier session felt normal.";
+    const guidance = "Keep the effort conversational.";
+    const full = `${"Easy running. ".repeat(32)}${condition}`;
+    let attempts = 0;
+    context.answer(async () => {
+      const cue = ++attempts === 1 ? `${"Easy running. ".repeat(40)}${condition}` : full;
+      return result(answer({ Wed: [{ ...session("run", 40, "easy"), note: field === "session" ? cue : guidance,
+        parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", notes: field === "cardio" ? cue : guidance,
+          intervals: [{ label: "Easy", effort: "easy", seconds: 2400 }] }] }] }));
+    });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(attempts).toBe(2);
+    const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+    const { rows } = weekToRows(saved!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+    const effort = rows.find((row) => row.day_index === 2)!.prescription.items[0]!.cardioPlan!.effort;
+    expect(effort).toContain(full);
+    expect(effort).toContain(guidance);
+  });
+
   it.each(["interval", "notes", "title"])("DC-K4: challenges a numeric running target in the %s before calendar delivery", async (field) => {
     const context = await setup();
     let count = 0;

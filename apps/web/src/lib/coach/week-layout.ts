@@ -12,7 +12,7 @@ import { commitmentsFromIntake, externalProgramsFromIntake, isExternallyProgramm
 import { stableId } from "./roadmap-candidate";
 import type { CoachSession } from "./done-detail";
 import type { LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./layout-lived";
-import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS, withoutLiftRamps } from "./layout-detail";
+import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS, withoutLiftRamps, WORKOUT_CUE_CHARS } from "./layout-detail";
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
@@ -80,7 +80,6 @@ const USUAL_HARD_SESSIONS = 2;
 export const MAX_REASONS_KEPT = 3;
 export const MAX_REASON_CHARS = EXPLANATION_CHARS;
 const TITLE_CHARS = 80;
-const NOTE_CHARS = 200;
 /** A longest ride under this share of the season's for the week is warned of: a convention with no source. */
 const LONG_RIDE_SHORT = 0.8;
 
@@ -347,7 +346,8 @@ export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft
       const title = isRow(entry) ? textOf(entry["title"], TITLE_CHARS) : null;
       const where = `${clip(name, 12)} session ${index + 1}`;
       if (!isRow(entry) || !title) { errors.push(`${where} has no title.`); return []; }
-      const note = textOf(typeof entry.note === "string" ? render(entry.note, `days.${name}.${index}.note`, NOTE_CHARS) : null, NOTE_CHARS);
+      const note = typeof entry.note === "string" ? render(entry.note, `days.${name}.${index}.note`).trim() : "";
+      if (note.length > WORKOUT_CUE_CHARS) errors.push(`${where}: shorten the session note to ${WORKOUT_CUE_CHARS} characters.`);
       const given = entry["parts"] === null ? undefined : entry["parts"];
       const parts = readParts(given);
       for (const problem of parts.problems) errors.push(`${where}: ${problem.detail}`);
@@ -431,7 +431,7 @@ export function layoutOf(value: unknown): WeekLayout | null {
       if (!isRow(entry) || !title || !MODALITY_KEYS.includes(entry["modality"] as string) || !INTENSITIES.includes(entry["intensity"] as string)) return null;
       const minutes = entry["minutes"];
       if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < MIN_SESSION_MINUTES || minutes > MAX_SESSION_MINUTES) return null;
-      const note = textOf(entry["note"], NOTE_CHARS);
+      const note = textOf(entry["note"], WORKOUT_CUE_CHARS);
       const brick = entry["brick"] === true && entry["modality"] === "run" && read.at(-1)?.modality === "bike";
       read.push({
         modality: entry["modality"] as Modality, title, minutes, intensity: entry["intensity"] as Intensity, ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}),
