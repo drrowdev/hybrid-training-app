@@ -1,0 +1,304 @@
+import { createHash } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it } from "vitest";
+import { readEvidence } from "../../../scripts/head-coach-evidence";
+import { readHeadCoachRecord } from "./head-coach-record";
+import { watchSessionIdOf } from "./workout-id";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+type Row = Record<string, unknown>;
+
+const owned = (row: Row): Row => ({ user_id: USER, ...row });
+const reported = (row: Row): Row => ({ ...row, provenance: "reported" });
+
+function tables(): Record<string, Row[]> {
+  return {
+    profiles: [{ id: USER, timezone: "Europe/Helsinki", display_name: "PRIVATE NAME" }],
+    movements: [{ id: "squat", user_id: null, slug: "back-squat", display_name: "Back squat" }],
+    sessions: [
+      owned({ id: "done", performed_at: "2027-01-05T10:00:00Z", completed_at: "2027-01-05T11:00:00Z", duration_min: 60, session_rpe: 7, title: "PRIVATE TITLE" }),
+      owned({ id: "open", performed_at: "2027-01-06T10:00:00Z", completed_at: null, duration_min: 45 }),
+      owned({ id: watchSessionIdOf(9), performed_at: "2027-01-07T10:00:00Z", completed_at: "2027-01-07T11:00:00Z", deleted_at: "2027-01-07T12:00:00Z" }),
+    ],
+    set_logs: [
+      { id: "s1", session_id: "done", movement_id: "squat", reps: 5, weight_kg: 100, set_kind: "main" },
+      { id: "s2", session_id: "done", movement_id: "squat", reps: 5, weight_kg: 100, set_kind: "main" },
+      { id: "s3", session_id: "done", movement_id: "squat", reps: 8, weight_kg: 40, set_kind: "warmup" },
+    ],
+    cardio_logs: [],
+    planned_sessions: [owned({ id: "future", prescription: { meta: { note: "PRIVATE PLAN" } }, completed_session_id: null })],
+    training_maxes: [owned({ id: "tm", movement_id: "squat", one_rm_kg: 140 })],
+    limitations: [],
+    priority_events: [],
+    swim_plans: [owned({ id: "plan", status: "active", started_on: "2027-01-01", ends_on: "2027-03-01" })],
+    swim_workouts: [
+      owned({ id: "w1", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-12", definition: { title: "PRIVATE SETS" } }),
+      owned({ id: "w2", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-01" }),
+    ],
+    garmin_activities: [
+      // 00:30 local on the 9th.
+      owned({ garmin_activity_id: 8, sport: "running", started_at: "2027-01-08T22:30:00Z", duration_s: 1800, distance_m: 5000, summary: { startLatitude: 60.123456, averageHR: 140 } }),
+      owned({ garmin_activity_id: 9, sport: "cycling", started_at: "2027-01-07T10:00:00Z", duration_s: 3600 }),
+    ],
+    wellness: [owned({ date: "2027-01-05", hrv: "PRIVATE HRV" })],
+    coach_state: [owned({ intake: {
+      availability: reported({ maxWeeklyMinutes: 480 }),
+      restrictions: reported({ none: true, reportedOn: "2027-01-02" }),
+      goals: {
+        events: [reported({ name: "Spring race", date: "2027-04-01", kind: "run" }), { name: "PRIVATE GUESS", date: "2027-05-01" }],
+        constraints: [reported({ text: "Mornings only" }), { text: "PRIVATE INFERENCE" }],
+      },
+    } })],
+    coach_memory: [],
+    coach_proposals: [owned({ id: "p", items: ["PRIVATE PROPOSAL"] })],
+  };
+}
+
+function capture(rows: Record<string, Row[]> = tables(), digest?: string) {
+  const bytes = Buffer.from(JSON.stringify({
+    format: "coach-replay/v1", capturedAt: "2027-01-10T12:00:00.000Z", userId: USER,
+    tables: Object.fromEntries(Object.entries(rows).map(([name, list]) => [name, list.map((row) => JSON.stringify(row))])),
+  }));
+  return `snapshot_status,snapshot_sha256,snapshot_base64\ncaptured,${digest ?? createHash("sha256").update(bytes).digest("hex")},${bytes.toString("base64")}\n`;
+}
+
+describe("head coach evidence", () => {
+  it("keeps completed training and reported statements, oldest first", () => {
+    expect(readEvidence(capture())).toEqual({
+      asOf: "2027-01-10",
+      goals: [{ title: "Spring race", date: "2027-04-01", sport: "run" }],
+      weeklyLimit: 480,
+      external: [], limits: [], absences: [], allowsDoubles: null,
+      preferences: ["Mornings only"],
+      limitations: [],
+      history: [
+        { date: "2027-01-05", sport: "strength", minutes: 60, effort: 7, sets: [{ exercise: "Back squat", reps: 5, kg: 100 }, { exercise: "Back squat", reps: 5, kg: 100 }] },
+        { date: "2027-01-09", sport: "run", minutes: 30, metres: 5000 },
+      ],
+      bookings: [{ date: "2027-01-12", sport: "swim", title: "Pool swim", minutes: null }],
+      maxes: [{ exercise: "Back squat", kg: 140 }],
+    });
+  });
+
+  it("leaves out identifiers, identity, GPS, wellness and earlier coach output", () => {
+    expect(JSON.stringify(readEvidence(capture()))).not.toMatch(/PRIVATE|1111|60\.12|averageHR/);
+  });
+
+  it("lists active and unconfirmed restrictions", () => {
+    const rows = tables();
+    rows.limitations = [
+      owned({ id: "l1", region: "knee", severity: "moderate", kind: "Knee strain", affected_movement_ids: ["squat"], resolved_at: null }),
+      owned({ id: "l2", region: "elbow_forearm", severity: "mild", resolved_at: "2027-01-01T00:00:00Z" }),
+    ];
+    const active = readEvidence(capture(rows)).limitations;
+    expect(active).toHaveLength(1);
+    expect(active[0]).toContain("Back squat");
+
+    const unknown = tables();
+    unknown.coach_state = [];
+    expect(readEvidence(capture(unknown)).limitations).toHaveLength(1);
+  });
+
+  const withIntake = (change: Row) => {
+    const rows = tables();
+    Object.assign(rows.coach_state![0]!.intake as Row, change);
+    return rows;
+  };
+
+  it("keeps reported scheduling constraints separate from free text", () => {
+    const rows = withIntake({
+      runSchedule: reported({ source: "external", days: [{ day: "Thu", kind: "long" }] }),
+      sessionLimits: [reported({ modality: "bike", maxMinutes: 50, days: ["Fri"] })],
+      unavailable: [reported({ from: "2027-01-12", until: "2027-01-14" })],
+      sameDayTraining: reported({ allowsTwoADays: false }),
+    });
+    expect(readEvidence(capture(rows))).toMatchObject({
+      external: [{ sport: "run", days: ["Thu"], minutes: null }],
+      limits: [{ modality: "bike", maxMinutes: 50, days: ["Fri"] }],
+      absences: [{ from: "2027-01-12", until: "2027-01-14" }],
+      allowsDoubles: false,
+    });
+  });
+
+  it("lets a dated none supersede undated and older statements, and ignores unreported ones", () => {
+    const rows = withIntake({ limitations: [
+      reported({ area: "left hip", status: "old" }),
+      reported({ area: "right calf", reportedOn: "2026-12-01" }),
+      { area: "shoulder", provenance: "history" },
+    ] });
+    expect(readEvidence(capture(rows)).limitations).toEqual([]);
+  });
+
+  it("keeps what is newer than the none, and what is still avoided or active", () => {
+    const rows = withIntake({
+      limitations: [reported({ area: "ankle", reportedOn: "2027-01-08" }), { area: "shoulder", provenance: "history" }],
+      avoid: [reported({ label: "box jumps", slugs: ["box-jump"], reportedOn: "2026-11-01" })],
+    });
+    rows.limitations = [owned({ id: "l1", region: "knee", severity: "mild", resolved_at: null })];
+    const lines = readEvidence(capture(rows)).limitations;
+    expect(lines).toHaveLength(3);
+    expect(lines.join("\n")).toMatch(/knee[\s\S]*ankle[\s\S]*box jumps/);
+    expect(lines.join("\n")).not.toMatch(/shoulder|unreadable/);
+  });
+
+  it.each([
+    [undefined, []],
+    ["2026-06-01", []],
+    ["2027-01-03", ["Get stronger", "Swim weekly"]],
+  ])("keeps free-text goals only when confirmed lately (%s)", (reportedOn, kept) => {
+    const rows = withIntake({ goals: reported({ main: "Get stronger", alsoWants: ["Swim weekly"], reportedOn }) });
+    expect(readEvidence(capture(rows)).goals.map((goal) => goal.title)).toEqual(kept);
+  });
+
+  it("gives an unknown duration as null", () => {
+    const rows = tables();
+    rows.sessions![0]!.duration_min = null;
+    expect(readEvidence(capture(rows)).history[0]).toMatchObject({ date: "2027-01-05", minutes: null });
+  });
+
+  it("estimates a booked swim from the recorded pool pace, and not without one", () => {
+    const rows = tables();
+    rows.swim_workouts![0]!.definition = { modifications: [], issued: {
+      kind: "swim_workout", focus: "technique_base", totalLengths: 80, estimatedMs: null, budget: { minutes: null, accountedMs: 0 },
+      snapshot: { course: { unit: "m", numerator: 25, denominator: 1 }, versions: { generator: "test" } },
+      sections: [{ kind: "main", label: "PRIVATE SETS", rounds: 1, items: [{ repeats: 1, lengths: 80, stroke: "freestyle", equipment: [], effort: "easy" }] }],
+    } };
+    expect(readEvidence(capture(rows)).bookings[0]).toMatchObject({ title: expect.stringMatching(/^Pool swim · 2[,\s]?000 m$/), minutes: null });
+
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 10, sport: "lap_swimming", started_at: "2027-01-03T08:00:00Z", duration_s: 2400, distance_m: 1600 }));
+    expect(readEvidence(capture(rows)).bookings[0]).toMatchObject({ date: "2027-01-12", minutes: 50 });
+  });
+
+  it("refuses a body that does not match its digest", () => {
+    expect(() => readEvidence(capture(tables(), "0".repeat(64)))).toThrow("integrity");
+  });
+
+  it.each([
+    ["another account's row", (rows: Record<string, Row[]>) => rows.wellness!.push({ user_id: OTHER })],
+    ["a set of an unowned session", (rows: Record<string, Row[]>) => rows.set_logs!.push({ session_id: "foreign", movement_id: "squat" })],
+  ])("refuses %s", (_, mix) => {
+    const rows = tables();
+    mix(rows);
+    expect(() => readEvidence(capture(rows))).toThrow("account_scope");
+  });
+});
+
+/** Answers only the columns asked for, and never more than a thousand rows, as the database does. */
+function database(rows: Record<string, Row[]>, failing?: string) {
+  const asked: { table: string; columns: string }[] = [];
+  const columnsOf = (row: Row, columns: string): Row => Object.fromEntries(columns.split(/,(?![^(]*\))/).map((column) => {
+    const [name, path] = column.trim().split(":");
+    if (name === "movement") {
+      const found = rows.movements!.find((movement) => movement.id === row.movement_id);
+      return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name } : null];
+    }
+    const [source, key] = (path ?? name!).split("->");
+    return [name, (key ? (row[source!] as Row | undefined)?.[key] : row[source!]) ?? null];
+  }));
+  const from = (table: string) => {
+    const filters: ((row: Row) => boolean)[] = [];
+    const orders: string[] = [];
+    let columns = "";
+    let page = [0, 999] as [number, number];
+    let one = false;
+    const query = {
+      select(value: string) { columns = value; asked.push({ table, columns }); return query; },
+      eq(column: string, value: unknown) { filters.push((row) => row[column] === value); return query; },
+      is(column: string) { filters.push((row) => row[column] == null); return query; },
+      in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return query; },
+      gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return query; },
+      order(column: string) { orders.push(column); return query; },
+      range(first: number, last: number) { page = [first, last]; return query; },
+      maybeSingle() { one = true; return query; },
+      then(resolve: (value: unknown) => unknown) {
+        if (table === failing) return resolve({ data: null, error: { message: "PRIVATE FAILURE" } });
+        const found = (rows[table] ?? []).filter((row) => filters.every((test) => test(row))).sort((a, b) =>
+          orders.reduce((order, column) => order || String(a[column] ?? "").localeCompare(String(b[column] ?? ""), "en", { numeric: true }), 0));
+        const data = found.slice(page[0], Math.min(page[1] + 1, page[0] + 1000)).map((row) => columnsOf(row, columns));
+        return resolve({ data: one ? data[0] ?? null : data, error: null });
+      },
+    };
+    return query;
+  };
+  return { own: { from } as unknown as SupabaseClient, asked };
+}
+
+describe("head coach live record", () => {
+  const NOW = new Date("2027-01-10T12:00:00.000Z");
+  const read = (rows: Record<string, Row[]>, failing?: string) => {
+    const { own, asked } = database(rows, failing);
+    const intake = rows.coach_state![0]!.intake as Row;
+    return { asked, record: readHeadCoachRecord(own, USER, intake, NOW) };
+  };
+
+  function record() {
+    const rows = tables();
+    rows.movements!.push({ id: "press", user_id: USER, slug: "press", display_name: "Press" });
+    rows.training_maxes!.push(owned({ id: "tm2", movement_id: "press", one_rm_kg: 80 }));
+    rows.limitations = [owned({ id: "l1", region: "knee", severity: "mild", affected_movement_ids: ["press"], resolved_at: null })];
+    rows.priority_events = [owned({ id: "e1", name: "Open day", event_date: "2027-02-01", modality: "run", completed: false })];
+    rows.planned_sessions!.push(owned({ id: "linked", completed_session_id: "done", prescription: { meta: { coachSession: { modality: "hyrox" } } } }));
+    rows.sessions!.push(owned({ id: "strava", strava_activity_id: "1", performed_at: "2027-01-04T10:00:00Z", completed_at: "2027-01-04T11:00:00Z", duration_min: 30 }));
+    rows.set_logs!.push({ id: "s4", session_id: "strava", movement_id: "squat", reps: 3, weight_kg: 90 });
+    rows.coach_memory = [owned({ id: "m1", kind: "observation", topic: "effort-rated", recorded_at: "2027-01-09T10:00:00Z",
+      data: { activityId: "8", date: "2027-01-09", modality: "run", minutes: 30, rpe: 6 } })];
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 10, sport: "lap_swimming", started_at: "2027-01-03T08:00:00Z", duration_s: 2400, distance_m: 1600 }));
+    rows.swim_workouts![0]!.definition = { modifications: [], issued: {
+      kind: "swim_workout", focus: "technique_base", totalLengths: 80, estimatedMs: null, budget: { minutes: null, accountedMs: 0 },
+      snapshot: { course: { unit: "m", numerator: 25, denominator: 1 }, versions: { generator: "test" } },
+      sections: [{ kind: "main", label: "Main", rounds: 1, items: [{ repeats: 1, lengths: 80, stroke: "freestyle", equipment: [], effort: "easy" }] }],
+    } };
+    return rows;
+  }
+
+  it("is the same evidence as a capture of the same records, with the name apart", async () => {
+    const rows = record();
+    const stored = { ...rows, sessions: [...rows.sessions!, { id: "theirs", user_id: OTHER, performed_at: "2027-01-02T10:00:00Z", completed_at: "2027-01-02T11:00:00Z", duration_min: 90 }],
+      training_maxes: [...rows.training_maxes!, { id: "tm3", user_id: OTHER, movement_id: "squat", one_rm_kg: 300 }] };
+    const { athlete, identity } = await read(stored).record;
+    const captured = readEvidence(capture(rows));
+
+    expect(athlete.history.every(s => s.refs?.length && s.refs.every(ref => /^[a-f0-9]{64}$/.test(ref)))).toBe(true);
+    expect(athlete.history.map(s => s.refs)).toEqual((await read(stored).record).athlete.history.map(s => s.refs));
+    expect({ ...athlete, history: athlete.history.map(s => {
+      const row = { ...s };
+      delete row.refs;
+      delete row.time;
+      return row;
+    }) }).toEqual(captured);
+    expect(athlete.history.map((session) => [session.sport, session.effort])).toEqual([["swim", undefined], ["hyrox", 7], ["run", 6]]);
+    // 1600 m in 2400 s is 40 m a minute, so the 2000 m booking takes 50.
+    expect(athlete.bookings[0]!.minutes).toBe(50);
+    expect(identity).toEqual(["PRIVATE NAME"]);
+  });
+
+  it("asks for no wellness, heart rate, titles or earlier coach output", async () => {
+    const { asked, record: result } = read(record());
+    await result;
+    expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
+    expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->directWorkoutRpe)/);
+  });
+
+  it("reads every page of a long record", async () => {
+    const rows = tables();
+    for (let index = 0; index < 1100; index++) rows.set_logs!.push({ id: `more-${index}`, session_id: "done", movement_id: "squat", reps: 1 });
+    for (let index = 0; index < 150; index++) {
+      rows.sessions!.push(owned({ id: `old-${index}`, performed_at: "2026-10-01T10:00:00Z", completed_at: "2026-10-01T11:00:00Z", duration_min: 30 }));
+      rows.set_logs!.push({ id: `old-set-${index}`, session_id: `old-${index}`, movement_id: "squat", reps: 2 });
+    }
+    const { athlete } = await read(rows).record;
+    expect(athlete.history.flatMap((session) => session.sets ?? [])).toHaveLength(1252);
+  });
+
+  it.each(["profiles", "sessions", "garmin_activities", "set_logs", "cardio_logs", "limitations", "coach_memory", "swim_workouts", "movements"])(
+    "gives nothing when %s cannot be read", async (table) => {
+      await expect(read(record(), table).record).rejects.toThrow(new RegExp(`^read_${table}$`));
+    });
+
+  it("gives nothing when a logged lift names no movement it can read", async () => {
+    const rows = record();
+    rows.set_logs![0]!.movement_id = "gone";
+    await expect(read(rows).record).rejects.toThrow("read_movements");
+  });
+});

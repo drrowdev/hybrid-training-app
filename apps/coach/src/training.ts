@@ -1,0 +1,372 @@
+import { z } from "zod/v4";
+import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+
+const date = z.iso.date();
+const text = z.string().trim().min(1);
+const duration = z.number().int().positive();
+export const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+const external = z.strictObject({ sport: text, days: z.array(z.enum(days)), minutes: duration.nullable() });
+const set = z.object({ exercise: text, reps: z.number().positive(), kg: z.number().nonnegative().optional() });
+const history = z.object({
+  date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
+  effort: z.number().optional(), sets: z.array(set).optional(),
+  refs: z.array(text).min(1).optional(), time: text.optional(),
+});
+export const evidence = z.strictObject({
+  asOf: date,
+  live: z.literal(true).optional(),
+  goals: z.array(z.object({ title: text, date: date.nullable(), sport: text })),
+  weeklyLimit: duration.nullable(),
+  preferences: z.array(text),
+  external: z.array(external),
+  absences: z.array(z.object({ modality: text.optional(), from: date, until: date })),
+  limits: z.array(z.object({ modality: text, maxMinutes: z.number().positive(), days: z.array(z.enum(days)).optional(), from: date.optional(), until: date.optional() })),
+  allowsDoubles: z.boolean().nullable(),
+  limitations: z.array(text),
+  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable() })),
+  maxes: z.array(z.object({ exercise: text, kg: z.number().positive() })),
+  history: z.array(history),
+});
+export type Evidence = z.infer<typeof evidence>;
+export const sports = ["run", "bike", "swim", "strength", "hyrox"] as const;
+export const labels = { run: "Run", bike: "Ride", swim: "Swim", strength: "Strength", hyrox: "HYROX" };
+export const session = z.strictObject({
+  id: z.uuid().optional(),
+  day: z.enum(days), sport: z.enum(sports), title: text, minutes: duration,
+  purpose: text, steps: z.array(text).min(1),
+  stepMinutes: z.array(duration).optional(),
+});
+export type Session = z.infer<typeof session>;
+export const plan = z.strictObject({
+  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text })).min(1),
+  block: text, reassess: text, sessions: z.array(session),
+  revision: z.strictObject({
+    scope: z.enum(["block", "season"]), reason: text, weeks: z.array(date).min(1), blockThrough: date,
+  }).optional(),
+});
+export type Plan = z.infer<typeof plan>;
+export const followUp = text.max(360).nullable();
+export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional() });
+export type Reply = z.infer<typeof reply>;
+export const result = z.strictObject({
+  session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
+  feedback: z.string().trim().max(1200), sets: z.array(set),
+  checked: z.array(z.number().int().nonnegative()).optional(),
+});
+export type Result = z.infer<typeof result>;
+export const actions = ["discuss", "plan", "adjust", "next"] as const;
+export type Action = typeof actions[number];
+const availability = z.array(z.enum(days));
+const closedWeek = z.strictObject({ week: date, plan, results: z.array(result) });
+const decision = z.strictObject({
+  week: date, proposal: plan, reason: text.optional(), outcome: z.enum(["accepted", "declined", "superseded"]),
+});
+const message = z.strictObject({
+  role: z.enum(["coach", "athlete", "decision"]), text, week: date.optional(), action: z.enum(actions).optional(),
+  withdrawn: z.boolean().optional(),
+});
+const question = z.strictObject({ text, week: date, action: z.enum(actions) });
+export const journal = z.strictObject({
+  week: date, accepted: plan.nullable(), pending: plan.nullable(),
+  available: availability, regularDays: availability.optional(), reminders: z.array(text),
+  draft: z.strictObject({ week: date, available: availability, reason: text }).optional(),
+  delegated: z.array(text),
+  results: z.array(result),
+  messages: z.array(message),
+  archive: z.array(closedWeek).default([]),
+  decisions: z.array(decision).default([]),
+  question: question.optional(),
+  answers: z.array(question.extend({ answer: text })).default([]),
+  reviewDue: z.boolean().optional(),
+  links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1) })).default([]),
+});
+export type Journal = z.infer<typeof journal>;
+export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
+export const sameSession = (a: Session, b: Session) => a.day === b.day && a.sport === b.sport &&
+  a.title === b.title && a.minutes === b.minutes && a.purpose === b.purpose &&
+  a.steps.length === b.steps.length && a.steps.every((step, i) => step === b.steps[i] && a.stepMinutes?.[i] === b.stepMinutes?.[i]);
+export const completed = (state: Journal, item: Session) => state.results.find(r => sameSession(r.session, item));
+export const order = (a: Session, b: Session) => days.indexOf(a.day) - days.indexOf(b.day);
+
+export function start(athlete: Evidence): Journal {
+  const week = addDaysISO(athlete.asOf, 7 - ((weekdayOfISO(athlete.asOf) + 6) % 7));
+  return { week, accepted: null, pending: null, available: [...days], reminders: [], delegated: [], results: [], messages: [], archive: [], decisions: [], answers: [], links: [] };
+}
+
+const trial = z.strictObject({
+  format: z.literal("head-coach-trial/v1"), athlete: evidence, week: date,
+  delegated: z.array(z.enum(sports)), message: text, proposal: plan,
+});
+
+/** A trial can propose a week, never supply an approval, a workout result or a statement by the athlete. */
+export function openTrainingFile(value: unknown) {
+  const file = z.union([evidence, trial]).parse(value);
+  if (("format" in file ? file.athlete : file).live) throw Error("Open the signed-in Coach to use live training.");
+  if (!("format" in file)) return { athlete: file, state: start(file) };
+  const { athlete, week, delegated, proposal, message } = file;
+  const state = start(athlete);
+  if (week !== state.week) throw Error("This proposal belongs to a different week.");
+  if (delegated.some(sport => !athlete.external.some(p => p.sport === sport)))
+    throw Error("The outside workouts don’t match this record.");
+  if (athlete.goals.some(g => g.date && g.date >= week && !proposal.phases.some(p => p.through === g.date)))
+    throw Error("A goal date is missing from the proposed season.");
+  state.delegated = delegated;
+  state.pending = checkProposal(athlete, state, proposal);
+  state.draft = { week, available: state.available, reason: message };
+  state.messages.push({ role: "coach", text: message, week, action: "plan" });
+  return { athlete, state };
+}
+
+export function booked(athlete: Evidence, week: string) {
+  return athlete.bookings.filter(b => b.date >= week && b.date <= addDaysISO(week, 6));
+}
+
+export function outside(athlete: Evidence, state: Journal) {
+  return athlete.external.filter(p => !state.delegated.includes(p.sport));
+}
+
+export function observations(athlete: Evidence, week: string) {
+  if (!athlete.live) return [];
+  const end = addDaysISO(week, 6);
+  return athlete.history.filter(s => s.date >= week && s.date <= end && s.date <= athlete.asOf);
+}
+
+type Observation = Evidence["history"][number];
+function sharesSource(work: Observation, link: Journal["links"][number]) {
+  return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
+}
+
+/** A later watch sync may fuse or split sources. A confirmation is usable only while one-to-one. */
+export function linkedWorkout(athlete: Evidence, state: Journal, week: string, item: Session) {
+  const link = state.links.find(l => l.sessionId === item.id);
+  if (!link) return;
+  const matches = observations(athlete, week).filter(s => s.sport === item.sport && sharesSource(s, link));
+  const hit = matches[0];
+  if (hit && matches.length === 1 && state.links.filter(l => sharesSource(hit, l)).length === 1) return hit;
+  return undefined;
+}
+
+export function matchChoices(athlete: Evidence, state: Journal, week: string, item: Session) {
+  return observations(athlete, week).filter(s => s.sport === item.sport && s.refs?.length &&
+    !state.links.some(l => sharesSource(s, l)));
+}
+
+export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {
+  const weeks = [...state.archive, { week: state.week, plan: state.accepted }];
+  const week = weeks.find(w => w.plan?.sessions.some(s => s.id === sessionId));
+  const item = week?.plan?.sessions.find(s => s.id === sessionId);
+  if (!athlete.live || !week || !item) throw Error("This workout is no longer in the plan.");
+  const links = state.links.filter(l => l.sessionId !== sessionId);
+  if (ref === null) {
+    if (links.length === state.links.length) throw Error("This workout has no confirmed result.");
+  } else {
+    const selected = matchChoices(athlete, state, week.week, item).filter(s => s.refs?.includes(ref));
+    if (links.length !== state.links.length || selected.length !== 1 || !selected[0]?.refs)
+      throw Error("Choose an unmatched result for this workout.");
+    links.push({ sessionId, refs: selected[0].refs });
+  }
+  return { ...refreshRecord(state, true), links };
+}
+
+export function refreshRecord(state: Journal, newResults: boolean): Journal {
+  const next = closeDraft(state, "superseded");
+  return newResults ? { ...next, reviewDue: true } : next;
+}
+
+export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
+  const date = sessionDate(state.week, day);
+  if (athlete.live && date < athlete.asOf) return [];
+  const observed = observations(athlete, state.week).filter(s => s.date === date);
+  const held = athlete.bookings.filter(b => b.date === date);
+  const other = outside(athlete, state);
+  const recorded = state.results.filter(r => r.session.day === day);
+  if (!state.available.includes(day)) return [];
+  if (athlete.allowsDoubles === false && (observed.length || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
+  return sports.filter(sport => !other.some(p => p.sport === sport) &&
+    !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && linkedWorkout(athlete, state, state.week, s)) &&
+    !observed.some(s => s.sport === sport) && !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
+    !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
+}
+
+export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
+  const observed = observations(athlete, state.week);
+  const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
+    const logged = observed.filter(s => s.sport === p.sport).reduce((sum, s) => sum + (s.minutes ?? 0), 0);
+    return { minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
+  })];
+  const minutes = draft.sessions.reduce((sum, s) => {
+    const when = sessionDate(state.week, s.day);
+    if (athlete.live && (when < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
+      observed.some(r => r.date === when && r.sport === s.sport))) return sum;
+    return sum + (completed(state, s)?.minutes ?? s.minutes);
+  }, 0);
+  return { minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0), unknown: held.some(b => b.minutes === null) };
+}
+
+/** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
+export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
+  if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
+  let from = state.week;
+  for (const phase of candidate.phases) {
+    if (phase.through < from) throw Error("The proposed phases are out of order.");
+    from = addDaysISO(phase.through, 1);
+  }
+  if (athlete.goals.some(g => g.date && g.date >= from)) throw Error("The season ends before the last event.");
+  if (candidate.revision) {
+    const revision = candidate.revision;
+    const recorded = new Set([...state.archive.filter(w => w.results.length).map(w => w.week),
+      ...(state.results.length ? [state.week] : [])]);
+    for (const s of athlete.history) {
+      if (s.date <= athlete.asOf) recorded.add(addDaysISO(s.date, -((weekdayOfISO(s.date) + 6) % 7)));
+    }
+    if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
+    if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
+    if (athlete.goals.some(g => g.date && g.date >= state.week && !candidate.phases.some(p => p.through === g.date)))
+      throw Error("The proposal is missing a goal date.");
+  }
+  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s =>
+    sessionDate(state.week, s.day) < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
+    observations(athlete, state.week).some(r => r.date === sessionDate(state.week, s.day) && r.sport === s.sport))
+    : state.results.map(r => r.session);
+  const occupied = new Set<string>();
+  const seen = new Set<string>();
+  for (const s of candidate.sessions) {
+    if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
+      throw Error("The step times do not match the workout duration.");
+    const when = sessionDate(state.week, s.day);
+    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
+      throw Error(`${s.day} is unavailable for another ${labels[s.sport]} workout.`);
+    if (athlete.allowsDoubles === false && occupied.has(when)) throw Error(`Only one workout is allowed on ${s.day}.`);
+    occupied.add(when);
+    for (const l of athlete.limits) {
+      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
+        throw Error(`${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`);
+    }
+    const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
+    if (seen.has(key)) throw Error("The draft repeats a workout.");
+    seen.add(key);
+  }
+  const next = { ...candidate, sessions: [...protectedWork, ...candidate.sessions].sort(order) };
+  const time = total(athlete, state, next);
+  if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
+  if (athlete.weeklyLimit !== null && time.minutes > athlete.weeklyLimit)
+    throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
+  return next;
+}
+
+export function nextWeek(state: Journal) {
+  return addDaysISO(state.week, 7);
+}
+
+export function isNextDraft(state: Journal) {
+  return !!state.pending && state.draft?.week === nextWeek(state);
+}
+
+/** Preview a new week without replacing the approved one. Commit this same transition only on acceptance. */
+export function planningState(state: Journal, action: Action, available?: Journal["available"]): Journal {
+  if (action === "discuss") return state;
+  const revise = action === "adjust";
+  const target = action === "next" || (revise && isNextDraft(state));
+  const regularDays = state.regularDays ?? state.available;
+  const chosen = available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
+  if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
+  if (!state.accepted) throw Error("Accept a plan before starting another week.");
+  return {
+    ...state, week: nextWeek(state), available: chosen, regularDays,
+    archive: [...state.archive, { week: state.week, plan: state.accepted, results: state.results }],
+    accepted: null, results: [], pending: revise ? state.pending : null,
+  };
+}
+
+function closeDraft(state: Journal, outcome: Journal["decisions"][number]["outcome"]): Journal {
+  if (!state.pending) return state;
+  const { draft, pending, ...rest } = state;
+  return { ...rest, pending: null, decisions: [...state.decisions, {
+    week: draft?.week ?? state.week, proposal: pending, reason: draft?.reason, outcome,
+  }] };
+}
+
+export type ReviewMode = "manual" | "automatic" | "answer";
+
+export function reviewAction(state: Journal, athlete?: Evidence): Action {
+  if (!state.accepted) return "discuss";
+  if (athlete?.live) return nextWeek(state) <= athlete.asOf ? "next" : "adjust";
+  return state.accepted.sessions.every(s => completed(state, s)) ? "next" : "adjust";
+}
+
+export function answerAction(state: Journal): Action {
+  if (!state.question) throw Error("That question is no longer open.");
+  if (state.question.week === nextWeek(state)) return "next";
+  if (state.accepted) return "adjust";
+  return state.question.action === "plan" ? "plan" : "discuss";
+}
+
+export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
+  action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
+  if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
+  if (mode === "automatic" && !state.reviewDue) throw Error("This workout has already been reviewed.");
+  const target = planningState(state, action, available);
+  const next = response.proposal || mode === "answer" ? { ...closeDraft(state, "superseded") } : { ...state };
+  if (response.proposal) {
+    next.pending = checkProposal(athlete, target, response.proposal);
+    next.draft = { week: target.week, available: target.available, reason: response.message };
+  }
+  if (mode === "answer" && state.question) {
+    next.answers = [...state.answers, { ...state.question, answer: text.parse(question) }];
+    delete next.question;
+  }
+  if (response.followUp && !next.question) {
+    next.question = { text: response.followUp, week: target.week, action };
+  }
+  if (mode !== "manual" || response.proposal) delete next.reviewDue;
+  const messages = [...state.messages];
+  if (mode === "answer" && state.question) messages.push({ role: "coach", text: state.question.text, week: state.question.week, action });
+  if (mode !== "automatic") messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });
+  messages.push({ role: "coach", text: response.message, week: target.week, action });
+  return { ...next, messages };
+}
+
+export function decide(state: Journal, accept: boolean): Journal {
+  if (!state.pending) throw Error("This proposal is no longer open.");
+  const week = state.draft?.week ?? state.week;
+  if (week !== state.week && !isNextDraft(state)) throw Error("This proposal belongs to a different week.");
+  const closed = closeDraft(state, accept ? "accepted" : "declined");
+  const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available) : closed;
+  return { ...next, accepted: accept ? state.pending : state.accepted,
+    messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
+}
+
+export function recordResult(state: Journal, entry: Result): Journal {
+  const actual = result.parse(entry);
+  if (!state.accepted?.sessions.some(s => sameSession(s, actual.session)) || completed(state, actual.session))
+    throw Error("This workout has already been logged or the plan changed.");
+  if (actual.minutes === 0 && (actual.sets.length || actual.effort !== null))
+    throw Error("Skipped workouts cannot include sets or effort.");
+  return { ...closeDraft(state, "superseded"), results: [...state.results, actual], reviewDue: true };
+}
+
+function withdraw(state: Journal, lines: string[]) {
+  return {
+    answers: state.answers.filter(a => !lines.includes(a.answer)),
+    messages: state.messages.map(m => m.role === "athlete" && lines.includes(m.text) ? { ...m, withdrawn: true } : m),
+  };
+}
+
+export function changePreferences(state: Journal, updates: Pick<Journal, "available" | "reminders" | "delegated">): Journal {
+  const retired = state.reminders.filter(line => !updates.reminders.includes(line));
+  const regular = state.regularDays ?? state.available;
+  const daysChanged = days.some(day => regular.includes(day) !== updates.available.includes(day));
+  return { ...closeDraft(state, "superseded"), ...updates, regularDays: updates.available,
+    available: daysChanged ? updates.available : state.available,
+    ...withdraw(state, retired) };
+}
+
+export function rememberMessage(state: Journal, index: number, keep: boolean): Journal {
+  const item = state.messages[index];
+  if (!item || item.role !== "athlete") throw Error("Choose a message you wrote.");
+  const reminders = state.reminders.filter(line => line !== item.text);
+  const next = closeDraft(state, "superseded");
+  if (!keep) return { ...next, reminders, ...withdraw(state, [item.text]) };
+  return { ...next, reminders: [...reminders, item.text],
+    messages: state.messages.map(m => m.role === "athlete" && m.text === item.text ? { ...m, withdrawn: false } : m) };
+}

@@ -1,0 +1,21 @@
+# 0126. Isolate the Head Coach journal from the live calendar
+
+**2026-12-27.** Migration 0181. Extends ADRs 0096 and 0124. DC-K4.
+
+The signed-in Coach needs a durable decision history across devices. The
+existing memory ledger is append-only and limits entries to 16 KiB. Neither
+that stream nor the current roadmap should carry a second planner's state.
+
+One `user_id` binds the journal to Coach ownership and erasure. `version`
+identifies the specific journal a device reviewed; every change replaces it
+and a stale write affects no rows. `definition` is the versioned JSON document
+for the conversation, standing instructions, questions, proposed and accepted
+plans, decisions, outcome references and review status. These fields change
+together. No separate copy of the raw training export or credentials is kept.
+Remove the table if independent shadow coaching is retired. Rollback refuses
+a nonempty table; preserve the journal before retiring it.
+
+Read through the signed-in client under RLS. Server writes are scoped to the
+verified owner and accept commands, not client-authored journals. A model
+response is a proposal, never approval. Neither accepting nor declining a
+proposal writes S×C's schedule. Local simulator history is not promoted.

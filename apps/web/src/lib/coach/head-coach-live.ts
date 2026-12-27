@@ -1,0 +1,84 @@
+import { createHash } from "node:crypto";
+import { z } from "zod/v4";
+import { consult, request } from "../../../../coach/src/head-coach";
+import { textModel } from "../../../../coach/src/responses";
+import { evidence, type Evidence } from "../../../../coach/src/training";
+import { coachConfigForProposal } from "./app-config";
+import { storedLedger, type CoachStore } from "./coach-store";
+import { assembleCoachContext } from "./context";
+import { intakeToLedger } from "./intake";
+import { prepareModelPayload } from "./outbound";
+import { askUntil, type ProviderDeps } from "./provider";
+import type { ReplyStore } from "./reply-store";
+
+const fingerprint = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
+
+export function liveRecord(athlete: unknown, owner: string) {
+  const current = evidence.parse(athlete);
+  return {
+    athlete: { ...current, live: true as const },
+    scope: fingerprint(["head-coach", owner]),
+    revision: fingerprint(current),
+    basis: fingerprint({ ...current, asOf: undefined }),
+    training: fingerprint(current.history),
+  };
+}
+
+const input = request.omit({ athlete: true }).extend({ revision: z.string().length(64), mode: request.shape.mode.unwrap() });
+
+function briefing(athlete: Evidence, identity: string[], intake: Record<string, unknown>, data: string) {
+  const sessions = athlete.history.map((s, i) => ({ id: String(i), date: s.date, completed: true }));
+  const context = assembleCoachContext({
+    today: athlete.asOf, sessions,
+    sessionsWithLoggedWork: new Set(sessions.map(s => s.id)),
+    limitations: { read: "ok", active: athlete.limitations.length },
+    goals: { priorityEvents: athlete.goals.filter(g => g.date).length, seasons: 0, unstructuredNotes: athlete.goals.length > 0 },
+    swim: { plans: athlete.bookings.filter(b => b.sport === "swim").length ? 1 : 0 },
+    programs: [], upcoming: athlete.bookings.map(b => ({ date: b.date, completed: false, skipped: false })),
+    loggedRows: sessions.length, rowCap: 1000,
+  }, intakeToLedger(intake, athlete.asOf));
+  return prepareModelPayload({
+    today: athlete.asOf, context, memory: [], limitations: [], identity,
+    brief: { kind: "head-coach", training: JSON.parse(data) },
+  }, { granted: true });
+}
+
+export async function liveConsult(deps: {
+  record: ReturnType<typeof liveRecord>; identity: string[]; intake: Record<string, unknown>; env: Record<string, string | undefined>;
+  store: Pick<CoachStore, "spentInMonth">; replies: Pick<ReplyStore, "keepCost">;
+  deadline: number; send?: ProviderDeps["send"];
+}, body: unknown) {
+  const { record, identity, env, deadline } = deps;
+  const { athlete } = record;
+  const parsed = input.parse(body);
+  const { revision, ...data } = parsed;
+  if (revision !== record.revision) return { stale: true } as const;
+  if (data.state.results.length || data.state.archive.some(w => w.results.length)) {
+    throw Error("Simulation results are not live training.");
+  }
+  if (env.HEAD_COACH_AZURE_ENABLED !== "1" || !env.COACH_MONTHLY_CAP_USD?.trim()) {
+    return { disabled: true } as const;
+  }
+  const config = coachConfigForProposal(env);
+  if (config.deployment !== "gpt-6-2-sol" || config.baseUrl !== "https://hta-coach-eu.openai.azure.com/openai/v1") {
+    return { disabled: true } as const;
+  }
+  const model = textModel(async (system, content) => {
+    const prepared = briefing(athlete, identity, deps.intake, content);
+    let billed = 0;
+    const ledger = storedLedger(deps.store, amount => { billed += amount; });
+    try {
+      const result = await askUntil(deadline)({ ...config, maxOutputTokens: 12000 }, {
+        system, task: "Use the Head Coach training brief for this decision.", prepared,
+        day: athlete.asOf, stage: "programme",
+      }, { ledger, ...(deps.send && { send: deps.send }) });
+      return result.text;
+    } finally {
+      if (billed > 0) {
+        await deps.replies.keepCost(billed);
+        ledger.persisted(billed);
+      }
+    }
+  });
+  return { reply: await consult({ ...data, athlete }, model) } as const;
+}

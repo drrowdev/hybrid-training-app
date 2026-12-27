@@ -7705,3 +7705,26 @@ longer appears lost when the checks cover every due week. The first layout
 compiled into calendar entries alongside a retained pool booking. This
 exercised application handlers with local storage, not production writes
 or consecutive live weeks.
+
+## [2026-12-27] decision | Keep the Head Coach shadow journal separate
+
+ADR 0126, DC-K4, migration 0181. Server commands preserve the signed-in
+athlete's proposals, decisions, questions and confirmed workout links
+across devices. Simulation remains local. A suggested block or season
+revision cites weeks of evidence and needs approval. No shadow decision
+publishes a calendar change.
+
+An isolated Postgres rehearsal with synthetic records and a fake provider
+verified owner-only reads, concurrent review claims, stale approval refusal,
+result matching and answer readback. Rollback refused a nonempty journal;
+after synthetic account erasure it succeeded, as did reapplication.
+Production migration and activation remain separate decisions.
+
+Editing a remembered follow-up in preferences now withdraws the old answer
+from the next coaching brief, just as forgetting it in chat does. The
+regression case checks the brief after reopening the journal.
+
+Local acceptance evidence: the full web suite in a disposable Linux checkout
+with LF line endings passed (13,062 passed, 50 skipped). The opt-in journal
+rehearsal ran separately on local Postgres. Both app builds and the 25
+standalone Coach tests passed. This is not hosted CI or a live Azure trial.

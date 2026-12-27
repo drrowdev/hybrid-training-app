@@ -1,0 +1,257 @@
+import { formatSwimDistance, type SwimWorkout } from "@hta/domain";
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
+import { localDate, profileTimeZone } from "./effort-facts";
+import { marksFromExport, statedEffort } from "./effort-ratings";
+import { eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
+import { describeFocus, focusFromIntake } from "./focus";
+import { isLeftOut } from "./garmin-modality";
+import { injuryName, type AffectedSide } from "./injuries";
+import {
+  commitmentListFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
+  swimSessionGoalFromIntake, watchRulesFromIntake,
+} from "./intake";
+import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { fusedSessionsWithSources } from "./load-fusion";
+import { statedPoolFromIntake } from "./swim-facts";
+import { swimPlanWeek } from "./swim-plan";
+import { watchSessionIdOf } from "./workout-id";
+
+type Row = Record<string, unknown>;
+export type EvidenceTables = Record<string, Row[]>;
+
+export type HeadCoachEvidence = {
+  asOf: string;
+  goals: { title: string; date: string | null; sport: string }[];
+  weeklyLimit: number | null;
+  preferences: string[];
+  external: { sport: string; days: string[]; minutes: number | null }[];
+  limits: ReturnType<typeof sessionLimitsFromIntake>;
+  absences: ReturnType<typeof unavailableFromIntake>;
+  allowsDoubles: boolean | null;
+  limitations: string[];
+  history: { date: string; sport: string; minutes: number | null; refs?: string[]; time?: string; metres?: number; effort?: number; sets?: { exercise: string; reps: number; kg?: number }[] }[];
+  bookings: { date: string; sport: string; title: string; minutes: number | null }[];
+  maxes: { exercise: string; kg: number }[];
+};
+
+/** The message is a fixed code and never holds any of the athlete's data. */
+export class EvidenceError extends Error {}
+
+/** A default with no source: how long a free-text goal the athlete confirmed still counts as current. */
+const FREE_TEXT_GOAL_DAYS = 90;
+
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const positive = (value: unknown): number | null => {
+  const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof parsed === "number" && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
+
+/** Free text is the athlete's own; identifiers, addresses and coordinates typed into it do not leave. */
+const scrub = (value: string): string => value
+  .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bwww\.\S+/gi, "[removed]")
+  .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[removed]")
+  .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[removed]")
+  .replace(/-?\d{1,3}\.\d{4,}\s*[,;]\s*-?\d{1,3}\.\d{4,}/g, "[removed]")
+  .replace(/\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b/g, "[removed]")
+  .trim();
+
+function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): HeadCoachEvidence["goals"] {
+  const sportOf = (kind: string) => (kind === "ride" ? "bike" : kind);
+  const goals: HeadCoachEvidence["goals"] = eventsFromIntake(intake).filter((event) => relevantFrom(event, asOf)).map((event) => ({
+    title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
+    date: isOngoingGoal(event) ? null : event.date,
+    sport: sportOf(event.kind),
+  }));
+  const seen = new Set(eventsFromIntake(intake).map((event) => `${event.date}|${eventName(event).toLowerCase()}`));
+  for (const row of tables.priority_events!) {
+    const name = text(row.name);
+    const date = text(row.event_date).slice(0, 10);
+    if (!name || row.completed === true || date < asOf || seen.has(`${date}|${name.toLowerCase()}`)) continue;
+    goals.push({ title: scrub(name), date, sport: sportOf(text(row.modality) || "general") });
+  }
+  const freeText = isRow(intake.goals) ? intake.goals : {};
+  const said = text(freeText.reportedOn);
+  const current = freeText.provenance === "reported" && /^\d{4}-\d\d-\d\d$/.test(said) &&
+    said <= asOf && said >= addDaysToYmd(asOf, -FREE_TEXT_GOAL_DAYS);
+  for (const value of current ? [freeText.main, ...list(freeText.alsoWants)] : []) {
+    if (text(value)) goals.push({ title: scrub(text(value)), date: null, sport: "general" });
+  }
+  return goals;
+}
+
+function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
+  const out: string[] = [];
+  out.push(...notesFromIntake(intake).map((note) => note.text));
+  if (text(profile.ai_notes)) out.push(text(profile.ai_notes));
+  out.push(...sessionLimitsFromIntake(intake, asOf).map((limit) => `Session limit: ${describeLimit(limit)}`));
+  out.push(...unavailableFromIntake(intake, asOf).map((absence) => `Unavailable: ${describeAbsence(absence)}`));
+  out.push(...focusFromIntake(intake).filter((focus) => !focus.until || focus.until >= asOf).map((focus) => describeFocus(focus)));
+  for (const commitment of commitmentListFromIntake(intake)) {
+    out.push(`Regular ${commitment.modality}: ${commitment.minutesPerWeek} min a week${commitment.what ? `, ${commitment.what}` : ""}${commitment.held ? ", fixed" : ""}`);
+  }
+  const runs = runScheduleFromIntake(intake);
+  if (runs.length) out.push(`Run days: ${runs.map((run) => `${run.day}${run.kind ? ` (${run.kind})` : ""}`).join(", ")}`);
+  const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
+  if (typeof sameDay.allowsTwoADays === "boolean") out.push(sameDay.allowsTwoADays ? "Two sessions a day are fine" : "No two sessions a day");
+  if (text(sameDay.athleteStatement)) out.push(text(sameDay.athleteStatement));
+  const pool = statedPoolFromIntake(intake);
+  if (pool) out.push(`Pool length: ${pool.poolM} m`);
+  const swimGoal = swimSessionGoalFromIntake(intake);
+  if (swimGoal) out.push(`Target distance for one swim workout: ${swimGoal.metres} m`);
+  for (const [key, value] of Object.entries(isRow(intake.swimming) ? intake.swimming : {})) {
+    if (key === "pool" || key === "longestSessionGoalMetres" || !isRow(value) || value.provenance !== "reported") continue;
+    const said = Array.isArray(value.value) ? value.value.join(", ") : String(value.value ?? "");
+    if (said) out.push(`Swimming ${key}: ${said}`);
+  }
+  return unique(out.map(scrub));
+}
+
+/** A restriction that cannot be read or confirmed is listed, never dropped. */
+function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, capturedAt: string): string[] {
+  const out: string[] = [];
+  const names = new Map(tables.movements!.map((row) => [row.id, text(row.display_name) || text(row.slug)]));
+  const movementNames = (value: unknown) => list(value).map((id) => names.get(id) || "an unresolved movement").join(", ");
+  for (const row of tables.limitations!) {
+    if (row.resolved_at != null && Date.parse(text(row.resolved_at)) <= Date.parse(capturedAt)) continue;
+    const muscles = list(row.affected_muscles).map(String);
+    const name = injuryName({ region: text(row.region) || null, side: (text(row.affected_side) || null) as AffectedSide | null, muscles, kind: text(row.kind) });
+    out.push([
+      `Active limitation: ${name || "unspecified"} (${text(row.severity) || "severity unknown"})`,
+      muscles.length ? `muscles: ${muscles.join(", ")}` : "",
+      list(row.affected_movement_ids).length ? `avoid: ${movementNames(row.affected_movement_ids)}` : "",
+      list(row.allowed_movement_ids).length ? `still allowed: ${movementNames(row.allowed_movement_ids)}` : "",
+      text(row.notes) ? "has a note that is not included; review it" : "",
+    ].filter(Boolean).join("; "));
+  }
+
+  const ledger = intakeToLedger({ ...intake, limitations: list(intake.limitations).filter(isRow) }, asOf);
+  const status = ledger.find((entry) => entry.topic === "limitation_status")?.data as Row | undefined;
+  // As the coach reads it: a dated "none" stands until something newer is reported.
+  const confirmedNone = status?.restricted === false;
+  const restrictions = isRow(intake.restrictions) && intake.restrictions.provenance === "reported" ? intake.restrictions : {};
+  if (restrictions.none === false) out.push(`Athlete reported a restriction${status ? ` on ${text(status.reportedOn)}` : ""}`);
+
+  for (const entry of ledger) {
+    if (entry.topic !== "limitation" || confirmedNone) continue;
+    const data = entry.data as Row;
+    out.push([
+      `Reported limitation: ${text(data.area) || "area unknown"}`,
+      text(data.status) ? `status: ${text(data.status)}` : "",
+      list(data.aggravators).length ? `aggravated by: ${list(data.aggravators).join(", ")}` : "",
+      list(data.tolerated).length ? `tolerated: ${list(data.tolerated).join(", ")}` : "",
+    ].filter(Boolean).join("; "));
+  }
+
+  for (const key of ["limitations", "avoid"] as const) {
+    const value = intake[key];
+    if (value !== undefined && (!Array.isArray(value) || !value.every(isRow))) out.push("A restriction on record is unreadable");
+  }
+  for (const entry of list(intake.avoid)) {
+    if (!isRow(entry) || entry.provenance !== "reported" || (text(entry.until) && text(entry.until) < asOf)) continue;
+    const covered = [...list(entry.slugs), ...list(entry.patterns)].map(String);
+    out.push(`Cannot do: ${text(entry.label) || "unnamed movement"}${describeWindow(entry)}${covered.length ? ` (${covered.join(", ")})` : ""}`);
+  }
+
+  if (!out.length && !confirmedNone) out.push("Restriction status unknown: the athlete has not confirmed having none");
+  return unique(out.map(scrub));
+}
+
+/** The export the coach's readers take, without the watch activities the athlete put in Trash. */
+function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row {
+  const movements = new Map(tables.movements!.map((row) => [row.id, row]));
+  const withMovement = (row: Row) => {
+    const movement = movements.get(row.movement_id);
+    return movement ? { ...row, movement: { slug: movement.slug, display_name: movement.display_name } } : row;
+  };
+  const trashed = new Set(tables.sessions!.filter((row) => row.deleted_at != null).map((row) => row.id));
+  return {
+    exported_at: capturedAt, profile,
+    sessions: tables.sessions, planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
+    set_logs: tables.set_logs!.map(withMovement), cardio_logs: tables.cardio_logs!.map(withMovement),
+    garmin_activities: tables.garmin_activities!.filter((row) => !trashed.has(watchSessionIdOf(Number(row.garmin_activity_id)))),
+    swim_plans: tables.swim_plans, swim_workouts: tables.swim_workouts,
+  };
+}
+
+function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, reference?: (key: string) => string): HeadCoachEvidence["history"] {
+  const exerciseNames = new Map(tables.movements!.map((row) => [text(row.slug), text(row.display_name)]));
+  const rules = watchRulesFromIntake(intake);
+  const marks = marksFromExport(raw);
+  const timeZone = profileTimeZone(raw);
+  const out: HeadCoachEvidence["history"] = [];
+  for (const source of fusedSessionsWithSources(raw, rules)) {
+    const { day, modality, activity, session } = source;
+    if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
+    // A lift the watch filed under another sport still has its logged sets.
+    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" })?.exercises ?? [] : []).flatMap((exercise) =>
+      exercise.sets.flatMap((set) => set.reps === undefined ? [] : Array.from({ length: set.n ?? 1 }, () => ({
+        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug), reps: set.reps!, ...(set.kg !== undefined ? { kg: set.kg } : {}),
+      }))));
+    const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
+      ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
+      : undefined;
+    const minutes = Math.round(source.minutes);
+    const effort = statedEffort(source, marks)?.rpe;
+    const refs = reference ? [
+      ...(activity?.garmin_activity_id ? [reference(`watch:${activity.garmin_activity_id}`)] : []),
+      ...(session?.id ? [reference(`log:${session.id}`)] : []),
+    ] : [];
+    const start = text(activity?.started_at) || text(session?.performed_at);
+    out.push({
+      date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
+      ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
+      ...(distance ? { metres: distance } : {}), ...(effort !== undefined ? { effort } : {}), ...(sets.length ? { sets } : {}),
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Date, time and distance only: the earlier plan's title and sets are not carried over. */
+function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string): HeadCoachEvidence["bookings"] {
+  const active = new Map(tables.swim_plans!.filter((plan) => plan.status === "active").map((plan) => [plan.id, text(plan.ends_on)]));
+  return tables.swim_workouts!.filter((row) => {
+    const date = text(row.scheduled_date);
+    return row.status === "scheduled" && active.has(row.plan_id) && date >= asOf && date <= active.get(row.plan_id)!;
+  }).map((row) => {
+    const date = text(row.scheduled_date);
+    // One row at a time, so the estimate is this booking's; a workout the reader cannot read has none.
+    const swim = swimPlanWeek({ ...raw, swim_workouts: [row] }, mondayOfYmd(date), asOf, intake)?.sessions[0];
+    const workout = swim && (row.definition as { issued: SwimWorkout }).issued;
+    return {
+      date, sport: "swim",
+      title: workout ? `Pool swim · ${formatSwimDistance(workout.totalLengths, workout.snapshot.course)}` : "Pool swim",
+      minutes: swim?.minutes ?? null,
+    };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The evidence of one athlete's records, from a capture or a live read. `tables.profiles` holds their one profile. */
+export function projectEvidence(capturedAt: string, intake: Row, tables: EvidenceTables, reference?: (key: string) => string): HeadCoachEvidence {
+  const profile = tables.profiles![0]!;
+  const asOf = localDate(capturedAt, profileTimeZone({ profile }));
+  const availability = isRow(intake.availability) && intake.availability.provenance === "reported";
+  const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
+  const movements = new Map(tables.movements!.map((row) => [row.id, text(row.display_name) || text(row.slug)]));
+  const raw = recordOf(profile, tables, capturedAt);
+  return {
+    asOf,
+    goals: goalsOf(intake, tables, asOf),
+    weeklyLimit: availability ? maxWeeklyMinutesFromIntake(intake) ?? null : null,
+    external: externalProgramsFromIntake(intake).map(p => ({ sport: p.modality, days: p.days ?? [], minutes: p.minutesPerWeek ?? null })),
+    limits: sessionLimitsFromIntake(intake, asOf),
+    absences: unavailableFromIntake(intake, asOf),
+    allowsDoubles: typeof sameDay.allowsTwoADays === "boolean" ? sameDay.allowsTwoADays : null,
+    preferences: preferencesOf(intake, profile, asOf),
+    limitations: limitationsOf(intake, tables, asOf, capturedAt),
+    history: historyOf(intake, raw, tables, asOf, reference),
+    bookings: bookingsOf(intake, raw, tables, asOf),
+    maxes: tables.training_maxes!.flatMap((row) => {
+      const kg = positive(row.one_rm_kg);
+      return kg === null ? [] : [{ exercise: scrub(movements.get(row.movement_id)!), kg }];
+    }).sort((a, b) => a.exercise.localeCompare(b.exercise)),
+  };
+}

@@ -99,6 +99,12 @@ export const coachState = pgTable("coach_state", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).default(sql`now()`).notNull(),
 });
 
+export const headCoachJournals = pgTable("head_coach_journals", {
+  userId: uuid("user_id").primaryKey().references(() => coachState.userId, { onDelete: "cascade" }),
+  version: uuid("version").notNull().defaultRandom(),
+  definition: jsonb("definition").$type<Record<string, unknown>>().notNull(),
+});
+
 export const coachReviews = pgTable("coach_reviews", {
   userId: uuid("user_id").primaryKey().references(() => coachState.userId, { onDelete: "cascade" }),
   id: uuid("id").notNull().unique().defaultRandom(),

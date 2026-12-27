@@ -1,0 +1,122 @@
+import { createHash } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { localDate, profileTimeZone } from "./effort-facts";
+import { EvidenceError, projectEvidence, type HeadCoachEvidence } from "./head-coach-projection";
+import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
+
+type Row = Record<string, unknown>;
+
+/** The most rows the database answers with at once, and it does not say when there are more. */
+const PAGE_SIZE = 1000;
+/** Ids named in one request, to keep its address within limits. */
+const IDS_PER_READ = 100;
+const MOVEMENT = "movement:movements(id, slug, display_name)";
+
+type Result = PromiseLike<{ data: unknown; error: unknown }>;
+
+/** Every row or an error: a partial record would read as training that was not done or a restriction that is not there. */
+async function readAll(table: string, page: (from: number, to: number) => Result): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error || !Array.isArray(data)) throw new EvidenceError(`read_${table}`);
+    rows.push(...(data as Row[]));
+    if (data.length < PAGE_SIZE) return rows;
+  }
+}
+
+async function readFor(table: string, ids: readonly string[], page: (some: string[], from: number, to: number) => Result): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let at = 0; at < ids.length; at += IDS_PER_READ) {
+    const some = ids.slice(at, at + IDS_PER_READ);
+    rows.push(...await readAll(table, (from, to) => page(some, from, to)));
+  }
+  return rows;
+}
+
+/**
+ * The athlete's training evidence, read live with their own client. It reads only, and only what the evidence is made from: no wellness,
+ * no heart rate, nothing from Strava and no plan the coach wrote, beyond which workout it was and how long a booked swim takes.
+ * `intake` is the coach intake the caller read with the athlete's consent. `identity` holds their names, for scrubbing what leaves.
+ */
+export async function readHeadCoachRecord(
+  own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date,
+): Promise<{ athlete: HeadCoachEvidence; identity: string[] }> {
+  const profile = await own.from("profiles").select("display_name, timezone, ai_notes").eq("id", userId).maybeSingle();
+  if (profile.error || !profile.data) throw new EvidenceError("read_profiles");
+  const { display_name: name, timezone, ai_notes } = profile.data as Row;
+  const capturedAt = now.toISOString();
+  const today = localDate(capturedAt, profileTimeZone({ profile: { timezone } }));
+  const all = (table: string, columns: string, order: readonly string[]) => readAll(table, (from, to) => {
+    let query = own.from(table).select(columns).eq("user_id", userId);
+    for (const column of order) query = query.order(column, { ascending: true });
+    return query.range(from, to);
+  });
+
+  const [sessions, activities, maxes, limitations, events, plans, observations] = await Promise.all([
+    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe")
+      .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
+    all("garmin_activities", "garmin_activity_id, started_at, sport, duration_s, distance_m, directWorkoutRpe:summary->directWorkoutRpe", ["started_at", "garmin_activity_id"]),
+    all("training_maxes", "movement_id, one_rm_kg", ["id"]),
+    all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at", ["id"]),
+    all("priority_events", "name, event_date, modality, completed", ["id"]),
+    all("swim_plans", "id, status, started_on, ends_on", ["id"]),
+    readAll("coach_memory", (from, to) => own.from("coach_memory").select("kind, topic, recorded_at, data")
+      .eq("user_id", userId).eq("kind", "observation").in("topic", [EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC])
+      .order("recorded_at").order("id").range(from, to)),
+  ]);
+
+  const done = sessions.filter((row) => row.deleted_at == null &&
+    Date.parse(String(row.completed_at)) <= now.getTime() && Date.parse(String(row.performed_at)) <= now.getTime()).map((row) => String(row.id));
+  const activePlans = plans.filter((plan) => plan.status === "active").map((plan) => String(plan.id));
+  const [sets, cardio, linked, swims] = await Promise.all([
+    readFor("set_logs", done, (some, from, to) => own.from("set_logs")
+      .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, prescription_item_index, ${MOVEMENT}`)
+      .in("session_id", some).order("created_at").order("set_index").order("id").range(from, to)),
+    readFor("cardio_logs", done, (some, from, to) => own.from("cardio_logs")
+      .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, strava_activity_id, external_source, ${MOVEMENT}`)
+      .in("session_id", some).order("created_at").order("id").range(from, to)),
+    readFor("planned_sessions", done, (some, from, to) => own.from("planned_sessions")
+      .select("completed_session_id, prescription, skipped_at")
+      .eq("user_id", userId).in("completed_session_id", some).order("id").range(from, to)),
+    readFor("swim_workouts", activePlans, (some, from, to) => own.from("swim_workouts")
+      .select("id, plan_id, revision, status, scheduled_date, definition")
+      .eq("user_id", userId).in("plan_id", some).eq("status", "scheduled").gte("scheduled_date", today)
+      .order("scheduled_date").order("id").range(from, to)),
+  ]);
+
+  const movements = new Map<unknown, Row>();
+  for (const row of [...sets, ...cardio]) {
+    const movement = row.movement as Row | null | undefined;
+    if (movement) movements.set(movement.id, movement);
+  }
+  const named = new Set([
+    ...maxes.map((row) => row.movement_id),
+    ...limitations.flatMap((row) => [row.affected_movement_ids, row.allowed_movement_ids].flatMap((ids) => (Array.isArray(ids) ? ids : []))),
+  ].filter((id): id is string => typeof id === "string" && !movements.has(id)));
+  for (const row of await readFor("movements", [...named], (some, from, to) => own.from("movements")
+    .select("id, slug, display_name").in("id", some).order("id").range(from, to))) movements.set(row.id, row);
+  // A limitation may name a movement since removed, which is said as unresolved; a lift or a max without its movement cannot be read.
+  if (sets.some((row) => !movements.has(row.movement_id)) || maxes.some((row) => !movements.has(row.movement_id))) {
+    throw new EvidenceError("read_movements");
+  }
+
+  const athlete = projectEvidence(capturedAt, intake, {
+    profiles: [{ timezone, ai_notes }],
+    movements: [...movements.values()],
+    sessions,
+    set_logs: sets,
+    cardio_logs: cardio,
+    planned_sessions: linked,
+    training_maxes: maxes,
+    limitations,
+    priority_events: events,
+    swim_plans: plans,
+    swim_workouts: swims,
+    garmin_activities: activities.map(({ directWorkoutRpe, ...row }) => ({
+      ...row, garmin_activity_id: Number(row.garmin_activity_id), summary: { directWorkoutRpe },
+    })),
+    coach_memory: observations,
+  }, key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));
+  return { athlete, identity: typeof name === "string" && name.trim() ? [name.trim()] : [] };
+}

@@ -3,15 +3,27 @@
  * Nothing here runs in CI. It refuses any host but 127.0.0.1.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { movements } from "../src/schema/movements.ts";
-import { SEED_MOVEMENTS } from "../seeds/movements.ts";
+import { movements } from "../src/schema/movements";
+import { SEED_MOVEMENTS } from "../seeds/movements";
 
 const json = JSON.stringify;
 type Row = Record<string, unknown>;
+
+function bind(params: unknown[], value: unknown): string {
+  const placeholder = `$${params.length + 1}`;
+  if (value !== null && typeof value === "object") {
+    // Bind encoded JSON as text so the driver does not infer a second JSON encoding.
+    params.push(json(value));
+    return `${placeholder}::text::jsonb`;
+  }
+  params.push(value);
+  return placeholder;
+}
 
 /** A database with the app's own schema: synthetic Supabase auth, every migration in journal order, and the seeded movements. It is dropped and made again on the server named by `adminUrl`. */
 export async function prepare(adminUrl: string, name: string): Promise<string> {
@@ -27,6 +39,56 @@ export async function prepare(adminUrl: string, name: string): Promise<string> {
   admin.pathname = `/${name}`;
   const url = admin.toString();
   const database = postgres(url, { max: 2, onnotice: () => {} });
+  try { await migrateRehearsal(database); }
+  finally { await database.end(); }
+  return url;
+}
+
+/** Provision one uniquely named database without deleting existing databases or roles. */
+export async function freshCoachRehearsal(adminUrl: string, expectedDataDirectory?: string) {
+  const admin = new URL(adminUrl);
+  assert.equal(admin.hostname, "127.0.0.1", "the rehearsal only runs against a local database");
+  assert.equal(admin.pathname, "/postgres", "use the maintenance database of a fresh cluster");
+  const root = postgres(adminUrl, { max: 1, onnotice: () => {} });
+  const name = `coach_sim_${randomUUID().replaceAll("-", "")}`;
+  let created = false;
+  const close = async () => {
+    try { if (created) await root`DROP DATABASE ${root(name)} WITH (FORCE)`; }
+    finally { await root.end(); }
+  };
+  try {
+    if (expectedDataDirectory !== undefined) {
+      const [identity] = await root`SELECT current_setting('data_directory') AS directory, inet_server_addr()::text AS address`;
+      assert.equal(identity?.directory, expectedDataDirectory, "unexpected rehearsal data directory");
+      assert.equal(identity?.address, "127.0.0.1/32", "the rehearsal database must be on loopback");
+    }
+    const [existing] = await root`SELECT EXISTS (SELECT 1 FROM pg_database
+      WHERE datname NOT IN ('postgres','template0','template1')) OR
+      EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swim_writer') AS present`;
+    assert.equal(existing?.present, false, "use a dedicated, freshly initialized rehearsal cluster");
+    await root`CREATE DATABASE ${root(name)} ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'`;
+    created = true;
+    admin.pathname = `/${name}`;
+    const database = postgres(admin.toString(), {
+      max: 4, onnotice: () => {},
+      types: { date: { to: 1082, from: [1082], serialize: String, parse: (value: string) => value } },
+    });
+    try {
+      await migrateRehearsal(database);
+      // Supabase's service role has table privileges in addition to its RLS bypass.
+      await database`GRANT SELECT, INSERT, UPDATE, DELETE ON public.coach_state, public.coach_runs, public.coach_memory TO service_role`;
+      return { database, close: async () => { try { await database.end(); } finally { await close(); } } };
+    } catch (error) {
+      await database.end();
+      throw error;
+    }
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function migrateRehearsal(database: postgres.Sql) {
   await database.unsafe(`
     DO $roles$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
@@ -54,17 +116,16 @@ export async function prepare(adminUrl: string, name: string): Promise<string> {
   }
   // Some migrations seed movements of their own: what is there stays, and the rest of the catalog is added to it.
   await drizzle(database).insert(movements).values(SEED_MOVEMENTS).onConflictDoNothing();
-  await database.end();
-  return url;
 }
 
 /** What PostgREST does for a request, in a transaction: the role of the athlete, and their id where `auth.uid()` reads it. */
-export function asClient(database: postgres.Sql, userId: string | null): SupabaseClient {
+export function asClient(database: postgres.Sql, userId: string | null, options: { service?: boolean; now?: () => Date } = {}): SupabaseClient {
+  const role = options.service ? "service_role" : userId ? "authenticated" : "anon";
   const run = async (query: string, params: unknown[]): Promise<{ rows: Row[]; error: { message: string; code?: string } | null }> => {
     try {
       const rows = await database.begin(async (tx) => {
-        await tx.unsafe(`SET LOCAL ROLE ${userId ? "authenticated" : "anon"}`);
-        await tx`SELECT set_config('request.jwt.claims', ${json(userId ? { sub: userId, role: "authenticated" } : { role: "anon" })}, true)`;
+        await tx.unsafe(`SET LOCAL ROLE ${role}`);
+        await tx`SELECT set_config('request.jwt.claims', ${json({ ...(userId ? { sub: userId } : {}), role })}, true)`;
         return tx.unsafe(query, params as never[]);
       });
       // What PostgREST sends is JSON.
@@ -76,25 +137,41 @@ export function asClient(database: postgres.Sql, userId: string | null): Supabas
     }
   };
   const from = (table: string) => {
-    let op: "select" | "insert" | "update" = "select";
+    let op: "select" | "insert" | "update" | "delete" = "select";
     let columns = "*";
     let returning: string | null = null;
     let payload: Row = {};
     let shape: "many" | "maybe" | "single" = "many";
-    let order = "";
+    let conflict: string | undefined;
+    const order: string[] = [];
     let limit = "";
+    let offset = "";
     const where: string[] = [];
     const params: unknown[] = [];
-    const bind = (value: unknown): string => { params.push(value); return `$${params.length}`; };
+    const param = (value: unknown) => bind(params, value);
+    const field = (column: string) => {
+      assert.match(column, /^[a-z_]\w*(?:->\d+)?(?:->>[a-zA-Z_]\w*)?$/);
+      return column.replace(/->>(\w+)$/, "->>'$1'");
+    };
     const execute = async () => {
       let query: string;
       const keys = Object.keys(payload);
+      const filter = where.length ? ` WHERE ${where.join(" AND ")}` : "";
       if (op === "update") {
-        query = `UPDATE public.${table} SET ${keys.map((key) => `${key} = ${bind(payload[key])}`).join(", ")}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}${returning ? ` RETURNING ${returning}` : ""}`;
+        query = `UPDATE public.${table} SET ${keys.map((key) => `${key} = ${param(payload[key])}`).join(", ")}${filter}${returning ? ` RETURNING ${returning}` : ""}`;
       } else if (op === "insert") {
-        query = `INSERT INTO public.${table} (${keys.join(", ")}) VALUES (${keys.map((key) => bind(payload[key])).join(", ")})${returning ? ` RETURNING ${returning}` : ""}`;
+        const upsert = conflict ? ` ON CONFLICT (${conflict}) DO UPDATE SET ${keys.filter((key) => key !== conflict).map((key) => `${key} = EXCLUDED.${key}`).join(", ")}` : "";
+        query = `INSERT INTO public.${table} (${keys.join(", ")}) VALUES (${keys.map((key) => param(payload[key])).join(", ")})${upsert}${returning ? ` RETURNING ${returning}` : ""}`;
+      } else if (op === "delete") {
+        assert.ok(filter, "unfiltered rehearsal delete");
+        query = `DELETE FROM public.${table}${filter}${returning ? ` RETURNING ${returning}` : ""}`;
       } else {
-        query = `SELECT ${columns} FROM public.${table}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}${order}${limit}`;
+        const movementJoin = columns.includes("movement:movements(");
+        const selected = columns
+          .replace("*, movement:movements(slug, display_name)", "base.*, (SELECT jsonb_build_object('slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
+          .replace("movement:movements(id, slug, display_name)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
+          .replace("directWorkoutRpe:summary->directWorkoutRpe", "summary->'directWorkoutRpe' AS \"directWorkoutRpe\"");
+        query = `SELECT ${selected} FROM public.${table}${movementJoin ? " base" : ""}${filter}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}${limit}${offset}`;
       }
       const { rows, error } = await run(query, params);
       if (error) return { data: null, error };
@@ -104,16 +181,32 @@ export function asClient(database: postgres.Sql, userId: string | null): Supabas
     };
     const api = {
       select(cols = "*") { if (op === "select") columns = cols; else returning = cols; return api; },
-      insert(row: Row) { op = "insert"; payload = row; return api; },
+      insert(row: Row) {
+        op = "insert";
+        const dateField = table === "coach_memory" ? "recorded_at" : ["coach_proposals", "coach_runs"].includes(table) ? "created_at" : undefined;
+        payload = options.now && dateField ? { [dateField]: options.now().toISOString(), ...row } : row;
+        return api;
+      },
+      upsert(row: Row, opts: { onConflict: string }) { conflict = field(opts.onConflict); return api.insert(row); },
       update(row: Row) { op = "update"; payload = row; return api; },
-      is(column: string, value: null) { where.push(`${column} IS ${value === null ? "NULL" : String(value)}`); return api; },
+      delete() { op = "delete"; return api; },
+      is(column: string, value: null) { assert.equal(value, null); where.push(`${field(column)} IS NULL`); return api; },
       not(column: string, operator: string, value: null) { assert.ok(operator === "is" && value === null, "the stand-in answers not(column, 'is', null) only"); where.push(`${column} IS NOT NULL`); return api; },
-      in(column: string, values: unknown[]) { where.push(`${column}::text = ANY(${bind(values)}::text[])`); return api; },
-      eq(column: string, value: unknown) { where.push(`${column} = ${bind(value)}`); return api; },
-      gte(column: string, value: unknown) { where.push(`${column} >= ${bind(value)}`); return api; },
-      lte(column: string, value: unknown) { where.push(`${column} <= ${bind(value)}`); return api; },
-      order(column: string, options: { ascending?: boolean } = {}) { order = ` ORDER BY ${column} ${options.ascending === false ? "DESC" : "ASC"}`; return api; },
+      in(column: string, values: unknown[]) { where.push(`(${field(column)})::text = ANY(ARRAY[${values.map((value) => param(value === null ? null : String(value))).join(", ")}]::text[])`); return api; },
+      eq(column: string, value: unknown) { where.push(`${field(column)} = ${param(value)}`); return api; },
+      neq(column: string, value: unknown) { where.push(`${field(column)} <> ${param(value)}`); return api; },
+      gte(column: string, value: unknown) { where.push(`${column} >= ${param(value)}`); return api; },
+      lt(column: string, value: unknown) { where.push(`${column} < ${param(value)}`); return api; },
+      lte(column: string, value: unknown) { where.push(`${column} <= ${param(value)}`); return api; },
+      order(column: string, options: { ascending?: boolean } = {}) { order.push(`${field(column)} ${options.ascending === false ? "DESC" : "ASC"}`); return api; },
       limit(count: number) { limit = ` LIMIT ${Number(count)}`; return api; },
+      range(from: number, to: number) {
+        assert.ok(Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && to >= from, "invalid page");
+        limit = ` LIMIT ${to - from + 1}`;
+        offset = ` OFFSET ${from}`;
+        return api;
+      },
+      abortSignal(signal: AbortSignal) { signal.throwIfAborted(); return api; },
       maybeSingle: () => { shape = "maybe"; return execute(); },
       single: () => { shape = "single"; return execute(); },
       then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => execute().then(resolve, reject),
@@ -121,10 +214,17 @@ export function asClient(database: postgres.Sql, userId: string | null): Supabas
     return api;
   };
   // What PostgREST answers for a function that returns one value is that value.
-  const rpc = async (name: string, args: Row = {}) => {
-    const keys = Object.keys(args);
-    const { rows, error } = await run(`SELECT public.${name}(${keys.map((key, i) => `${key} => $${i + 1}`).join(", ")}) AS value`, keys.map((key) => args[key]));
-    return { data: error ? null : rows[0]?.["value"] ?? null, error };
+  const rpc = (name: string, args: Row = {}) => {
+    const execute = async () => {
+      const params: unknown[] = [];
+      const bindings = Object.entries(args).map(([key, value]) => `${key} => ${bind(params, value)}`);
+      const { rows, error } = await run(`SELECT public.${name}(${bindings.join(", ")}) AS value`, params);
+      return { data: error ? null : rows[0]?.["value"] ?? null, error };
+    };
+    return {
+      abortSignal(signal: AbortSignal) { signal.throwIfAborted(); return this; },
+      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => execute().then(resolve, reject),
+    };
   };
   return { from, rpc } as unknown as SupabaseClient;
 }

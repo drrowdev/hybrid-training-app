@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { asClient, freshCoachRehearsal } from "./coach-rehearsal-support";
+import { handleJournal, journalStore, JournalConflict, snapshot } from "../../../apps/web/src/lib/coach/head-coach-journal";
+import { liveConsult, liveRecord } from "../../../apps/web/src/lib/coach/head-coach-live";
+import { readHeadCoachRecord } from "../../../apps/web/src/lib/coach/head-coach-record";
+import { coachStore } from "../../../apps/web/src/lib/coach/coach-store";
+import { replyStore } from "../../../apps/web/src/lib/coach/reply-store";
+import { context } from "../../../apps/coach/src/head-coach";
+import type { Command, Live } from "../../../apps/coach/src/live";
+import { days, planningState } from "../../../apps/coach/src/training";
+
+/** Requires a disposable local cluster. No real account, credentials, API calls or existing databases. */
+export async function rehearseHeadCoach(url: string, directory: string) {
+  const { database: sql, close } = await freshCoachRehearsal(url, directory);
+  const owner = randomUUID(), other = randomUUID();
+  const intake = {
+    availability: { provenance: "reported", maxWeeklyMinutes: 240 },
+    restrictions: { provenance: "reported", none: true, reportedOn: "2027-01-01" },
+    goals: { events: [{ provenance: "reported", name: "Spring run", date: "2027-04-01", kind: "run" }] },
+  };
+  const up = readFileSync(new URL("../drizzle/0181_head_coach_journals.sql", import.meta.url), "utf8");
+  const down = readFileSync(new URL("../rollbacks/0181_head_coach_journals.down.sql", import.meta.url), "utf8");
+  try {
+    await sql`INSERT INTO auth.users(id) VALUES (${owner}), (${other})`;
+    await sql`INSERT INTO public.profiles(id,timezone) VALUES (${owner},'UTC') ON CONFLICT (id) DO UPDATE SET timezone='UTC'`;
+    await sql`INSERT INTO public.coach_state(user_id,intake,shared) VALUES (${owner},${JSON.stringify(intake)}::text::jsonb,true), (${other},'{}',false)`;
+    const admin = () => asClient(sql, null, { service: true });
+    const device = () => journalStore(asClient(sql, owner), admin, owner);
+    const load = async (date: string) => {
+      const own = asClient(sql, owner);
+      const state = await coachStore(own, owner).state();
+      assert(state?.shared);
+      const { athlete } = await readHeadCoachRecord(own, owner, state.intake, new Date(`${date}T21:00:00Z`));
+      return liveRecord(athlete, owner);
+    };
+    let record = await load("2027-01-03");
+    const reopen = async () => snapshot(record, await device().read(), Date.now());
+    let requests = 0;
+    async function submit(view: Live, command: Command, response?: unknown) {
+      const deadline = Date.now() + 10000;
+      return handleJournal(device(), record, { version: view.version, revision: view.revision, command }, async (state, action) => {
+        const own = asClient(sql, owner);
+        const result = await liveConsult({
+          record, identity: [], intake, deadline,
+          store: coachStore(own, owner), replies: replyStore(own, admin(), owner),
+          env: { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "1", COACH_AZURE_API_KEY: "mock",
+            COACH_AZURE_BASE_URL: "https://hta-coach-eu.openai.azure.com/openai/v1" },
+          send: async req => {
+            requests++;
+            assert(response, "Unplanned provider call");
+            assert(!req.body.includes(owner));
+            assert(!JSON.parse(req.body).input.includes('"refs"'));
+            return { status: 200, headers: {}, text: JSON.stringify({ status: "completed",
+              usage: { input_tokens: 1000, output_tokens: 500 },
+              output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(response) }] }] }) };
+          },
+        }, { revision: view.revision, state, action: action.action, question: action.question, mode: action.mode, available: action.available });
+        assert(result.reply);
+        return result.reply;
+      }, deadline);
+    }
+    const first = await reopen();
+    const init = await submit(first, { kind: "sync" });
+    await assert.rejects(submit(first, { kind: "sync" }), JournalConflict);
+    assert.equal(await journalStore(asClient(sql, other), admin, owner).read(), null);
+    const signedOut = await asClient(sql, null).from("head_coach_journals").select("*");
+    assert(signedOut.error || !signedOut.data?.length);
+    assert((await asClient(sql, owner).from("head_coach_journals").update({ definition: {} }).eq("user_id", owner)).error);
+    await assert.rejects(sql.unsafe(down), /Preserve and clear/);
+    const plan = { kind: "consult", action: "plan", question: "Plan my season", available: [...days], mode: "manual" } as const;
+    const draft = await submit(init, { ...plan, available: [...days] }, { message: "Plan", followUp: null, proposal: {
+      milestones: { "2027-04-01": { focus: "Run", rationale: "Race", buildUp: [] } },
+      progression: "Establish a baseline", reassess: "Compare effort",
+      week: { Mon: [{ sport: "run", minutes: 40, purpose: "Easy", steps: ["Run easily"] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
+    } });
+    assert(!draft.state.accepted && draft.state.pending?.sessions[0]?.id);
+    const deviceB = await reopen();
+    assert.deepEqual(deviceB, draft);
+    const accepted = await submit(deviceB, { kind: "decide", accept: true });
+    await assert.rejects(submit(draft, { kind: "decide", accept: false }), JournalConflict);
+    await sql`INSERT INTO public.garmin_activities(user_id,garmin_activity_id,started_at,sport,duration_s,distance_m)
+      VALUES (${owner},42,'2027-01-04T10:00:00Z','running',1500,4000)`;
+    record = await load("2027-01-04");
+    const observed = await reopen();
+    assert(observed.state.reviewDue);
+    assert.equal(observed.state.links.length, 0);
+    const ref = observed.athlete.history[0]!.refs![0]!;
+    const matched = await submit(observed, { kind: "match", sessionId: accepted.state.accepted!.sessions[0]!.id!, ref });
+    const prompt: Command = { kind: "consult", action: "adjust", mode: "automatic", question: "Review results", available: [...days] };
+    const pair = await Promise.allSettled([0, 1].map(() => submit(matched, prompt, {
+      decision: "ask", followUp: "How did it feel?", proposal: null, message: "You stopped early.",
+    })));
+    assert.equal(pair.filter(p => p.status === "fulfilled").length, 1);
+    assert.equal(requests, 2);
+    const asked = await reopen();
+    assert.equal(asked.state.question?.text, "How did it feel?");
+    const answered = await submit(asked, { ...prompt, question: "Easy, but I ran out of time", mode: "answer" },
+      { decision: "keep", followUp: null, proposal: null, message: "Keep the plan." });
+    assert.deepEqual((await reopen()).state, answered.state);
+    assert.equal(answered.state.answers.length, 1);
+    assert.equal(answered.state.accepted?.sessions[0]?.minutes, 40);
+    const review = context(record.athlete, planningState(answered.state, "next")).previousWeek!;
+    assert.equal(review.sessions[0]?.actualMinutes, 25);
+    assert.equal(review.recordedMinutes, 25);
+    assert.equal(requests, 3);
+    assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);
+    assert.equal((await sql`SELECT roadmap FROM public.coach_state WHERE user_id=${owner}`)[0]!.roadmap, null);
+    await sql`DELETE FROM public.coach_state WHERE user_id=${owner}`;
+    assert.equal((await sql`SELECT count(*)::int AS n FROM public.head_coach_journals`)[0]!.n, 0);
+    await sql.unsafe(down);
+    assert.equal((await sql`SELECT to_regclass('public.head_coach_journals') AS name`)[0]!.name, null);
+    await sql.unsafe(up);
+    assert.equal(await device().read(), null);
+    console.log("Head Coach: account isolation, cross-device readback, stale decisions, matched result, review race, answer, unchanged calendar, rollback and reapply passed.");
+  } finally { await close(); }
+}
