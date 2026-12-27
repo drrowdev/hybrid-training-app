@@ -35,7 +35,7 @@ import { activeSwimsFit, currentSwimDraft, swimPlanWeek, proposedSwimWeek, swimR
 import { swimAskAnswered } from "./swim-ask";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
-import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
+import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, runPlanChanges, weekComparison, type HistorySession } from "./plan-guidelines";
 import { materialWeekGap } from "./week-read";
 import { eventWorkToReview, isolatedPractice, practiceOf, practiceToRevisit, singleEasyDrill } from "./practice";
@@ -195,7 +195,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const noPractice = discretionarySports(decisions);
   for (const decision of decisions) if (decision.metric === "pause") noPractice.add(decision.modality);
   const needsSwims = writable && !isExternallyProgrammed(state.intake, "swim");
-  let swimPlan = swimPlanWeek(raw, weekStart, today, state.intake);
+  const activeWeek = swimPlanWeek(raw, weekStart, today, state.intake, statedFactsOf(head, state.intake, today));
+  const retainedConflict = activeWeek?.sessions.some((swim) => swim.retainedSwim);
   const pendingSwim = (entries: Awaited<ReturnType<typeof readSwim>>) => entries.filter((entry) =>
     entry.status === "pending" && entry.plan !== null && entry.basis === swimBasis && currentSwimDraft(entry.plan, today)).at(-1);
   const unanswered = (entries: Awaited<ReturnType<typeof readSwim>>) => {
@@ -204,22 +205,23 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   };
   let standingSwim = pendingSwim(proposed ?? []);
   const reviseSwim = needsSwims && swimRevisionOf(state.roadmap.roadmap, raw, weekStart, today, state.intake);
-  if (reviseSwim || (!swimPlan && needsSwims && !noPractice.has("swim"))) {
+  if (reviseSwim || (!activeWeek && needsSwims && !noPractice.has("swim"))) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
-    if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
-    if (!resolution && !standingSwim && deps.scheduledSwim && (reviseSwim || (deps.scheduled && (week.minutes.swim ?? 0) > 0))) {
+    const waiting = !standingSwim && await unanswered(proposed);
+    if (waiting && !retainedConflict) return { status: 200, body: { kind: "swim_questions" } };
+    if (!resolution && !waiting && !standingSwim && deps.scheduledSwim && (reviseSwim || (deps.scheduled && (week.minutes.swim ?? 0) > 0))) {
       const result = await swimPlanRequest({
         ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
         readExport: async () => ({ ok: true, payload: raw }),
-        deadline, ...(deps.scheduled ? { scheduled: { weekStart, garminEndsOn } } : {}),
+        deadline: retainedConflict ? deadline - RETRY_MIN_MS : deadline, ...(deps.scheduled ? { scheduled: { weekStart, garminEndsOn } } : {}),
         ...(deps.timezone ? { timezone: deps.timezone } : {}),
         ...(deps.ask ? { ask: deps.ask } : {}),
       });
-      if (result.body.kind === "asked") return { status: 200, body: { kind: "swim_questions" } };
+      if (result.body.kind === "asked" && !retainedConflict) return { status: 200, body: { kind: "swim_questions" } };
       if (result.body.kind === "stopped" && result.body["reason"] === "not_shared") return result;
       if (result.body.kind === "stopped" && result.body["reason"] === "externally_programmed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
-      if (result.body.kind === "failed") return result;
-      if (result.body.kind === "refused" || result.body.kind === "not_set_up" || result.body.kind === "no_coach") {
+      if (result.body.kind === "failed" && (!retainedConflict || result.status !== 200 || result.body.code === "state_changed")) return result;
+      if ((!retainedConflict && result.body.kind === "refused") || result.body.kind === "not_set_up" || result.body.kind === "no_coach") {
         return { status: 200, body: { kind: "failed", code: "swim_plan" } };
       }
       if (result.body.kind === "made" || result.body.kind === "already") {
@@ -232,9 +234,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   }
   const proposedWeek = standingSwim?.plan ? proposedSwimWeek(standingSwim.plan, weekStart, today) : null;
   const replacesRunning = standingSwim?.plan?.replaces?.poolM !== undefined;
-  const swimProposalId = standingSwim && (replacesRunning || (!swimPlan && proposedWeek)) ? standingSwim.id : undefined;
+  // Finishing an active plan must not silently remove visits before a later replacement begins.
+  const coversBookings = !activeWeek?.sessions.length || proposedWeek !== null;
+  const swimProposalId = standingSwim && ((replacesRunning && coversBookings) || (!activeWeek && proposedWeek)) ? standingSwim.id : undefined;
   if (resolution && standing?.swimProposalId !== swimProposalId) return { status: 200, body: { kind: "stale" } };
-  if (swimProposalId) swimPlan = proposedWeek;
+  const swimPlan = swimProposalId ? proposedWeek : activeWeek;
   if (!swimProposalId && !activeSwimsFit(raw, weekStart, today)) return { status: 200, body: { kind: "refused" } };
   const swimsMissing = needsSwims && !swimPlan;
   const swimmingForLayout = swimsMissing ? { sessions: [] } : swimPlan;
@@ -565,7 +569,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const now = await deps.store.state();
     if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis
       || checked.layout.runBasis !== runBasisOf(now.intake, weekStart)
-      || ((resolution || deps.scheduled && writable) && basisOf(head.id, now.intake) !== swimBasis)) {
+      || ((resolution || retainedConflict || (deps.scheduled || swimProposalId) && writable) && basisOf(head.id, now.intake) !== swimBasis)) {
       await billing.keepCost(costUsd, "week").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
@@ -583,6 +587,10 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const block = underWay ?? readBlock(resolved ? { ...standing?.block, weekCount: standing?.block?.weeks.length } : draft.block, checked.layout, newBlock);
     const warnings = swimsMissing && !noPractice.has("swim") && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
+    if (swimProposalId && replacesRunning && activeWeek) {
+      const moved = activeWeek.sessions.filter(({ date }) => !proposedWeek?.sessions.some((swim) => swim.date === date));
+      if (moved.length) warnings.push(`Accepting removes ${moved.length === 1 ? "the swim" : "the swims"} on ${moved.map(({ date }) => date).join(", ")}.`);
+    }
     warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled" && check.decision.metric !== "optional").map(decisionWarning));
     if (planLifting && judged.fit?.status === "unknown" && judged.fit.workouts.length) {
       warnings.push("I couldn’t verify whether the strength exercises and rests fit the scheduled time.");

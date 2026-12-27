@@ -3,6 +3,7 @@ import {
   type SwimCourse, type SwimCourseWorkoutChoice, type SwimSetup,
 } from "@hta/domain";
 import { compileSwimCourseWorkout } from "@hta/engine";
+import { mondayOfYmd } from "../dates";
 import { courseWeekRequests, type StandalonePlanDefinition, type StandaloneWorkoutDefinition } from "./model";
 import { SwimInputError } from "./input-error";
 import { workoutPresentation } from "./presentation";
@@ -24,7 +25,11 @@ export function planPrivateSwimCourse(input: {
     const daysNeeded = Math.max(...source.weeks.map((week) => week.workouts.length));
     if (weekdays.length !== daysNeeded) throw new SwimInputError(`Choose ${daysNeeded} swim days for this plan.`);
   }
-  const requested = courseWeekRequests(startDate, source.weeks.length, weekdays, weekdaysByWeek);
+  const firstWeek = source.calendarWeeks ? mondayOfYmd(startDate) : startDate;
+  const requested = courseWeekRequests(firstWeek, source.weeks.length, weekdays, weekdaysByWeek);
+  if (source.calendarWeeks && requested[0]!.slots.some((slot) => slot.dateISO <= startDate)) {
+    throw new SwimInputError("Choose future dates for the remaining swims.");
+  }
   const choices = new Map<string, SwimCourseWorkoutChoice>();
   for (const choice of poolChoices) {
     const key = swimCourseWorkoutKey(choice.weekIndex, choice.workoutIndex);
@@ -84,7 +89,8 @@ export function planPrivateSwimCourse(input: {
     // Private course storage (0152) requires a two-week window. The empty
     // tail is outside the active dates and never creates a calendar row.
     schedule: { startDate, weeks: Math.max(2, source.weeks.length), weekdays,
+      ...(source.calendarWeeks && { calendarWeeks: true }),
       ...(source.weeks.length === 1 ? { activeWeeks: 1, weekdaysByWeek: [weekdaysByWeek?.[0] ?? weekdays, []] } : weekdaysByWeek ? { weekdaysByWeek } : {}) },
   };
-  return { definition, workouts, totals, preview, endsOn: addDaysISO(startDate, source.weeks.length * 7 - 1) };
+  return { definition, workouts, totals, preview, endsOn: addDaysISO(firstWeek, source.weeks.length * 7 - 1) };
 }

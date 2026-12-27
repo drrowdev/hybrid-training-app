@@ -619,7 +619,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
       return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
     }) : [];
-    const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimStartOf(today), today, state.intake);
+    const swimWeek = now.facts.start === mondayOfYmd(today) ? now.facts.start : swimStartOf(today);
+    const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimWeek, today, state.intake);
     const replacing = new Set(replacementSwims ? [replacementSwims, ...replacementSwims.changes].map((item) => item.weekStart) : []);
     // A season proposal cannot edit issued sets. Leave eligible bookings to
     // the linked swim writer, but still check the new budget and pool pace.

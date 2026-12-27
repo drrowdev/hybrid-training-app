@@ -4,12 +4,12 @@ import { SWIM_COURSE_VERSION, weekdayOfISO, type SwimObservation, type SwimSettl
 import type { SwimPlanRow, SwimWorkoutRow } from "./storage";
 import { SwimInputError } from "./input-error";
 import { z } from "zod";
-import { addDaysToYmd } from "@/lib/dates";
+import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 
 export const SWIM_SCHEDULE_VERSION = "swim-standalone-schedule-1";
 
 export type StandalonePlanDefinition = SwimPlanDefinition & {
-  schedule: { startDate: string; weeks: number; weekdays: number[]; weekdaysByWeek?: readonly (readonly number[])[]; activeWeeks?: number; courseHash?: string };
+  schedule: { startDate: string; weeks: number; weekdays: number[]; weekdaysByWeek?: readonly (readonly number[])[]; activeWeeks?: number; courseHash?: string; calendarWeeks?: true };
 } & (
   | { privateCourse?: never; initialDose: SwimDose }
   | { privateCourse: NonNullable<SwimPlanDefinition["privateCourse"]>; initialDose?: never }
@@ -88,7 +88,8 @@ export function courseWeekRequests(startDate: string, weeks: number, weekdays: r
 
 export function swimWorkoutWeekRange(plan: SwimPlanRow, workouts: SwimWorkoutRow[], workout: SwimWorkoutRow) {
   const weekIndex = swimWorkoutDefinition(workout).weekIndex;
-  let startDate = swimPlanDefinition(plan).schedule.startDate;
+  const schedule = swimPlanDefinition(plan).schedule;
+  let startDate = schedule.calendarWeeks ? mondayOfYmd(schedule.startDate) : schedule.startDate;
   let firstWeek = 0;
   const resume = [...plan.state.decisions].reverse().find((entry) => entry.kind === "schedule" && entry.decision === "accepted");
   if (resume) {

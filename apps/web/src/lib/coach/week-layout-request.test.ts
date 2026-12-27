@@ -1246,12 +1246,34 @@ describe("laying out the coming week on request", () => {
       expect(swimsIn(itemOf(midweek.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Fri"]);
     });
 
-    it("DC-K4: a swim plan does not override the athlete's unavailable Saturday", async () => {
+    it("DC-K4: an unavailable Saturday keeps its original booking with a warning, not a new swim", async () => {
       // Saturday: the coach put nothing else there, and its own swim on it is left out for the plan's.
       const context = await setup({ export: withPlan({ start: WEEK, weekdays: [3, 6] }), intake: { ...intake, unavailable: [{ from: "2027-01-23", until: "2027-01-23", provenance: "reported" }] } });
       const made = await weekLayoutRequest(context.deps);
-      expect(made).toEqual({ status: 200, body: { kind: "refused" } });
-      expect(proposals(context.tables)).toHaveLength(0);
+      expect(made.body.kind).toBe("made");
+      const item = itemOf(context.tables);
+      expect(item.layout.days.Sat).toMatchObject([{ held: true, setBy: "swim_plan", retainedSwim: { unavailable: true } }]);
+      expect(item.warnings.some((warning) => /Saturday.*swim/.test(warning))).toBe(true);
+      expect(weekToRows(item.layout, { today: WEEK, weekIndex: 0, catalog: seedCatalog() }).rows.some((row) => row.date === "2027-01-23")).toBe(false);
+    });
+
+    it.each(["fit", "over", "edited", "new cap"] as const)("DC-K4: a retained Sunday booking counts against the budget and is rechecked (%s)", async (change) => {
+      const today = "2027-01-21";
+      const record = { ...withPlan({ start: WEEK, weekdays: [0], weeks: 1 }), exported_at: `${today}T09:00:00Z` };
+      const told = { ...intake, availability: { maxWeeklyMinutes: change === "over" ? 119 : 120 },
+        sessionLimits: [{ modality: "swim", maxMinutes: 30, from: "2027-01-24", until: "2027-01-24", provenance: "reported" }] };
+      const context = await setup({ intake: told, export: record, reply: async () => result(JSON.stringify({ days: { Fri: [session("bike", 75)] } })) });
+      const outcome = await weekLayoutRequest({ ...context.deps, env: { ...env, COACH_WRITE_WEEKS: "1" } });
+      expect(outcome.body.kind).toBe(change === "over" ? "refused" : "made");
+      if (change === "over") return;
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      expect(proposal?.warnings.some((warning) => /Sunday.*45.*30/.test(warning))).toBe(true);
+      if (change === "edited") record.swim_workouts[0]!.revision++;
+      if (change === "new cap") await context.store.saveState({ intake: { ...told, sessionLimits: [{ ...told.sessionLimits[0], maxMinutes: 20 }] } });
+      const write = vi.fn(async () => ({ status: "written" as const, added: [{ date: "2027-01-22", title: "Ride" }], notAdded: [] }));
+      const answer = await applyRequest({ ...context.deps, today, weeks: { write } }, { proposalId: proposal!.id });
+      expect(answer.body.kind).toBe(change === "fit" ? "applied" : "stale");
+      expect(write).toHaveBeenCalledTimes(change === "fit" ? 1 : 0);
     });
 
     describe("a plan the coach proposed and the athlete has not accepted yet", () => {
@@ -1308,7 +1330,7 @@ describe("laying out the coming week on request", () => {
         expect(linked(context.tables).swimProposalId).toBe(id);
       });
 
-      it("replaces the athlete's running plan, which was written for another pool: the week is laid out around the new plan, and with the coach's own swims until the new plan begins, and not the running plan's", async () => {
+      it("links a replacement only when it covers the active week's remaining bookings", async () => {
         const replaces = { id: SWIM_PLAN_ID, endedOn: "2027-01-31", poolM: 50 };
         // The new plan begins this week: its swims are the week's, and the running plan's are not.
         const begins = await setup({ export: withPlan() });
@@ -1316,13 +1338,13 @@ describe("laying out the coming week on request", () => {
         expect(await weekLayoutRequest(begins.deps)).toEqual({ status: 200, body: { kind: "made" } });
         expect(linked(begins.tables).swimProposalId).toBe(id);
         expect(swimsIn(linked(begins.tables).layout).map((swim) => swim.day)).toEqual(["Tue", "Fri"]);
-        // It begins after this week, which is the running plan's last before it is finished: the week's swims are the coach's own, and the plan is still the one accepted with the week.
+        // Linking next week's replacement would finish this one early.
         const after = await setup({ export: withPlan() });
-        const laterId = await proposedFor(after, {}, BASIS, { start: "2027-01-25", replaces });
+        await proposedFor(after, {}, BASIS, { start: "2027-01-25", replaces });
         expect(await weekLayoutRequest(after.deps)).toEqual({ status: 200, body: { kind: "made" } });
-        expect(linked(after.tables).swimProposalId).toBe(laterId);
-        expect(after.briefOf().training.week).not.toHaveProperty("swims");
-        expect(swimsIn(linked(after.tables).layout).map((swim) => swim.entry.title)).toEqual(["swim session", "swim session"]);
+        expect(linked(after.tables).swimProposalId).toBeUndefined();
+        expect(after.briefOf().training.week).toHaveProperty("swims");
+        expect(swimsIn(linked(after.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Sat"]);
       });
     });
   });

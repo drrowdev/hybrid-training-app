@@ -36,8 +36,9 @@ export const swimCourseSchema = z.object({
     workouts: z.array(swimCourseWorkoutSchema).max(7),
   }).strict()).min(1).max(16),
   weekdaysByWeek: z.array(z.array(z.number().int().min(0).max(6)).max(7)).max(16).optional(),
-}).strict().refine(({ weeks, weekdaysByWeek }) => {
-  if (!weekdaysByWeek) return weeks.length >= 2 && weeks.every((week) => week.workouts.length > 0);
+  calendarWeeks: z.literal(true).optional(),
+}).strict().refine(({ weeks, weekdaysByWeek, calendarWeeks }) => {
+  if (!weekdaysByWeek) return !calendarWeeks && weeks.length >= 2 && weeks.every((week) => week.workouts.length > 0);
   return weekdaysByWeek.length === weeks.length && weeks.some((week) => week.workouts.length > 0)
     && weekdaysByWeek.every((days, i) => days.length === weeks[i]!.workouts.length && new Set(days).size === days.length);
 }) satisfies z.ZodType<SwimCourse>;
