@@ -421,12 +421,12 @@ change shown over bars that did not move. The browser check found one more of mi
 Postgres array literal, and the in-memory stand-in had accepted it; the stand-in now refuses it and the filter is a JSON path.
 ## The scheduled run
 
-**A note on Sunday evening, with no one pressing the button.** Vercel Cron calls `GET /api/cron/coach-note` at 19:00 UTC on
+**Automatic Sunday review.** Vercel Cron calls `GET /api/cron/coach-note` in the 18:00 UTC hour on
 Sundays (the evening in the owner's timezone; a cron has no timezone of its own), when the week of the plan is over and the
 plan starts the next day. It is authorised like the other cron routes (`Authorization: Bearer $CRON_SECRET`), takes the
-athlete from `GARMIN_PERSONAL_USER_ID`, the application's one personal account, and does what the button does
+athlete from `GARMIN_PERSONAL_USER_ID`, the application's one personal account, and runs the same review as interactive planning
 (`writeNoteRequest`): nothing is read until the athlete has a coach and has chosen to share, and the model is asked only
-when a week of the plan is over and the day has no note yet. A note the athlete wrote themselves is found done, and once
+when a week of the plan is over and the day has no note yet. A review already completed during planning is found done, and once
 Sunday's note is written a run on another day finds nothing new; a run after a missed Sunday writes the note then, and the plan
 starts in the week in progress (see "The week in progress when a note is written").
 
@@ -484,7 +484,7 @@ week as 1.62 times the mean and proposes a trim in some runs.
 
 **A layout of the coming week, as the coach's own record.** Once a week the coach lays out the plan's first week day by day: which sessions, on
 which day, how long and how hard, to the plan's minutes by modality or with a reason where it does not. It is asked for by `GET
-/api/cron/coach-week` (Sundays 19:10 UTC, after the note, and only for a week that has not begun) and by the button *Plan this week* on the
+/api/cron/coach-week` (Sundays in the 20:00 UTC hour, after the review, and only for a week that has not begun) and by the button *Plan this week* on the
 page (any week that is not over, again after a decline, and after an accepted layout as *Plan this week again*, below). It is a proposal like the season's: a `coach_proposals` row whose `items[0].kind`
 is `week` (read with the JSON path `items->0->>kind`), shown as a card with the days, the coach's reasons (at most three) and what the
 conventions said of it, to accept or to leave. **Accepting marks the row approved**, which is the coach's own record of the week, and, where the
@@ -562,8 +562,7 @@ Not refused and not saved as sets or cardio: an exercise whose slug is null, not
 working set the record shows in ten weeks (both figures in the line, and no label: the factor of two is a default in code with no source, set so that a step up on a light lift is not warned of and a slip of the keys is). A load on a movement with no logged set in ten weeks is not warned of: a load they stated needs nothing to set it against. A load
 of 1 000 kg in a record of 100 kg is warned of. When nothing could be read the athlete is told in one line ("Couldn't read a workout from that.", "Couldn't match any of that to an exercise.", or "Add how long it took and send it again." when the only thing left out is cardio with no minutes), the words are kept,
 and both calls are counted. A message that holds a plan change and a workout makes both cards; a message that holds only a workout changes nothing else, and what the reading left open about the rest of the words is kept as lines beside them. A workout is read when a week of the plan has ended and its note is not written
-(the week's gate, "Write this week's note first", is for changes to the plan): the words are read first, a reading with changes and no workout is stopped as it was (the words stay in the field, and what the
-model was billed for the reading is counted), a reading with only a workout goes on, and with both the card is made and the changes are not taken, with that line kept beside the words.
+without requiring a review for the log. When a planning request stops before a write because a review is due, the Coach and Season pages request that review and resubmit the original command once. Both readings count toward spend. A failed or in-progress review stops the command and preserves input. A mixed workout and change keeps the workout card and leaves the change for review; never replay a saved workout or apply an obsolete approval.
 
 **Kept, and saved only on Save.** The card is a `coach_proposals` row whose `items[0].kind` is `log` (read with `items->0->>kind`, as the layout's and the season's are), `basis` `log:<day>`, with the log, what is not
 saved and what the checks said, under 60 000 bytes and with no migration. Its digest is the day, the time when they gave one, and the workout, and not its title or when it was told: the same workout told twice is the same card ("already"), two identical workouts at different times the same day are two cards,

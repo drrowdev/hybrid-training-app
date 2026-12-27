@@ -106,6 +106,7 @@ function canonical(value: unknown): string {
 export const basisOf = (headId: string, intake: Row): string => `${headId}:${createHash("sha256").update(canonical(intake)).digest("hex").slice(0, 32)}`;
 
 export type Considered = {
+  reviewDue?: true;
   differences?: ReturnType<typeof weeklyDifferences>;
   healthOnly?: true;
   basis: string;
@@ -240,7 +241,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (taken.every(isRecordTell)) return { basis, taken, refused, effect: "intake", blocked: null, warnings: [], told, revised: null, ahead: [], ...undrawn(), effects };
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [], ...undrawn() });
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
-  if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
+  if (noteWritable(head, today)) return { ...blocked(WEEK_GONE_BY), reviewDue: true };
   // A season that is over has no weeks to carry forward: what is told is worked out from the weeks ahead, which start where a note would start them.
   const season = seasonContext(head, today);
   const options = { asOf: today, externalRuns, start: season.start };

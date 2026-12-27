@@ -174,11 +174,15 @@ describe("GET /api/cron/coach-week", () => {
     });
   });
 
-  it("is scheduled ten minutes after the weekly note on Sunday evening", async () => {
+  it("allows a full hour between the latest Sunday review start and the earliest week planner start", async () => {
     const { readFileSync } = await import("node:fs");
     const { resolve } = await import("node:path");
     const crons = (JSON.parse(readFileSync(resolve(process.cwd(), "vercel.json"), "utf8")) as { crons: { path: string; schedule: string }[] }).crons;
-    expect(crons.find((entry) => entry.path === "/api/cron/coach-note")?.schedule).toBe("0 19 * * 0");
-    expect(crons.find((entry) => entry.path === "/api/cron/coach-week")?.schedule).toBe("10 19 * * 0");
+    const sundayHour = (job: string) => {
+      const schedule = crons.find((entry) => entry.path === `/api/cron/coach-${job}`)?.schedule;
+      expect(schedule).toMatch(/^\d+ \d+ \* \* 0$/);
+      return Number(schedule?.split(" ")[1]);
+    };
+    expect(sundayHour("week") - sundayHour("note")).toBeGreaterThanOrEqual(2);
   });
 });

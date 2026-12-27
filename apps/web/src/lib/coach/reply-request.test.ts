@@ -10,7 +10,8 @@ import { fusedWeeklyLoad } from "./load-fusion";
 import { resultsOf } from "./activity-result";
 import { sourceOf } from "./competition-review";
 import { reportRef } from "./follow-up";
-import { conversationFor } from "./write-note-request";
+import { conversationFor, writeNoteRequest } from "./write-note-request";
+import { sendCoachCommand } from "@/components/coach/coach-view";
 import { modalityProgressFromExport, prescriptionResponse } from "./modality-progress";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
@@ -2161,14 +2162,25 @@ describe("a reply to the coach", () => {
       expect(body.brief.training.earlier).toEqual([{ on: expect.any(String), said: "What do you recommend?", coachAnswered: ANSWER }]);
     });
 
-    it("loses nothing of the answer when the week has gone by: the change waits, the answer is kept, and the line that says why is beside it", async () => {
+    it("DC-K4: automatically reviews before a chat change and saves one answer against the new week", async () => {
       const { deps, tables, ask, readExport } = await setup();
-      readExport.mockResolvedValue({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) } as never);
-      ask.mockResolvedValue(asked({ changes: [trip] }));
-      expect((await tellRequest(deps, { text: "What do you recommend?" })).body.kind).toBe("previewed");
+      readExport.mockResolvedValue({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) });
+      const request = { text: "What do you recommend?" };
+      const change = asked({ changes: [trip] });
+      ask.mockResolvedValueOnce(change).mockResolvedValueOnce(answer(JSON.stringify({ summary: "Review.", questions: [], suggestion: null }))).mockResolvedValueOnce(change);
+      const calls: string[] = [];
+      const result = await sendCoachCommand(async (url, body) => {
+        calls.push(url);
+        if (url === "/api/coach/note") return writeNoteRequest({ ...deps, now: deps.now?.(), proposing: { replies: deps.replies, day: deps.day } });
+        expect(body).toEqual(request);
+        return tellRequest(deps, body);
+      }, "/api/coach/tell", request, "1 Feb");
+      expect(calls).toEqual(["/api/coach/tell", "/api/coach/note", "/api/coach/tell"]);
+      expect(result.body).toMatchObject({ kind: "previewed" });
+      expect(headOf((await deps.store.state())!.roadmap!.roadmap).facts.start).toBe("2027-01-25");
       expect(tables["coach_proposals"]).toHaveLength(1);
       expect(keptRows(tables, "reply-says")).toHaveLength(1);
-      expect((await deps.replies.proposal(String(tables["coach_proposals"]![0]!["id"])))?.preview.blocked).toBe(WEEK_GONE_BY);
+      expect((await deps.replies.proposal(idOf(result)))?.preview.blocked).toBeNull();
     });
 
     it("is not kept when the answer cannot be, and what was billed is counted", async () => {
@@ -2664,6 +2676,23 @@ describe("a change made with a form on the season page", () => {
       await changeRequest(deps, { tells: [{ kind: "weekly-hours", hours: 7 }] });
       expect((await undoRequest(undo, { proposalId: idOf(again) })).body).toEqual({ kind: "changed" });
       expect(((await store.state())!.intake["availability"] as { maxWeeklyMinutes: number }).maxWeeklyMinutes).toBe(420);
+    });
+
+    it("DC-K4: resumes a form change after rollover without rewriting the completed week", async () => {
+      const { deps, store, ask, readExport, tables } = await setup();
+      readExport.mockResolvedValue({ ok: true, payload: syntheticExport({ asOf: "2027-01-25" }) });
+      ask.mockResolvedValueOnce(answer(JSON.stringify({ summary: "Review.", questions: [], suggestion: null })));
+      const original = structuredClone(headOf((await store.state())!.roadmap!.roadmap));
+      const result = await sendCoachCommand(async (url, body) => url === "/api/coach/note"
+        ? writeNoteRequest({ ...deps, now: deps.now?.(), proposing: { replies: deps.replies, day: deps.day } })
+        : changeRequest({ ...deps, today: "2027-01-25" }, body), "/api/coach/change", { tells: [{ kind: "weekly-hours", hours: 6 }] }, "1 Feb");
+      expect(result.body).toMatchObject({ kind: "applied" });
+      const updated = await store.state();
+      expect(updated!.intake.availability).toMatchObject({ maxWeeklyMinutes: 360 });
+      expect(headOf(updated!.roadmap!.roadmap).facts.start).toBe("2027-01-25");
+      expect(updated!.roadmap!.roadmap.revisions[0]).toEqual(original);
+      expect(tables.coach_proposals).toHaveLength(1);
+      expect(ask).toHaveBeenCalledOnce();
     });
 
     it("applies a change to the record in any week, and says nothing moved beyond it", async () => {
@@ -3518,16 +3547,15 @@ describe("a workout the athlete tells the coach", () => {
       expect(costs(context.tables)).toEqual([0.02, 0.03]);
     });
 
-    it("saves the original request and blocked tells without changing athlete state", async () => {
+    it("signals that review is due before saving a planning request, accounting for interpretation exactly once", async () => {
       const context = await telling({ said: interpreted([trip], false) });
       exportOf(context, BEHIND);
       const before = states(context.tables);
       const result = await tellRequest(context.deps, { text: SAID });
-      expect(result.body.kind).toBe("previewed");
+      expect(result.body).toEqual({ kind: "stopped", reason: "week_gone_by" });
       expect(context.ask).toHaveBeenCalledTimes(1);
-      expect(context.tables["coach_memory"]!.find((row) => row["kind"] === "statement")?.["data"]).toMatchObject({ text: SAID });
-      expect(await context.replies.proposal(idOf(result))).toMatchObject({ tells: [trip], preview: { blocked: WEEK_GONE_BY } });
-      expect((await applyRequest(context.deps, { proposalId: idOf(result) })).body.kind).toBe("blocked");
+      expect(context.tables["coach_memory"]!.some((row) => row.kind === "statement")).toBe(false);
+      expect(context.tables["coach_proposals"]).toHaveLength(0);
       expect(states(context.tables)).toBe(before);
       expect(costs(context.tables)).toEqual([0.02]);
     });
@@ -3567,9 +3595,9 @@ describe("a workout the athlete tells the coach", () => {
       exportOf(behind, BEHIND);
       expect((await tellRequest(behind.deps, { text: TOLD })).body.kind).toBe("previewed");
       expect(behind.tables["coach_proposals"]).toHaveLength(2);
-      // Both dates retain the request; only the current week can be changed.
+      // A stand-alone change can resume after review, a mixed log must never be resubmitted.
       const change = async (payload: Record<string, unknown>) => { const context = await telling({ said: interpreted([trip], false) }); exportOf(context, payload); return (await tellRequest(context.deps, { text: SAID })).body.kind; };
-      expect([await change(AHEAD), await change(BEHIND)]).toEqual(["previewed", "previewed"]);
+      expect([await change(AHEAD), await change(BEHIND)]).toEqual(["previewed", "stopped"]);
     });
   });
 });

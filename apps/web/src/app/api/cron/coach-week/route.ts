@@ -1,5 +1,5 @@
 /**
- * GET /api/cron/coach-week — lays out the coming week for the athlete without their pressing the button (ADR 0096). Triggered by Vercel Cron on Sunday evening, ten minutes after the weekly note (see `vercel.json`), when the
+ * GET /api/cron/coach-week — lays out the coming week for the athlete without their pressing the button (ADR 0096). Triggered by Vercel Cron on Sunday evening, after the weekly review window (see `vercel.json`), when the
  * note has carried the plan to the week that starts the next day, with `Authorization: Bearer $CRON_SECRET` like the other cron routes. The athlete is the one named by `GARMIN_PERSONAL_USER_ID`, the application's one personal
  * account. The coach reads their export with their own client, from a session the service role asks for and ends, so that row-level security scopes the reads; the layout is kept with the same client, and only the state and spend
  * are the service role's.

@@ -254,7 +254,7 @@ test.describe("@desktop coach page", () => {
     await until(() => page.getByTestId("coach-actions").click(), () => expect(button).toBeVisible({ timeout: 1_000 }));
     await expect(page.getByTestId("coach-layout")).toHaveCount(0);
     await until(() => button.click(), () => expect(button).toBeDisabled({ timeout: 1_000 }));
-    await expect(page.getByTestId("coach-write")).toBeDisabled();
+    await expect(page.getByTestId("coach-write")).toHaveCount(0);
     const week = page.getByTestId("coach-layout");
     await expect(week).toBeVisible({ timeout: 8_000 });
     await expect(page.getByTestId("coach-swim")).toHaveCount(0);
@@ -269,7 +269,7 @@ test.describe("@desktop coach page", () => {
     await expect(section.getByTestId("coach-swim-week")).toHaveCount(4);
     await expect(section.getByTestId("coach-swim-accept")).toHaveCount(0);
     await expect(page.getByTestId("coach-plan")).toHaveCount(0);
-    await expect(page.getByTestId("coach-write")).toBeEnabled();
+    await expect(page.getByTestId("coach-actions")).toHaveCount(0);
   });
 
   test("an offer to write the swims again names both pools; writing them makes the week, which says what it replaces, and takes the offer away; Not now takes it away and makes nothing", async ({ page }) => {

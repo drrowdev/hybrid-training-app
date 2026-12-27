@@ -7,7 +7,7 @@ import type { SeasonPageModel } from "@/lib/coach/season-view";
 import type { Tell } from "@/lib/coach/tell";
 import { useChanges } from "../ChangeReport";
 import { CoachComposer } from "../CoachComposer";
-import { changeOutcomeOf, replyOutcomeOf, undoOutcomeOf, type ChangeResult } from "../coach-view";
+import { changeOutcomeOf, replyOutcomeOf, sendCoachCommand, undoOutcomeOf, type ChangeResult } from "../coach-view";
 import { SeasonCycles } from "./SeasonCycles";
 import { SeasonDetails } from "./SeasonDetails";
 import { SeasonFocus } from "./SeasonFocus";
@@ -20,7 +20,7 @@ export type SendChange = (tells: Tell[]) => Promise<{ status: number; body: unkn
 /** Puts back the last change a form made. */
 export type UndoChange = (proposalId: string) => Promise<{ status: number; body: unknown }>;
 
-const post = async (url: string, body: unknown): Promise<{ status: number; body: unknown }> => {
+const post = async (url: string, body?: unknown): Promise<{ status: number; body: unknown }> => {
   try {
     const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json().catch(() => null) };
@@ -28,8 +28,6 @@ const post = async (url: string, body: unknown): Promise<{ status: number; body:
     return { status: 0, body: null };
   }
 };
-const sendToCoach: SendToCoach = (text) => post("/api/coach/tell", { text, noteId: null, questionId: null });
-const sendChangeToCoach: SendChange = (tells) => post("/api/coach/change", { tells });
 const undoOnPage: UndoChange = (proposalId) => post("/api/coach/undo", { proposalId });
 
 /**
@@ -37,21 +35,21 @@ const undoOnPage: UndoChange = (proposalId) => post("/api/coach/undo", { proposa
  * what a form sets is applied here, and the page says what came of it.
  * `send`, `sendChange`, `undoChange` and `onSent` are the page's own, and absent where the page is only looked at.
  */
-export function SeasonPage({ model, send = sendToCoach, sendChange = sendChangeToCoach, undoChange = undoOnPage, onSent }: { model: SeasonPageModel; send?: SendToCoach; sendChange?: SendChange; undoChange?: UndoChange; onSent?: () => void }): ReactElement {
+export function SeasonPage({ model, send, sendChange, undoChange = undoOnPage, onSent }: { model: SeasonPageModel; send?: SendToCoach; sendChange?: SendChange; undoChange?: UndoChange; onSent?: () => void }): ReactElement {
   const router = useRouter();
   const [notice, setNotice] = useState<string | null>(null);
   const nextRace = model.races.find((race) => !race.goal && race.date >= model.weeks[model.now]!.start);
 
   const tell = async (text: string): Promise<boolean> => {
     setNotice(null);
-    const answer = await send(text);
+    const answer = await (send ? send(text) : sendCoachCommand(post, "/api/coach/tell", { text, noteId: null, questionId: null }, model.resumes));
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) setNotice(outcome.notice.text);
     if (outcome.sent) (onSent ?? (() => router.push("/app/coach")))();
     return outcome.sent;
   };
   const change = async (tells: Tell[]): Promise<ChangeResult> => {
-    const answer = await sendChange(tells);
+    const answer = await (sendChange ? sendChange(tells) : sendCoachCommand(post, "/api/coach/change", { tells }, model.resumes));
     const outcome = changeOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.done) router.refresh();
     return outcome;

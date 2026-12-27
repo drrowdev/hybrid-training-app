@@ -54,11 +54,11 @@ describe("weekly training trends", () => {
 });
 
 describe("CoachNote", () => {
-  it("shows the rise warnings separately from the coach's summary", () => {
+  it("does not render planner diagnostics from an older review", () => {
     const warnings = ["Feb 1: running 160 min, 60% above the previous level.", "Feb 8: cycling 190 min, 35% above the previous level."];
     const html = note({ warnings });
-    expect(count(html, 'data-tone="warn"')).toBe(2);
-    for (const warning of warnings) expect(html).toContain(warning);
+    expect(count(html, 'data-tone="warn"')).toBe(0);
+    for (const warning of warnings) expect(html).not.toContain(warning);
   });
 
   it("draws a bar for each modality that had minutes and for each week ahead", () => {
@@ -121,13 +121,14 @@ describe("CoachNote", () => {
 });
 
 describe("ChangePreview", () => {
-  it("shows material consequences before approval without publishing internal checks", () => {
+  it("keeps stored diagnostics internal regardless of the material flag and retains questions", () => {
     const html = preview("travel", "open", { review: { changes: [] }, lines: [
-      { tone: "warn", text: "internal-check" }, { tone: "warn", material: true, text: "visible-consequence" },
+      { tone: "warn", text: "internal-check" }, { tone: "warn", material: true, text: "stored-check" }, { tone: "ask", text: "Pool available?" },
     ] });
     expect(html).not.toContain("internal-check");
-    expect(html).toContain("visible-consequence");
-    expect(html.indexOf("visible-consequence")).toBeLessThan(html.indexOf('data-testid="coach-apply"'));
+    expect(html).not.toContain("stored-check");
+    expect(html).toContain("Pool available?");
+    expect(html).toContain('data-testid="coach-apply"');
   });
   it("offers to apply a change the plan can carry, and only to dismiss one it cannot", () => {
     expect(preview("travel")).toContain('data-testid="coach-apply"');
@@ -1099,7 +1100,7 @@ describe("WorkoutLogCard", () => {
   it("is shown by the page from what was kept, open to save, and one that was saved without the choice", () => {
     const model = (status: "open" | "saved"): CoachPageModel => ({
       status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [{ kind: "log", id: "l1", log: workoutLogFixture(status) }],
-      overview: null, enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false,
+      overview: null, enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, reviewDue: false, planAgain: false, canPlanSwim: false,
     });
     expect(renderToStaticMarkup(<CoachLive model={model("open")} />)).toContain('data-testid="coach-log-save"');
     expect(renderToStaticMarkup(<CoachLive model={model("saved")} />)).not.toContain('data-testid="coach-log-save"');
@@ -1119,23 +1120,20 @@ describe("the button that lays out the week", () => {
     expect(page({ canPlan: false })).not.toContain('data-testid="coach-plan"');
     expect(page()).not.toContain('data-testid="coach-plan"');
     expect(page({ canPlan: true, handlers: { onWrite: noop, onDismissSuggestion: noop } })).not.toContain('data-testid="coach-plan"');
-    // The note's button is there either way.
-    expect(page({ canPlan: false })).toContain('data-testid="coach-write"');
+    expect(page({ canPlan: false })).not.toContain('data-testid="coach-actions"');
   });
 
-  it("is held while the week is being laid out and while a note is being written, and holds the note's button while it is", () => {
+  it("is held while the week is being laid out or reviewed", () => {
     expect(button(page({ canPlan: true }), "coach-plan")).not.toContain("disabled");
     expect(button(page({ canPlan: true, planning: true }), "coach-plan")).toContain("disabled");
     expect(button(page({ canPlan: true, writing: true }), "coach-plan")).toContain("disabled");
-    expect(button(page({ canPlan: true, planning: true }), "coach-write")).toContain("disabled");
-    expect(button(page({ canPlan: true }), "coach-write")).not.toContain("disabled");
   });
 
-  it("groups weekly actions behind a single menu trigger", () => {
+  it("offers weekly planning without requiring a manual review", () => {
     const html = page({ canPlan: true });
     expect(html).toContain('data-testid="coach-actions"');
     expect(html).toContain('popover="auto"');
-    expect(html.indexOf('data-testid="coach-plan"')).toBeLessThan(html.indexOf('data-testid="coach-write"'));
+    expect(html).not.toContain('data-testid="coach-write"');
   });
 });
 
@@ -1155,9 +1153,9 @@ describe("planning the swims", () => {
     expect(page()).not.toContain('data-testid="coach-plan"');
   });
 
-  it("is held, with the note's, while the week is being planned, whatever the plan is asking for first", () => {
+  it("is held while the week is being planned, whatever the plan is asking for first", () => {
     const html = page({ canPlan: true, planning: true });
-    for (const testid of ["coach-plan", "coach-write"]) expect(button(html, testid), testid).toContain("disabled");
+    expect(button(html, "coach-plan")).toContain("disabled");
     expect(/<span[^>]*aria-hidden/.test(html.slice(html.indexOf('data-testid="coach-plan"')).split("</button>")[0]!)).toBe(true);
   });
 });
@@ -1180,11 +1178,8 @@ describe("CoachPage", () => {
     expect(html).not.toMatch(/share/i);
   });
 
-  it("disables writing a note while one is being written, and shows the orb working", () => {
-    const write = (html: string) => html.match(/<button[^>]*data-testid="coach-write"[^>]*>/)?.[0] ?? "";
-    expect(write(page({ writing: false }))).not.toContain("disabled");
+  it("shows the orb working while reviewing", () => {
     const writing = page({ writing: true });
-    expect(write(writing)).toContain("disabled");
     expect(writing).toContain('data-state="thinking"');
   });
 
@@ -1240,7 +1235,7 @@ describe("CoachPage where the athlete cannot reply yet", () => {
     const html = render({ onWrite: noop, onDismissSuggestion: noop });
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain('data-testid="coach-answer"');
-    expect(html).toContain('data-testid="coach-write"');
+    expect(html).not.toContain('data-testid="coach-write"');
   });
 
   it("uses the main composer for individual question replies", () => {
@@ -1254,7 +1249,7 @@ describe("CoachLive", () => {
   const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
     status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
     thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
-    overview: overviewFixture("synced"), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false, ...over,
+    overview: overviewFixture("synced"), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, reviewDue: false, planAgain: false, canPlanSwim: false, ...over,
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
@@ -1317,10 +1312,9 @@ describe("CoachLive", () => {
     expect(applied).toContain("Applied");
   });
 
-  it("holds the button while the server says a note is being written", () => {
-    const write = (html: string) => html.match(/<button[^>]*data-testid="coach-write"[^>]*>/)?.[0] ?? "";
-    expect(write(live())).not.toContain("disabled");
-    expect(write(live({ writing: true, status: { tone: "busy", text: "Writing note" } }))).toContain("disabled");
+  it("does not offer manual note writing even when review is due", () => {
+    expect(live({ reviewDue: true, canPlan: true })).not.toContain('data-testid="coach-write"');
+    expect(live({ writing: true, canPlan: true })).toMatch(/data-testid="coach-plan"[^>]*disabled/);
   });
 });
 describe("CoachTeaser", () => {

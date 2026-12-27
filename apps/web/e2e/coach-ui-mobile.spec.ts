@@ -44,9 +44,7 @@ test.describe("@mobile coach page", () => {
   test("discussion and revision share one input and keep the proposal available", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=revision`);
     const card = page.getByTestId("coach-preview");
-    const warning = card.locator('[data-tone="warn"]');
-    await expect(warning).toHaveText([/swim/i]);
-    await expect(warning).toBeVisible();
+    await expect(card.locator('[data-tone="warn"]')).toHaveCount(0);
     await expect(card).not.toContainText("Friday’s ride takes the second pool slot.");
     await expect(card.getByTestId("coach-apply")).toBeVisible();
     await expect(card.getByRole("textbox")).toHaveCount(0);
@@ -75,11 +73,11 @@ test.describe("@mobile coach page", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
-  test("a long proposal shows the scheduling conflict but keeps planner diagnostics out of details", async ({ page }) => {
+  test("a long proposal keeps planner diagnostics out of the decision and details", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=long-revision`);
     const card = page.getByTestId("coach-preview");
     await expect(card.getByRole("table")).toBeInViewport();
-    await expect(card.locator('[data-tone="warn"]')).toHaveText([/swim/i]);
+    await expect(card.locator('[data-tone="warn"]')).toHaveCount(0);
     await expect(card).not.toContainText("Friday’s ride takes the second pool slot.");
     await expect(card.locator("details[open]")).toHaveCount(0);
     const details = card.locator("details");
@@ -709,22 +707,18 @@ test.describe("@mobile coach page", () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(`${PREVIEW}?state=plan-swim`);
     await page.getByTestId("coach-actions").click();
-    const ids = ["coach-plan", "coach-write"];
+    await expect(page.getByTestId("coach-write")).toHaveCount(0);
+    const plan = page.getByTestId("coach-plan");
     await expect(async () => {
-      const boxes = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
-      expect(boxes.every((box) => box !== null)).toBe(true);
-      const row = boxes as NonNullable<(typeof boxes)[number]>[];
-      for (const box of row) {
-        expect(box.y).toBeGreaterThanOrEqual(0);
-        expect(box.height).toBeGreaterThanOrEqual(43.5);
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(360);
-      }
-      row.slice(1).forEach((box, i) => expect(box.y).toBeGreaterThanOrEqual(row[i]!.y + row[i]!.height));
+      const box = await plan.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.height).toBeGreaterThanOrEqual(43.5);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(360);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     }).toPass({ timeout: 5_000 });
 
-    const plan = page.getByTestId("coach-plan");
     await until(() => plan.click(), () => expect(plan).toBeDisabled({ timeout: 1_000 }));
     const week = page.getByTestId("coach-layout");
     await expect(week).toBeVisible({ timeout: 8_000 });

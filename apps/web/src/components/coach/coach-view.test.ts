@@ -24,6 +24,7 @@ import {
   swimAnswerOutcomeOf,
   swimFirstOf,
   planTheWeek,
+  sendCoachCommand,
   swimOutcomeOf,
   swimPlanView,
   swimProgressionOutcomeOf,
@@ -253,12 +254,11 @@ describe("small helpers", () => {
 
 describe("failureText", () => {
   it("names what happened for the failures it knows and keeps the rest to one line", () => {
-    expect(failureText("over_budget", "1 Dec")).toBe("Monthly limit reached. Notes resume 1 Dec.");
+    expect(failureText("over_budget", "1 Dec")).toContain("1 Dec");
     expect(failureText("timeout", "x")).toBe("That took too long. Try again.");
     expect(failureText("not_read", "x")).toBe("Couldn't read the reply. Try again.");
-    expect(failureText("not_kept", "x")).toBe("Couldn't save the note. Try again.");
-    expect(failureText("something", "x")).toBe("Couldn't write the note. Try again.");
-    expect(failureText(null, "x")).toBe("Couldn't write the note. Try again.");
+    expect(failureText("not_kept", "x")).not.toBe(failureText(null, "x"));
+    expect(failureText("something", "x")).toBe(failureText(null, "x"));
   });
 });
 
@@ -272,37 +272,34 @@ describe("what the page does with the answer to a request for a note", () => {
     expect(out(200, { kind: "stopped", reason: "not_shared" })).toEqual({ refresh: true, notice: null });
   });
 
-  it("says there is nothing new, in the same words, when the day has its note or the week has been carried forward", () => {
-    const plain = { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
+  it("refreshes silently if the review finished elsewhere", () => {
+    const plain = { refresh: true, notice: null };
     expect(out(200, { kind: "already", status: "done" })).toEqual(plain);
     expect(out(200, { kind: "nothing_new" })).toEqual(plain);
   });
 
-  it("says, when no week is over yet, which day the next note is ready", () => {
-    expect(out(200, { kind: "nothing_new", readyOn: "Sun 6 Dec" })).toEqual({ refresh: false, notice: { tone: "plain", text: "The week isn't over yet. The next note is ready Sun 6 Dec." } });
-    // A note already written for the day is not that.
-    expect(out(200, { kind: "already", status: "done", readyOn: "Sun 6 Dec" }).notice?.text).toBe("Nothing new since the last note.");
-    expect(out(200, { kind: "nothing_new", readyOn: 3 }).notice?.text).toBe("Nothing new since the last note.");
+  it("does not prompt the athlete to write a future review", () => {
+    expect(out(200, { kind: "nothing_new", readyOn: "Sun 6 Dec" }).notice).toBeNull();
   });
 
   it("says in one line what came of a failure, by its code", () => {
-    expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Notes resume 1 Dec."));
+    expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn(failureText("over_budget", "1 Dec")));
     expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));
-    expect(out(200, { kind: "failed" })).toEqual(warn("Couldn't write the note. Try again."));
+    expect(out(200, { kind: "failed" })).toEqual(warn(failureText(null, "1 Dec")));
     expect(out(200, { kind: "stopped", reason: "carry_forward" })).toEqual(warn("The season needs to be redrawn first."));
     expect(out(200, { kind: "stopped", reason: "season_over" })).toEqual(warn("There's no event ahead to plan towards."));
     expect(out(200, { kind: "stopped", reason: "no_roadmap" })).toEqual(warn("There's no season to write from yet."));
     expect(out(200, { kind: "stopped", reason: "data_not_fresh", code: "rate_limited" })).toEqual(warn("Couldn't update from Garmin. Try again later."));
-    expect(out(200, { kind: "failed", code: "state_changed" })).toEqual(warn("The plan changed while the note was being written. Try again."));
+    expect(out(200, { kind: "failed", code: "state_changed" })).toEqual(warn(failureText("state_changed", "1 Dec")));
     expect(out(503, { kind: "not_set_up" })).toEqual(warn("The coach isn't connected."));
     expect(out(404, { kind: "no_coach" })).toEqual(warn("There's no coach here."));
   });
 
   it("says to sign in again for a signed-out answer, and keeps an answer it cannot read to one line", () => {
     expect(out(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
-    expect(out(500, null)).toEqual(warn("Couldn't write the note. Try again."));
-    expect(out(200, "garbage")).toEqual(warn("Couldn't write the note. Try again."));
-    expect(out(200, { kind: "surprise" })).toEqual(warn("Couldn't write the note. Try again."));
+    expect(out(500, null)).toEqual(warn(failureText(null, "1 Dec")));
+    expect(out(200, "garbage")).toEqual(warn(failureText(null, "1 Dec")));
+    expect(out(200, { kind: "surprise" })).toEqual(warn(failureText(null, "1 Dec")));
   });
 });
 
@@ -581,6 +578,37 @@ describe("what the page does with the swimming plan asked for before the week", 
 });
 
 describe("planning the week", () => {
+  it("completes a due review before allocating pool visits and planning workouts", async () => {
+    const asked: string[] = [];
+    const result = await planTheWeek({ swimFirst: true, reviewDue: true, resumes: "1 Dec", post: async (url) => {
+      asked.push(url);
+      return { status: 200, body: { kind: url === "/api/coach/note" ? "written" : "made" } };
+    } });
+    expect(asked).toEqual(["/api/coach/note", "/api/coach/swim", "/api/coach/week"]);
+    expect(result).toEqual({ refresh: true, notice: null });
+  });
+
+  it.each([{ kind: "already", status: "running" }, { kind: "failed", code: "over_budget" }])("stops before planning on %j and keeps the original command unsent", async (body) => {
+    const asked: string[] = [];
+    const post = async (url: string) => {
+      asked.push(url);
+      return { status: 200, body: url === "/api/coach/note" ? body : { kind: "stopped", reason: "week_gone_by" } };
+    };
+    const response = await sendCoachCommand(post, "/api/coach/tell", { text: "Change my season" }, "1 Dec");
+    expect(replyOutcomeOf(response.status, response.body, "1 Dec")).toMatchObject({ sent: false, notice: { tone: "warn" } });
+    expect(changeOutcomeOf(response.status, response.body, "1 Dec").done).toBe(false);
+    expect(asked).toEqual(["/api/coach/tell", "/api/coach/note"]);
+    asked.length = 0;
+    expect((await planTheWeek({ swimFirst: true, reviewDue: true, resumes: "1 Dec", post })).notice?.tone).toBe("warn");
+    expect(asked).toEqual(["/api/coach/note"]);
+  });
+
+  it.each([{ kind: "previewed" }, { kind: "failed", code: "timeout" }, { kind: "log" }, { kind: "build_stale" }])("never replays %j", async (body) => {
+    const calls: string[] = [];
+    await sendCoachCommand(async (url) => { calls.push(url); return { status: 200, body }; }, "/api/coach/tell", {}, "1 Dec");
+    expect(calls).toEqual(["/api/coach/tell"]);
+  });
+
   const plan = async (swimFirst: boolean, answers: Record<string, { status: number; body: unknown }>) => {
     const asked: string[] = [];
     const outcome = await planTheWeek({ swimFirst, resumes: "1 Dec", post: async (url) => { asked.push(url); return answers[url] ?? { status: 500, body: null }; } });

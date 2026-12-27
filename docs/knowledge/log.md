@@ -7705,3 +7705,18 @@ longer appears lost when the checks cover every due week. The first layout
 compiled into calendar entries alongside a retained pool booking. This
 exercised application handlers with local storage, not production writes
 or consecutive live weeks.
+
+## [2026-12-27] decision | Keep weekly reviews and planning checks behind Coach actions
+
+ADRs 0096 and 0125, DC-K4. The weekly review is not a manual task.
+Sunday review and layout use separate UTC windows with an intervening
+hour, because Hobby cron start times are not ordered within an hour.
+Interactive planning reviews a due week before planning the next one.
+Chat and form commands can resume once after an explicit pre-write stop;
+saved workouts, safety reports and approvals are not replayed.
+
+The saved material flag still participates in approval integrity, but
+does not publish planner checks in a proposal or its details. A replay
+of the affected saved conversation retained the open decision and
+comparison without showing the diagnostics. Questions, blockers, safety
+checks and operational failures remain separate from those checks.

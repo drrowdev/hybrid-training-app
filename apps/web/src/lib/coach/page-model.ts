@@ -9,17 +9,17 @@ import { resultsOf } from "./activity-result";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
-import { roadmapForNote, seasonOver } from "./note-start";
+import { noteWritable, roadmapForNote, seasonOver, weekAheadStart } from "./note-start";
 import type { ScheduledFailure } from "./scheduled-outcome";
 import { fusedWeeklyLoad, type FusedSource } from "./load-fusion";
 import { overviewOf, RECORD_WEEKS, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { factOf, NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
-import { changeScope, phasesOf, routineLoadComparison } from "./season-state";
+import { changeScope, phasesOf } from "./season-state";
 import { phaseDirection, planningHorizon, planningWindow } from "./planning-horizon";
 import { decisionSections } from "./prescriptions";
 import { savedAllocationLead, savedComparisons, seasonSummary } from "./proposal-summary";
-import { WEEK_GONE_BY } from "./reply-text";
+import { LEGACY_WEEK_GONE_BY, WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { currentSwimDraft, usableLinkedSwim } from "./swim-plan";
 import { swimStartOf } from "./swim-choice";
@@ -93,7 +93,6 @@ const weekOf = (note: StoredNote): string => note.last?.weekStart ?? addDaysToYm
 export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null, answered: ReadonlySet<string> = new Set(), proposed = false): NoteView {
   const { note } = run;
   const advice = proposed ? note.suggestion : note.change ?? note.suggestion;
-  const warnings = note.warnings?.filter((warning) => !routineLoadComparison(warning));
   const ahead: AheadWeekInput[] = note.ahead.map((week) => ({
     weekStart: week.weekStart,
     kind: isKind(week.kind) ? week.kind : "build",
@@ -105,7 +104,6 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     eyebrow: `Week of ${labels.day(weekOf(note))}`,
     planUpdated: ahead.some((week) => week.was !== null && Math.round(week.was) !== Math.round(week.total)),
     paragraphs: paragraphsOf(withDays(note.summary, labels.day)),
-    ...(warnings?.length ? { warnings: warnings.map((warning) => withDays(warning, labels.day)) } : {}),
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text: withDays(text, labels.day), answered: answered.has(`q${i}`) })),
@@ -193,15 +191,14 @@ const appliedView = (record: StoredProposal["preview"], id: string, day: CoachLa
 export const STALE_LOG = "That workout can't be saved.";
 
 
-/** What the page says when a week of the plan is over and its note has not been written. */
-export const NOTE_OVERDUE = "This week's note isn't written yet.";
-
 /** What a change to the season that no longer holds is said to be. */
 
 function savedPreview(record: StoredProposal["preview"], basisMatches: boolean, labels: CoachLabels, retry = true) {
   const view = previewViewOf(record, basisMatches ? "open" : "stale", labels.day);
+  if (view.blocked === LEGACY_WEEK_GONE_BY) view.blocked = WEEK_GONE_BY;
+  const awaitingReview = view.blocked === WEEK_GONE_BY;
   if (!basisMatches) view.blocked = [view.blocked, retry ? "Update this proposal with your latest training and answers before saving it." : "A newer proposal replaces this one."].filter(Boolean).join(" ");
-  if (retry && (!basisMatches || record.blocked === WEEK_GONE_BY)) view.retry = true;
+  if (retry && (!basisMatches || awaitingReview)) view.retry = true;
   return view;
 }
 
@@ -393,6 +390,7 @@ export type CoachPageModel = {
   resumes: string;
   /** The coach is on and the plan has a week that is not over with no layout open for it: the week can be laid out. */
   canPlan: boolean;
+  reviewDue: boolean;
   /** The formatted start of the week, omitted if the request may first move the roadmap. */
   planWeekLabel?: string;
   /** The week can be laid out and the athlete has accepted a layout of it already: laying it out is asking again. */
@@ -436,7 +434,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const head = input.state.roadmap ? headOf(input.state.roadmap.roadmap) : null;
   const weekEnds = head ? addDaysToYmd(head.facts.start, 6) : null;
   const weekBasis = head ? weekBasisOf(head) : null;
-  const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(head && seasonOver(head, input.today)) && !(newest && newest.note.asOf >= weekEnds);
+  const reviewDue = enabled && head !== null && noteWritable(head, input.today);
   const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
 
   // The thread is made of groups, each with when it happened, and shows the newest first: what was said and what came of it stay together in the order they came.
@@ -518,12 +516,10 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     && input.now.getTime() - Date.parse(failure.at) < 7 * 86_400_000 ? failure : null;
   const missedWeek = currentFailure(input.weekFailure);
   const missedNote = currentFailure(input.noteFailure);
-  const needsNote = weekEnds && weekEnds <= input.today && (!newest || newest.note.asOf < weekEnds)
-    && (missedNote || missedWeek?.code === "note_due");
-  if (needsNote && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: missedNote?.code === "over_budget" ? failureText("over_budget", resumes) : "The weekly note couldn’t be written.", retryJob: "note" }] });
+  const needsNote = reviewDue && (missedNote || missedWeek?.code === "note_due");
+  if (needsNote && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: missedNote?.code === "over_budget" ? failureText("over_budget", resumes) : "The weekly review couldn’t finish.", retryJob: "note" }] });
   else if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
   else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
-  else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });
   const garmin = input.garmin ? garminNotice(input.garmin, input.today, labels.day, labels.time) : null;
   if (garmin) groups.push({ at: NOW, items: [{ kind: "notice", id: "garmin", tone: "warn", text: garmin }] });
   if (writing) groups.push({ at: NOW, items: [{ kind: "typing", id: "typing" }] });
@@ -537,11 +533,12 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const canPlanSwim = enabled && head !== null && swimAhead && !isExternallyProgrammed(input.state.intake ?? {}, "swim") && (input.swimPlanActive !== true || swimMoved !== null) && input.swimWritable !== false && input.swimPlanAvailable !== false && !swimOpen;
   // The week can be laid out while it is not over and no layout of it is open: one the athlete declined, one made for a plan that has moved, one that no longer fits what they told the coach, or one made before layouts said what each
   // session is, can be asked for again. When they accepted one, the week can be laid out again, as a proposal beside it.
-  const ofHead = (input.conversation?.weekProposals ?? []).filter((entry) => head !== null && entry.weekStart === head.facts.start);
+  const target = reviewDue ? weekAheadStart(input.today) : head?.facts.start;
+  const ofHead = (input.conversation?.weekProposals ?? []).filter((entry) => entry.weekStart === target);
   const weekOpen = ofHead.some(openFor);
-  const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekOpen;
+  const canPlan = enabled && head !== null && weekEnds !== null && (reviewDue || weekEnds >= input.today) && !weekOpen;
   const roadmap = input.state.roadmap?.roadmap;
-  const planWeekLabel = canPlan && roadmap && roadmapForNote(roadmap, input.today) === roadmap ? labels.day(head.facts.start) : undefined;
+  const planWeekLabel = canPlan && target && roadmap && roadmapForNote(roadmap, input.today) === roadmap ? labels.day(target) : undefined;
   const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
   const active = head && acceptedLayoutOf(ofHead, head.facts.start);
   const changed = active && roadmap && planAgain ? weekAlignment(roadmap, active, input.today, input.weekDelivery) : [];
@@ -611,11 +608,11 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     thread.splice(index, 1);
   }
 
-  const status: CoachPageModel["status"] = writing ? { tone: "busy", text: "Writing note" }
+  const status: CoachPageModel["status"] = writing ? { tone: "busy", text: "Reviewing training" }
     : !enabled ? { tone: "off", text: "Coach is off" }
     : limitReached ? { tone: "limit", text: "Limit reached" }
-    : newest ? { tone: "ok", text: `Last note: week of ${labels.day(weekOf(newest.note))}` }
-    : { tone: "ok", text: "No notes yet" };
+    : target ? { tone: "ok", text: `Week of ${labels.day(target)}` }
+    : { tone: "ok", text: "Ready" };
 
   const overview = input.overview && input.overview.page && input.state.roadmap
     ? overviewOf({
@@ -624,7 +621,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
         note: newest && newestNote ? { id: newest.id, asOf: newest.note.asOf, questions: newestNote.questions, suggestion: newestNote.suggestion } : null,
       })
     : null;
-  return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planWeekLabel, planAgain, canPlanSwim };
+  return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, reviewDue, planWeekLabel, planAgain, canPlanSwim };
 }
 
 /** The first sentence of a note, for Today. */

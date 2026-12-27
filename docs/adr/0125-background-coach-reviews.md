@@ -251,10 +251,11 @@ without durations, disclose unknown fit, and let the weekly writer select
 work and check time including rests. Feed scheduled and observed counts back
 alongside effort and performance, keeping incomplete logs unknown.
 
-Material consequences are marked in saved preview lines, displayed before
-approval and included in the schedule key. Older keys remain valid for
-proposals without marked lines. This verifies what was shown, not a fresh
-assessment of training that happened after proposal creation.
+Material checks remain in saved preview lines and the schedule key for
+integrity, including on older proposals. They are not a display instruction.
+Show the recommendation, actual changes, decisions, questions and blockers;
+keep planning diagnostics out of the card and its details. A saved proposal
+is not a fresh assessment of training after proposal creation.
 
 **2026-12-24 — distinguish findings, commitments and time set aside.**
 Keep the independent athlete assessment and its evidence on a successful

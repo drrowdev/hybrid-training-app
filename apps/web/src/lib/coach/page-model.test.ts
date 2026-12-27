@@ -5,7 +5,7 @@ import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { fakeClient } from "./fake-client";
 import { recordSchedule, scheduledFailure } from "./scheduled-outcome";
 import { unseenWeekLine } from "./note-record";
-import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { replyStore } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
@@ -213,10 +213,10 @@ describe("the coach page", () => {
     expect(newest(coachPageOf(input({ notes, seen: "b" })))).toMatchObject({ reveal: true });
   });
 
-  it("says the week the newest note is about, and that there is none yet", () => {
-    expect(coachPageOf(input({ notes: [done("c", "2027-01-26")] })).status).toEqual({ tone: "ok", text: "Last note: week of 01-18" });
+  it("shows the planning week independently of the last review", () => {
     const empty = coachPageOf(input());
-    expect(empty.status).toEqual({ tone: "ok", text: "No notes yet" });
+    expect(empty.status.text).toContain(empty.planWeekLabel);
+    expect(coachPageOf(input({ notes: [done("c", "2027-01-17")] })).status).toEqual(empty.status);
     expect(empty.thread).toEqual([]);
     expect(empty.latestNoteId).toBeNull();
   });
@@ -233,7 +233,7 @@ describe("the coach page", () => {
 
   it("is writing only while the newest run is running and recent, and a run lost long ago is not", () => {
     const running = run("r", "running", "2027-01-26T18:20:00Z");
-    expect(coachPageOf(input({ latest: running }))).toMatchObject({ writing: true, status: { tone: "busy", text: "Writing note" } });
+    expect(coachPageOf(input({ latest: running }))).toMatchObject({ writing: true, status: { tone: "busy" } });
     expect(kinds(coachPageOf(input({ latest: running })))).toEqual(["typing"]);
     expect(coachPageOf(input({ latest: running, now: new Date("2027-01-26T19:00:00Z") })).writing).toBe(false);
     expect(coachPageOf(input({ latest: run("r", "done", "2027-01-26T18:20:00Z") })).writing).toBe(false);
@@ -250,30 +250,21 @@ describe("the coach page", () => {
   it("says when the month's limit is used and when notes resume, and not when the coach is off", () => {
     const limited = coachPageOf(input({ spentUsd: 5 }));
     expect(limited.status).toEqual({ tone: "limit", text: "Limit reached" });
-    expect(limited.thread).toEqual([{ kind: "notice", id: "limit", tone: "warn", text: "Monthly limit reached. Notes resume 02-01." }]);
+    expect(limited.thread).toEqual([{ kind: "notice", id: "limit", tone: "warn", text: expect.stringContaining("02-01") }]);
     expect(coachPageOf(input({ spentUsd: 4.99 })).status.tone).toBe("ok");
     expect(kinds(coachPageOf(input({ spentUsd: 5, state: { roadmap: roadmap(), shared: false } })))).toEqual(["off"]);
   });
 
-  it("says when a week of the plan is over and no note has been written since, and not otherwise", () => {
-    // The plan starts on Monday 18 January: its first week is over at the end of Sunday the 24th.
-    const overdue = (over: Partial<CoachPageInput>) => coachPageOf(input({ today: "2027-01-25", ...over })).thread.some((item) => item.kind === "notice" && item.id === "overdue");
-    expect(overdue({})).toBe(true);
-    expect(coachPageOf(input({ today: "2027-01-25" })).thread.find((item) => item.id === "overdue")).toMatchObject({ kind: "notice", tone: "plain", text: NOTE_OVERDUE });
-    // On the last day it is not yet due, and a note written since the week ended is the note.
-    expect(overdue({ today: "2027-01-24" })).toBe(false);
-    expect(overdue({ notes: [done("n", "2027-01-24")] })).toBe(false);
-    // A note of an earlier week is not.
-    expect(overdue({ notes: [done("n", "2027-01-17")] })).toBe(true);
-    // Not while one is being written, after a failure that says more, when the limit is reached, when the coach is off or when there is no season.
-    expect(overdue({ latest: run("r", "running", "2027-01-25T18:20:00Z"), now: new Date("2027-01-25T18:30:00Z") })).toBe(false);
-    expect(overdue({ latest: run("f", "failed", "2027-01-25T18:00:00Z", "timeout") })).toBe(false);
-    expect(overdue({ spentUsd: 5 })).toBe(false);
-    expect(overdue({ state: { roadmap: roadmap(), shared: false } })).toBe(false);
-    expect(overdue({ state: { roadmap: null, shared: true } })).toBe(false);
-    // Nor when the last event is over: no note can carry the season forward then.
-    expect(overdue({ today: "2027-04-18" })).toBe(false);
-    expect(overdue({ today: "2027-04-12" })).toBe(true);
+  it("plans the same week on Sunday and Monday without an overdue task or a duplicate review", () => {
+    for (const today of ["2027-01-24", "2027-01-25"]) {
+      const pending = coachPageOf(input({ today }));
+      expect(pending).toMatchObject({ reviewDue: true, canPlan: true, planWeekLabel: "01-25", thread: [] });
+      const advanced = coachPageOf(input({ today, state: { roadmap: roadmap(undefined, "2027-01-25"), shared: true } }));
+      expect(advanced).toMatchObject({ reviewDue: false, canPlan: true, planWeekLabel: "01-25" });
+    }
+    expect(coachPageOf(input({ today: "2027-01-25", state: { roadmap: roadmap(), shared: false } })).reviewDue).toBe(false);
+    expect(coachPageOf(input({ today: "2027-04-18" })).reviewDue).toBe(false);
+    expect(coachPageOf(input({ today: "2027-04-12" })).reviewDue).toBe(true);
   });
 
   it("says when Garmin has not synced since an earlier day, beside whatever else the thread says, and not when it has or when nothing is known", () => {
@@ -468,7 +459,7 @@ describe("a change the coach proposed in its note", () => {
   it("keeps saved season checks out of both the proposal and assessment without losing questions or blockers", () => {
     const note = { tone: "warn" as const, text: "The booked swim is shorter than the target." };
     const question = { tone: "ask" as const, text: "Is Monday available?" };
-    const saved = season({ assessment: { scope: "season", propose: true }, preview: { ...preview, lines: [note, question, note] } });
+    const saved = season({ assessment: { scope: "season", propose: true }, preview: { ...preview, lines: [note, question, { ...note, material: true }] } });
     const card = page([saved]).thread.find((item) => item.kind === "preview");
     expect(card).toMatchObject({ preview: { lines: [question] } });
     expect(JSON.stringify(card)).not.toContain(note.text);
@@ -884,7 +875,7 @@ describe("the coach's layout of the week", () => {
       expect(page([]).planWeekLabel).toBe("01-18");
       const state = { roadmap: roadmap(undefined, "2027-01-25"), shared: true };
       expect(page([], { state, today: "2027-01-24" }).planWeekLabel).toBe("01-25");
-      expect(page([], { today: "2027-01-25" }).planWeekLabel).toBeUndefined();
+      expect(page([], { today: "2027-01-25" }).planWeekLabel).toBe("01-25");
     });
 
     it("can while the plan's first week is not over, with no layout of it open, and says it is asking again only when the athlete accepted one", () => {
@@ -895,9 +886,9 @@ describe("the coach's layout of the week", () => {
       expect(page([laid({ status: "approved" })])).toMatchObject({ canPlan: true, planAgain: true });
     });
 
-    it("cannot once the week is over, since its note is then due, or when the coach is off, or with no season", () => {
-      expect(can([], { today: "2027-01-25" })).toBe(false);
-      expect(can([laid({ status: "approved" })], { today: "2027-01-25" })).toBe(false);
+    it("offers the next week even with an earlier layout, but not when off or without a season", () => {
+      expect(can([], { today: "2027-01-25" })).toBe(true);
+      expect(page([laid({ status: "approved" })], { today: "2027-01-25" })).toMatchObject({ canPlan: true, planAgain: false });
       expect(can([], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
       expect(can([laid({ status: "approved" })], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
       expect(can([], { state: { roadmap: null, shared: true } })).toBe(false);

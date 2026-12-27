@@ -191,7 +191,7 @@ describe("what the coach does once the last event is over", () => {
     });
     if (review.status !== "done") throw new Error(review.status);
     const view = noteViewOf({ note: review.note, id: "final", status: "done", forDay: review.note.asOf, createdAt: review.note.asOf, costUsd: 0, error: null }, { day: (date) => date.slice(5), weekday: (date) => date }, null);
-    expect((view.warnings ?? []).join(" ")).not.toMatch(/2027-|_ramp|running .*%/);
+    expect(view).not.toHaveProperty("warnings");
   });
 
   it("closes a seven-month swim season and accepts a new goal midweek without carrying its old phases over", async () => {

@@ -216,7 +216,8 @@ function workoutTarget(item: Commitment) {
 
 /** Keep planning checks in the saved proposal, not in the athlete's review. */
 export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRecord, head: Revision | null, day: DayLabel) {
-  const lines = record.lines.filter((line) => line.tone !== "warn" || line.material).map((line) => ({ ...line }));
+  // Material checks belong to the stored approval record, not the conversation.
+  const lines = record.lines.filter((line) => line.tone !== "warn").map((line) => ({ ...line }));
   const cleaned = { ...record, lines };
   const parsed = phasesOf(proposal.candidate.phases);
   if (!parsed || (!proposal.adjustment && !proposal.assessment && !parsed.some((phase) => phase.commitments?.length))) return { record: cleaned };

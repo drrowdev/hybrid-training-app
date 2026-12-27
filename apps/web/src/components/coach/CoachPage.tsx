@@ -199,29 +199,24 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           {overview && !desktop && (
             <button type="button" className={`cp-btn ${styles.overview}`} data-testid="coach-overview" aria-haspopup="dialog" onClick={() => setSection("now")}>Overview</button>
           )}
-          <button type="button" className={`cp-btn ghost ${styles.more}`} data-testid="coach-actions" popoverTarget={actionsId} aria-label="Coach actions">
-            <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-              <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
-            </svg>
-          </button>
-          <div className={styles.actions} id={actionsId} popover="auto">
-            {planWeek && (
-              <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" popoverTarget={actionsId} popoverTargetAction="hide" onClick={handlers.onPlan} disabled={planning || writing}>
-                {planning ? (
-                  <><span className={styles.spinSoft} aria-hidden />Planning</>
-                ) : planWeekLabel ? (
-                  planAgain ? `Replan week of ${planWeekLabel}` : `Plan week of ${planWeekLabel}`
-                ) : planAgain ? "Plan week again" : "Plan weekly workouts"}
+          {planWeek && (
+            <>
+              <button type="button" className={`cp-btn ghost ${styles.more}`} data-testid="coach-actions" popoverTarget={actionsId} aria-label="Coach actions">
+                <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+                  <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
+                </svg>
               </button>
-            )}
-            <button type="button" className={`cp-btn ${styles.write}`} data-testid="coach-write" popoverTarget={actionsId} popoverTargetAction="hide" onClick={handlers.onWrite} disabled={writing || planning}>
-              {writing ? (
-                <><span className={styles.spinSoft} aria-hidden />Writing</>
-              ) : (
-                <>Write this week&apos;s note</>
-              )}
-            </button>
-          </div>
+              <div className={styles.actions} id={actionsId} popover="auto">
+                <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" popoverTarget={actionsId} popoverTargetAction="hide" onClick={handlers.onPlan} disabled={planning || writing}>
+                  {planning ? (
+                    <><span className={styles.spinSoft} aria-hidden />Planning</>
+                  ) : planWeekLabel ? (
+                    planAgain ? `Replan week of ${planWeekLabel}` : `Plan week of ${planWeekLabel}`
+                  ) : planAgain ? "Plan week again" : "Plan weekly workouts"}
+                </button>
+              </div>
+            </>
+          )}
         </header>
 
         <div className={styles.threadArea}>

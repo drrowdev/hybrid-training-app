@@ -253,7 +253,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
               {item.retryJob && handlers.retryJobs?.[item.retryJob] && (
                 <div className={styles.retry}>
                   <button type="button" className="cp-btn" onClick={handlers.retryJobs[item.retryJob]} disabled={handlers.retryJobs.busy}>
-                    {item.retryJob === "review" ? "Resume review" : item.retryJob === "note" ? "Retry note" : "Plan week"}
+                    {item.retryJob === "review" ? "Resume review" : item.retryJob === "note" ? "Retry weekly review" : "Plan week"}
                   </button>
                 </div>
               )}

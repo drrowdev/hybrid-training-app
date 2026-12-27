@@ -288,7 +288,6 @@ export type NoteView = {
   /** The coach changed the plan in this note. */
   planUpdated: boolean;
   paragraphs: string[];
-  warnings?: string[];
   last: LastWeekView | null;
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
@@ -891,11 +890,37 @@ export function swimFirstOf(status: number, body: unknown, resumes: string): Swi
 /** What planning the week comes to for the page: what to show. */
 export type PlanOutcome = NoteOutcome;
 
+type CoachResponse = { status: number; body: unknown };
+type CoachPost = (url: string, body?: unknown) => Promise<CoachResponse>;
+
+async function reviewBeforePlanning(post: CoachPost, resumes: string) {
+  const response = await post("/api/coach/note");
+  const { kind, status } = record(response.body);
+  if (response.status === 200 && (kind === "written" || kind === "nothing_new" || (kind === "already" && status === "done"))) return null;
+  if (kind === "already" && status === "running") return "The weekly review is in progress. Try again shortly.";
+  return outcomeOf(response.status, response.body, resumes).notice?.text ?? "Couldn't finish the weekly review. Try again.";
+}
+
+/** Only the server knows whether a message changes training. Review once
+ * on its explicit pre-write stop, never on a transport error or stale approval. */
+export async function sendCoachCommand(post: CoachPost, url: "/api/coach/tell" | "/api/coach/change", body: unknown, resumes: string): Promise<CoachResponse> {
+  const response = await post(url, body);
+  const answer = record(response.body);
+  if (response.status !== 200 || answer.kind !== "stopped" || answer.reason !== "week_gone_by") return response;
+  const message = await reviewBeforePlanning(post, resumes);
+  if (message) return { status: 409, body: { kind: "review_failed", message } };
+  return post(url, body);
+}
+
 /**
  * Plans the week: with swimming in it and no swimming plan, the plan is asked for first (`swimFirstOf`), and the week is asked for unless the coach has questions for the athlete; otherwise the week is asked for at once.
  * `post` is how the page asks the server.
  */
-export async function planTheWeek(input: { swimFirst: boolean; resumes: string; post: (url: string) => Promise<{ status: number; body: unknown }> }): Promise<PlanOutcome> {
+export async function planTheWeek(input: { swimFirst: boolean; reviewDue?: boolean; resumes: string; post: (url: string) => Promise<{ status: number; body: unknown }> }): Promise<PlanOutcome> {
+  if (input.reviewDue) {
+    const failure = await reviewBeforePlanning(input.post, input.resumes);
+    if (failure) return { refresh: true, notice: { tone: "warn", text: failure } };
+  }
   if (input.swimFirst) {
     const answer = await input.post("/api/coach/swim");
     const step = swimFirstOf(answer.status, answer.body, input.resumes);
@@ -1088,12 +1113,12 @@ export function effortOutcomeOf(status: number, body: unknown): NoteOutcome & { 
 /** What a failed run is told to the athlete as: one line, and a way forward. */
 export function failureText(code: string | null, resumes: string): string {
   switch (code) {
-    case "over_budget": return `Monthly limit reached. Notes resume ${resumes}.`;
+    case "over_budget": return `Monthly limit reached. Reviews resume ${resumes}.`;
     case "timeout": return "That took too long. Try again.";
     case "not_read": return "Couldn't read the reply. Try again.";
-    case "not_kept": return "Couldn't save the note. Try again.";
-    case "state_changed": return "The plan changed while the note was being written. Try again.";
-    default: return "Couldn't write the note. Try again.";
+    case "not_kept": return "Couldn't save the review. Try again.";
+    case "state_changed": return "The plan changed during the review. Try again.";
+    default: return "Couldn't review this week. Try again.";
   }
 }
 
@@ -1101,15 +1126,15 @@ export type NoteOutcome = { refresh: boolean; notice: { tone: "plain" | "warn"; 
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
 
-/** What the page does with the server's answer to a request for a note: show what it kept, or say in one line what came of it. When no week of the plan is over, the answer says the day a note can be written. */
+/** A scheduled review may have completed while a retry was in flight. */
 export function outcomeOf(status: number, body: unknown, resumes: string): NoteOutcome {
   const answer = record(body);
   const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
-    case "written": return { refresh: true, notice: null };
-    case "already": return answer["status"] === "running" ? { refresh: true, notice: null } : { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
-    case "nothing_new": return { refresh: false, notice: { tone: "plain", text: typeof answer["readyOn"] === "string" ? `The week isn't over yet. The next note is ready ${answer["readyOn"]}.` : "Nothing new since the last note." } };
+    case "written":
+    case "already":
+    case "nothing_new": return { refresh: true, notice: null };
     case "stopped":
       switch (answer["reason"]) {
         case "not_shared": return { refresh: true, notice: null };
@@ -1211,6 +1236,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   const warn = (text: string): ReplyOutcome => ({ sent: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
+    case "review_failed": return warn(typeof answer.message === "string" ? answer.message : WEEK_GONE_BY);
     case "review_busy": return warn("A plan review is already in progress.");
     case "review_missing": return warn("Couldn’t find the original request. Send the Coach what you’d like reviewed.");
     case "review_paused":
@@ -1333,6 +1359,7 @@ export function changeOutcomeOf(status: number, body: unknown, resumes: string):
   const failed = (text: string): ChangeResult => ({ done: false, lines: [{ tone: "warn", text }], undoId: null });
   if (status === 401) return failed("Sign in again.");
   switch (answer["kind"]) {
+    case "review_failed": return failed(typeof answer.message === "string" ? answer.message : WEEK_GONE_BY);
     case "applied": {
       const fact = isRow(answer["fact"]) && typeof answer["fact"]["label"] === "string" && typeof answer["fact"]["value"] === "string" ? [{ tone: "ok" as const, text: `${answer["fact"]["label"]}: ${answer["fact"]["value"]}` }] : [];
       return { done: true, lines: [{ tone: "ok", text: "Saved" }, ...fact, ...linesOfAnswer(answer["lines"])], undoId: answer["undoable"] === true && typeof answer["proposalId"] === "string" ? answer["proposalId"] : null };

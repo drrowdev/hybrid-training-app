@@ -95,8 +95,7 @@
     margin: 4px 0 0;
   }
 }
-.actions .plan,
-.actions .write {
+.actions .plan {
   display: flex;
   justify-content: start;
   width: 100%;

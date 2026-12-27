@@ -510,6 +510,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   if (read.assessment && !source && !options.form) return runAssessment(read.assessment, read.followUp);
 
   const { considered, unclear } = read;
+  // Only an uncommitted planning request may be replayed after reviewing the
+  // week. Never resubmit a workout, health report or accepted change.
+  if (considered.reviewDue && !read.did && !read.followUp?.symptom) {
+    await billing.keepCost(firstCost);
+    return reply(200, "stopped", { reason: "week_gone_by" });
+  }
   // The second call is counted even when nothing came of it, so that what was billed is what is kept.
   const costUsd = firstCost;
   if (draft && (!read.redraw || considered.refused.length > 0)) {

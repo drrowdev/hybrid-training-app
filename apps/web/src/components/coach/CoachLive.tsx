@@ -12,7 +12,7 @@ import type { NoteAnswer } from "@/lib/coach/reply-store";
 import type { ReviewStatus } from "@/lib/coach/review-jobs";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, effortOutcomeOf, effortRequestOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, effortOutcomeOf, effortRequestOf, outcomeOf, planTheWeek, replyOutcomeOf, sendCoachCommand, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import { liveThread, type LiveNotice } from "./live-thread";
 
@@ -127,7 +127,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     if (busy || planning || model.writing) return;
     setPlanning(true);
     setNotice(null);
-    const outcome = await planTheWeek({ swimFirst: model.canPlanSwim, resumes: model.resumes, post });
+    const outcome = await planTheWeek({ swimFirst: model.canPlanSwim, reviewDue: model.reviewDue, resumes: model.resumes, post });
     setPlanning(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.refresh) refresh();
@@ -138,7 +138,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     if (busy || planning || model.writing) return;
     setPlanning(true);
     setNotice(null);
-    const outcome = await planTheWeek({ swimFirst: true, resumes: model.resumes, post });
+    const outcome = await planTheWeek({ swimFirst: true, reviewDue: model.reviewDue, resumes: model.resumes, post });
     setPlanning(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.refresh) refresh();
@@ -156,8 +156,8 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     const message = { text, quote: quote ?? questionText(questionId) };
     setSent(message);
     setSending(true);
-    const answer = await post("/api/coach/tell", proposalId ? { text, discussId: proposalId } :
-      { text, noteId: noteId ?? model.latestNoteId, ...(answers ? { answers } : { questionId }) });
+    const answer = await sendCoachCommand(post, "/api/coach/tell", proposalId ? { text, discussId: proposalId } :
+      { text, noteId: noteId ?? model.latestNoteId, ...(answers ? { answers } : { questionId }) }, model.resumes);
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.sent && isQueued(answer.body)) setReviewMessage(message);
     setSending(false);
@@ -170,7 +170,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
   /** The changes a form in the Coach view made, applied, with what came of them. Resolves to what the athlete is told. */
   const change = async (tells: Tell[]): Promise<ChangeResult> => {
     setNotice(null);
-    const answer = await post("/api/coach/change", { tells });
+    const answer = await sendCoachCommand(post, "/api/coach/change", { tells }, model.resumes);
     const outcome = changeOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.done) refresh();
     return outcome;
@@ -186,7 +186,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
 
   const build = async (buildId: string, weeklyHours: number | null, weeks?: number): Promise<void> => {
     setNotice(null);
-    const answer = await post("/api/coach/tell", { buildId, weeklyHours, weeks });
+    const answer = await sendCoachCommand(post, "/api/coach/tell", { buildId, weeklyHours, weeks }, model.resumes);
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
@@ -196,7 +196,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     setNotice(null);
     if (revision) setSent({ text: revision, quote: null });
     setSending(true);
-    const answer = await post("/api/coach/tell", { retryId, ...(revision ? { revision } : {}) });
+    const answer = await sendCoachCommand(post, "/api/coach/tell", { retryId, ...(revision ? { revision } : {}) }, model.resumes);
     setSending(false);
     if (revision && isQueued(answer.body)) setReviewMessage({ text: revision, quote: null });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
@@ -315,7 +315,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
   const writing = busy || model.writing;
   return (
     <CoachPage
-      status={review?.active ? { tone: "busy", text: "Reviewing plan" } : busy ? { tone: "busy", text: "Writing note" } : model.status}
+      status={review?.active ? { tone: "busy", text: "Reviewing plan" } : busy ? { tone: "busy", text: "Reviewing training" } : model.status}
       writing={writing}
       planning={planning}
       thread={thread}

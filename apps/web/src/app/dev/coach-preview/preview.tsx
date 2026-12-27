@@ -35,7 +35,7 @@ type State = {
   planning: boolean;
 };
 
-const OK = { tone: "ok" as const, text: "Last note: week of 16 Nov" };
+const OK = { tone: "ok" as const, text: "Week of 23 Nov" };
 const unavailable = async (): Promise<void> => { throw new Error("Actions are unavailable in this fixture."); };
 const indices = { pages: [], movements: [], blocks: [], sessions: [], events: [] };
 
@@ -103,10 +103,10 @@ function initial(scenario: Scenario): State {
       activity: { details: [{ label: "Division", value: "Mixed pairs" }, { label: "Overall rank", value: "42" }],
         splits: [{ label: "Run 1", time: "5:31" }, { label: "Sled pull", time: "2:39" }, { label: "Run 2", time: "5:40" }, { label: "Wall balls", time: "2:40" }] },
     } }] };
-    case "missed-note": return { ...base, hasNew: true, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: "The weekly note couldn’t be written.", retryJob: "note" }, ...readyItems(false)] };
+    case "missed-note": return { ...base, hasNew: true, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: "The weekly review couldn’t finish.", retryJob: "note" }, ...readyItems(false)] };
     case "missed-week": return { ...base, canPlan: true, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text: "The weekly workouts couldn’t be planned.", retryJob: "week" }, ...readyItems(false)] };
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
-    case "thinking": return { ...base, items: [{ kind: "typing", id: "typing-0" }, ...earlier().reverse()], writing: true, status: { tone: "busy", text: "Writing note" } };
+    case "thinking": return { ...base, items: [{ kind: "typing", id: "typing-0" }, ...earlier().reverse()], writing: true, status: { tone: "busy", text: "Reviewing training" } };
     case "off": return { ...base, items: [{ kind: "off", id: "off-0" }, ...earlier().reverse()], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
     case "limit": return { ...base, items: [{ kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }, ...readyItems(false)], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "garmin": return { ...base, items: [{ kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21", triedAt: "2026-11-24T09:36:00.000Z", triedOn: TODAY }, TODAY, day, (iso) => iso.slice(11, 16)) ?? "" }, ...readyItems(false)] };
@@ -188,7 +188,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
     const typing = id("typing");
     const divider = id("d");
     const note = id("note");
-    setState((s) => ({ ...s, writing: true, status: { tone: "busy", text: "Writing note" }, items: [{ kind: "typing", id: typing }, ...s.items] }));
+    setState((s) => ({ ...s, writing: true, status: { tone: "busy", text: "Reviewing training" }, items: [{ kind: "typing", id: typing }, ...s.items] }));
     later(3500, () => setState((s) => ({
       ...s,
       writing: false,
