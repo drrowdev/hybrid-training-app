@@ -42,6 +42,8 @@ export type PhaseIntent = {
   keySessions?: z.infer<typeof keySessions>;
   /** Original distance curve when the first part of a swim phase has elapsed. Never supplied by the writer. */
   swimOrigin?: { from: string; metres: number };
+  /** The first Monday and starting value of a ride curve whose origin has rolled out of the plan. */
+  rideOrigin?: { from: string; minutes: number };
   /** The longest ride at the end of the phase, in minutes. */
   longRide?: number;
   /** Total distance of the longest complete swim workout at the end of the phase, in metres. */
@@ -159,6 +161,7 @@ export function weeklyOf(phase: PhaseIntent, key: keyof ModalityMinutes) {
 export function writerPhase(phase: PhaseIntent) {
   const { weekly, keySessions, ...rest } = phase;
   delete rest.swimOrigin;
+  delete rest.rideOrigin;
   return { ...rest, ...keySessions, targets: { ...phase.targets, ...Object.fromEntries((weekly ?? []).map(({ modality, minutes }) => [modality, minutes])) } };
 }
 
@@ -433,7 +436,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const keep = sameRide && unchanged.size === MODALITIES.length;
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
-    let rideOrigin = previousLong;
+    const origin = accepted?.revision && phase.rideOrigin;
+    const elapsed = origin ? weeksBetween(origin.from, phase.from) : 0;
+    let rideOrigin = origin?.minutes ?? previousLong;
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     if (!programmedMobility) target.mobility = Math.min(target.mobility, classRoom);
     inPhase.forEach((weekStart, step) => {
@@ -444,7 +449,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         weeks.push({ ...original, race, minutes: { ...original.minutes } });
         reconciled.push(...revision.reconciled.filter((entry) => entry.weekStart === weekStart));
         level = { ...original.minutes };
-        previousLong = original.longRide;
+        previousLong = original.longRide ?? previousLong;
         sequence.push(level);
         return;
       }
@@ -487,15 +492,21 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], floors[key])) note(key, Math.max(ramped[key], floors[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
-      const preserveRide = carried ?? (sameRide ? original : undefined);
+      // An approved allocation edit can make room for a previously clipped
+      // choice. An unchanged date or a passive carry keeps the accepted ride.
+      const chosen = phase.keySessions?.longRide?.[step];
+      const refit = (chosen != null || step === inPhase.length - 1) && original && original.minutes.bike !== minutes.bike;
+      const preserveRide = carried ?? (sameRide && !refit ? original : undefined);
       const ride = preserveRide ? preserveRide.longRide : phase.longRide;
       if (ride !== undefined && minutes.bike > 0 && !external.has("bike")) {
         rideOrigin ??= longRideRoom(minutes.bike, facts.longRideShare);
-        const wanted = preserveRide ? ride : phase.keySessions?.longRide?.[step] ??
-          round5(rideOrigin + ((ride - rideOrigin) * (step + 1)) / inPhase.length);
+        const wanted = preserveRide ? ride : chosen ??
+          round5(rideOrigin + ((ride - rideOrigin) * (elapsed + step + 1)) / (elapsed + inPhase.length));
         longRide = Math.max(0, Math.min(wanted, limit, minutes.bike));
         if (longRide < wanted) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride",
           because: limit <= minutes.bike ? "session limit" : "riding share" });
+        else if (revision && preserveRide) reconciled.push(...revision.reconciled.filter((entry) =>
+          entry.weekStart === weekStart && entry.of === "long ride" && entry.used === longRide));
         previousLong = longRide;
       }
       weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes),

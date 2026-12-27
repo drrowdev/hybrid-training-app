@@ -3,7 +3,7 @@ import type { FollowUp } from "./coach-decisions";
 import { demandChanged, relevantFrom } from "./events";
 import type { Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import type { Skeleton } from "./progression-skeleton";
+import { longRideRoom, type Skeleton } from "./progression-skeleton";
 import { fullyUnavailable, withAbsences } from "./absences";
 import { checkCandidate, phaseFrom, readDoses, reconcileCandidate, swimBaseline, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
@@ -46,16 +46,28 @@ export type Because = { athleteSaid?: string; coachSuggested?: string };
 export const phasesFrom = (phases: readonly PhaseIntent[], start: string): PhaseIntent[] =>
   phases.filter((phase) => phase.until >= start).map((phase) => phaseFrom(phase, start));
 
-/** Keep the original swim interpolation, including its rounding, when the
- * record or the number of weeks still in the first phase changes. */
+/** Preserve both projection origins before the calendar drops their dates. */
 function remainingPhases(head: Revision, start: string) {
   const phases = phasesFrom(head.intents, start);
-  const first = phases.find((phase) => phase.longestSwimMetres !== undefined);
-  if (!first || first.swimOrigin || start === head.facts.start) return phases;
-  const original = head.intents.find((phase) => phase.id === first.id)!;
-  const prior = head.intents.findLast((phase) => phase.until < original.from && phase.longestSwimMetres !== undefined);
-  const metres = prior?.longestSwimMetres ?? swimBaseline(head.facts.swimming) ?? first.longestSwimMetres!;
-  return phases.map((phase) => phase === first ? { ...phase, swimOrigin: { from: original.from, metres } } : phase);
+  if (start === head.facts.start) return phases;
+  const swim = phases.find((phase) => phase.longestSwimMetres !== undefined);
+  const ride = phases.find((phase) => phase.longRide !== undefined);
+  return phases.map((phase) => {
+    if (phase !== swim && phase !== ride) return phase;
+    const { from } = head.intents.find((entry) => entry.id === phase.id)!;
+    const next = { ...phase };
+    if (phase === swim && !phase.swimOrigin) {
+      const prior = head.intents.findLast((entry) => entry.until < from && entry.longestSwimMetres !== undefined);
+      next.swimOrigin = { from, metres: prior?.longestSwimMetres ?? swimBaseline(head.facts.swimming) ?? phase.longestSwimMetres! };
+    }
+    if (phase === ride && !phase.rideOrigin) {
+      const prior = head.plain.weeks.findLast((week) => week.weekStart < from && week.longRide !== undefined);
+      const first = head.plain.weeks.find((week) => week.weekStart >= from && week.weekStart <= phase.until && week.minutes.bike > 0);
+      if (prior?.longRide !== undefined) next.rideOrigin = { from, minutes: prior.longRide };
+      else if (first && from < start) next.rideOrigin = { from, minutes: longRideRoom(first.minutes.bike, head.facts.longRideShare) };
+    }
+    return next;
+  });
 }
 
 /** A review belongs to a calendar week, not to the phase boundaries a
@@ -155,7 +167,13 @@ export type Refused = { accepted: false; reasons: string[] };
 export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptContext): Accepted | Refused {
   const errors = checkCandidate(candidate, context.facts);
   if (errors.length > 0) return { accepted: false, reasons: errors };
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, context.facts);
+  const intents = candidate.phases.map((phase) => {
+    const written = { ...phase };
+    delete written.swimOrigin;
+    delete written.rideOrigin;
+    return written;
+  });
+  const { skeleton: plain, reconciled } = reconcileCandidate({ ...candidate, phases: intents }, context.facts);
   const unavailable = [...(context.unavailable ?? [])];
   const skeleton = withAbsences(plain, unavailable);
   const findings = judge(skeleton, unavailable, context.facts, context.statedWeeklyMinutes);
@@ -165,7 +183,7 @@ export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptCont
   const warnings = [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)];
   const first: Revision = {
     id: "r1", parent: null, at: context.at, cause: { kind: "candidate", ref: candidate.id }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: candidate.phases, reconciled, doses, warnings, drift: zero(),
+    plain, unavailable, skeleton, intents, reconciled, doses, warnings, drift: zero(),
   };
   return { accepted: true, roadmap: { revisions: [first] }, warnings };
 }
@@ -363,17 +381,22 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
     event.priority !== "C" && event.date >= facts.start && !after.events.some((other) =>
       eventKey(other) === eventKey(event) && other.buildTo === event.buildTo && !demandChanged(event, other))).map((event) => event.date);
   const firstChange = [...changedDates(head.facts, facts), ...changedDates(facts, head.facts)].sort()[0];
+  const remaining = continuing ? remainingPhases(head, facts.start) : [];
   const original = continuing ? {
     facts: head.facts,
     weeks: new Map(acceptedWeeks(head).map((week) => [week.weekStart, week])),
     revision: {
-      phases: sameConstraints ? remainingPhases(head, facts.start).filter((phase) => !firstChange || phase.until < firstChange) : [],
+      phases: sameConstraints ? remaining.filter((phase) => !firstChange || phase.until < firstChange) : [],
       reconciled: head.reconciled,
     },
   } : undefined;
   const intents = revising.candidate.phases.map((phase) => {
     const prior = original?.revision.phases.find((entry) => entry.from === phase.from && entry.until === phase.until);
     const written = { ...phase };
+    const ride = remaining.find((entry) => entry.from === phase.from && entry.until === phase.until && entry.role === phase.role);
+    if (ride?.rideOrigin && phase.longRide !== undefined && !facts.externalPrograms?.some((item) => item.modality === "bike")) {
+      written.rideOrigin = ride.rideOrigin;
+    } else delete written.rideOrigin;
     if (prior?.swimOrigin && prior.longestSwimMetres === phase.longestSwimMetres) written.swimOrigin = prior.swimOrigin;
     else delete written.swimOrigin;
     return written;

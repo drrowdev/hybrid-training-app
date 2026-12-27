@@ -317,6 +317,7 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
       !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect", "commitments"].includes(key))));
     delete clean.swimOrigin;
+    delete clean.rideOrigin;
     const sequences = KEY_SESSIONS.filter((key) => Array.isArray(clean[key]));
     if (sequences.length) {
       const parsed = keySessions.safeParse(Object.fromEntries(sequences.map((key) => [key, clean[key]])));

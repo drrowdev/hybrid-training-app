@@ -21,7 +21,7 @@ import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, describeRevision, seasonAccount } from "./season-account";
 import { CONVENTIONAL_RISE, RAIL_RISE, RISE_EVIDENCE, RISE_WARNS_ONLY } from "./rise";
 import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
-import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, writerPhase, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
@@ -183,6 +183,92 @@ describe("Coach-authored key sessions", () => {
     if (!next.committed) throw new Error(next.detail.join());
     return next.roadmap;
   };
+
+  const revise = (roadmap: AcceptedRoadmap, edit: Partial<PhaseIntent>) => {
+    const head = headOf(roadmap);
+    const candidate = { id: "edit", phases: head.intents.map((phase) => phase.until === block.until ? { ...phase, ...edit } : phase) };
+    const next = reviseRoadmap(roadmap, { id: `edit-${head.id}`, base: head.id, at: head.facts.start,
+      facts: head.facts, unavailable: head.unavailable, candidate });
+    if (!next.committed) throw new Error(next.detail.join());
+    return next.roadmap;
+  };
+
+  it.each([150, 0])("DC-K4: restoring bike time after a %i-minute allocation reapplies the chosen ride, not its clipped result", (cut) => {
+    const chosen = plan([205, 280, 250, 420], 2300);
+    const allocation = (minutes: number) => [{ modality: "bike" as const, minutes: [500, 500, minutes, 500] }];
+    const original = accept(chosen);
+    const limited = revise(original, { weekly: allocation(cut) });
+    expect(rides(limited)).toEqual([135, 205, 280, cut || undefined, 420]);
+    const unrelated = revise(limited, { targets: { ...block.targets, swim: 100 } });
+    expect(rides(unrelated)).toEqual(rides(limited));
+    if (cut > 0) expect(headOf(unrelated).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-08", of: "long ride", proposed: 250, used: cut,
+    }));
+    const restored = revise(unrelated, { weekly: allocation(480) });
+    expect(rides(restored)).toEqual([135, 205, 280, 250, 420]);
+    expect(rides(limited)).toEqual([135, 205, 280, cut || undefined, 420]);
+    const partial = revise(limited, { weekly: allocation(210) });
+    expect(headOf(partial).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-08", of: "long ride", proposed: 250, used: 210,
+    }));
+    const zero = revise(limited, { keySessions: { longRide: [205, 280, 0, 420] } });
+    expect(rides(revise(zero, { weekly: allocation(480) }))).toEqual([135, 205, 280, 0, 420]);
+    const afterRoll = carry(limited, block.from);
+    expect(rides(afterRoll)).toEqual([205, 280, cut || undefined, 420]);
+    expect(rides(revise(afterRoll, { weekly: allocation(480) }))).toEqual([205, 280, 250, 420]);
+  });
+
+  it("DC-K4: the scalar endpoint is a choice, but an unrelated ride projection stays as accepted", () => {
+    const original = accept(plan(420, 2300));
+    const limited = revise(original, { targets: { ...block.targets, bike: 280 } });
+    expect(rides(limited).at(-1)).toBe(280);
+    const restored = revise(limited, { targets: { ...block.targets, bike: 500 } });
+    expect(rides(restored).at(-1)).toBe(420);
+    expect(rides(restored)[1]).toBe(rides(original)[1]);
+  });
+
+  it("DC-K4: editing the ride endpoint before or after a roll uses the same dated origin, not the remaining bike time", () => {
+    const initial = plan(420, 2300);
+    initial.phases[0]!.targets.bike = 530;
+    initial.phases[1]!.targets.bike = 530;
+    const original = accept(initial);
+    const expected = [190, 250, 305, 360];
+    const early = revise(original, { longRide: 360 });
+    expect(rides(early)).toEqual([135, ...expected]);
+    const atBoundary = carry(original, block.from);
+    expect(rides(revise(atBoundary, { longRide: 360 }))).toEqual(expected);
+    const middle = carry(atBoundary, "2027-02-01");
+    expect(rides(revise(middle, { longRide: 360 }))).toEqual(expected.slice(1));
+    expect(rides(revise(carry(original, "2027-02-08"), { longRide: 360 }))).toEqual(expected.slice(2));
+    expect(rides(revise(carry(early, "2027-02-01"), { longRide: 420 }))).toEqual([280, 350, 420]);
+    expect(rides(original)).toEqual([135, 205, 280, 350, 420]);
+  });
+
+  it("held out: an untrusted origin cannot replace the accepted anchor or enter the writer's phase", () => {
+    const spoof = { from: "2026-12-07", minutes: 695 };
+    const initial = plan(420, 2300);
+    initial.phases[1]!.rideOrigin = spoof;
+    const parsed = parseCandidateReply(JSON.stringify(initial));
+    if (!("candidate" in parsed)) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.phases[1]).not.toHaveProperty("rideOrigin");
+    const original = accept(initial);
+    expect(headOf(original).intents[1]).not.toHaveProperty("rideOrigin");
+    const middle = carry(original, "2027-02-01");
+    const edit = revise(middle, { longRide: 360, rideOrigin: spoof, keySessions: { longRide: [null, 0, 360] } });
+    expect(rides(edit)).toEqual([250, 0, 360]);
+    expect(writerPhase(headOf(edit).intents[0]!)).not.toHaveProperty("rideOrigin");
+    expect(rides(revise(edit, { longRide: 300, keySessions: undefined }))).toEqual([220, 260, 300]);
+  });
+
+  it("held out: when no prior phase sets a ride, the original room still anchors later edits", () => {
+    const initial = plan(420, 2300);
+    delete initial.phases[0]!.longRide;
+    initial.phases[1]!.weekly = [{ modality: "bike", minutes: [200, 480, 480, 500] }];
+    const original = accept(initial);
+    const editedBefore = revise(original, { longRide: 300 });
+    expect(rides(editedBefore)).toEqual([undefined, 180, 220, 260, 300]);
+    expect(rides(revise(carry(original, "2027-02-01"), { longRide: 300 }))).toEqual([220, 260, 300]);
+  });
 
   it("DC-K4: a 135 to 420 minute endpoint uses one fixed origin; legacy accepted rides are not recalculated", () => {
     const original = accept(plan(420, 2300));
