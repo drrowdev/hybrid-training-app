@@ -2,6 +2,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseRoadmapState, parseStoredNote, type CoachRunView, type CoachState, type RoadmapState, type RunStatus, type StoredNote } from "./coach-state";
 import { holdUsd, type SpendLedger } from "./provider";
 import type { ReplyStore } from "./reply-store";
+import type { Commitment } from "./coach-decisions";
+
+export type ReviewFilter = { decision: Partial<Commitment> } | { nextCheck: { weekStart: string } };
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,7 +36,7 @@ export type CoachStore = {
   spentInMonth(day: string): Promise<number>;
   latest(): Promise<CoachRunView | null>;
   /** The finished notes, newest first. */
-  notes(limit: number): Promise<(CoachRunView & { note: StoredNote })[]>;
+  notes(limit: number, matching?: ReviewFilter, before?: string): Promise<(CoachRunView & { note: StoredNote })[]>;
 };
 
 const RUN_COLUMNS = "id, for_day, status, output, cost_usd, error, created_at";
@@ -159,9 +162,12 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
       return data ? runOf(data) : null;
     },
 
-    async notes(limit) {
-      const { data, error } = await client.from("coach_runs").select(RUN_COLUMNS)
-        .eq("user_id", userId).eq("kind", "week_note").eq("status", "done").order("created_at", { ascending: false }).limit(limit);
+    async notes(limit, matching, before) {
+      const query = client.from("coach_runs").select(RUN_COLUMNS)
+        .eq("user_id", userId).eq("kind", "week_note").eq("status", "done");
+      if (matching) query.contains("output", { decisionReviews: [matching] });
+      if (before) query.lt("for_day", before);
+      const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("run");
       // A run kept as done whose note cannot be read is left out: the page shows the notes it can.
       return (data ?? []).map(runOf).flatMap((run) => (run.note ? [{ ...run, note: run.note }] : []));

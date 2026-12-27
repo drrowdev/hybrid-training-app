@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { blockRecord, reviewForWeek } from "./block-review";
-import { comparableWork } from "./comparable-work";
+import { comparableWork, requestedWork } from "./comparable-work";
 import { withoutCoachsWords } from "./conversation";
 import { earlierPractice } from "./layout-lived";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
@@ -45,6 +45,21 @@ it("held out: changes the older comparison with the lift, without assuming work 
     effort: { source: "session", rpe: 6 } }]);
   expect(match("squat")).toMatchObject([{ date: "2026-10-12" }]);
   expect(match("pull")).toEqual([]);
+});
+
+it("held out: restricts a requested lift to recorded working sets within coverage and leaves a missing result unknown", () => {
+  const sessions: FusedSource[] = [old, last].map((day) => ({
+    date: day, day, modality: "strength", minutes: 50, session: { id: day, session_rpe: 6 },
+  }));
+  const raw = { set_logs: [old, last].flatMap((session_id) => [
+    { session_id, movement: { slug: "press" }, reps: 5, weight_kg: 50 },
+    { session_id, movement: { slug: "squat" }, reps: 6, weight_kg: 85 },
+    { session_id, movement: { slug: "pull" }, reps: 3, skipped: true },
+  ]) };
+  const read = (slug: string) => requestedWork(sessions, raw, { modality: "strength", slug, until: last }, old);
+  expect(read("press")).toMatchObject({ coverage: "sample", through: old, movementOnly: true,
+    logged: [{ date: old, exercises: [{ slug: "press", sets: [{ reps: 5, kg: 50 }] }], effort: { source: "session", rpe: 6 } }] });
+  expect(read("pull").logged).toEqual([]);
 });
 
 it("DC-K4: a long block keeps dated endpoints, distinguishes unobserved weeks, and bounds its sample", () => {

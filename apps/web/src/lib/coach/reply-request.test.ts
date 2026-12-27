@@ -1426,6 +1426,33 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
+  it("DC-K4: an assessment can request a dated sample for a returning sport without another model call", async () => {
+    const { deps, ask, readExport, tables } = await setup();
+    const ride = (day: number) => ({ started_at: `2026-03-${String(day).padStart(2, "0")}T10:00:00Z`,
+      sport: "cycling", duration_s: 3600, distance_m: 20000 + day, garmin_activity_id: `private-${day}`,
+      summary: { averageHR: 142, directWorkoutRpe: 70, notes: "PRIVATE TEXT" } });
+    const activities = Array.from({ length: 10 }, (_, i) => ride(i + 1));
+    readExport.mockResolvedValue({ ok: true, payload: { ...raw, garmin_activities: [...activities,
+      { ...ride(4), sport: "running", distance_m: 31234 }], sessions: [] } });
+    const evidence = { modality: "bike", from: "2026-03-02", until: "2026-03-09" };
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], assessment: { scope: "sport", propose: false, evidence } })))
+      .mockResolvedValueOnce(review("keep", []));
+    const result = await tellRequest(deps, { text: "Assess my early March time in the saddle before I return to it." });
+    expect(result.body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0]![1].prepared.body).not.toContain("requestedHistory");
+    const { brief } = JSON.parse(ask.mock.calls[1]![1].prepared.body);
+    const sample = brief.garmin.requestedHistory;
+    expect(sample.logged).toHaveLength(4);
+    expect(sample.logged[0]).toMatchObject({ date: evidence.from, modality: "bike", source: "watch", cardio: { distanceM: 20002 },
+      effort: { basis: "stated", source: "watch", rpe: 7 } });
+    expect(sample.logged.at(-1)).toMatchObject({ date: evidence.until, cardio: { distanceM: 20009 } });
+    expect(JSON.stringify(sample)).not.toMatch(/31234|20001|20010|avgHr|PRIVATE|private-/);
+    expect(JSON.stringify(sample.logged).length).toBeLessThanOrEqual(5000);
+    expect(brief.training).not.toHaveProperty("requestedHistory");
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it("keeps sport advice read-only, preserves evidence and rejects an invented figure", async () => {
     const { deps, ask, replies } = await setup();
     const request = { text: "Review my cycling progression without changing anything." };
