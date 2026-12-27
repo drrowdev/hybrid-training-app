@@ -124,6 +124,7 @@ describe("setting up a swimming plan on request", () => {
     const phase = head.intents[0]!;
     phase.protect = ["bike"];
     phase.objective = "Build endurance for the ride.";
+    phase.raceFocus = { source: "withdrawn", why: "Act on a result that has since been removed." };
     const other = [{ day: "Sun", modality: "bike", minutes: 390 }, { day: "Mon", modality: "run", minutes: 30 },
       { day: "Wed", modality: "strength", minutes: 30 }];
     const choose = (visitMinutes: number[], support: number) => result(JSON.stringify(plan({
@@ -139,6 +140,7 @@ describe("setting up a swimming plan on request", () => {
       other: { sessionLimits: [{ modality: "bike", maxMinutes: 390, days: ["Sun"] }] } });
     expect((context.swimOf().skeleton as unknown[])[0]).toMatchObject({ minutes: week.minutes, objective: phase.objective,
       protectedSports: ["bike"], longestRideMinutes: 390, supportingRideMinutes: 130 });
+    expect((context.swimOf().skeleton as unknown[])[0]).not.toHaveProperty("raceFocus");
     expect(reply).toHaveBeenCalledTimes(2);
     expect(context.calls[1]?.task).toContain("60 of 130");
     expect(context.blockCalls).toHaveLength(1);

@@ -7652,3 +7652,21 @@ midweek replacement without duplicating visits or losing the earlier
 skip. Fixture browsers rejected 720:01 and saved 720:00 as 43,200 seconds.
 These are application checks with synthetic inputs, not live model or
 athlete outcomes.
+
+## [2026-12-27] evidence | Season handover and pool time
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117.
+An elapsed race no longer needs future phase coverage, and the same
+race-review evidence checks apply to the season and pool allocation.
+Carrying a week keeps accepted outside training distinct from its latest
+measured estimate. Build comparisons now include the loss of one week
+and the supporting work alongside a peak session.
+
+In a synthetic 600-minute week the Coach reconsidered two 35-minute
+swims before the specialist wrote sets, restoring 130 rather than 60
+minutes of supporting rides. A deliberate trade-off can still stand.
+An 825 m visit with 130 seconds of accounted rest kept its 25-minute
+estimate through preview and calendar readback. Disposable PostgreSQL
+replayed eight course schedules, including recurring and variable timed
+visits, without changing their definitions. These are application
+checks, not evidence that a projected training load is sustainable.

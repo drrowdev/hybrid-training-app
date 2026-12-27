@@ -55,6 +55,24 @@ describe("reading the coach's answer as weeks of swims", () => {
 });
 
 describe("what the coach's weeks are held to", () => {
+  it("DC-SW3: a short paced visit uses the same calendar minimum in preview and after import", () => {
+    const item = { repeats: 1, distanceMetres: 25, stroke: "freestyle", effort: "easy", equipment: [] } as const;
+    const visit = { title: "Short swim", sections: swimWith(item).sections.map((section) => ({ ...section, items: [item] })) };
+    const choice = { weeks: 1, weekdays: [2], sessionMinutes: 30, goal: "technique" as const, reasons: [] };
+    const written = checkSwimBlock(draft({ weeks: [{ workouts: [visit] }] }), input({ ...choice, metresPerMinute: 40 }));
+    if (!written.ok) throw new Error(written.reasons.join());
+    const start = "2027-01-18";
+    const form = formDataOf(swimFormOf(choice, facts, start, written.course));
+    const source = parseSwimCourseFile(String(form.get("courseFile")));
+    const compiled = planPrivateSwimCourse({ source, ...parseSetupForm(form, "course"), poolChoices: [] });
+    const preview = storedPreviewOf({ ...compiled.preview, overlaps: [] });
+    const record = { swim_plans: [{ id: "plan", status: "active", started_on: start, ends_on: compiled.endsOn }],
+      swim_workouts: compiled.workouts.map((row) => ({ ...row, plan_id: "plan", status: "scheduled" })) };
+    const scheduled = swimPlanWeek(record, start, start)!.sessions[0]!;
+    expect(scheduled.minutes).toBeGreaterThan(0);
+    expect(preview.weeks[0]!.swims[0]!.minutes).toBe(scheduled.minutes);
+  });
+
   it.each([null, 25])("DC-SW3/SW5: the reviewed elapsed time survives a course round-trip (metres/min: %s)", (pace) => {
     const start = "2027-01-18";
     const choice = { weeks: 1, weekdays: [2, 5], sessionMinutes: 25, goal: "technique" as const, reasons: [] };

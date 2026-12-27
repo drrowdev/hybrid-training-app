@@ -9,6 +9,7 @@ import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
 import { billingReplies, storedLedger } from "./coach-store";
+import { phaseRaceFocus } from "./competition-review";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { watchRecordEnds } from "./garmin-health";
@@ -241,7 +242,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       weekStart: week.weekStart, kind: week.kind, swimMinutes: Math.max(0, (week.minutes.swim ?? 0) - completedMinutes), total: week.total,
       minutes: week.minutes,
       ...(week.longRide !== undefined && { longestRideMinutes: week.longRide, supportingRideMinutes: Math.max(0, week.minutes.bike - week.longRide) }),
-      ...(phase && { objective: phase.objective, protectedSports: phase.protect, raceFocus: phase.raceFocus }),
+      ...(phase && { objective: phase.objective, protectedSports: phase.protect,
+        raceFocus: phaseRaceFocus(phase, state.intake, conversation?.performance) }),
       ...(decisions.length && { decisions }),
       ...(week.weekStart === start && completed.length && { completed }),
       ...(booked.length && { booked }),

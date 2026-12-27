@@ -13,7 +13,7 @@ import { figurePrompt, figures, renderer, swimFigures, type Evidence } from "./f
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { RESPONSE_GUIDANCE, type prescriptionResponse } from "./modality-progress";
 import { DAYS, type Intensity } from "./plan-eval";
-import { MAX_SWIM_MINUTES } from "./log-bounds";
+import { MAX_SWIM_MINUTES, MIN_SESSION_MINUTES } from "./log-bounds";
 import type { RecentSwims } from "./swim-facts";
 import type { CompleteSwimFacts } from "./swim-choice";
 
@@ -91,7 +91,8 @@ export type SwimBlockBriefInput = {
 };
 
 export function poolMinutes(metres: number, metresPerMinute: number | null) {
-  return metresPerMinute !== null && Number.isFinite(metresPerMinute) && metresPerMinute > 0 && metres > 0 ? Math.ceil(metres / metresPerMinute) : null;
+  return metresPerMinute !== null && Number.isFinite(metresPerMinute) && metresPerMinute > 0 && metres > 0
+    ? Math.max(MIN_SESSION_MINUTES, Math.ceil(metres / metresPerMinute)) : null;
 }
 
 /** Keep time and distance out of the descriptive name; the calendar shows both separately. */

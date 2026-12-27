@@ -11,6 +11,7 @@ export const KG = { min: 0, max: 1000 };
 export const SECONDS = { min: 1, max: 7200 };
 export const METRES = { min: 1, max: 50_000 };
 export const MINUTES = { min: 1, max: MAX_CARDIO_MINUTES };
+export const MIN_SESSION_MINUTES = 5;
 /** The swim calendar stores elapsed estimates separately from program workouts. */
 export const MAX_SWIM_MINUTES = 480;
 export const sessionMax = (modality: unknown) => modality === "swim" ? MAX_SWIM_MINUTES : MINUTES.max;
