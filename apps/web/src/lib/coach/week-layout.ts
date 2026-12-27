@@ -931,7 +931,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
   if (facts.statedWeeklyMinutes !== undefined) {
     const sessions = DAYS.flatMap((day, index) =>
       facts.remainingFrom && addDaysToYmd(facts.weekStart, index) < facts.remainingFrom ? [] : (scheduledDays ?? days)[day]);
-    const { total } = weeklyTime(sessions, facts);
+    const { total } = weeklyTime([...sessions, ...(facts.calendar?.independent ?? [])], facts);
     if (total > facts.statedWeeklyMinutes) reasons.push(`The week totals ${total} min including training already done and external commitments. The athlete has ${facts.statedWeeklyMinutes} min.`);
   }
   if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");

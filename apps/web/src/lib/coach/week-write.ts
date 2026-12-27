@@ -2,6 +2,7 @@ import type { Prescription } from "@hta/db";
 import { z } from "zod";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { planForwardOnlyRewrite } from "../platform/forward-rewrite";
+import { estimateSessionDurationBreakdown } from "../sessions/estimate-duration";
 import { prescriptionCarriesUserState } from "../sessions/prescription-mutations";
 import { COACH_PROGRAM_ID, weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
 import { localDate, profileTimeZone } from "./effort-facts";
@@ -52,10 +53,10 @@ export const touched = (row: StoredWeekRow): boolean =>
 
 /** Outside the week being rewritten, even untouched program rows stay on the calendar. */
 function calendarWeek(raw: Record<string, unknown>, weekStart: string, today: string, rewriting: boolean) {
-  const block = Array.isArray(raw.training_blocks) && raw.training_blocks.find((entry) =>
-    entry?.status === "active" && entry.deleted_at == null && entry.program_id === COACH_PROGRAM_ID);
-  if (!block || typeof block.started_on !== "string" || !Array.isArray(raw.planned_sessions)) return;
-  const monday = mondayOfYmd(block.started_on);
+  if (!Array.isArray(raw.training_blocks) || !Array.isArray(raw.planned_sessions)) return;
+  const blocks = raw.training_blocks.filter((entry) => entry?.status === "active" && entry.deleted_at == null && typeof entry.started_on === "string");
+  const block = blocks.find((entry) => entry.program_id === COACH_PROGRAM_ID);
+  const monday = block ? mondayOfYmd(block.started_on) : weekStart;
   const weekIndex = daysBetweenYmd(monday, weekStart) / 7;
   const zone = profileTimeZone(raw);
   // The logger links a session when it starts. Until completed, reserve its slot as planned work.
@@ -63,27 +64,38 @@ function calendarWeek(raw: Record<string, unknown>, weekStart: string, today: st
     entry?.id && entry.deleted_at == null && entry.completed_at === null ? [entry.id] : []));
   const existing: StoredWeekRow[] = [];
   const kept: { day: Day; session: LayoutSession }[] = [];
+  const independent: { day: Day; modality: Modality; minutes: number }[] = [];
   for (const item of raw.planned_sessions) {
-    if (item?.block_id !== block.id || item.deleted_at != null) continue;
+    const owner = blocks.find((entry) => entry.id === item?.block_id);
+    if (!owner || item.deleted_at != null) continue;
+    const mine = owner === block;
+    if (!mine && owner.program_kind !== "running" && owner.program_kind !== "strength") continue;
     const parsed = plannedRow.safeParse(item);
-    if (!parsed.success || (rewriting && !touched(parsed.data))) continue;
+    if (!parsed.success || (mine && rewriting && !touched(parsed.data))) continue;
     const row = parsed.data;
-    if (row.week_index === weekIndex) existing.push(row);
+    if (mine && row.week_index === weekIndex) existing.push(row);
     if (row.skipped_at || (row.completed_session_id && !started.has(row.completed_session_id)) || row.role === "rest") continue;
-    const date = row.planned_at ? localDate(row.planned_at, zone) : rowDate(monday, row);
+    const date = row.planned_at ? localDate(row.planned_at, zone) : rowDate(owner.started_on, row);
     const day = DAYS[daysBetweenYmd(weekStart, date)];
+    if (!day || date < today) continue;
+    if (!mine) {
+      const minutes = estimateSessionDurationBreakdown(row.prescription.items).displayMinutes;
+      if (minutes) independent.push({ day, modality: owner.program_kind === "running" ? "run" : "strength", minutes });
+      continue;
+    }
     const coach = row.prescription.meta?.coachSession;
     const modality = MODALITIES.find((kind) => kind === coach?.modality);
-    if (day && date >= today && coach && modality && coach.minutes > 0 && !("recorded" in coach && coach.recorded)) {
+    if (coach && modality && coach.minutes > 0 && !("recorded" in coach && coach.recorded)) {
       kept.push({ day, session: { modality, minutes: coach.minutes, intensity: coach.intensity, title: SESSION_WORD[modality], held: true } });
     }
   }
-  if (!existing.length && !kept.length) return;
-  return { existing, kept, monday, weekIndex };
+  if (!existing.length && !kept.length && !independent.length) return;
+  const bookings = [...kept.map(({ day, session: { modality, minutes } }) => ({ day, modality, minutes })), ...independent];
+  return { existing, kept, monday, weekIndex, bookings, independent };
 }
 
 export function bookedWeek(raw: Record<string, unknown>, weekStart: string, today: string, rewriting: boolean) {
-  return calendarWeek(raw, weekStart, today, rewriting)?.kept.map(({ session }) => session) ?? [];
+  return calendarWeek(raw, weekStart, today, rewriting)?.bookings ?? [];
 }
 
 /** Only a protected slot or program reference can displace a new session. Neither a similar title nor the same sport on a date identifies it. */
@@ -102,7 +114,7 @@ export function preservedWeek(raw: Record<string, unknown>, weekStart: string, t
     for (const { day, session } of kept) left[day].push(session);
     return left;
   }
-  return { kept: kept.map(({ day, session: { modality, minutes } }) => ({ day, modality, minutes })), remaining };
+  return { kept: calendar.bookings, independent: calendar.independent, remaining };
 }
 
 function forwardRewrite(mine: readonly StoredWeekRow[], rows: CoachProgramRow[], startedOn: string, today: string, weekIndex: number) {

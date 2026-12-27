@@ -53,6 +53,17 @@ describe("accepting a swimming plan the coach proposed", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it.each([30, 31])("DC-K4: reserves an independent %i-minute run moved into the last swim week", async (durationMin) => {
+    const { deps, proposalId, write } = await setup({ told: { ...intake, availability: { maxWeeklyMinutes: 120 } } });
+    const payload = { ...raw, training_blocks: [{ id: "running", program_kind: "running", status: "active", started_on: START }],
+      planned_sessions: [{ id: "00000000-0000-4000-8000-000000000001", block_id: "running", week_index: 5, day_index: 1,
+        role: "training", slot: "single", completed_session_id: null, skipped_at: null, planned_at: "2027-02-04T08:00:00Z", notes: null,
+        prescription: { items: [{ kind: "cardio_z2", durationMin }] } }] };
+    const applied = await applyRequest({ ...deps, readExport: async () => ({ ok: true, payload }) }, { proposalId });
+    expect(applied.body.kind).toBe(durationMin === 30 ? "applied" : "stale");
+    expect(write).toHaveBeenCalledTimes(durationMin === 30 ? 1 : 0);
+  });
+
   it("writes it with the swimming module, once, and marks it accepted, saying how many swims were written", async () => {
     const { deps, write, proposalId, statusOf } = await setup();
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 }, undoable: true } });

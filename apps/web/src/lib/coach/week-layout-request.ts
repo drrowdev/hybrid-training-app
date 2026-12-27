@@ -208,7 +208,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     return questions.length ? swimAskAnswered(deps.replies, questions).then((answered) => !answered) : false;
   };
   let standingSwim = pendingSwim(proposed ?? []);
-  if (standingSwim?.plan && !swimTimeFits(available, standingSwim.plan)) {
+  const overbooked = standingSwim?.plan && !swimTimeFits(available, standingSwim.plan);
+  if (standingSwim && overbooked) {
     if (resolution) return { status: 200, body: { kind: "stale" } };
     await deps.replies.decide(standingSwim.id, "stale");
     standingSwim = undefined;
@@ -217,7 +218,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (reviseSwim || (!swimPlan && needsSwims && !noPractice.has("swim"))) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
     if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
-    if (!resolution && !standingSwim && deps.scheduledSwim && (reviseSwim || (deps.scheduled && (week.minutes.swim ?? 0) > 0))) {
+    if (!resolution && !standingSwim && deps.scheduledSwim && (reviseSwim || overbooked || (deps.scheduled && (week.minutes.swim ?? 0) > 0))) {
       const result = await swimPlanRequest({
         ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
         readExport: async () => ({ ok: true, payload: raw }),
