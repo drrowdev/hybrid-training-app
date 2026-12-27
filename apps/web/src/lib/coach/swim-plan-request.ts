@@ -28,7 +28,7 @@ import { prescriptionResponse } from "./modality-progress";
 import { prepareModelPayload } from "./outbound";
 import { askUntil, CoachProviderError, MAX_TASK_CHARS, type AzureConfig, type CoachResult } from "./provider";
 import { basisOf } from "./reply";
-import { longestSwimByWeek } from "./roadmap-candidate";
+import { keySessionBrief } from "./roadmap-candidate";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { swimAskAnswered } from "./swim-ask";
 import { swimAvailability, swimTimeConflicts, swimTimeFits } from "./swim-availability";
@@ -220,7 +220,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const recent = recentSwimsFromExport(raw, rules);
   const progress = swimFromExport(raw, rules);
   const metresPerMinute = elapsedPoolPace(raw, rules);
-  const longestSwimTargets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
+  const keySessions = keySessionBrief(head);
   const priorities = withOngoingGoals(head.facts.events, state.intake, start).filter((event) => relevantFrom(event, start))
     .map((event) => isOngoingGoal(event) ? ongoingGoalBrief(event) :
       { name: event.name, date: event.date, kind: event.kind, priority: event.priority, ...eventBrief(event) });
@@ -235,13 +235,15 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const otherDays = decisions.filter((item) => item.modality !== "swim" && item.day)
       .map(({ modality, day, metric, minimum }) => ({ modality, day, metric, minimum }));
     const paused = commitments.some((item) => item.metric === "pause");
-    const target = longestSwimTargets.get(week.weekStart) ?? null;
-    const alreadyMet = week.weekStart === start && target !== null && done.some((session) => (session.metres ?? 0) >= target);
+    const keys = keySessions.get(week.weekStart);
+    const target = keys?.longestSwimMetres ?? null;
+    const alreadyMet = week.weekStart === start && target !== null && target > 0 && done.some((session) => (session.metres ?? 0) >= target);
     const completedMinutes = week.weekStart === start ? done.reduce((total, swim) => total + swim.minutes, 0) : 0;
     return {
       weekStart: week.weekStart, kind: week.kind, swimMinutes: Math.max(0, (week.minutes.swim ?? 0) - completedMinutes), total: week.total,
       minutes: week.minutes,
-      ...(week.longRide !== undefined && { longestRideMinutes: week.longRide, supportingRideMinutes: Math.max(0, week.minutes.bike - week.longRide) }),
+      ...(keys?.longRideMinutes !== undefined && { longestRideMinutes: keys.longRideMinutes,
+        longRideBasis: keys.longRideBasis, supportingRideMinutes: Math.max(0, week.minutes.bike - keys.longRideMinutes) }),
       ...(phase && { objective: phase.objective, protectedSports: phase.protect,
         raceFocus: phaseRaceFocus(phase, state.intake, conversation?.performance) }),
       ...(decisions.length && { decisions }),
@@ -252,6 +254,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       ...(available && { availableSwimMinutes: available(week.weekStart) }),
       ...(otherDays.length ? { otherDays } : {}),
       commitments, longestSwimMetres: paused || alreadyMet ? null : target,
+      longestSwimBasis: paused || alreadyMet ? undefined : keys?.longestSwimBasis,
     };
   });
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
@@ -457,8 +460,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
         reconsider,
         today, start, weeks: choice.weeks, ...(!choice.weekdaysByWeek ? { days: dayNamesOf(choice.weekdays) } : {}), poolM, goal: choice.goal,
         facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
-        season: skeleton.slice(0, choice.weeks).map(({ weekStart, kind, commitments, longestSwimMetres, availableSwimMinutes, objective, protectedSports }, index) => ({
-          weekStart, kind, swimMinutes: allocated[index]!, commitments, longestSwimMetres, objective, protectedSports,
+        season: skeleton.slice(0, choice.weeks).map(({ weekStart, kind, commitments, longestSwimMetres, longestSwimBasis, availableSwimMinutes, objective, protectedSports }, index) => ({
+          weekStart, kind, swimMinutes: allocated[index]!, commitments, longestSwimMetres, longestSwimBasis, objective, protectedSports,
           ...(choice.allocationByWeek && { visitMinutes: choice.allocationByWeek[index]!.visitMinutes }),
           ...(availableSwimMinutes !== undefined && { availableSwimMinutes }),
           ...(choice.weekdaysByWeek ? { dates: dates[index] } : {}),

@@ -648,8 +648,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // The draft has passed the ordinary phase, race and prescription checks.
     // Never publish it with a missing decision, even on the final attempt.
     if (partial) {
-      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, commitments }) =>
-        ({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, commitments }));
+      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, keySessions, commitments }) =>
+        ({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, keySessions, commitments }));
       const failure = reject("commitments", { draft: { ...partial, candidate: { ...partial.candidate, phases, doses: guides } } });
       if (failure) return failure;
       continue;

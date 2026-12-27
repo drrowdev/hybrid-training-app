@@ -1,6 +1,6 @@
 import { addDaysToYmd } from "../dates";
 import type { SkeletonWeek } from "./progression-skeleton";
-import { weeklyOf, type PhaseIntent } from "./roadmap-candidate";
+import { KEY_SESSIONS, weeklyOf, writerPhase, type PhaseIntent } from "./roadmap-candidate";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { SPORT } from "./focus";
 import { commitments, type Commitment } from "./coach-decisions";
@@ -70,6 +70,11 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
     }
   }
   target("Long ride", old?.longRide, phase.longRide, "min");
+  for (const key of KEY_SESSIONS) {
+    if (old && old[key] === phase[key] && JSON.stringify(old.keySessions?.[key]) !== JSON.stringify(phase.keySessions?.[key])) {
+      changes.push(key === "longRide" ? "Long ride durations change." : "Longest swim distances change.");
+    }
+  }
   return changes.join(" ");
 }
 
@@ -111,7 +116,7 @@ export function detailPhases(phases: readonly PhaseIntent[], start: string): Pha
 
 export function phaseOutlook(phases: readonly PhaseIntent[], start: string) {
   const { detailUntil } = planningHorizon(start);
-  return detailPhases(phases, start).map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
+  return detailPhases(phases, start).map(writerPhase).map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
     role, from, until, objective, protect,
     ...(commitments?.length && from <= detailUntil ? { commitments } : {}),
     ...(until <= detailUntil ? { targets, longRide, longestSwimMetres } : {}),

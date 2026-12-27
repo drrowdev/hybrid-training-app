@@ -84,7 +84,13 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     // A legacy target for a reserved run is not a prescription from the new owner.
     const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) =>
       !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality)));
-    const { longRide, weekly: priorWeeks, protect: priorProtection, ...retained } = phase;
+    const { longRide, longestSwimMetres, swimOrigin, keySessions, weekly: priorWeeks, protect: priorProtection, ...retained } = phase;
+    const bike = !facts.externalPrograms?.some((program) => program.modality === "bike");
+    const swim = !facts.externalPrograms?.some((program) => program.modality === "swim");
+    const retainedKeys = {
+      ...(bike && keySessions?.longRide && { longRide: keySessions.longRide }),
+      ...(swim && keySessions?.longestSwimMetres && { longestSwimMetres: keySessions.longestSwimMetres }),
+    };
     const weekly = priorWeeks?.filter(({ modality }) =>
       !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality));
     const protect = priorProtection?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
@@ -93,7 +99,10 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       targets,
       ...(weekly?.length && { weekly }),
       ...(protect && protect.length > 0 ? { protect } : {}),
-      ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && longRide !== undefined ? { longRide } : {}),
+      ...(bike && longRide !== undefined && { longRide }),
+      ...(swim && longestSwimMetres !== undefined && { longestSwimMetres }),
+      ...(swim && swimOrigin && { swimOrigin }),
+      ...(Object.keys(retainedKeys).length && { keySessions: retainedKeys }),
     };
   });
   const memory = intakeToLedger(told, today);

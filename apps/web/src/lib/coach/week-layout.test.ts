@@ -759,7 +759,8 @@ describe("what the coach is given of the week", () => {
 
   it("is the plan's week by modality with its kind, the seven days and the first that can hold a session, and the events with the days to each", () => {
     const week = trainingOf(weekLayoutBrief(input));
-    expect(week.plan).toEqual({ kind: "build", minutes: { strength: 125, run: 90, hyrox: 5, swim: 80 }, total: 300 });
+    expect(week.plan).toEqual({ kind: "build", minutes: { strength: 125, run: 90, hyrox: 5, swim: 80 }, total: 300,
+      longestSwimMetres: 1500, longestSwimBasis: "projection" });
     expect(week.days).toHaveLength(7);
     expect(week.days[0]).toEqual({ day: "Mon", date: WEEK });
     expect(week.firstDay).toBe("Mon");

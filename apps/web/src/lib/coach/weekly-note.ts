@@ -1,4 +1,5 @@
 import type { Revision } from "./accepted-roadmap";
+import { keySessionBrief } from "./roadmap-candidate";
 import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
 import { EXERCISE_AUTHORITY_RULE, PRACTICE_REVIEW } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
@@ -180,6 +181,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
+  const keySessions = keySessionBrief(head);
+  const previousKeys = keySessionBrief(before);
   const end = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
@@ -253,7 +256,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
           const earlier = before.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
           const sunday = addDaysToYmd(week.weekStart, 6);
           return { weekStart: week.weekStart, until: end && end < sunday ? end : sunday, kind: week.kind, ...(week.race ? { event: true } : {}), ...optionalForWeek(head.intents, week.weekStart),
-            minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
+            minutes: minutesOf(week.minutes), total: week.total, ...keySessions.get(week.weekStart),
+            ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...previousKeys.get(week.weekStart), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
         }),
         season: {
           ...(goals.length ? { goalOutlook: goals, simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start),
