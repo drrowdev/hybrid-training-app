@@ -14,7 +14,9 @@ import { RECORD_WEEKS } from "@/lib/coach/overview-model";
 import { coachPageOf, firstOfNextMonth } from "@/lib/coach/page-model";
 import { scheduledFailure } from "@/lib/coach/scheduled-outcome";
 import { reviewStatus } from "@/lib/coach/review-jobs";
-import { readPreservedWeek, readRecord } from "@/lib/coach/record-reader";
+import { readCoachCalendar, readRecord } from "@/lib/coach/record-reader";
+import { preservedWeek } from "@/lib/coach/week-write";
+import { swimAvailability, swimTimeFits } from "@/lib/coach/swim-availability";
 import { seasonPageOf } from "@/lib/coach/season-page";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
@@ -130,7 +132,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
         const [facts, layouts, calendar] = await Promise.all([
           readRecord(supabase, user.id, from, new Date()).catch(() => null),
           replies.weekProposals(`${from}T00:00:00.000Z`, 80).catch(() => { console.error(JSON.stringify({ event: "coach_overview_layouts_failed" })); return []; }),
-          swimWritable && pending ? readPreservedWeek(supabase, user.id, pending.weekStart, today, profile?.timezone ?? "UTC")
+          swimWritable && pending ? readCoachCalendar(supabase, user.id, profile?.timezone ?? "UTC")
             .catch(() => { console.error(JSON.stringify({ event: "coach_calendar_read_failed" })); return null; }) : undefined,
         ]);
         const running = swimPlans.error ? null : ((swimPlans.data ?? []).find((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today) ?? null);
@@ -140,7 +142,12 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
         });
         const record = facts ? { raw: facts.raw, sessions: fusedSessionsWithSources(facts.raw, watchRulesFromIntake(state.intake)) } : null;
         // With incomplete overview data, leave the fresh budget check to approval.
-        const pendingRecord = pending && record && calendar !== null ? { ...completedWeek(record.sessions, pending.weekStart, today), calendar } : undefined;
+        const pendingRecord = pending && record && calendar !== null ? {
+          ...completedWeek(record.sessions, pending.weekStart, today),
+          calendar: calendar && preservedWeek(calendar, pending.weekStart, today),
+          available: pending.swimProposalId && swimWritable
+            ? swimAvailability(state.intake, calendar ?? {}, today, record.sessions, pending.weekStart) : undefined,
+        } : undefined;
         return { record, layouts, page, pendingRecord };
       })()
     : undefined;
@@ -168,6 +175,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout, status) => !state?.roadmap || layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog, injuryTriggers,
       status === "pending" && layout.weekStart === pending?.weekStart ? overview?.pendingRecord : undefined),
+    swimFits: (plan) => swimTimeFits(overview?.pendingRecord?.available, plan),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
     movementName: (slug) => names.get(slug),
     toldRuns: state ? toldRunsOf(state.intake) : [],

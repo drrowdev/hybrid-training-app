@@ -35,6 +35,7 @@ import type { SwimFactsWriter } from "./swim-facts-writer";
 import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
 import { limitOn, unavailableOn } from "./limits";
 import { activeSwimsFit } from "./swim-plan";
+import { swimAvailability, swimTimeFits } from "./swim-availability";
 import { completedWeek, runOverlaps } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { preservedWeek, type WeekPreflight, type WeekWriteConfirm, type WeekWriter } from "./week-write";
@@ -880,7 +881,7 @@ async function applyWeek(deps: ApplyDeps, proposal: StoredWeekProposal, confirm?
       const ready = await deps.weeks.preflight(args);
       if (ready.status !== "ready") return interrupted(ready);
       reviewed = ready.reviewed;
-      const accepted = await applySwim(deps, swim);
+      const accepted = await applySwim(deps, swim, { raw: read.payload, sessions, weekStart: proposal.weekStart });
       if (accepted.body.kind === "stale") return stale();
       if (accepted.body.kind !== "applied") return accepted;
       await deps.replies.keepWeekWrite(proposal.id, "partial");
@@ -911,7 +912,8 @@ async function applyWeek(deps: ApplyDeps, proposal: StoredWeekProposal, confirm?
  * while its first day has not gone (the module takes a start of today or later), the generator that wrote its preview is the module's now, and the season and what the athlete has told the coach are as they were when it was proposed (their words about how they swim are what it rests on);
  * and only if the module's preview of it is still the one they were shown. Otherwise it is stale and the plan is asked for again. A set of questions is answered by the athlete and is not applied.
  */
-async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; swims?: SwimWriter }, proposal: StoredSwimProposal): Promise<ReplyRequest> {
+async function applySwim(deps: ApplyDeps, proposal: StoredSwimProposal,
+  linked?: { raw: Record<string, unknown>; sessions: ReturnType<typeof fusedSessionsWithSources>; weekStart: string }): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   if (!proposal.plan) return reply(200, "blocked", { reason: "This is a question, not a plan." });
   const state = await deps.store.state();
@@ -930,6 +932,14 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
     return reply(200, "blocked", { reason: "Accept the new plan after your current swim plan ends." });
   }
   if (!deps.swims) return reply(503, "not_set_up");
+  if (maxWeeklyMinutesFromIntake(state.intake) !== undefined) {
+    const read = linked ? { ok: true, payload: linked.raw } as const : await deps.readExport();
+    if (!read.ok) return reply(503, "failed", { code: "export" });
+    const today = deps.today ?? exportDay(read.payload);
+    if (!today) return reply(503, "failed", { code: "export" });
+    const sessions = linked?.sessions ?? fusedSessionsWithSources(read.payload, watchRulesFromIntake(state.intake));
+    if (!swimTimeFits(swimAvailability(state.intake, read.payload, today, sessions, linked?.weekStart), proposal.plan)) return stale();
+  }
   const written = await deps.swims.write({ proposalId: proposal.id, plan: proposal.plan });
   if (written.status === "off") return reply(503, "not_set_up");
   if (written.status === "failed") return reply(503, "failed", { code: "not_written" });

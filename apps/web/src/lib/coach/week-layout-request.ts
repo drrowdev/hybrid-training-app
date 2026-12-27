@@ -33,6 +33,7 @@ import { catalogLines } from "./session-parts";
 import { strengthLoadingOf } from "./strength-loading";
 import { activeSwimsFit, currentSwimDraft, swimPlanWeek, proposedSwimWeek, swimRevisionOf, usableLinkedSwim, withSwimPlan } from "./swim-plan";
 import { swimAskAnswered } from "./swim-ask";
+import { swimAvailability, swimTimeFits } from "./swim-availability";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
@@ -153,6 +154,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const open = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis);
   const rules = watchRulesFromIntake(state.intake);
   const initialSessions = open.length ? fusedSessionsWithSources(initial, rules) : undefined;
+  const initialAvailability = initialSessions && swimAvailability(state.intake, initial, today, initialSessions, weekStart);
   const initialRecord = initialSessions && { ...completedWeek(initialSessions, weekStart, today),
     calendar: writable ? preservedWeek(initial, weekStart, today) : undefined };
   if (resolution && open.at(-1)?.id !== resolution.id) return { status: 200, body: { kind: "stale" } };
@@ -161,6 +163,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const linked = proposed?.find((swim) => swim.id === entry.swimProposalId);
     return !entry.detail
       || (entry.swimProposalId && !usableLinkedSwim(linked, swimBasis, today))
+      || (linked?.status === "pending" && linked.plan && !swimTimeFits(initialAvailability, linked.plan))
       || (writable && hasUnscheduledSwim(entry.layout, today))
       || (linked?.status !== "pending" && !activeSwimsFit(initial, weekStart, today, entry.layout))
       || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers, initialRecord);
@@ -191,6 +194,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
   }
   const raw = exported.payload;
+  const sessions = raw === initial && initialSessions ? initialSessions : fusedSessionsWithSources(raw, rules);
+  const available = swimAvailability(state.intake, raw, today, sessions, weekStart);
   const decisions = decisionsFor(head.intents, weekStart);
   const noPractice = discretionarySports(decisions);
   for (const decision of decisions) if (decision.metric === "pause") noPractice.add(decision.modality);
@@ -203,6 +208,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     return questions.length ? swimAskAnswered(deps.replies, questions).then((answered) => !answered) : false;
   };
   let standingSwim = pendingSwim(proposed ?? []);
+  if (standingSwim?.plan && !swimTimeFits(available, standingSwim.plan)) {
+    if (resolution) return { status: 200, body: { kind: "stale" } };
+    await deps.replies.decide(standingSwim.id, "stale");
+    standingSwim = undefined;
+  }
   const reviseSwim = needsSwims && swimRevisionOf(state.roadmap.roadmap, raw, weekStart, today, state.intake);
   if (reviseSwim || (!swimPlan && needsSwims && !noPractice.has("swim"))) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
@@ -211,7 +221,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       const result = await swimPlanRequest({
         ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
         readExport: async () => ({ ok: true, payload: raw }),
-        deadline, ...(deps.scheduled ? { scheduled: { weekStart, garminEndsOn } } : {}),
+        deadline, rewritingWeek: weekStart, ...(deps.scheduled ? { scheduled: { weekStart, garminEndsOn } } : {}),
         ...(deps.timezone ? { timezone: deps.timezone } : {}),
         ...(deps.ask ? { ask: deps.ask } : {}),
       });
@@ -257,7 +267,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const resolved = resolution && standing ? resolveMovements(standing.layout, resolution.choices, catalog, raw, athlete.avoid) : undefined;
   if (resolution && !resolved) return blocked("Choose an available exercise for each movement.");
   if (resolved) catalog = resolved.catalog;
-  const sessions = raw === initial && initialSessions ? initialSessions : fusedSessionsWithSources(raw, rules);
   // The athlete's sessions from the watch and the app, which the week is read against what coaches do (`plan-guidelines.ts`): both the coach and the checks have the same record.
   const history: HistorySession[] = sessions.map(({ day, modality, minutes }) => ({ day, modality, minutes }));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);

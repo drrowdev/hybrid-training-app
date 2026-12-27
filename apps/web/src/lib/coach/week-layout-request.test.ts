@@ -8,7 +8,8 @@ import { coachStore } from "./coach-store";
 import { resultsOf } from "./activity-result";
 import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
-import { readPreservedWeek } from "./record-reader";
+import { readCoachCalendar } from "./record-reader";
+import { preservedWeek } from "./week-write";
 import { completedWeek } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { basisOf } from "./reply";
@@ -1469,7 +1470,7 @@ describe("laying out the coming week on request", () => {
         training_blocks: [{ ...block, user_id: A }], planned_sessions: [{ ...planned, user_id: A }],
         sessions: status === "started" ? [{ user_id: A, id: "ridden", completed_at: null }] : [],
       });
-      const calendar = await readPreservedWeek(client, A, WEEK, today, "UTC");
+      const calendar = preservedWeek((await readCoachCalendar(client, A, "UTC"))!, WEEK, today);
       expect(calendar?.kept).toEqual(week.alreadyScheduled ?? []);
       const pageRecord = { ...completedWeek(fusedSessionsWithSources(record), WEEK, today), calendar };
       expect(layoutFits(proposal!.layout, headOf(accepted.roadmap), budget, today, seedCatalog(), [], pageRecord)).toBe(true);

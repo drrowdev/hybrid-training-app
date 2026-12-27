@@ -1072,6 +1072,15 @@ describe("the coach's swimming plan, on the page", () => {
     const both = (swimProposals: StoredSwimProposal[], weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) => page(swimProposals, { conversation: { replies: [], proposals: [], nothings: [], swimProposals, weekProposals }, ...over });
     const swimOf = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { week: WeekLayoutView } | undefined)?.week.swim;
 
+    it("offers replanning for an overbooked future swim week without invalidating an imported course", async () => {
+      const swim = await plan;
+      const over = { swimFits: () => false };
+      const pending = both([proposal({ plan: swim })], [laid()], over);
+      expect(swimOf(pending)).toBeUndefined();
+      expect(pending.canPlan).toBe(true);
+      expect(swimOf(both([proposal({ plan: swim, status: "approved" })], [laid()], over))).toMatchObject({ status: "accepted" });
+    });
+
     it("is shown in the week's card, to look at while it is to be accepted with the week and as accepted once it was, and is no card of its own", async () => {
       const swim = await plan;
       const pending = both([proposal({ plan: swim })], [laid()]);

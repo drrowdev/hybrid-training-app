@@ -138,6 +138,7 @@ export type CoachPageInput = {
   basis?: string | null;
   /** Whether a layout of a week still holds what the athlete has told the coach since it was made (`layoutFits`); every layout holds when this is not given. */
   weekFits?: (layout: WeekLayout, status: StoredWeekProposal["status"]) => boolean;
+  swimFits?: (plan: NonNullable<StoredSwimProposal["plan"]>) => boolean;
   /** Where a swim the swimming plan sets in a layout meets what they have told the coach since it was made (`layoutConflicts`): said beside the layout's own warnings; none when this is not given. */
   weekConflicts?: (layout: WeekLayout) => string[];
   /** The athlete has a swimming plan that has not ended: the coach does not propose another. */
@@ -468,9 +469,13 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const fits = input.weekFits ?? (() => true);
   const swimProposals = input.conversation?.swimProposals ?? [];
   const swimFor = (entry: StoredWeekProposal) => swimProposals.find((proposal) => proposal.id === entry.swimProposalId);
-  const needsSwimReplan = (entry: StoredWeekProposal): boolean =>
-    (input.swimWritable === true && hasUnscheduledSwim(entry.layout, input.today))
-    || (!!entry.swimProposalId && !usableLinkedSwim(swimFor(entry), input.basis ?? null, input.today));
+  const needsSwimReplan = (entry: StoredWeekProposal): boolean => {
+    if (input.swimWritable === true && hasUnscheduledSwim(entry.layout, input.today)) return true;
+    if (!entry.swimProposalId) return false;
+    const swim = swimFor(entry);
+    return !usableLinkedSwim(swim, input.basis ?? null, input.today)
+      || (swim?.status === "pending" && !!swim.plan && input.swimFits?.(swim.plan) === false);
+  };
   const since = (input.conversation?.weekProposals ?? []).filter((entry) => entry.status !== "superseded" && (!newest || entry.createdAt >= newest.createdAt));
   const laidFor = since.at(-1)?.weekStart;
   const forWeek = since.filter((entry) => entry.weekStart === laidFor);

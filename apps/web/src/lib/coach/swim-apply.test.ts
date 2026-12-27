@@ -14,14 +14,15 @@ const A = "user-a";
 const START = "2027-01-18";
 const basis = basisOf(headOf(roadmap.roadmap).id, intake);
 
-async function setup(options: { written?: SwimWritten; plan?: Parameters<typeof storedSwimPlan>[0]; ask?: string[]; basis?: string } = {}) {
+async function setup(options: { written?: SwimWritten; plan?: Parameters<typeof storedSwimPlan>[0]; ask?: string[]; basis?: string; told?: typeof intake } = {}) {
   const fake = fakeClient();
   const store = coachStore(fake.client, A);
-  await store.saveState({ intake, roadmap, shared: true });
+  const told = options.told ?? intake;
+  await store.saveState({ intake: told, roadmap, shared: true });
   const replies = replyStore(fake.client, fake.client, A);
   const kept = options.ask
     ? await replies.keepSwim({ basis: options.basis ?? basis, ask: options.ask, costUsd: 0.01 })
-    : await replies.keepSwim({ basis: options.basis ?? basis, plan: await storedSwimPlan(options.plan), costUsd: 0.01 });
+    : await replies.keepSwim({ basis: options.basis ?? basisOf(headOf(roadmap.roadmap).id, told), plan: await storedSwimPlan(options.plan), costUsd: 0.01 });
   const write = vi.fn<SwimWriter["write"]>(async () => options.written ?? { status: "written", swims: 6 });
   const deps: ApplyDeps = { store, replies, readExport: async () => ({ ok: true, payload: raw }), swims: { write }, today: "2027-01-17" };
   const statusOf = async () => (await replies.swimProposal(kept.proposalId))!.status;
@@ -29,6 +30,29 @@ async function setup(options: { written?: SwimWritten; plan?: Parameters<typeof 
 }
 
 describe("accepting a swimming plan the coach proposed", () => {
+  it.each([120, 150])("DC-K4/SW9: rechecks completed training and counts overlapping bookings once at %i min", async (maxWeeklyMinutes) => {
+    const told = { ...intake, availability: { maxWeeklyMinutes }, commitments: [
+      { modality: "bike", minutesPerWeek: 45, held: true, provenance: "reported" },
+      { modality: "swim", minutesPerWeek: 90, held: true, provenance: "reported" },
+    ] };
+    const { deps, proposalId, write } = await setup({ told });
+    const payload = { ...raw, exported_at: `${START}T19:00:00Z`,
+      garmin_activities: [{ garmin_activity_id: 12345, started_at: `${START}T08:00:00Z`, sport: "cycling", duration_s: 3600 }] };
+    const readExport = vi.fn(async () => ({ ok: true as const, payload }));
+    const applied = await applyRequest({ ...deps, today: START, readExport }, { proposalId });
+    expect(readExport).toHaveBeenCalledOnce();
+    expect(applied.body.kind).toBe(maxWeeklyMinutes === 150 ? "applied" : "stale");
+    expect(write).toHaveBeenCalledTimes(maxWeeklyMinutes === 150 ? 1 : 0);
+  });
+
+  it("leaves a budgeted plan pending if the log cannot be read", async () => {
+    const { deps, proposalId, write, statusOf } = await setup({ told: { ...intake, availability: { maxWeeklyMinutes: 150 } } });
+    expect(await applyRequest({ ...deps, readExport: async () => ({ ok: false }) }, { proposalId }))
+      .toMatchObject({ status: 503, body: { kind: "failed", code: "export" } });
+    expect(await statusOf()).toBe("pending");
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("writes it with the swimming module, once, and marks it accepted, saying how many swims were written", async () => {
     const { deps, write, proposalId, statusOf } = await setup();
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 }, undoable: true } });

@@ -5,7 +5,7 @@ import { parseSwimCourseFile } from "../swim/course-file";
 import { planPrivateSwimCourse } from "../swim/course-planning";
 import { parseSetupForm } from "../swim/forms";
 import { headOf } from "./accepted-roadmap";
-import { weekToRows } from "./coach-program";
+import { COACH_PROGRAM_ID, weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { acceptedVsLived } from "./layout-lived";
@@ -112,6 +112,73 @@ const compile = (form: FormData) => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("setting up a swimming plan on request", () => {
+  const variableCourse = async (maxWeeklyMinutes: number) => setup({
+    intake: { ...said(...KNOWN), availability: { maxWeeklyMinutes } },
+    reply: async () => result(JSON.stringify(plan({ weekdays: undefined, weekdaysByWeek: [[2], [2, 5], [2, 5]] }))),
+    block: async (body) => {
+      const draft = JSON.parse(blockFor(body).text);
+      const mainMetres = [700, 1000, 1000, 1200, 1225];
+      for (const week of draft.weeks) for (const workout of week.workouts) {
+        const item = workout.sections[1].items[0];
+        item.distanceMetres = 25;
+        item.repeats = mainMetres.shift()! / 25;
+      }
+      return result(JSON.stringify(draft));
+    },
+  });
+
+  it.each([60, 120])("DC-K4/SW9: fits compiled visits in every week of a %i-minute budget, not only the linked week", async (limit) => {
+    const run = await variableCourse(limit);
+    const made = await swimPlanRequest(run.deps);
+    expect(run.swimOf().skeleton).toEqual(expect.arrayContaining([expect.objectContaining({ availableSwimMinutes: limit })]));
+    expect(run.blockSwimOf().week).toMatchObject(Array(3).fill({ availableSwimMinutes: limit }));
+    if (limit === 60) {
+      expect(made.body.kind).toBe("refused");
+      expect(run.blockCalls[1]?.task).toContain("2027-02-01");
+      expect(proposals(run.tables)).toHaveLength(0);
+    } else {
+      expect(made.body.kind).toBe("made");
+      expect(itemOf(run.tables).plan!.preview.weeks.map(({ swims }) =>
+        swims.reduce((sum, swim) => sum + swim.minutes!, 0))).toEqual([27, 70, 81]);
+    }
+  });
+
+  it("DC-K4: repairs an unpaced overbooking before asking for sets, without cutting the Coach's visits", async () => {
+    const run = await setup({ intake: { ...statedPool(25, "2027-01-10"), availability: { maxWeeklyMinutes: 60 } },
+      export: { ...raw, garmin_activities: (raw.garmin_activities as Record<string, unknown>[]).filter((entry) => entry.sport !== "lap_swimming") } });
+    let attempts = 0;
+    run.answer(async () => result(JSON.stringify(plan({ sessionMinutes: ++attempts === 1 ? 45 : 30 }))));
+    expect((await swimPlanRequest(run.deps)).body).toEqual({ kind: "made" });
+    expect(attempts).toBe(2);
+    expect(itemOf(run.tables).plan!.sessionMinutes).toBe(30);
+    expect(itemOf(run.tables).plan!.preview.weeks.map((week) => week.swims.length)).toEqual([2, 2, 2]);
+  });
+
+  it.each([39, 40])("DC-K4/SW9: rechecks an untouched future %i-minute booking before either linked write", async (minutes) => {
+    const run = await variableCourse(120);
+    expect((await swimPlanRequest(run.deps)).body.kind).toBe("made");
+    const ride = { modality: "bike", title: "Ride", minutes: 30, intensity: "easy",
+      parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: 1800 }] }] };
+    expect((await weekLayoutRequest({ ...run.deps, scheduled: true, env: { ...env, COACH_WRITE_WEEKS: "1" },
+      ask: async () => result(JSON.stringify({ days: { Wed: [ride] }, reasons: [] })) })).body.kind).toBe("made");
+    const [week] = await run.replies.weekProposals("1970-01-01", 1);
+    const [row] = weekToRows(week!.layout, { today: "2027-01-18", catalog: seedCatalog(), weekIndex: 2 }).rows;
+    const block = { id: "coach", program_id: COACH_PROGRAM_ID, started_on: "2027-01-18", weeks: 3, status: "active" };
+    const booked = { ...row, id: SWIM_PLAN_ID, block_id: block.id, planned_at: null, notes: null, completed_session_id: null, skipped_at: null,
+      prescription: { ...row!.prescription, meta: { coachSession: { modality: "bike", minutes, intensity: "easy" } } } };
+    const payload = { ...pool(2500), training_blocks: [block], planned_sessions: [booked] };
+    const write = vi.fn(async () => ({ status: "written" as const, added: [], notAdded: [] }));
+    const swim = vi.fn(async () => ({ status: "written" as const, swims: 5 }));
+    const readExport = vi.fn(async () => ({ ok: true as const, payload }));
+    const accepted = await applyRequest({ ...run.deps, readExport, today: "2027-01-18", swims: { write: swim },
+      weeks: { preflight: async () => ({ status: "ready" }), write } }, { proposalId: week!.id });
+    expect(accepted.body.kind).toBe(minutes === 39 ? "applied" : "stale");
+    expect(readExport).toHaveBeenCalledOnce();
+    expect(swim).toHaveBeenCalledTimes(minutes === 39 ? 1 : 0);
+    expect(write).toHaveBeenCalledTimes(minutes === 39 ? 1 : 0);
+    expect((await run.replies.swimProposal(week!.swimProposalId!))?.status).toBe(minutes === 39 ? "approved" : "stale");
+  });
+
   it.each([
     { weekdaysByWeek: [[2, 5], [5], [2, 5], []], dates: [["2027-01-19", "2027-01-22"], ["2027-01-29"], ["2027-02-02", "2027-02-05"], []] },
     { weekdaysByWeek: [[0]], dates: [["2027-01-24"]] },

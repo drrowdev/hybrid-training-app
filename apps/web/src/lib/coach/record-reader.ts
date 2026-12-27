@@ -3,13 +3,12 @@ import { ymdToUtc } from "../dates";
 import { fromStrava } from "./training-summary";
 import { watchSessionIdOf } from "./watch-match-run";
 import { COACH_PROGRAM_ID } from "./coach-program";
-import { preservedWeek } from "./week-write";
 
 type Row = Record<string, unknown>;
 
 /** The activity history only includes completed links. A pending rewrite
  * must also account for moved, started and otherwise protected slots. */
-export async function readPreservedWeek(own: SupabaseClient, userId: string, weekStart: string, today: string, timezone: string) {
+export async function readCoachCalendar(own: SupabaseClient, userId: string, timezone: string) {
   const block = await own.from("training_blocks").select("id,program_id,started_on,status")
     .eq("user_id", userId).eq("program_id", COACH_PROGRAM_ID).eq("status", "active").is("deleted_at", null).maybeSingle();
   if (block.error) throw new Error("Cannot read the active Coach program.", { cause: block.error });
@@ -20,7 +19,7 @@ export async function readPreservedWeek(own: SupabaseClient, userId: string, wee
   const started = planned.data.some((row) => row.completed_session_id) ? await own.from("sessions").select("id,completed_at").eq("user_id", userId)
     .is("deleted_at", null).is("completed_at", null) : { data: [], error: null };
   if (started.error) throw new Error("Cannot read the current workouts.", { cause: started.error });
-  return preservedWeek({ profile: { timezone }, training_blocks: [block.data], planned_sessions: planned.data, sessions: started.data }, weekStart, today);
+  return { profile: { timezone }, training_blocks: [block.data], planned_sessions: planned.data, sessions: started.data };
 }
 
 /** At most this many rows of a kind are read of the days in question: a limit on what one read holds, and no limit on what an athlete may have. */

@@ -822,6 +822,22 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
   return { steps };
 }
 
+/** A fixed booking reserves only the part not already covered by logged or scheduled work of that sport. */
+export function weeklyTime(sessions: readonly Pick<LayoutSession, "modality" | "minutes">[],
+  facts: Pick<LayoutFacts, "doneMinutes" | "externalPrograms" | "fixedMinutes">) {
+  const reserved: Partial<Record<Modality, number>> = {};
+  let total = 0;
+  for (const kind of MODALITIES) {
+    const planned = sessions.filter((session) => session.modality === kind).reduce((n, session) => n + session.minutes, 0);
+    const external = facts.externalPrograms?.find((program) => program.modality === kind && program.basis === "stated");
+    const accounted = planned + (facts.doneMinutes?.[kind] ?? 0);
+    const used = Math.max(accounted, external?.minutesPerWeek ?? 0, facts.fixedMinutes?.[kind] ?? 0);
+    reserved[kind] = used - accounted;
+    total += used;
+  }
+  return { total, remainingFor: (kind: Modality, limit: number) => total > limit ? 0 : limit - total + (reserved[kind] ?? 0) };
+}
+
 /**
  * Holds the coach's layout to what the athlete stated and to what can be read at all, and warns, with a note that it has no source, where it is far from the plan's week or its spacing breaks a convention. Refused:
  * a day, kind or hardness that does not exist; minutes outside the supported range; more than six sessions in a day; a session before the athlete's own day; one on a day or of a kind they said they cannot
@@ -915,11 +931,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
   if (facts.statedWeeklyMinutes !== undefined) {
     const sessions = DAYS.flatMap((day, index) =>
       facts.remainingFrom && addDaysToYmd(facts.weekStart, index) < facts.remainingFrom ? [] : (scheduledDays ?? days)[day]);
-    const total = MODALITIES.reduce((sum, kind) => {
-      const planned = sessions.filter((session) => session.modality === kind).reduce((n, session) => n + session.minutes, 0);
-      const external = facts.externalPrograms?.find((program) => program.modality === kind && program.basis === "stated");
-      return sum + Math.max(planned + (facts.doneMinutes?.[kind] ?? 0), external?.minutesPerWeek ?? 0, facts.fixedMinutes?.[kind] ?? 0);
-    }, 0);
+    const { total } = weeklyTime(sessions, facts);
     if (total > facts.statedWeeklyMinutes) reasons.push(`The week totals ${total} min including training already done and external commitments. The athlete has ${facts.statedWeeklyMinutes} min.`);
   }
   if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");

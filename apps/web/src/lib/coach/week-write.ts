@@ -50,8 +50,8 @@ export type WeekWriteDecision =
 export const touched = (row: StoredWeekRow): boolean =>
   row.completed_session_id !== null || row.skipped_at !== null || row.planned_at !== null || (row.notes ?? "").trim() !== "" || prescriptionCarriesUserState(row.prescription);
 
-/** Only a protected slot or program reference can displace a new session. Neither a similar title nor the same sport on a date identifies it. */
-export function preservedWeek(raw: Record<string, unknown>, weekStart: string, today: string) {
+/** Outside the week being rewritten, even untouched program rows stay on the calendar. */
+function calendarWeek(raw: Record<string, unknown>, weekStart: string, today: string, rewriting: boolean) {
   const block = Array.isArray(raw.training_blocks) && raw.training_blocks.find((entry) =>
     entry?.status === "active" && entry.deleted_at == null && entry.program_id === COACH_PROGRAM_ID);
   if (!block || typeof block.started_on !== "string" || !Array.isArray(raw.planned_sessions)) return;
@@ -66,7 +66,7 @@ export function preservedWeek(raw: Record<string, unknown>, weekStart: string, t
   for (const item of raw.planned_sessions) {
     if (item?.block_id !== block.id || item.deleted_at != null) continue;
     const parsed = plannedRow.safeParse(item);
-    if (!parsed.success || !touched(parsed.data)) continue;
+    if (!parsed.success || (rewriting && !touched(parsed.data))) continue;
     const row = parsed.data;
     if (row.week_index === weekIndex) existing.push(row);
     if (row.skipped_at || (row.completed_session_id && !started.has(row.completed_session_id)) || row.role === "rest") continue;
@@ -79,6 +79,18 @@ export function preservedWeek(raw: Record<string, unknown>, weekStart: string, t
     }
   }
   if (!existing.length && !kept.length) return;
+  return { existing, kept, monday, weekIndex };
+}
+
+export function bookedWeek(raw: Record<string, unknown>, weekStart: string, today: string, rewriting: boolean) {
+  return calendarWeek(raw, weekStart, today, rewriting)?.kept.map(({ session }) => session) ?? [];
+}
+
+/** Only a protected slot or program reference can displace a new session. Neither a similar title nor the same sport on a date identifies it. */
+export function preservedWeek(raw: Record<string, unknown>, weekStart: string, today: string) {
+  const calendar = calendarWeek(raw, weekStart, today, true);
+  if (!calendar) return;
+  const { existing, kept, monday, weekIndex } = calendar;
   function remaining(days: WeekLayout["days"], catalog: readonly CatalogMovement[]) {
     const built = weekToRows({ weekStart, days, reasons: [] }, { today, catalog, weekIndex,
       cardioSlug: (kind) => catalog.find((entry) => entry.modality === kind)?.slug });
