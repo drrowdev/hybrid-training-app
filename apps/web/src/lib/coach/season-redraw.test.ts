@@ -29,6 +29,31 @@ const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
 
 describe("drawing the season again for events that changed", () => {
+  it.each(["ride", "hyrox"] as const)("DC-K4: taking over running keeps a past %s in history but out of future phase requirements", async (kind) => {
+    const past = { date: "2027-01-10", kind, name: "Winter event", priority: "B", provenance: "reported" };
+    const ongoing = { date: "2027-01-11", kind: "triathlon", triDistance: "half", name: "Keep practising", goal: true, horizon: true, provenance: "reported" };
+    const future = { date: "2027-04-18", kind: "run", name: "Spring run", priority: "A", provenance: "reported" };
+    const outside = applyTell(intakeOf([future]), { kind: "run-schedule", source: "Club", days: [{ day: "Tue" }] }, AS_OF);
+    const kept = roadmapFor(outside, { externalRuns: true });
+    const history = { ...outside, goals: { events: [past, ongoing, future] } };
+    const prior = headOf(kept.roadmap);
+    const phases = prior.intents.map((phase) => ({ ...phase, targets: { ...phase.targets, run: 55 } }));
+    const ask = asking(JSON.stringify({ id: "handover", phases }));
+    const tells: Tell[] = [{ kind: "run-schedule", days: [{ day: "Tue" }] }];
+    const snapshot = { intake: history, roadmap: kept, shared: true };
+    const read = await readChanges({ raw, state: snapshot, tells, said: "Plan my running.", askRedraw: ask });
+    if (read.status !== "read" || !read.redraw) throw new Error(read.status);
+    expect(sentTo(ask).events.map((event) => event.date)).toEqual([future.date]);
+    expect(sentTo(ask)).toMatchObject({ ongoingGoals: [{ blockThrough: ongoing.date }] });
+    const applied = applyReply({ raw, state: snapshot, tells, basis: read.considered.basis, redraw: read.redraw });
+    if (applied.status !== "ready" || !applied.considered.revised) throw new Error(applied.status);
+    expect(eventsFromIntake(applied.considered.told).map((event) => event.date)).toContain(past.date);
+    const updated = headOf(applied.considered.revised.roadmap);
+    expect(updated.facts.events.map((event) => event.date)).toEqual([ongoing.date, future.date]);
+    expect(updated.facts.externalPrograms).toBeUndefined();
+    expect(updated.skeleton.weeks.at(-1)?.minutes.run).toBe(55);
+  });
+
   it.each(["run", "bike"] as const)("DC-K4: taking over the %s leg of a triathlon keeps each other leg's guide through approval", async (modality) => {
     const date = "2027-04-18";
     const goals = intakeOf([{ name: "Spring tri", date, kind: "triathlon", priority: "A", provenance: "reported" }]);

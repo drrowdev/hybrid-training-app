@@ -310,7 +310,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   if (factsChanged) {
     // More time is not acceptance of more work. A proposal may use it.
     if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts,
-      undefined, { weeks: new Map(plain.weeks.map((week) => [week.weekStart, week])), held: head.facts.held }));
+      undefined, { weeks: new Map(plain.weeks.map((week) => [week.weekStart, week])), facts: head.facts }));
     else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
   }
   const skeleton = withAbsences(plain, unavailable);
@@ -346,7 +346,9 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   if (revising.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${revising.base}, the roadmap is at ${head.id}`] };
   // A revision made weeks into the plan carries on from the week the athlete last lived, as a rebase does.
   const continuing = head.facts.events.some((event) => event.priority !== "C" && event.date >= revising.facts.start);
-  const facts = continuing && revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
+  const current = continuing && revising.facts.externalPrograms?.length
+    ? { ...revising.facts, held: heldForCarry(head.facts, revising.facts) } : revising.facts;
+  const facts = continuing && current.start > head.facts.start ? carriedFacts(current) : current;
   const errors = checkCandidate(revising.candidate, facts, continuing ? head.intents : []);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
   // Reuse the accepted prescription before absences, not a fresh interpolation
@@ -361,19 +363,22 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
     event.priority !== "C" && event.date >= facts.start && !after.events.some((other) =>
       eventKey(other) === eventKey(event) && other.buildTo === event.buildTo && !demandChanged(event, other))).map((event) => event.date);
   const firstChange = [...changedDates(head.facts, facts), ...changedDates(facts, head.facts)].sort()[0];
-  const original = sameConstraints ? {
-    phases: remainingPhases(head, facts.start).filter((phase) => !firstChange || phase.until < firstChange),
+  const original = continuing ? {
+    facts: head.facts,
     weeks: new Map(acceptedWeeks(head).map((week) => [week.weekStart, week])),
-    reconciled: head.reconciled,
+    revision: {
+      phases: sameConstraints ? remainingPhases(head, facts.start).filter((phase) => !firstChange || phase.until < firstChange) : [],
+      reconciled: head.reconciled,
+    },
   } : undefined;
   const intents = revising.candidate.phases.map((phase) => {
-    const prior = original?.phases.find((entry) => entry.from === phase.from && entry.until === phase.until);
+    const prior = original?.revision.phases.find((entry) => entry.from === phase.from && entry.until === phase.until);
     const written = { ...phase };
     if (prior?.swimOrigin && prior.longestSwimMetres === phase.longestSwimMetres) written.swimOrigin = prior.swimOrigin;
     else delete written.swimOrigin;
     return written;
   });
-  const { skeleton: plain, reconciled } = reconcileCandidate({ ...revising.candidate, phases: intents }, facts, undefined, undefined, original);
+  const { skeleton: plain, reconciled } = reconcileCandidate({ ...revising.candidate, phases: intents }, facts, undefined, original);
   const { doses, dropped } = readDoses(revising.candidate.doses, facts);
   const unavailable = byDate(revising.unavailable);
   const skeleton = withAbsences(plain, unavailable);
@@ -420,7 +425,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
   const accepted = new Map(acceptedWeeks(head).map((week) => [week.weekStart, week]));
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, { weeks: accepted, held: head.facts.held });
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, { weeks: accepted, facts: head.facts });
   const missing = plain.weeks.find((week) => !accepted.has(week.weekStart));
   if (missing) return { committed: false, reason: "needs-candidate", detail: [`No accepted week for ${missing.weekStart}.`] };
   // Carry the reasons for retained compromises too. A new constraint has

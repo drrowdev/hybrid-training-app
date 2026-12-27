@@ -4,7 +4,7 @@ import { resultEvidence, resultsOf, type ActivityResult } from "./activity-resul
 import { eventBrief, eventLegs, isOngoingGoal, relevantFrom, type TrainingEvent } from "./events";
 import type { Figure } from "./figure";
 import type { PhaseIntent } from "./roadmap-candidate";
-import { stableId } from "./roadmap-candidate";
+import { stableId, validRaceFocus } from "./roadmap-candidate";
 import { EVENT_SOON_DAYS } from "./week-read";
 import { performanceDecision, RACE_FORMAT, type PerformanceContext } from "./performance";
 
@@ -229,7 +229,7 @@ export function bindRaceFocus(phases: PhaseIntent[], reviews: RacePlanning): boo
   for (const phase of phases) {
     const focus = phase.raceFocus;
     if (focus === undefined) continue;
-    if (!focus || typeof focus.why !== "string" || !focus.why.trim() || focus.why.length > 300) return false;
+    if (!validRaceFocus(focus)) return false;
     const race = reviews.find((entry) => "source" in entry && entry.source === focus.source);
     if (!race || !("decision" in race) || (race.decision !== "act" && !(race.decision === "monitor" && race.answer))) return false;
     phase.raceFocus = { source: focus.source, why: focus.why, ...(race.answer ? { quote: race.answer.quote } : {}) };

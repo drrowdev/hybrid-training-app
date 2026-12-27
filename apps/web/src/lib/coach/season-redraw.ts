@@ -15,7 +15,7 @@ import { prepareModelPayload } from "./outbound";
 import { correctionCause, RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { demandChanged, eventIdOf, eventLegs, eventsFromIntake } from "./events";
-import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
+import { planDates, readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
 import { phasesOf, seasonContext } from "./season-state";
@@ -65,7 +65,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   }
   const facts = correctedPlanningFacts(season.facts(roadmapFactsOf(built, { externalRuns })), raw, told);
   const racing = facts.events.filter((event) => event.priority !== "C");
-  const lastEvent = racing.map((event) => event.date).sort().at(-1);
+  const lastEvent = planDates(facts).at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
   // A dose follows its event, found by id and not by day: an event that moved keeps what the coach said it asks, on its new day, and one that is gone keeps none. A dose kept before ids is for the event that was on its day in the season as it stood.
   const priorEvents = eventsFromIntake(state.intake);

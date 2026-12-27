@@ -22,7 +22,7 @@ import type { Skeleton } from "./progression-skeleton";
 import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, workloadFigures, type Figure } from "./figure";
 import { KIND_WORD } from "./week-words";
 import { sayingsOf } from "./season-state";
-import { weeklyAllocations, writerPhase, type EventDose, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { planDates, weeklyAllocations, writerPhase, type EventDose, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
 import { detailPhases, HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
@@ -140,12 +140,12 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     training.push(logged, { metric: `planned${i}`, value: week.plannedTotal, unit: "min", period: week.weekStart, basis: "derived",
       premise: "accepted week", phrase: `${week.plannedTotal} minutes planned for the week of ${week.weekStart}` });
   });
-  const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  const last = planDates(facts).at(-1);
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   const gap = currentInterruption(facts.recent, facts.returning);
   const window = planningWindow(facts.start, input.acceptedWeeks?.weeks ?? []);
   const continuing = facts.events.filter((event) => isOngoingGoal(event) && event.date < facts.start);
-  const events = facts.events.filter((event) => !continuing.includes(event));
+  const events = facts.events.filter((event) => event.date >= facts.start);
   const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history, window.detailUntil) : [];
   return {
     kind: "roadmap",
@@ -160,7 +160,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         today: input.today,
         start: facts.start,
         planningWindow: { ...planningHorizon(facts.start), blocks: window.blocks },
-        ...(last ? { weeks: weeksBetween(facts.start, mondayOf(last.date)) + 1, lastEvent: last.date } : {}),
+        ...(last ? { weeks: weeksBetween(facts.start, mondayOf(last)) + 1, lastEvent: last } : {}),
         ...(continuing.length ? { ongoingGoals: continuing.map(ongoingGoalBrief) } : {}),
         events: events.map((event) => ({
           date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority, ...(event.buildTo !== undefined ? { buildTo: event.buildTo } : {}),

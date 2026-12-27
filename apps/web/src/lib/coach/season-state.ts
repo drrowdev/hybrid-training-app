@@ -69,8 +69,10 @@ export function riseWarnings(now: Revision, options: { before?: Revision; until:
 export function seasonContext(head: Revision, today: string) {
   const fresh = seasonOver(head, today);
   const start = fresh ? weekAheadStart(today) : head.facts.start;
-  const events = (rows: RoadmapFacts["events"]) => fresh ? rows.filter((event) => relevantFrom(event, today) && relevantFrom(event, start)) : rows;
-  return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => fresh ? { ...now, start, events: events(now.events) } : redrawFacts(now, head.facts) };
+  const events = (rows: RoadmapFacts["events"]) => rows.filter((event) => relevantFrom(event, start) && (!fresh || relevantFrom(event, today)));
+  return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => ({
+    ...(fresh ? now : redrawFacts(now, head.facts)), start, events: events(now.events),
+  }) };
 }
 
 export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts => ({

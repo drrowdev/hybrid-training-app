@@ -28,7 +28,7 @@ import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { correctionCause, detailedDifferences, eventProgressionGaps, improvesPlan, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
-import { hasSwimProgression, PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { hasSwimProgression, planDates, PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme, type CommitmentDraft } from "./roadmap-ask";
 import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repair";
 import { reviewRevision } from "./revision-review";
@@ -269,7 +269,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   if (!today) return { status: "stopped", reason: "no_date" };
   const head = headOf(state.roadmap.roadmap);
   const facts = correctedPlanningFacts(head.facts, raw, state.intake);
-  const lastEvent = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
+  const lastEvent = planDates(facts).at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
 
   const externalRuns = isExternallyProgrammed(state.intake, "run");

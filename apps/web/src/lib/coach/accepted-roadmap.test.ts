@@ -1407,6 +1407,18 @@ describe("within-phase allocations", () => {
   };
   const weeks = (plan: RoadmapCandidate) => headOf(accepted(acceptCandidate(plan, context({}, facts))).roadmap).skeleton.weeks;
 
+  it("DC-K4: earlier results need no phase or dose, but a race on the first day still counts", () => {
+    const past = { date: "2027-01-17", priority: "A" as const, kind: "run" as const };
+    const today = { ...past, date: start };
+    const mixed = { ...facts, events: [past, today, ...facts.events] };
+    const plan = proposal(250);
+    expect(checkCandidate(plan, mixed)).toEqual([]);
+    expect(reconcileCandidate(plan, mixed).skeleton.weeks[0]?.race).toBe(true);
+    const doses = [past, today].map(({ date }) => ({ event: date, modality: "run", basis: "assumed", minimum: {}, recommended: {}, why: "Race practice." }));
+    expect(readDoses(doses, mixed).doses.map((dose) => dose.event)).toEqual([start]);
+    expect(checkCandidate(plan, { ...facts, events: [past] })).not.toEqual([]);
+  });
+
   it("DC-K4: a nonlinear shape with a mid-phase rest and an exact duration changes only the specified weeks", () => {
     const ordinary = weeks(proposal(325));
     const varied = weeks(proposal([237, null, 0, 325]));
@@ -1462,6 +1474,35 @@ describe("within-phase allocations", () => {
     expect(head.skeleton.weeks[2]!.minutes.bike).toBe(0);
     expect(head.plain.weeks[2]!.minutes.bike).toBeGreaterThan(0);
     expect(checkCandidate(wave, { ...facts, externalPrograms: [{ modality: "bike", basis: "stated" }] }).join()).toContain("allocates weekly bike");
+  });
+
+  it.each([["run", 87, 90], ["swim", 43, 40]] as const)("DC-K4: preserve each accepted %s slot, not a rounded estimate, on patch and roll", (modality, estimate, booked) => {
+    const external = (minutes: number, basis: "measured" | "stated"): RoadmapFacts => ({
+      ...facts, held: { [modality]: minutes }, externalPrograms: [{ modality, basis, minutesPerWeek: minutes }],
+    });
+    const planned = { ...block, targets: { bike: 250 }, longestSwimMetres: modality === "swim" ? undefined : 1600 };
+    const initial = accepted(acceptCandidate({ id: "reserved", phases: [planned] }, context({}, external(booked, "measured")))).roadmap;
+    const before = headOf(initial);
+    // An older season can hold an estimate different from its accepted slots.
+    before.facts = external(estimate, "measured");
+    const revised = reviseRoadmap(initial, { id: "bike-change", base: before.id, at: start, unavailable: [],
+      facts: external(estimate + 6, "measured"), candidate: { id: "more", phases: [{ ...planned, targets: { bike: 300 } }] } });
+    if (!revised.committed) throw new Error(revised.detail.join());
+    expect(headOf(revised.roadmap).skeleton.weeks.every((week) => week.minutes[modality] === booked)).toBe(true);
+    expect(headOf(revised.roadmap).skeleton.weeks.at(-1)?.minutes.bike).toBe(300);
+    for (const date of [start, "2027-01-25"]) {
+      const change = (minutes: number, basis: "measured" | "stated") => {
+        const next = patchRoadmap(initial, { id: "refresh", base: before.id, at: date, unavailable: [],
+          facts: { ...external(minutes, basis), start: date } });
+        if (!next.committed) throw new Error(next.detail.join());
+        return headOf(next.roadmap);
+      };
+      const carried = change(estimate + 6, "measured");
+      expect(weekChanges(before.skeleton, carried.skeleton, date)).toEqual([]);
+      expect(carried.facts.externalPrograms?.[0]?.minutesPerWeek).toBe(estimate + 6);
+      expect(change(estimate, "stated").skeleton.weeks.every((week) => week.minutes[modality] === estimate)).toBe(true);
+      expect(change(estimate - 1, "stated").skeleton.weeks.every((week) => week.minutes[modality] === estimate - 1)).toBe(true);
+    }
   });
 
   it("held out: updated measurements of outside training inform review but only a stated change takes time from other sports", () => {
