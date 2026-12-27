@@ -230,7 +230,11 @@ export const weekLayout = (held = false, swimPlan = false): WeekLayout => ({
     }],
     Tue: [
       swimPlan ? PLAN_SWIM : { modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", steps: ["200 m easy, any stroke", "6 × 50 m drills, 20 s rest", "4 × 100 m steady, 15 s rest", "200 m easy"] },
-      { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", steps: ["Hip openers, 2 min each side", "Thoracic rotations, 10 each side", "Calves and ankles, 2 min each side"] },
+      { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", parts: [
+        { kind: "movement", slug: "glute-bridge", sets: 3, reps: 10 },
+        { kind: "movement", slug: "bird-dog", sets: 3, reps: "6/side" },
+        { kind: "movement", slug: "side-plank", sets: 4, seconds: 30, notes: "Alternate sides." },
+      ] },
     ],
     Wed: [{
       modality: "run", title: held ? "Run" : "Steady run", minutes: 45, intensity: "moderate",
@@ -274,6 +278,7 @@ export const weekLastDone: LastDoneMap = {
 };
 
 const MOVEMENT_NAMES: Record<string, string> = {
+  "glute-bridge": "Glute bridge", "bird-dog": "Bird dog", "side-plank": "Side plank",
   "bench-press-flat": "Bench press", "bench-press-incline": "Incline bench press", "pull-up-overhand": "Pull-up", "lateral-raise-db": "Dumbbell lateral raise", "face-pull": "Face pull",
   "back-squat-high-bar": "High-bar back squat", "hip-thrust-bb": "Barbell hip thrust", "walking-lunge-db": "Dumbbell walking lunge", "calf-raise-standing": "Standing calf raise",
   "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg", "bike-outdoor-easy": "Outdoor Bike \u2014 Easy", "run-easy-z2": "Easy run",

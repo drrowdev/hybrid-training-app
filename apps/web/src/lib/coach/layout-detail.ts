@@ -1,17 +1,17 @@
-import { isSystemLoadMovementSlug } from "@hta/domain";
+import { authoredRange, isSystemLoadMovementSlug } from "@hta/domain";
+import { MAX_WORKOUT_ITEMS } from "../planner/authored-warmups";
+import { MAX_WARMUP_SETS } from "../planner/warmups";
+import { KM, METRES, MINUTES, REPS, SECONDS } from "./log-bounds";
 import type { LastDoneMap } from "./last-done";
 import type { CoachPart, PartInterval, PartMovement } from "./session-parts";
 
-/** The most parts a session of a layout may have, and the most stations all its circuits may have between them: what the athlete is shown is a session and not a program, and the layout is kept whole in one row. */
-export const MAX_PARTS = 14;
-export const MAX_STATIONS = 30;
+export const MAX_SETS_OR_ROUNDS = 20;
+export const MAX_CARDIO_REPEATS = 50;
 /** The most lines of what to do a swim, ride, mobility session or run that is not someone else's has. */
 export const MAX_STEPS = 8;
 export const STEP_CHARS = 100;
-export const PART_NOTE_CHARS = 200;
 /** Session and cardio cues can end in a condition for starting or stopping. */
 export const WORKOUT_CUE_CHARS = 500;
-const NAME_CHARS = 60;
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,7 +60,7 @@ const absent = (value: unknown): boolean => value === undefined || value === nul
 const amount = (value: unknown, max: number): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max ? value : null);
 /** Sets or reps: a number of at least one, or the range the app reads ("8-10"). */
 const count = (value: unknown): number | string | null => {
-  if (typeof value === "number") return value >= 1 ? amount(value, 500) : null;
+  if (typeof value === "number") return value >= 1 ? amount(value, REPS.max) : null;
   return typeof value === "string" && value.trim().length <= 12 && RANGE.test(value.trim()) && Number.parseFloat(value.trim()) >= 1 ? value.trim() : null;
 };
 
@@ -105,10 +105,14 @@ function movementOf(raw: unknown, needSets: boolean): PartMovement | string {
   }
   if (!absent(raw["restSeconds"])) { const rest = amount(raw["restSeconds"], 3600); if (rest === null || !Number.isInteger(rest)) return "restSeconds is not a whole number from 0 to 3600"; out.restSeconds = rest; }
   if (!absent(raw["role"])) { if (!(ROLES as readonly unknown[]).includes(raw["role"])) return `role is not one of ${ROLES.join(", ")}`; out.role = raw["role"] as (typeof ROLES)[number]; }
-  if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return "notes is not text"; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
+  if (!absent(raw["notes"])) {
+    if (typeof raw["notes"] !== "string") return "notes is not text";
+    if (raw.notes.trim().length > WORKOUT_CUE_CHARS) return `shorten exercise notes to ${WORKOUT_CUE_CHARS} characters`;
+    if (raw.notes.trim()) out.notes = raw.notes.trim();
+  }
   if (cue) {
     const notes = [cue, out.notes].filter(Boolean).join(". ");
-    if (notes.length > PART_NOTE_CHARS) return "load cue and notes are too long to keep together";
+    if (notes.length > WORKOUT_CUE_CHARS) return "load cue and notes are too long to keep together";
     out.notes = notes;
   }
   return out;
@@ -117,9 +121,11 @@ function movementOf(raw: unknown, needSets: boolean): PartMovement | string {
 function intervalOf(raw: unknown): PartInterval | string {
   if (!isRow(raw) || typeof raw["label"] !== "string" || raw["label"].trim() === "") return "has no label";
   if (!(EFFORTS as readonly unknown[]).includes(raw["effort"])) return `effort is not one of ${EFFORTS.join(", ")}`;
-  const out: PartInterval = { label: clip(raw["label"].trim(), NAME_CHARS), effort: raw["effort"] as PartInterval["effort"] };
-  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return "seconds is not a number from 0 to 36000"; if (seconds > 0) out.seconds = seconds; }
-  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return "metres is not a number from 0 to 100000"; if (metres > 0) out.metres = metres; }
+  const label = raw.label.trim();
+  if (label.length > WORKOUT_CUE_CHARS) return `needs a label of at most ${WORKOUT_CUE_CHARS} characters`;
+  const out: PartInterval = { label, effort: raw["effort"] as PartInterval["effort"] };
+  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], MINUTES.max * 60); if (seconds === null) return `seconds is not a number from 0 to ${MINUTES.max * 60}`; if (seconds > 0) out.seconds = seconds; }
+  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], KM.max * 1000); if (metres === null) return `metres is not a number from 0 to ${KM.max * 1000}`; if (metres > 0) out.metres = metres; }
   return out.seconds === undefined && out.metres === undefined ? "has neither seconds nor metres" : out;
 }
 
@@ -135,21 +141,22 @@ function partOf(raw: unknown): CoachPart | string {
   if (raw["kind"] === "circuit") {
     const rounds = raw["rounds"];
     if (typeof raw["name"] !== "string" || raw["name"].trim() === "") return "circuit has no name";
-    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1 || rounds > 20) return "rounds is not a whole number from 1 to 20";
+    if (raw.name.trim().length > WORKOUT_CUE_CHARS) return `shorten the circuit name to ${WORKOUT_CUE_CHARS} characters`;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1 || rounds > MAX_SETS_OR_ROUNDS) return `rounds is not a whole number from 1 to ${MAX_SETS_OR_ROUNDS}`;
     if (!Array.isArray(raw["movements"]) || raw["movements"].length === 0) return "movements is not a list with a movement in it";
     const movements = raw["movements"].map((station) => movementOf(station, false));
     const problem = firstProblem(movements, "movement");
-    return problem ?? { kind: "circuit", name: clip(raw["name"].trim(), NAME_CHARS), rounds, movements: movements as PartMovement[] };
+    return problem ?? { kind: "circuit", name: raw.name.trim(), rounds, movements: movements as PartMovement[] };
   }
   if (raw["kind"] === "cardio") {
     if (typeof raw["slug"] !== "string" || !SLUG.test(raw["slug"])) return "has no catalog slug";
     if (!(INTENSITIES as readonly unknown[]).includes(raw["intensity"])) return `intensity is not one of ${INTENSITIES.join(", ")}`;
-    if (!Array.isArray(raw["intervals"]) || raw["intervals"].length === 0 || raw["intervals"].length > 20) return "intervals is not a list of 1 to 20";
+    if (!Array.isArray(raw["intervals"]) || raw["intervals"].length === 0) return "cardio needs at least one interval";
     const intervals = raw["intervals"].map(intervalOf);
     const problem = firstProblem(intervals, "interval");
     if (problem) return problem;
     const out: CoachPart = { kind: "cardio", slug: raw["slug"], intensity: raw["intensity"] as "z2", intervals: intervals as PartInterval[] };
-    if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > 50) return "repeats is not a whole number from 1 to 50"; out.repeats = raw["repeats"]; }
+    if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > MAX_CARDIO_REPEATS) return `repeats is not a whole number from 1 to ${MAX_CARDIO_REPEATS}`; out.repeats = raw["repeats"]; }
     if (!absent(raw["notes"])) {
       if (typeof raw["notes"] !== "string") return "notes is not text";
       const notes = raw["notes"].trim();
@@ -161,8 +168,17 @@ function partOf(raw: unknown): CoachPart | string {
   return "kind is not one of movement, circuit, cardio";
 }
 
+function wholeRange(value: string | number, max: number) {
+  try {
+    const range = authoredRange(value, max);
+    return Number.isInteger(range.min) && Number.isInteger(range.max) && range.min >= 1 ? range : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * A session's parts as the layout keeps them: only the fields a part has, each of the kind it must be. Reports the first part that is not in that form, and the caps on parts and stations, and repairs nothing.
+ * A session's parts as the layout keeps them: only the fields a part has, each of the kind it must be. Reports the first part that is not in that form.
  * What is kept is therefore what can be drawn, and no more than what was asked for.
  */
 export function cleanParts(raw: readonly unknown[], fresh = false): { parts: CoachPart[] } | { problem: string } {
@@ -180,12 +196,37 @@ export function cleanParts(raw: readonly unknown[], fresh = false): { parts: Coa
       if (part.kind === "circuit" && part.movements.some((move) => move.sets !== undefined && Number(move.sets) !== 1)) {
         return { problem: `part ${index + 1} uses circuit rounds, not separate sets` };
       }
+      if (doses.some((dose) => dose.seconds !== undefined && !Number.isInteger(dose.seconds))) return { problem: `part ${index + 1} needs whole seconds` };
+      if (part.kind === "cardio") {
+        const metres = part.intervals.reduce((sum, interval) => sum + (interval.metres ?? 0), 0) * (part.repeats ?? 1);
+        if (metres > KM.max * 1000) return { problem: `part ${index + 1} exceeds ${KM.max} km including repeats` };
+      } else {
+        const movements = part.kind === "movement" ? [part] : part.movements;
+        if (movements.some((move) => move.reps !== undefined && !wholeRange(move.reps, REPS.max))) {
+          return { problem: `part ${index + 1} needs 1 to ${REPS.max} whole reps per set` };
+        }
+        if (movements.some((move) => (move.seconds ?? 0) > SECONDS.max ||
+          (move.metres !== undefined && (!Number.isInteger(move.metres) || move.metres > METRES.max)))) {
+          return { problem: `part ${index + 1} needs at most ${SECONDS.max} seconds or ${METRES.max} whole metres per set` };
+        }
+      }
     }
     parts.push(part);
   }
-  if (parts.length > MAX_PARTS) return { problem: `${parts.length} parts, at most ${MAX_PARTS}` };
-  const stations = parts.reduce((sum, part) => sum + (part.kind === "circuit" ? part.movements.length : 0), 0);
-  if (stations > MAX_STATIONS) return { problem: `${stations} circuit movements, at most ${MAX_STATIONS}` };
+  if (fresh) {
+    // The logger indexes expanded sets, not model parts. Reserve space for the user's ramp at issuance.
+    let items = 0;
+    for (const part of withoutLiftRamps(parts)) {
+      if (part.kind === "cardio") items++;
+      else if (part.kind === "circuit") items += part.rounds * part.movements.length;
+      else {
+        const sets = wholeRange(part.sets!, MAX_SETS_OR_ROUNDS);
+        if (!sets) return { problem: `use 1 to ${MAX_SETS_OR_ROUNDS} whole sets for ${part.slug}` };
+        items += sets.max + (part.role === "main" ? MAX_WARMUP_SETS : 0);
+      }
+    }
+    if (items > MAX_WORKOUT_ITEMS) return { problem: `at most ${MAX_WORKOUT_ITEMS} sets and cardio parts including warm-ups` };
+  }
   return { parts };
 }
 

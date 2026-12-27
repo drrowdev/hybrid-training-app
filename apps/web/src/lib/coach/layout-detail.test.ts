@@ -10,14 +10,27 @@ it("DC-R3: preserves per-implement loads in circuits without inferring totals or
   const station = { slug: "farmer-carry-db", metres: 25 };
   const read = (load: string, notes?: string) => cleanParts([{ ...circuit, movements: [{ ...station, load, notes }, station] }], true);
   expect(read("17,5 kg/dumbbell")).toMatchObject({ parts: [{ movements: [{ load: "17,5 kg", notes: expect.stringContaining("per dumbbell") }, station] }] });
-  expect(read("20 kg per hand", "x".repeat(198))).toHaveProperty("problem");
+  expect(read("20 kg per hand", "x".repeat(498))).toHaveProperty("problem");
 });
 
 it("keeps unilateral ranges and rejects ambiguous rep counts and cues that would lose instructions", () => {
   const movement = part("reverse-lunge", "accessory");
   expect(cleanParts([{ ...movement, reps: "8-10 per leg" }])).toMatchObject({ parts: [{ reps: "8-10/leg" }] });
   expect(cleanParts([{ ...movement, reps: "6 or 8 per side" }])).toHaveProperty("problem");
-  expect(cleanParts([{ ...movement, load: "Band-assisted, RIR 2", notes: "x".repeat(200) }])).toHaveProperty("problem");
+  expect(cleanParts([{ ...movement, load: "Band-assisted, RIR 2", notes: "x".repeat(500) }])).toHaveProperty("problem");
+});
+
+it("DC-R3: new exercises fit the set logger without rounding or deleting historical doses", () => {
+  const movement = { kind: "movement", slug: "plank", sets: 1 };
+  for (const dose of [{ seconds: 7201 }, { metres: 50001 }, { seconds: 0.5 }, { reps: "4-5.5/leg" }, { sets: 2.5, reps: 4 }]) {
+    const given = [{ ...movement, ...dose }];
+    expect(cleanParts(given, true)).toHaveProperty("problem");
+    expect(cleanParts(given)).toEqual({ parts: given });
+  }
+  const ride = { kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", repeats: 5,
+    intervals: [{ label: "Steady", effort: "easy", metres: 200000 }] };
+  expect(cleanParts([ride], true)).toHaveProperty("parts");
+  expect(cleanParts([{ ...ride, repeats: 6 }], true)).toHaveProperty("problem");
 });
 
 describe("the warm-ups of a session that are the coach's and not the application's", () => {

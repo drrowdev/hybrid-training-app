@@ -3,7 +3,7 @@ import {
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
-import { perImplementLoad, WORKOUT_CUE_CHARS } from "./layout-detail";
+import { MAX_SETS_OR_ROUNDS, perImplementLoad, WORKOUT_CUE_CHARS } from "./layout-detail";
 import type { Day, PlanSession, CoachPlan } from "./plan-eval";
 import { triggeredBy, type MovementFacts, type Trigger } from "./triggers";
 
@@ -89,7 +89,6 @@ export function readParts(raw: unknown): { parts: CoachPart[]; problems: PartPro
 
 type Conversion = { parts: AuthoredWorkoutPart[]; problems: PartProblem[]; /** The ids of the converted parts that are warm-ups: the builder has no such role, so they are built as accessory work and marked as warm-ups where the plan is written. */ warmupIds: Set<string> };
 
-const SETS_MAX = 20;
 const REPS_MAX = 500;
 
 /**
@@ -112,7 +111,7 @@ export function partsToAuthored(
     try { load = part.load && !/^(bodyweight|body weight|bw|none)$/i.test(part.load.trim()) ? parseAuthoredLoad(perHand?.load ?? part.load) : null; }
     catch { problems.push({ code: "bad_load", detail: `${part.slug}: "${part.load}" is not a load: write "80 kg" or "RIR 2", or leave it out` }); }
     let sets: string = String(circuit ? 1 : part.sets ?? "");
-    try { authoredRange(sets, SETS_MAX); } catch { problems.push({ code: "bad_sets", detail: `${part.slug}: ${String(part.sets)}` }); sets = "1"; }
+    try { authoredRange(sets, MAX_SETS_OR_ROUNDS); } catch { problems.push({ code: "bad_sets", detail: `${part.slug}: ${String(part.sets)}` }); sets = "1"; }
     let dose: AuthoredMovement["dose"];
     if (typeof part.seconds === "number" && part.seconds > 0) dose = { kind: "hold", seconds: Math.round(part.seconds) };
     else if (typeof part.metres === "number" && part.metres > 0) dose = { kind: "distance", metres: part.metres };
@@ -126,7 +125,7 @@ export function partsToAuthored(
     return {
       id: newId(), movementId: entry.id, role: kind === "warmup" ? "accessory" : kind, sets, dose, load,
       restSeconds: Number.isInteger(part.restSeconds) && part.restSeconds! >= 0 ? part.restSeconds! : restSecondsForKind(kind),
-      notes: [perHand?.cue, typeof part.notes === "string" ? part.notes : ""].filter(Boolean).join(". ").slice(0, 500),
+      notes: [perHand?.cue, typeof part.notes === "string" ? part.notes : ""].filter(Boolean).join(". ").slice(0, WORKOUT_CUE_CHARS),
     };
   };
 
@@ -141,7 +140,7 @@ export function partsToAuthored(
       }
     } else if (part.kind === "circuit") {
       const stations = part.movements.map((station) => movement(station, true)).filter((entry): entry is AuthoredMovement => entry !== null);
-      if (!Number.isInteger(part.rounds) || part.rounds < 1 || part.rounds > 20) problems.push({ code: "bad_rounds", detail: part.name });
+      if (!Number.isInteger(part.rounds) || part.rounds < 1 || part.rounds > MAX_SETS_OR_ROUNDS) problems.push({ code: "bad_rounds", detail: part.name });
       else if (stations.length < 2) problems.push({ code: "short_circuit", detail: part.name });
       else out.push({
         id: newId(), kind: "circuit", name: part.name, rounds: part.rounds, movements: stations,
@@ -157,7 +156,7 @@ export function partsToAuthored(
         const target = typeof interval.seconds === "number" && interval.seconds > 0 ? { kind: "time" as const, seconds: Math.round(interval.seconds) }
           : typeof interval.metres === "number" && interval.metres > 0 ? { kind: "distance" as const, metres: interval.metres } : null;
         if (!target) { problems.push({ code: "bad_interval", detail: `${part.slug}: ${interval.label}` }); continue; }
-        intervals.push({ id: newId(), label: String(interval.label).slice(0, 60), effort: interval.effort, target });
+        intervals.push({ id: newId(), label: String(interval.label).slice(0, WORKOUT_CUE_CHARS), effort: interval.effort, target });
       }
       if (intervals.length === 0) { problems.push({ code: "no_intervals", detail: part.slug }); continue; }
       out.push({
@@ -189,7 +188,7 @@ export function timedWorkSeconds(parts: readonly CoachPart[]): number {
     } else if (part.kind === "circuit") {
       for (const move of part.movements) add(move, part.rounds);
     } else {
-      add(part, authoredRange(part.sets ?? 1, SETS_MAX).min);
+      add(part, authoredRange(part.sets ?? 1, MAX_SETS_OR_ROUNDS).min);
     }
   }
   return seconds - trailingRest;

@@ -420,7 +420,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // A reserved run occupies a program slot at acceptance, unlike an issued swim.
     const { skipped } = weekToRows(checked.layout, { today, catalog: checking, weekIndex: 0,
       cardioSlug: (kind) => checking.find((entry) => entry.modality === kind)?.slug });
-    const failures = skipped.filter((entry) => entry.reason === "cannot_build" || (entry.reason === "no_parts" && entry.modality !== "mobility"));
+    const failures = skipped.filter((entry) => entry.reason === "cannot_build" || entry.reason === "no_parts");
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const scheduled = checked.scheduledDays ? { ...checked.layout, days: checked.scheduledDays } : checked.layout;
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(scheduled.days, pool)];

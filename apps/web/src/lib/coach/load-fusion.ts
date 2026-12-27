@@ -234,6 +234,7 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
     const coach = isRow(meta) ? meta.coachSession : undefined;
     if (!isRow(coach) || coach.recorded === true || coach.setElsewhere === true) return;
     const kind = coach.modality;
+    if (kind === "mobility") return "class";
     return kind === "hyrox" || kind === "strength" ? kind : undefined;
   };
   const coachKind = (session?: Row) => {

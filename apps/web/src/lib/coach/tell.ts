@@ -1,6 +1,7 @@
 import { derivedEventId, EVENT_KINDS, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
+import { MAX_CARDIO_MINUTES } from "../cardio/units";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
 import { isExternallyProgrammed, noteKey, runScheduleFromIntake } from "./intake";
@@ -157,7 +158,7 @@ export const EVENT_NAME_MAX = 80;
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
-export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
+export const SESSION_MINUTES_RANGE = { min: 10, max: MAX_CARDIO_MINUTES } as const;
 /** The longest a name for who sets their runs is: it is shown beside the runs. A bound on what a form takes. */
 export const RUN_SOURCE_MAX = 40;
 /** Minutes a week a fixed session is held to: from a short mobility slot to a long training day. Bounds on what a form takes. */

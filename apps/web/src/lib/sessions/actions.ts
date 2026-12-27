@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { type WeightUnit, toKg } from "@/lib/stats/units";
 import { isLoadedStationSlug } from "@/lib/cardio/loaded-station";
+import { MAX_CARDIO_MINUTES } from "@/lib/cardio/units";
 import { daysBetweenYmd, todayYmd, ymdToUtc } from "@/lib/dates";
 import { recomputeRegionState } from "@/lib/engine/region-ledger";
 import { reconcileCompletedProgram, PROGRAM_PROGRESS_RETRY_MESSAGE } from "@/lib/platform/completion";
@@ -611,7 +612,7 @@ const cardioSchema = z.object({
   sessionId: z.string().uuid(),
   movementId: z.string().uuid().optional().nullable(),
   modality: z.string().trim().min(1).max(40),
-  durationSec: z.coerce.number().int().min(1).max(36000),
+  durationSec: z.coerce.number().int().min(1).max(MAX_CARDIO_MINUTES * 60),
   distanceKm: z.coerce.number().min(0).max(1000).optional().nullable(),
   avgHrBpm: z.coerce.number().int().min(30).max(240).optional().nullable(),
   avgPaceSecPerKm: z.coerce.number().int().min(60).max(2000).optional().nullable(),
@@ -963,7 +964,7 @@ const logCardioSessionSchema = z.object({
       const s = v.trim().toLowerCase();
       return !(s === "false" || s === "0" || s === "no" || s === "");
     }),
-  actualDurationMin: z.coerce.number().min(1 / 60).max(600),
+  actualDurationMin: z.coerce.number().min(1 / 60).max(MAX_CARDIO_MINUTES),
   avgRpe: z.coerce.number().min(0).max(10).optional().nullable(),
   notes: z.string().trim().max(400).optional().nullable(),
   avgHrBpm: z.coerce.number().int().min(30).max(240).optional().nullable(),
@@ -1540,7 +1541,7 @@ export async function editSet(formData: FormData): Promise<void> {
 
 const editCardioSchema = z.object({
   id: z.string().uuid(),
-  durationSec: z.coerce.number().int().min(1).max(36000),
+  durationSec: z.coerce.number().int().min(1).max(MAX_CARDIO_MINUTES * 60),
   distanceKm: z.coerce.number().min(0).max(1000).optional().nullable(),
   avgHrBpm: z.coerce.number().int().min(30).max(240).optional().nullable(),
   avgPaceSecPerKm: z.coerce.number().int().min(60).max(2000).optional().nullable(),

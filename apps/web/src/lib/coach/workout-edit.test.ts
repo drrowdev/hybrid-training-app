@@ -114,8 +114,8 @@ describe("making a change to a stored workout", () => {
     expect(plank({ seconds: null, metres: 50_000 })).toEqual([]);
     expect(plank({ seconds: null, metres: 50_001 })).toEqual(["exercises[1].sets[0] is out of bounds"]);
     const ride = (minutes: number, km: number | null) => problems({ cardio: [{ minutes, km }, { minutes: 32, km: 1.5 }] });
-    expect(ride(600, 1000)).toEqual([]);
-    expect(ride(601, null)).toEqual(["cardio[0] is out of bounds"]);
+    expect(ride(720, 1000)).toEqual([]);
+    expect(ride(721, null)).toEqual(["cardio[0] is out of bounds"]);
     expect(ride(0, null)).toEqual(["cardio[0] is out of bounds"]);
     expect(ride(20, 1001)).toEqual(["cardio[0] is out of bounds"]);
     expect(ride(20, -1)).toEqual(["cardio[0] is out of bounds"]);
