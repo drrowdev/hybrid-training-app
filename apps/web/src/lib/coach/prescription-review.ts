@@ -3,7 +3,7 @@ import { SPORT, sportLabel } from "./focus";
 import { eventIdOf, eventLegs, isOngoingGoal, plannedEvents, racedEvents } from "./events";
 import { MODALITIES } from "./progression-eval";
 import { weekChanges, type WeekChange } from "./revision-reader";
-import { buildBalance, buildWindows, eventPreparation, preparationWeeks } from "./season-account";
+import { buildBalance, buildDistribution, buildWindows, eventPreparation, preparationWeeks } from "./season-account";
 import { longestSwimByWeek, stableId, writerPhase, type RoadmapCandidate } from "./roadmap-candidate";
 import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
@@ -12,6 +12,7 @@ import { detailPhases, planningHorizon, planningWindow } from "./planning-horizo
 import { commitments, decisionsFor, decisionWarnings, missingDecisions, pausedIn, phaseChecks, shortfall, weeklyAdjustment, type WeeklyAdjustment, type DecisionCheck } from "./coach-decisions";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { decisionGaps, improves, type Gap } from "./correction-quality";
+import { materialWeekGap } from "./week-read";
 
 /** Compare concurrent work, not the biggest ride and biggest week on different dates. */
 export function eventProgressionGaps(after: Revision) {
@@ -60,10 +61,39 @@ export function scheduleKey(revision: Revision, lines: readonly { text: string; 
   return stableId(checks.some((items) => items.length) ? [weeks, direction, checks] : [weeks, direction]);
 }
 
+/** Prompt a comparison, not a requirement to spread volume evenly. A new
+ * dependency is different from a compromise already in the accepted plan. */
+function distributionChecks(before: Revision, after: Revision, proposed: ReturnType<typeof buildDistribution>) {
+  const accepted = buildDistribution(before.skeleton, { ...before.facts, start: after.facts.start }, before.intents, before.unavailable, before.doses);
+  return proposed.flatMap((leg) => {
+    const prior = accepted.find((row) => row.modality === leg.modality &&
+      ("event" in leg ? "event" in row && row.event === leg.event : "ongoing" in row && row.ongoing === leg.ongoing));
+    const focus = after.facts.focus?.[leg.modality];
+    const until = after.facts.focusUntil?.[leg.modality];
+    if ((focus === "maintain" || focus === "pause") && (!until || until >= after.facts.start)) return [];
+    if (leg.earlier.weeks + leg.later.weeks < 2) return [];
+    const reasons = (leg.dependencies ?? []).filter((reason) => !prior?.dependencies?.includes(reason));
+    if (prior && prior.peakMinutes === leg.peakMinutes && prior.withoutBusiestBuild && leg.withoutBusiestBuild) {
+      const old = prior.withoutBusiestBuild;
+      const next = leg.withoutBusiestBuild;
+      if (next.peakMinutes < old.peakMinutes && materialWeekGap(next.peakMinutes, old.peakMinutes)) {
+        reasons.push("less preparation survives the busiest week being lost");
+      }
+      if (leg.longestRide && prior.longestRide && prior.longestRide.minutes === leg.longestRide.minutes &&
+        leg.longestRide.supportMinutes < prior.longestRide.supportMinutes &&
+        materialWeekGap(leg.longestRide.supportMinutes, prior.longestRide.supportMinutes)) {
+        reasons.push("less support alongside the same longest ride");
+      }
+    }
+    return reasons.length ? [{ ...("event" in leg ? { event: leg.event } : { ongoing: leg.ongoing }),
+      modality: leg.modality, reasons, ...(prior && { accepted: prior }) }] : [];
+  });
+}
+
 /** A shortfall carried unchanged from an older plan is not a new trade-off. */
 export function prescriptionReview(before: Revision, after: Revision, {
-  raceConflicts = [], conflicts = [], feasibility = [], redraw = false,
-}: { raceConflicts?: string[]; conflicts?: DecisionCheck[]; feasibility?: { weekStart: string; warning: string }[]; redraw?: boolean } = {}) {
+  raceConflicts = [], conflicts = [], feasibility = [], redraw = false, strategy = true,
+}: { raceConflicts?: string[]; conflicts?: DecisionCheck[]; feasibility?: { weekStart: string; warning: string }[]; redraw?: boolean; strategy?: boolean } = {}) {
   const window = planningWindow(after.facts.start, after.skeleton.weeks);
   const targets = longestSwimByWeek(after.intents, after.skeleton.weeks, after.facts.swimming);
   const near = { ...after, intents: detailPhases(after.intents, after.facts.start) };
@@ -136,9 +166,12 @@ export function prescriptionReview(before: Revision, after: Revision, {
         ? [{ from: phase.from, until: phase.until, modality }] : [];
     });
   });
-  if (!cuts.length && !removed.length && !newGaps.length && !initialGaps.length && !missingPreparation.length && !raceConflicts.length && !displaced.length && !gaps.length && !feasibility.length) return null;
+  const distribution = buildDistribution(after.skeleton, after.facts, after.intents, after.unavailable, after.doses);
+  const brittle = strategy ? distributionChecks(before, after, distribution) : [];
+  if (!brittle.length && !cuts.length && !removed.length && !newGaps.length && !initialGaps.length && !missingPreparation.length && !raceConflicts.length && !displaced.length && !gaps.length && !feasibility.length) return null;
   return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes, detailUntil: window.detailUntil,
     simulatedBuildBalance: buildBalance(after.skeleton, after.facts.events, after.facts.start),
+    buildDistribution: distribution, ...(brittle.length && { brittle }),
     ...(initialGaps.length && { initialGaps }),
     weeks: window.weeks, displaced, blocks: window.blocks, commitments: gaps, feasibility,
     preparation, ...(missingPreparation.length && { missingPreparation }) };
@@ -146,7 +179,7 @@ export function prescriptionReview(before: Revision, after: Revision, {
 
 export function needsCorrection(review: ReturnType<typeof prescriptionReview>, accepted?: Revision) {
   if (!review) return false;
-  if (review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length || review.missingPreparation?.length || review.initialGaps?.length ||
+  if (review.brittle?.length || review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length || review.missingPreparation?.length || review.initialGaps?.length ||
     review.feasibility.length || review.commitments.some((check) => !check.decision.tradeoff) ||
     review.newGaps.some((gap) => gap.event <= review.detailUntil)) return true;
   // A rationale written before interpolation cannot establish that the
@@ -219,7 +252,7 @@ export function withPrescription(brief: SpecialistBrief, repair?: PlanRepair): S
     prescription: repair.prescription, firstDraft: { phases: phases.map(writerPhase), doses, assumptions, tradeoffs } } };
 }
 
-export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains calculated weeks, cuts, displaced sports, preparation, commitments and feasibility. Correct mismatches against the actual allocation. Retain commitments; if one cannot fit, include its tradeoff and review trigger rather than deleting it or lowering its minimum. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
+export const RESOLVE_PLAN = "Review training.prescription against the calculated first draft. For brittle, compare its buildDistribution with the accepted mix and a feasible alternative even when peaks match. A dependency is not a fault: retain it with a reason or redistribute within limits. Correct mismatches against the actual allocation. Retain commitments; if one cannot fit, include its tradeoff and review trigger rather than deleting it or lowering its minimum. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
 
 export function prescriptionWarnings(review: ReturnType<typeof prescriptionReview>) {
   if (!review) return [];

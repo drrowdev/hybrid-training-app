@@ -546,7 +546,7 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
         if (!revision || drawn.effect !== "revision" || !drawn.digest) return offer(first.considered, first.redraw);
         // Earlier preparation can change without moving the eventual peak.
         // A deliberate trade-off may tie, never worsen a gap or lose a leg.
-        const allowEqual = !!repair.prescription.initialGaps?.length && drawn.reasons.length > 0;
+        const allowEqual = !!(repair.prescription.initialGaps?.length || repair.prescription.brittle?.length) && drawn.reasons.length > 0;
         if (!improvesPlan(repair, prescription, revision, { allowEqual }) || losesPreparation(first.revision, revision)) {
           return offer(first.considered, first.redraw);
         }

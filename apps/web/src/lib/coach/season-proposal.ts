@@ -638,7 +638,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const reductions = returnWarnings(reduced, grounded);
     const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
       guides.some((guide) => !doses.includes(guide)));
-    const prescription = prescriptionReview(head, now, { raceConflicts, conflicts: scheduled.filter(shortfall),
+    const prescription = prescriptionReview(head, now, { raceConflicts, conflicts: scheduled.filter(shortfall), strategy: assessment?.request.scope === "season",
       feasibility: [...introduced, ...reductions, ...progression] });
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { plan: { prescription, previous: read.candidate } } : {});
@@ -668,7 +668,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // Only compare complete alternatives. An unreadable reply stays private
     // and resumable; a contradictory first draft is never a fallback.
     if (!retained && repair?.original && repair.plan &&
-      (contradictory || !improvesPlan(repair.plan, prescription, now))) {
+      (contradictory || !improvesPlan(repair.plan, prescription, now, {
+        allowEqual: !!repair.plan.prescription.brittle?.length && !!advice?.sections.some((section) => section.label === "Why"),
+      }))) {
       retained = { candidate: repair.plan.previous, assessment: repair.original.assessment };
       continue;
     }

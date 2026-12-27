@@ -175,8 +175,12 @@ describe("the weekly note", () => {
       basis: "assumed", comparisons: [{ plan, minimum: 150 }],
     } }] }], eventAsks: [] } } });
     expect(read()).toMatchObject(expected(180));
+    expect(read()).toMatchObject({ weekly: { season: { buildDistribution: [{ event, allocatedBuilds: 2,
+      withoutBusiestBuild: { lostWeek: "2027-02-08", peakMinutes: 70, remainingMinutes: 70 } }] } } });
     now.unavailable = [{ modality: "bike", from: "2027-02-08", until: "2027-02-14" }];
     expect(read()).toMatchObject(expected(70));
+    expect(read()).toMatchObject({ weekly: { season: { buildDistribution: [{ event, allocatedBuilds: 1,
+      withoutBusiestBuild: { lostWeek: "2026-11-23", peakMinutes: 0, remainingMinutes: 0 } }] } } });
     expect(read()).not.toHaveProperty("weekly.racePreparation");
     expect(read()).not.toHaveProperty("weekly.figures");
   });
