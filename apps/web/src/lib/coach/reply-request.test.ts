@@ -494,7 +494,7 @@ describe("requested assessments without changing goals", () => {
       .mockResolvedValueOnce(page([{ ...time, check: { ...time.check, minimum: 37, why: "Changed answer." } }]))
       .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: 0, from: "W1", until: "W3" }] })))
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "mixed", phases: [{ ...change,
-        targets: { ...change.targets, strength: 125, hyrox: 65, swim: 80 } }], doses: [], assumptions: [], tradeoffs: [] })));
+        targets: { ...change.targets, strength: 125, hyrox: 65, swim: [80, 80, 80] } }], doses: [], assumptions: [], tradeoffs: [] })));
     await start({ text });
     for (let i = 0; i < 8 && deliveries[i]; i++) { await deliver(deliveries[i]!); await deliver(deliveries[i]!); }
     expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([
@@ -519,6 +519,7 @@ describe("requested assessments without changing goals", () => {
     expect(overlap.body).not.toContain(valid.check.why);
     expect(overlap.payload.brief).not.toHaveProperty("garmin");
     const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.weekly).toEqual([{ modality: "swim", minutes: [80, 80, 80] }]);
     expect(saved?.candidate.phases[0]?.commitments?.map(({ modality, minimum }) => [modality, minimum])).toEqual([
       ["run", 2], ["run", 20], ["strength", 60],
     ]);

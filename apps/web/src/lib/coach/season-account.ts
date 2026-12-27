@@ -6,7 +6,7 @@ import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { mondayOf } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
-import type { DoseLevel, EventDose, Reconciliation } from "./roadmap-candidate";
+import { weeklyOf, type DoseLevel, type EventDose, type Reconciliation } from "./roadmap-candidate";
 
 /** How far a plan has to fall short of what was asked before it is said: the same ten minutes the reconciliation itself records. */
 const SHORT_BY = 10;
@@ -181,7 +181,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
   const { intents, skeleton, reconciled, facts } = revision;
   const weeks: SeasonAccount["weeks"] = [];
   for (const modality of MODALITIES) {
-    const asks = intents.map((intent) => intent.targets[modality]).filter((value): value is number => value !== undefined);
+    const asks = intents.flatMap((intent) => weeklyOf(intent, modality) ?? [intent.targets[modality]]).filter((value): value is number => value != null);
     if (asks.length === 0) continue;
     const asked = Math.max(...asks);
     const peak = skeleton.weeks.reduce((best, week) => (week.minutes[modality] > best.minutes[modality] ? week : best), skeleton.weeks[0]!);

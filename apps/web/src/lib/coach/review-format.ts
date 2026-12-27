@@ -59,7 +59,8 @@ const programme = {
   id: text,
   phases: list(object({
     id: text, from: text, until: text, role: choice(ROLES), basis, objective: text,
-    targets: object(Object.fromEntries(decisionModalities.map((key) => [key, nullable(integer)]))),
+    targets: object(Object.fromEntries(decisionModalities.map((key) => [key,
+      { anyOf: [integer, list(nullable(integer)), { type: "null" }] }]))),
     longRide: nullable(integer), longestSwimMetres: { ...nullable(integer),
       description: "Coach-planned swimming: total workout metres at phase end, 0 for zero swim minutes. Null for external swimming." },
     protect: nullable(list(modality)),

@@ -44,6 +44,31 @@ const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
 
 describe("weekly adjustment recovery", () => {
+  it("DC-K4: a saved proposal can raise and lower individual weeks without moving the endpoint or unrelated sport", async () => {
+    const state = await carried();
+    const original = structuredClone(state);
+    const head = headOf(state.roadmap!.roadmap);
+    const phase = head.intents.find((entry) => entry.role === "build" && addDaysToYmd(entry.from, 14) <= entry.until)!;
+    const weeks = head.skeleton.weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
+    const minutes = weeks.map((week) => week.minutes.run);
+    minutes[0] = minutes[0]! + 25;
+    minutes[1] = minutes[1]! - 15;
+    expect(minutes.at(-1)).toBe(phase.targets.run);
+    const ask = askWith(JSON.stringify({ id: "shape", phases: [{ ...phase, targets: { ...phase.targets, run: minutes } }] }));
+    const result = await proposeSeason({ raw, state, suggestion: "Move some of the running earlier.", ask, day: dayLabel });
+    if (result.status !== "proposed") throw new Error(JSON.stringify(result));
+    expect(state).toEqual(original);
+    const saved = parseSeasonProposal(JSON.parse(JSON.stringify({ id: "saved", created_at: SUNDAY, status: "pending",
+      basis: result.proposal.basis, items: [{ kind: "season", noteId: "note", ...result.proposal }] })))!;
+    const applied = reviseFromProposal(state.roadmap!, saved, SUNDAY);
+    if (!applied.committed) throw new Error(applied.detail.join("; "));
+    const changed = headOf(applied.roadmap);
+    const diff = weekChanges(head.skeleton, changed.skeleton, head.facts.start);
+    expect(diff.map((week) => week.weekStart)).toEqual(weeks.slice(0, 2).map((week) => week.weekStart));
+    expect(diff.map((week) => week.minutes)).toEqual(weeks.slice(0, 2).map((week, i) => ({ run: [week.minutes.run, minutes[i]] })));
+    expect(state).toEqual(original);
+  });
+
   const adjustment = { summary: CHANGE, commitments: [], followUps: [
     { modality: "strength" as const, weekStart: "2027-01-25", criterion: "Compare matched work before adding sets." },
   ] };

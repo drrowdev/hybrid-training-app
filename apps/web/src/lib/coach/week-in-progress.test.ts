@@ -53,7 +53,7 @@ describe("bringing the plan back to the week in progress", () => {
     expect({ start: head.facts.start, weeks: head.skeleton.weeks }).toEqual({ start: noted.facts.start, weeks: noted.skeleton.weeks });
   });
 
-  it("is carried from the last week the watch's record covers when the data cannot be brought up to date, as the note is: what the record does not show is not a week of little", async () => {
+  it("DC-K4: a failed sync affects the comparison basis, not the accepted weeks", async () => {
     // The watch's record ends on the 23rd: nothing after it is stored.
     const week = syntheticExport({ asOf: TODAY });
     const stored = { ...week, garmin_activities: (week["garmin_activities"] as Row[]).filter((row) => String(row["started_at"]).slice(0, 10) <= "2027-01-22").map((row) => ({ ...row, fetched_at: "2027-01-23T10:00:00Z" })) };
@@ -65,16 +65,16 @@ describe("bringing the plan back to the week in progress", () => {
     const note = await writeWeekNote({ raw: stored, state, ask, record: { endsOn: "2027-01-23" } });
     if (note.status !== "done") throw new Error(`no note: ${note.status}`);
     expect(weeksOf(carried!)).toEqual(headOf(note.roadmap.roadmap).skeleton.weeks);
-    // Taken as a whole record the same data is a record of a quiet week, and the plan is not the same.
     const plain = await stateOf();
     const whole = await carriedToThisWeek({ store: plain.store, state: plain.state, raw: stored, today: TODAY, readExport: read(stored) });
     if (typeof whole === "string") throw new Error("Unexpected carry failure");
-    expect(weeksOf(whole!)).not.toEqual(weeksOf(carried!));
+    expect(headOf(whole!.roadmap!.roadmap).facts.recent).not.toEqual(headOf(carried!.roadmap!.roadmap).facts.recent);
+    expect(weeksOf(whole!)).toEqual(weeksOf(carried!));
   });
 
-  it("reads the export again when the data was brought up to date, and carries the plan from what that gave", async () => {
+  it("reads the export again and keeps the refreshed evidence without rewriting the plan", async () => {
     const before = syntheticExport({ asOf: TODAY });
-    // What the sync brought is a record without the last days: the weeks are not the same as those of the data before it.
+    // What the sync brought is a record without the last days.
     const after = { ...before, garmin_activities: (before["garmin_activities"] as Row[]).filter((row) => String(row["started_at"]).slice(0, 10) <= "2027-01-22") };
     const { store, state } = await stateOf();
     const reread = read(after);
@@ -84,10 +84,14 @@ describe("bringing the plan back to the week in progress", () => {
     const noted = async (payload: Row) => {
       const note = await writeWeekNote({ raw: payload, state, ask });
       if (note.status !== "done") throw new Error(`no note: ${note.status}`);
-      return headOf(note.roadmap.roadmap).skeleton.weeks;
+      return headOf(note.roadmap.roadmap);
     };
-    expect(weeksOf(carried!)).toEqual(await noted(after));
-    expect(weeksOf(carried!)).not.toEqual(await noted(before));
+    const refreshed = await noted(after);
+    const original = await noted(before);
+    expect(headOf(carried!.roadmap!.roadmap).facts.recent).toEqual(refreshed.facts.recent);
+    expect(refreshed.facts.recent).not.toEqual(original.facts.recent);
+    expect(weeksOf(carried!)).toEqual(refreshed.skeleton.weeks);
+    expect(weeksOf(carried!)).toEqual(original.skeleton.weeks);
     const stale = await stateOf();
     expect(await carriedToThisWeek({ store: stale.store, state: stale.state, raw: before, today: TODAY, readExport: async () => ({ ok: false }), freshen: async () => ({ ok: true }) })).toBeNull();
   });
