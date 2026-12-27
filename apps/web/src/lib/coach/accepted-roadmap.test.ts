@@ -279,7 +279,38 @@ describe("what the season reaches against what the coach asked and what the even
     expect(reconcileCandidate(plan, facts).skeleton.weeks[1]!.minutes.mobility).toBe(0);
     plan.phases[0]!.weekly = [{ modality: "mobility", minutes: [15, 25] }];
     expect(checkCandidate(plan, facts)).toEqual([]);
-    expect(reconcileCandidate(plan, facts).skeleton.weeks.slice(0, 2).map((week) => week.minutes.mobility)).toEqual([15, 25]);
+    for (const target of [undefined, 25]) {
+      if (target !== undefined) plan.phases[1]!.targets.mobility = target;
+      const result = reconcileCandidate(plan, facts);
+      expect(result.skeleton.weeks.slice(0, 4).map((week) => week.minutes.mobility)).toEqual([15, 25, 25, 25]);
+    }
+  });
+
+  it.each([0, 20])("DC-K4: cancelling a class releases only the booking, retaining %i minutes of prescribed mobility", (extra) => {
+    const start = "2027-01-18";
+    const facts: RoadmapFacts = { start, recent: RECENT, classes: 75, held: { mobility: 75 }, maxWeeklyMinutes: 330,
+      events: [{ kind: "ride", priority: "A", date: "2027-02-14" }] };
+    const targets = { strength: 80, bike: 150, run: 50, swim: 0, hyrox: 0, mobility: 75 + extra };
+    const plan = phase("build", start, "2027-02-14", targets);
+    plan.protect = ["mobility"];
+    if (extra) plan.weekly = [{ modality: "mobility", minutes: Array(4).fill(75 + extra) }];
+    const first = accepted(acceptCandidate({ id: "classes", phases: [plan] }, context({ statedWeeklyMinutes: 330 }, facts))).roadmap;
+    const before = headOf(first).skeleton.weeks;
+    expect(before.map((week) => week.minutes.mobility)).toEqual(Array(4).fill(75 + extra));
+    const change = { id: "cancel", base: "r1", at: start, facts: { ...facts, classes: 0, held: {} }, unavailable: [], statedWeeklyMinutes: 330 };
+    for (const offset of [0, 1]) {
+      const result = patchRoadmap(first, { ...change, facts: { ...change.facts, start: before[offset]!.weekStart } });
+      if (!result.committed) throw new Error(result.detail.join());
+      const next = headOf(result.roadmap);
+      expect(next.skeleton.weeks.map((week) => week.minutes)).toEqual(before.slice(offset).map((week) =>
+        ({ ...week.minutes, mobility: week.minutes.mobility - 75 })));
+      expect(next.reconciled.some((row) => row.because === "class schedule")).toBe(true);
+      const later = next.intents.map((entry) => ({ ...entry, targets: { ...entry.targets, bike: 170 } }));
+      const revised = reviseRoadmap(result.roadmap, { ...change, id: "more-bike", base: next.id, facts: next.facts,
+        candidate: { id: "new", phases: later } });
+      if (!revised.committed) throw new Error(revised.detail.join());
+      expect(headOf(revised.roadmap).skeleton.weeks.at(-1)?.minutes).toMatchObject({ bike: 170, mobility: extra });
+    }
   });
 
   it("DC-K4: a concentrated ride warns without cutting the target; an explicit limit still applies", () => {

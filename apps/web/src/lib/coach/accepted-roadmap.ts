@@ -310,7 +310,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   if (factsChanged) {
     // More time is not acceptance of more work. A proposal may use it.
     if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts,
-      undefined, new Map(plain.weeks.map((week) => [week.weekStart, week]))));
+      undefined, { weeks: new Map(plain.weeks.map((week) => [week.weekStart, week])), held: head.facts.held }));
     else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
   }
   const skeleton = withAbsences(plain, unavailable);
@@ -420,7 +420,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
   const accepted = new Map(acceptedWeeks(head).map((week) => [week.weekStart, week]));
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, accepted);
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, { weeks: accepted, held: head.facts.held });
   const missing = plain.weeks.find((week) => !accepted.has(week.weekStart));
   if (missing) return { committed: false, reason: "needs-candidate", detail: [`No accepted week for ${missing.weekStart}.`] };
   // Carry the reasons for retained compromises too. A new constraint has

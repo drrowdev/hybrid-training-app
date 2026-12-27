@@ -7632,3 +7632,23 @@ writer used synthetic records. Separately, a disposable PostgreSQL instance
 with the 181 repository migrations accepted and replayed recurring, variable,
 paused and single-week pool schedules with exact dates and no duplicate
 rows. These checks used no live athlete record or paid model.
+
+## [2026-12-27] evidence | Coach decisions survive calendar advancement
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117. Nine
+synthetic 29-week seasons retained every future sport allocation and long
+ride when the simulated reviewer proposed no change. Missing cycling no
+longer changed 290 minutes to 165 before the 325-minute week. An approved
+revision could change two weeks in opposite directions at the same endpoint.
+The integration critique also exposed class time surviving cancellation
+and prescribed mobility disappearing at phase boundaries. Both have
+regressions distinguishing fixed bookings from Coach-written exercise work.
+
+A three-week pool proposal estimated at 27, 70 and 81 minutes failed at
+60 minutes available per week and passed at 120. A changed final-week
+booking could invalidate approval before either write. A disposable
+PostgreSQL database with 181 migrations replayed six schedules and a
+midweek replacement without duplicating visits or losing the earlier
+skip. Fixture browsers rejected 720:01 and saved 720:00 as 43,200 seconds.
+These are application checks with synthetic inputs, not live model or
+athlete outcomes.

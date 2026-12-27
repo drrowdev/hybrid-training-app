@@ -42,6 +42,7 @@ const BECAUSE: Record<Cause, string> = {
   ramp: `the week was held to at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
   "weekly time": "there is not that much time in a week.",
   held: "what is fixed in the week already takes the room.",
+  "class schedule": "you reduced your class time.",
   "session limit": "it is longer than the longest ride that fits.",
   "riding share": "a long ride can only be part of the week's riding.",
   easier: "an easier week stays lighter than the one before it.",

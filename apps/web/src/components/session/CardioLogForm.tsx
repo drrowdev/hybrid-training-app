@@ -215,8 +215,12 @@ export function CardioLogForm({
     if (roundMode === "marker") durationMin = String(MARKER_DURATION_MIN);
     else if (clockDuration) {
       const seconds = parseClockToSeconds(duration);
-      if (seconds == null || seconds < 1 || seconds > MAX_CARDIO_MINUTES * 60) {
+      if (seconds == null || seconds < 1) {
         setError("Enter the time as m:ss, for example 1:45.");
+        return;
+      }
+      if (seconds > MAX_CARDIO_MINUTES * 60) {
+        setError(`Enter a time of ${formatMinutesToClock(MAX_CARDIO_MINUTES)} or less.`);
         return;
       }
       durationMin = String(seconds / 60);
