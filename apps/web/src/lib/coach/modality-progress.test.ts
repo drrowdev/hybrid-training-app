@@ -172,7 +172,8 @@ describe("what the coach is shown of the record beyond minutes", () => {
 
   it("is carried by the weekly note brief in both tiers when there is something for each, and in neither when there is nothing", () => {
     const brief = (progress: unknown) => (weeklyNoteBrief as unknown as (input: unknown) => { training: { weekly: Record<string, unknown> }; health?: { progress: unknown } })({
-      before: { skeleton: { weeks: [] } }, head: { facts: { start: "2026-11-30", events: [] }, skeleton: { weeks: [] }, intents: [], unavailable: [] }, lived: { asOf: "2026-11-22", weeks: [] }, progress,
+      before: { facts: { start: "2026-11-23", events: [] }, skeleton: { weeks: [] }, intents: [] },
+      head: { facts: { start: "2026-11-30", events: [] }, skeleton: { weeks: [] }, intents: [], unavailable: [] }, lived: { asOf: "2026-11-22", weeks: [] }, progress,
     });
     const none = brief(null);
     expect(Object.keys(none.training.weekly)).not.toContain("progress");

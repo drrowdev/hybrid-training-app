@@ -356,6 +356,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       const other = choice.allocationByWeek?.[index]?.otherSessions;
       const decisions = week.decisions ?? [];
       const excluded = discretionarySports(decisions);
+      excluded.add("swim"); // Dated visits are compared separately against the remaining pool time.
       for (const item of decisions) if (item.metric === "pause") excluded.add(item.modality);
       for (const program of athlete.externalPrograms) excluded.add(program.modality);
       const sessions = [...(week.completed ?? []), ...(week.booked ?? []), ...(other ?? [])];

@@ -5,7 +5,7 @@ import { sportLabel } from "./focus";
 import { DAYS } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { StoredWeekProposal } from "./reply-store";
-import { longestSwimByWeek } from "./roadmap-candidate";
+import { keySessionBrief } from "./roadmap-candidate";
 import { weekBasisOf } from "./week-layout";
 import { materialWeekGap } from "./week-read";
 import { bookedWeek } from "./week-write";
@@ -20,8 +20,7 @@ function intent(revision: Revision, start: string) {
   const week = revision.skeleton.weeks.find((entry) => entry.weekStart === start);
   if (!week) return;
   const decisions = decisionsFor(revision.intents, start);
-  const swim = longestSwimByWeek(revision.intents, revision.skeleton.weeks, revision.facts.swimming).get(start);
-  return { week, swim, decisions, optional: discretionarySports(decisions) };
+  return { week, keys: keySessionBrief(revision).get(start), decisions, optional: discretionarySports(decisions) };
 }
 
 export type WeekDelivery = { calendar?: Record<string, unknown>; done: readonly DecisionSession[]; replacement?: readonly DecisionSession[] };
@@ -69,8 +68,9 @@ export function weekAlignment(roadmap: AcceptedRoadmap, approved: StoredWeekProp
       changes.add(`${label}: ${old} to ${next} min`);
     }
     if (sport !== "bike" && sport !== "swim") continue;
-    const previous = sport === "swim" ? before.swim : before.week.longRide;
-    const target = sport === "swim" ? after.swim : after.week.longRide;
+    const key = sport === "swim" ? "longestSwimMetres" : "longRideMinutes";
+    const previous = before.keys?.[key];
+    const target = after.keys?.[key];
     if (previous === target || target == null || next === 0) continue;
     const longest = Math.max(0, ...work.map((item) => sport === "swim" ? item.metres ?? 0 : item.minutes));
     if (longest < target || (outstanding && longest > target)) {

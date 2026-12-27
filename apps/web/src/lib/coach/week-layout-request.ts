@@ -463,40 +463,44 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${decision.minimum} (${decision.metric}).` +
         (fullBody ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")];
     });
-    const balanceGaps: ReturnType<typeof sportShortfalls> = [];
+    const totals = [...actual, ...(calendar?.independent ?? [])];
+    const excluded = new Set([...noPractice, ...externalPrograms.map((entry) => entry.modality)]);
+    const comparePool = swimPlan && (swimPlan.sessions.length || poolStrategy) && !excluded.has("swim");
+    if (swimPlan || swimsMissing) excluded.add("swim");
+    const shortfalls = sportShortfalls(week, totals, excluded);
+    const differences = shortfalls.map((gap) => gap.comparison);
+    const comparisons: string[] = [];
+    let reconsider = false;
     if (accepted && changed.length && state.roadmap) {
       const unresolved = weekAlignment(state.roadmap.roadmap, accepted, today,
         { done, replacement: [...planned, ...(calendar?.independent ?? [])] });
       if (unresolved.length) {
-        const text = `This draft differs from the updated season plan. ${unresolved.join(". ")}.`;
-        checked.warnings.push(findingLine({ id: "sport-balance", held: false, text }, draft.departures ?? []));
-        if (!draft.departures?.some((item) => item.guideline === "sport-balance")) {
-          missed.push(`${text} Revise the remaining workouts or explain the trade-off under sport-balance.`);
-        }
+        comparisons.push(`This draft differs from the updated season plan. ${unresolved.join(". ")}.`);
+        reconsider = true;
       }
     }
-    if (swimPlan && (swimPlan.sessions.length || poolStrategy) && !externalPrograms.some((program) => program.modality === "swim")) {
-      const totals = [...actual, ...(calendar?.independent ?? [])];
+    if (comparePool) {
       const poolTime = swimPlan.sessions.reduce<number | null>((sum, visit) =>
         sum === null || visit.minutes == null ? null : sum + visit.minutes, 0);
       const selected = poolStrategy?.visitMinutes.reduce((sum, minutes) => sum + minutes, 0);
       const expected = remaining.swim ?? 0;
-      const shortfalls = sportShortfalls(week, totals, new Set([...noPractice, ...externalPrograms.map((entry) => entry.modality)]));
       const shifted = changedVisits(swimPlan.sessions, visitTimes);
       const changed = poolTime !== null && (materialWeekGap(poolTime, expected) || (selected !== undefined && materialWeekGap(poolTime, selected)));
       if (changed || shifted.length || ((poolStrategy || poolTime === null) && shortfalls.length)) {
-        balanceGaps.push(...shortfalls);
-        const differences = shortfalls.map((gap) => gap.comparison);
-        const reason = draft.departures?.find((item) => item.guideline === "sport-balance");
-        const comparison = `Remaining swims: ${poolTime === null ? "time unknown" : `about ${poolTime} min`}, compared with ${expected} min in the season plan.` +
+        reconsider = true;
+        comparisons.push(`Remaining swims: ${poolTime === null ? "time unknown" : `about ${poolTime} min`}, compared with ${expected} min in the season plan.` +
           (selected !== undefined && selected !== expected ? ` The earlier weekly estimate was ${selected} min.` : "") +
-          shifted.map(({ date, minutes, expected }) => ` ${date}: about ${minutes} min instead of ${expected}.`).join("");
-        const nonPool = differences.length ? ` Completed and scheduled: ${differences.join("; ")}.` : "";
-        checked.warnings.push(findingLine({ id: "sport-balance", held: false, text: comparison + nonPool }, draft.departures ?? []));
-        if (!reason) {
-          missed.push(`Restore displaced work or explain under sport-balance. ${comparison}`);
-          if (differences.length) missed.push(`Completed and scheduled vs season: ${differences.join("; ")}.`);
-        }
+          shifted.map(({ date, minutes, expected }) => ` ${date}: about ${minutes} min instead of ${expected}.`).join(""));
+      }
+    }
+    // Every week shows material differences. Only a decision that needs
+    // reconciling gets another call; a lower volume alone is not an error.
+    if (differences.length) comparisons.push(`Compared with the season plan: ${differences.join("; ")}.`);
+    if (comparisons.length) {
+      const text = comparisons.join(" ");
+      checked.warnings.push(findingLine({ id: "sport-balance", held: false, text }, draft.departures ?? []));
+      if (reconsider && !draft.departures?.some((item) => item.guideline === "sport-balance")) {
+        missed.push("Restore displaced work or explain under sport-balance.", ...comparisons);
       }
     }
     const comparison = weekComparison(scheduled, history, today);
@@ -555,7 +559,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
     const gaps = [
       ...decisionGaps(checks),
-      ...balanceGaps,
+      ...(reconsider ? shortfalls : []),
       // A known wrong dose is not an improvement over an unverifiable load.
       ...checks.flatMap((check, index) => prescribedKg[index] && shortfall(check) ? [{ key: `wrongDose:${index}`, amount: 1 }] : []),
       { key: "unresolved", amount: missed.length },

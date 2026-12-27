@@ -332,7 +332,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
     if (held) weeks.push({ modality, asked, reaches, week: peak.weekStart, because: held });
   }
   const longest = skeleton.weeks.reduce<{ minutes: number; week: string } | undefined>((best, week) => (week.longRide !== undefined && week.longRide > (best?.minutes ?? 0) ? { minutes: week.longRide, week: week.weekStart } : best), undefined);
-  const asks = intents.flatMap((intent: PhaseIntent & { keySessions?: { longRide?: readonly (number | null)[] } }) =>
+  const asks = intents.flatMap((intent) =>
     intent.keySessions?.longRide ?? [intent.longRide ?? null]).filter((value): value is number => value != null);
   const reaches = longest?.minutes ?? 0;
   const asked = asks.length > 0 ? Math.max(...asks) : 0;

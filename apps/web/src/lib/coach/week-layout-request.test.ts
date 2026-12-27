@@ -1643,17 +1643,19 @@ describe("laying out the coming week on request", () => {
     const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
     const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
 
-    it("is read against what is left of the plan's week, so that days that match it with what they did are not warned of, and no modality is warned of from the start of the week either", async () => {
+    it("DC-K4: show the difference by sport only when completed work and the remaining sessions together fall short", async () => {
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20", noRunsFrom: "2027-01-20" }), reply: async () => result(remaining) });
       expect(await weekLayoutRequest(midweek.deps)).toEqual({ status: 200, body: { kind: "made" } });
       expect(warningsOf(midweek.tables)).toEqual([]);
       const afterRun = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
       expect((await weekLayoutRequest(afterRun.deps)).body.kind).toBe("made");
       expect(warningsOf(afterRun.tables)).toContainEqual(expect.stringMatching(/190.*155/));
-      // The same days laid out when the week is only beginning: the plan's split by modality is a guide, and none of it is a warning.
+      // With no completed work, the same draft falls short in two sports. It can still be offered.
       const monday = await setup({ export: syntheticExport({ asOf: "2027-01-18" }), reply: async () => result(remaining) });
-      await weekLayoutRequest(monday.deps);
-      expect(warningsOf(monday.tables).filter((line) => /strength|running|swimming|HYROX/i.test(line))).toEqual([]);
+      expect((await weekLayoutRequest(monday.deps)).body.kind).toBe("made");
+      const differences = warningsOf(monday.tables).filter((line) => /strength|running|swimming|HYROX/i.test(line));
+      expect(differences).toEqual([expect.stringMatching(/Strength: 60 of 125.*Swimming: 40 of 80/)]);
+      expect(differences[0]).not.toMatch(/running|HYROX/i);
     });
 
     it("keeps with the layout what they did on the days before it, with what each session held, for the card to show, and keeps nothing for a week that has not begun; the coach is given each session with its exercises or its cardio figures", async () => {
@@ -1694,6 +1696,21 @@ describe("laying out the coming week on request", () => {
 });
 
 describe("a layout already made for the week", () => {
+  it.each([false, true])("DC-K4: a week without a pool plan shows displaced work without forcing a quota (explained: %s)", async (explained) => {
+    const why = "Keep the week light and reassess after the trip.";
+    const context = await setup({ reply: async () => result(JSON.stringify({
+      days: { Wed: [session("bike", 45, "easy")], Fri: [session("run", 35, "easy")] },
+      reasons: ["Separate the two sessions."], departures: explained ? [{ guideline: "sport-balance", why }] : [],
+    })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    const [offer] = await context.replies.weekProposals("1970-01-01", 1);
+    const comparison = offer?.warnings.find((line) => line.includes("Strength: 0 of 125"));
+    expect(comparison).toContain("Running: 35 of 90");
+    expect(comparison).toContain("Swimming: 0 of 80");
+    expect(comparison?.includes(why)).toBe(explained);
+    expect(Object.values(offer!.layout.days).flat().map((work) => work.minutes)).toEqual([45, 35]);
+  });
+
   it.each(["week first", "season first"] as const)("DC-K4: reconcile a removed run across approval, reload and scheduled planning (%s)", async (order) => {
     const calendar = { ...raw, training_blocks: [{ id: "block", started_on: WEEK, program_id: COACH_PROGRAM_ID, status: "active" }],
       planned_sessions: [] as Record<string, unknown>[] };

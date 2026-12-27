@@ -111,7 +111,7 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "sport-balance", basis: "convention",
-    rule: "Compare swim visits and the actual week with the season and poolStrategy. Restore displaced work, including shorter rides, or explain the priority, trade-off and when to review. Sport estimates are not quotas.",
+    rule: "Compare each sport with the season, including shorter rides and dated pool visits. Explain material changes, what takes priority and when to review. Sport estimates are not quotas.",
     source: "Weekly allocation review, not an athlete limit.",
   },
 ];

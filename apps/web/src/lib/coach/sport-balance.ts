@@ -23,7 +23,7 @@ export function sportShortfalls(
     gaps.push({ key: `balance:${key}`, amount: target - value, comparison: `${name}: ${value} of ${target} min` });
   };
   for (const sport of MODALITIES) {
-    if (sport === "swim" || excluded.has(sport)) continue;
+    if (excluded.has(sport)) continue;
     const durations = sessions.filter(({ modality }) => modality === sport).map(({ minutes }) => minutes);
     const total = durations.reduce((sum, minutes) => sum + minutes, 0);
     compare(sport, sportLabel(sport), total, week.minutes[sport]);
