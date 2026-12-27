@@ -43,7 +43,8 @@ describe("reading the coach's answer as a plan or as questions", () => {
   });
 
   it("reports an answer that is not a plan, and repairs nothing", () => {
-    for (const text of ["no plan here", "{not json}", "[1]", JSON.stringify({ ...plan, weekdays: "Tue" }), JSON.stringify({ ...plan, sessionMinutes: "45" }), JSON.stringify({ ...plan, weeks: null }), JSON.stringify({ ...plan, goal: "speed" }), JSON.stringify({ ...plan, reasons: [1] }), JSON.stringify({ ...plan, facts: { comfortableMetres: 400 } }), JSON.stringify({ ...plan, facts: { equipment: { value: "fins", from: "x" } } })]) {
+    expect(parseSwimReply(JSON.stringify({ ...plan, reasons: [1, "Keep the shorter visit."] }))).toMatchObject({ draft: { choice: { reasons: ["Keep the shorter visit."] } } });
+    for (const text of ["no plan here", "{not json}", "[1]", JSON.stringify({ ...plan, weekdays: "Tue" }), JSON.stringify({ ...plan, sessionMinutes: "45" }), JSON.stringify({ ...plan, weeks: null }), JSON.stringify({ ...plan, goal: "speed" }), JSON.stringify({ ...plan, facts: { comfortableMetres: 400 } }), JSON.stringify({ ...plan, facts: { equipment: { value: "fins", from: "x" } } })]) {
       expect(parseSwimReply(text), text).toHaveProperty("errors");
     }
   });
@@ -52,6 +53,18 @@ describe("reading the coach's answer as a plan or as questions", () => {
 describe("what the plan is held to", () => {
   const checked = (over: Partial<SwimChoice> = {}, claimed: SwimDraft["claimed"] = FOUR_HUNDRED, on: Partial<SwimCheckInput> = {}) => checkSwimDraft(draft(over, claimed), input(on));
   const refusedWith = (over: Partial<SwimChoice>, on: Partial<SwimCheckInput> = {}): string[] => { const result = checked(over, FOUR_HUNDRED, on); if (result.ok) throw new Error("accepted"); return result.reasons; };
+
+  it("DC-SW3: binds each visit duration to its date without sorting it onto another weekday", () => {
+    const read = (weekdaysByWeek: number[][], visitMinutes: number[]) => {
+      const reply = parseSwimReply(JSON.stringify({ weeks: 2, weekdaysByWeek, sessionMinutes: 45, goal: "technique",
+        allocationByWeek: [{ visitMinutes, otherSessions: [{ day: "Fri", modality: "bike", minutes: 80 }] }, { visitMinutes: [] }] }));
+      return "draft" in reply && checkSwimDraft(reply.draft, input()).ok;
+    };
+    expect(read([[1, 0], []], [25, 35])).toBe(true);
+    expect(read([[0, 1], []], [25, 35])).toBe(false);
+    expect(read([[1, 0], []], [40])).toBe(false);
+    expect(read([[1, 0], []], [25, 241])).toBe(false);
+  });
 
   it("refuses invalid days, repeated or missing days, invalid durations and weeks outside the season", () => {
     expect(checked().ok).toBe(true);

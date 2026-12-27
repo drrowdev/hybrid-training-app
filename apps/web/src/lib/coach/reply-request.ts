@@ -34,7 +34,7 @@ import { swimFactsWritesOf } from "./swim-facts-tell";
 import type { SwimFactsWriter } from "./swim-facts-writer";
 import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
 import { limitOn, unavailableOn } from "./limits";
-import { activeSwimsFit } from "./swim-plan";
+import { activeSwimsFit, proposedSwimWeek } from "./swim-plan";
 import { swimAvailability, swimTimeFits } from "./swim-availability";
 import { completedWeek, runOverlaps } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
@@ -863,6 +863,13 @@ async function applyWeek(deps: ApplyDeps, proposal: StoredWeekProposal, confirm?
   const completedRuns = deps.weeks ? runOverlaps(read.payload, proposal.layout, from, rules, sessions) : [];
   const swim = proposal.swimProposalId ? await deps.replies.swimProposal(proposal.swimProposalId) : null;
   if (proposal.swimProposalId && (!swim?.plan || (swim.status !== "pending" && swim.status !== "approved"))) return stale();
+  if (swim?.status === "pending" && swim.plan?.allocationByWeek) {
+    const visits = proposedSwimWeek(swim.plan, proposal.weekStart, from)?.sessions ?? [];
+    const offered = DAYS.flatMap((day, i) => addDaysToYmd(proposal.weekStart, i) < from ? [] :
+      proposal.layout.days[day].filter((session) => session.setBy === "swim_plan").map((session) => ({ day, minutes: session.minutes })));
+    if (visits.length !== offered.length || visits.some((visit, i) =>
+      visit.day !== offered[i]?.day || visit.minutes !== offered[i]?.minutes)) return stale();
+  }
   if (swim?.status !== "pending" && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout, state.intake)) return stale();
   if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries, record)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules,

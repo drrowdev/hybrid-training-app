@@ -1,4 +1,4 @@
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
@@ -36,9 +36,11 @@ import { swimAskAnswered } from "./swim-ask";
 import { swimAvailability, swimTimeFits } from "./swim-availability";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
+import { isPlanOf } from "./swim-writer";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, runPlanChanges, weekComparison, type HistorySession } from "./plan-guidelines";
 import { materialWeekGap } from "./week-read";
+import { changedVisits, sportShortfalls } from "./sport-balance";
 import { eventWorkToReview, isolatedPractice, practiceOf, practiceToRevisit, singleEasyDrill } from "./practice";
 import { sportLabel } from "./focus";
 import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
@@ -252,6 +254,21 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (!swimProposalId && !activeSwimsFit(raw, weekStart, today)) return { status: 200, body: { kind: "refused" } };
   const swimsMissing = needsSwims && !swimPlan;
   const swimmingForLayout = swimsMissing ? { sessions: [] } : swimPlan;
+  const active = Array.isArray(raw.swim_plans) && raw.swim_plans.find((row) => row?.status === "active");
+  const source = swimProposalId ? standingSwim?.plan : activeWeek && active?.definition?.schedule?.courseHash
+    ? proposed?.findLast((entry) => entry.status === "approved" && entry.plan?.allocationByWeek && isPlanOf(active, entry.plan))?.plan : null;
+  const poolIndex = source?.preview.weeks.findIndex((entry) => mondayOfYmd(entry.startDate) === weekStart) ?? -1;
+  const allocation = source?.allocationByWeek?.[poolIndex];
+  const visitTimes = new Map(allocation?.visitMinutes.flatMap((minutes, i) => {
+    const date = source?.preview.weeks[poolIndex]?.swims[i]?.date;
+    return date && date >= today ? [[date, minutes] as const] : [];
+  }));
+  const poolStrategy = allocation && {
+    ...allocation,
+    visitMinutes: [...visitTimes.values()],
+    dates: [...visitTimes.keys()],
+    ...(allocation.otherSessions && { otherSessions: allocation.otherSessions.filter(({ day }) => addDaysToYmd(weekStart, DAYS.indexOf(day)) >= today) }),
+  };
   const left = deadline - Date.now();
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
@@ -347,6 +364,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, ...(guessedRunDays.length > 0 ? { guessed: guessedRunDays } : {}), stated: statedRuns, told: toldRuns } } : {}),
       ...(otherExternalPrograms.length > 0 ? { externalPrograms: otherExternalPrograms } : {}),
       ...(swimmingForLayout ? { swimPlan: swimmingForLayout } : {}),
+      ...(poolStrategy && { poolStrategy }),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
       earlierPractice: earlierPractice(live, addDaysToYmd(weekStart, -7), sessions, raw, covered),
@@ -439,6 +457,31 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         `Decision ${index + 1} in week.decisions: ${check.value ?? "unknown"} of ${decision.minimum} (${decision.metric}).` +
         (fullBody ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")];
     });
+    const balanceGaps: ReturnType<typeof sportShortfalls> = [];
+    if (swimPlan && (swimPlan.sessions.length || poolStrategy) && !externalPrograms.some((program) => program.modality === "swim")) {
+      const totals = [...actual, ...(calendar?.independent ?? [])];
+      const poolTime = swimPlan.sessions.reduce<number | null>((sum, visit) =>
+        sum === null || visit.minutes == null ? null : sum + visit.minutes, 0);
+      const selected = poolStrategy?.visitMinutes.reduce((sum, minutes) => sum + minutes, 0);
+      const expected = remaining.swim ?? 0;
+      const shortfalls = sportShortfalls(week, totals, new Set([...noPractice, ...externalPrograms.map((entry) => entry.modality)]));
+      const shifted = changedVisits(swimPlan.sessions, visitTimes);
+      const changed = poolTime !== null && (materialWeekGap(poolTime, expected) || (selected !== undefined && materialWeekGap(poolTime, selected)));
+      if (changed || shifted.length || ((poolStrategy || poolTime === null) && shortfalls.length)) {
+        balanceGaps.push(...shortfalls);
+        const differences = shortfalls.map((gap) => gap.comparison);
+        const reason = draft.departures?.find((item) => item.guideline === "sport-balance");
+        const comparison = `Remaining swims: ${poolTime === null ? "time unknown" : `about ${poolTime} min`}, compared with ${expected} min in the season plan.` +
+          (selected !== undefined && selected !== expected ? ` The earlier weekly estimate was ${selected} min.` : "") +
+          shifted.map(({ date, minutes, expected }) => ` ${date}: about ${minutes} min instead of ${expected}.`).join("");
+        const nonPool = differences.length ? ` Completed and scheduled: ${differences.join("; ")}.` : "";
+        checked.warnings.push(findingLine({ id: "sport-balance", held: false, text: comparison + nonPool }, draft.departures ?? []));
+        if (!reason) {
+          missed.push(`Restore displaced work or explain under sport-balance. ${comparison}`);
+          if (differences.length) missed.push(`Completed and scheduled vs season: ${differences.join("; ")}.`);
+        }
+      }
+    }
     const comparison = weekComparison(scheduled, history, today);
     // A rise already reviewed in the roadmap still warns; only challenge new excess here.
     const reference = Math.max(week.total, comparison?.biggest ?? 0);
@@ -495,6 +538,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
     const gaps = [
       ...decisionGaps(checks),
+      ...balanceGaps,
       // A known wrong dose is not an improvement over an unverifiable load.
       ...checks.flatMap((check, index) => prescribedKg[index] && shortfall(check) ? [{ key: `wrongDose:${index}`, amount: 1 }] : []),
       { key: "unresolved", amount: missed.length },
