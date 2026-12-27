@@ -246,6 +246,22 @@ describe("logCardioSession", () => {
     } finally { errors.mockRestore(); }
   });
 
+  it.each([["bike", 720], ["run", 643]] as const)("DC-K4: records a long %s without shortening the prescribed duration", async (modality, minutes) => {
+    const { logCardioSession } = await import("../actions");
+    const fd = new FormData();
+    fd.set("sessionId", SESSION_ID);
+    fd.set("completed", "true");
+    fd.set("modality", modality);
+    fd.set("actualDurationMin", "721");
+    expect((await logCardioSession(fd)).error).toBeTruthy();
+    expect(cardioInserts).toHaveLength(0);
+    fd.set("actualDurationMin", String(minutes));
+    canonicalCardioRow = { duration_sec: minutes * 60, rpe: 8 };
+    expect(await logCardioSession(fd)).toEqual({ ok: true });
+    expect(cardioInserts).toMatchObject([{ duration_sec: minutes * 60, modality }]);
+    expect(sessionUpdates.find((update) => update.id === SESSION_ID)?.patch.duration_min).toBe(minutes);
+  });
+
   it("writes a cardio_logs row and marks the session completed on the happy path", async () => {
     const { logCardioSession } = await import("../actions");
 
@@ -392,6 +408,24 @@ describe("logCardioSession", () => {
 
     expect(await logCardioSession(fd)).toEqual({ ok: true });
     expect(cardioInserts[0]).toMatchObject({ block_index: 1, modality: "other" });
+  });
+
+  it("DC-R3: saves the indexed Coach ride at 720:00, not a rounded or shorter result", async () => {
+    const { logCardioSession } = await import("../actions");
+    const movementId = "00000000-0000-4000-8000-0000000000a1";
+    sessions[0]!.prescription = { items: [{ kind: "cardio_z2", movementId, movementName: "Ride",
+      meta: { authoredPartId: "ride", modality: "bike" } }] };
+    const fd = new FormData();
+    fd.set("sessionId", SESSION_ID);
+    fd.set("movementId", movementId);
+    fd.set("modality", "bike");
+    fd.set("prescriptionItemIndex", "0");
+    fd.set("actualDurationMin", String(43201 / 60));
+    expect((await logCardioSession(fd)).errorCode).toBe("validation");
+    expect(cardioInserts).toHaveLength(0);
+    fd.set("actualDurationMin", "720");
+    expect(await logCardioSession(fd)).toEqual({ ok: true });
+    expect(cardioInserts).toMatchObject([{ block_index: 1, duration_sec: 43200, modality: "bike" }]);
   });
 
   it("saves a sled weight as a set on the station and replaces it on re-log", async () => {

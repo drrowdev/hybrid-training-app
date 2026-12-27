@@ -131,7 +131,7 @@ export function coachSessionOf(session: DoneSession): CoachSession {
  */
 export function doneDetailOf(raw: Row, source: FusedSource, forReview = false): DoneDetail | undefined {
   const sessionId = source.session ? text(source.session, "id") : null;
-  const mixed = source.modality === "strength" || source.modality === "hyrox";
+  const mixed = source.modality === "strength" || source.modality === "hyrox" || source.modality === "class";
   const exercises = mixed && sessionId ? exercisesOf(raw, sessionId, forReview) : [];
   // A cardio block may only be a "Done" marker or a whole round time.
   // It is not another set, a measured station split or proof of the target.

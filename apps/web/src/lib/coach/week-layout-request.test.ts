@@ -658,6 +658,41 @@ describe("laying out the coming week on request", () => {
     expect(limited.briefOf().training.week["sessionLimits"]).toEqual([{ modality: "strength", maxMinutes: 60 }]);
   });
 
+  it.each([["run", 22, 2], ["bike", 37, 1], ["run", 24, 1]] as const)(
+    "DC-R3: delivers all %s intervals through storage and scheduling (%i intervals, %i repeats)", async (kind, count, repeats) => {
+      const intervals = Array.from({ length: count }, (_, i) => ({
+        label: i === count - 1 ? "Finish at conversational effort on the flat. Stop if the earlier discomfort returns." : `Stage ${i + 1}`,
+        seconds: i % 2 === 0 ? 90 : 30, effort: i % 2 === 0 ? "steady" : "recovery",
+      }));
+      const minutes = Math.ceil(intervals.reduce((sum, interval) => sum + interval.seconds, 0) * repeats / 60);
+      const workout = { ...session(kind, minutes, "easy"), parts: [{ kind: "cardio", slug: kind === "run" ? "run-easy-z2" : "bike-outdoor-easy",
+        intensity: "z2", repeats, intervals }] };
+      const context = await setup({ reply: async () => result(JSON.stringify({ days: { Thu: [workout] }, reasons: [null, "Keep it easy.", 1] })) });
+      expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+      expect(context.calls).toHaveLength(1);
+      const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+      const written = weekToRows(proposal!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+      expect(written.skipped).toEqual([]);
+      const item = written.rows[0]?.prescription.items[0];
+      expect(item?.cardioPlan?.segments?.map(({ label }) => label)).toEqual(intervals.map(({ label }) => label));
+      expect(item?.meta).toMatchObject({ repeats, intervals: intervals.map(({ seconds, effort }) => ({ effort, target: { seconds } })) });
+      expect(item?.durationMin).toBe(intervals.reduce((sum, interval) => sum + interval.seconds, 0) * repeats / 60);
+    });
+
+  it("DC-R3: corrects step-only mobility before offering a week that can be scheduled", async () => {
+    let attempt = 0;
+    const context = await setup({ reply: async () => result(JSON.stringify({ days: { Tue: [{
+      modality: "mobility", title: "Core mobility", minutes: 15, intensity: "easy",
+      ...(attempt++ ? { parts: [{ kind: "movement", slug: "bird-dog", sets: 2, reps: "6/side" }] } : { steps: ["Bird dogs"] }),
+    }] } })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.calls).toHaveLength(2);
+    const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+    const made = weekToRows(proposal!.layout, { today: WEEK, catalog: seedCatalog(), weekIndex: 0 });
+    expect(made.skipped).toEqual([]);
+    expect(made.rows[0]?.prescription.items.map((item) => item.movementSlug)).toEqual(["bird-dog", "bird-dog"]);
+  });
+
   it("DC-K4: only the corrected run survives the proposal and calendar round-trip", async () => {
     for (const first of [
       { steps: ["30 min easy"] },
@@ -1760,7 +1795,8 @@ describe("which week it lays out", () => {
     expect(await weekLayoutRequest(over.deps)).toEqual({ status: 200, body: { kind: "nothing_new" } });
     expect(over.calls).toHaveLength(0);
     // On its last day there is only that day to lay out.
-    const none = { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [session("mobility", 30, "easy")] };
+    const none = { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [{ ...session("mobility", 30, "easy"), steps: undefined,
+      parts: [{ kind: "movement", slug: "plank", sets: 3, seconds: 30 }] }] };
     const last = await setup({ export: syntheticExport({ asOf: "2027-01-24" }), reply: async () => result(JSON.stringify({ days: none, reasons: [] })) });
     expect(await weekLayoutRequest(last.deps)).toMatchObject({ body: { kind: "made" } });
     const refused = await setup({ export: syntheticExport({ asOf: "2027-01-24" }) });
@@ -2565,9 +2601,10 @@ describe("what each session of the layout is", () => {
 
   it("is refused here, and counted, when the answer is too long to keep", async () => {
     const lifting = (index: number) => ({ modality: "strength", title: `Strength ${index}`, minutes: 60, intensity: "easy", parts: Array.from({ length: 14 }, () => move("bench-press-flat", "RIR 2", { notes: "x".repeat(200) })) });
-    const long = Array.from({ length: 6 }, (_, index) => lifting(index));
-    const context = await setup({ reply: async () => result(answer({ Mon: long, Tue: long }), 0.07) });
+    const long = [lifting(0), lifting(1)];
+    const context = await setup({ reply: async () => result(answer({ Mon: long, Tue: long, Wed: long, Thu: long, Fri: long, Sat: long }), 0.07) });
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(context.calls[1]?.task).toContain("too long to keep");
     expect(spent(context.tables)).toEqual([{ costUsd: 0.14, for: "week" }]);
   });
 });

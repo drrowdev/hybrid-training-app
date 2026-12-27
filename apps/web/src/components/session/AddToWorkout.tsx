@@ -31,6 +31,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { MAX_CARDIO_MINUTES } from "@/lib/cardio/units";
 import {
   MovementPicker,
   type MovementSearchResult,
@@ -356,7 +357,7 @@ export function AddToWorkout({
               type="number"
               inputMode="numeric"
               min={1}
-              max={600}
+              max={MAX_CARDIO_MINUTES}
               required
               value={cardioDurationMin}
               onChange={(e) => setCardioDurationMin(e.target.value)}

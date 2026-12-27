@@ -58,6 +58,16 @@ describe("coach-owned program from a plan", () => {
     expect(program.rows[0]!.date).toBe("2027-01-20");
   });
 
+  it("DC-R3: assigns only executable workouts to program slots beside a swim and an external class", () => {
+    const made = planToProgram(planOf({ weekStart: week1.weekStart, days: { Mon: [
+      session("swim", "Swim"), session("run", "Run", run), { ...session("mobility", "Class"), external: true },
+      session("strength", "Lift", lift),
+    ] } }), { today, catalog });
+    expect(made.issues).toEqual([]);
+    expect(made.rows.map(({ slot, title }) => [slot, title])).toEqual([["am", "Run"], ["pm", "Lift"]]);
+    expect(made.skipped.map((entry) => entry.reason)).toEqual(["swim", "external"]);
+  });
+
   it("leaves a race out of the program without calling it a session it cannot build", () => {
     const race = planOf({ weekStart: "2027-01-18", days: { Mon: [session("strength", "Full body", lift)], Sun: [{ ...session("hyrox", "The race", undefined, 100), race: true }] } });
     const program = planToProgram(race, { today: "2027-01-17", catalog });

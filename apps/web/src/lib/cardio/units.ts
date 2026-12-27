@@ -18,6 +18,9 @@
  * 6 s/km mis-save. Only `MM:SS` or `MM:SS.s` is accepted.
  */
 
+/** Planned and logged cardio. A quick-start intent has its own database bound. */
+export const MAX_CARDIO_MINUTES = 720;
+
 const PACE_RE = /^(\d{1,3}):([0-5]\d)(?:\.(\d))?$/;
 
 const KM_PER_MILE = 1.609344;
