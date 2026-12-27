@@ -84,6 +84,24 @@ function distributionChecks(before: Revision, after: Revision, proposed: ReturnT
         materialWeekGap(leg.longestRide.supportMinutes, prior.longestRide.supportMinutes)) {
         reasons.push("less support alongside the same longest ride");
       }
+      const previous = prior.oneBuildLost;
+      const current = leg.oneBuildLost;
+      if (previous.measure === current.measure && previous.tested === current.tested) {
+        const was = previous.largestRise?.rise ?? 0;
+        const now = current.largestRise?.rise ?? 0;
+        const oldGap = (previous.widestGap ?? previous.largestRise)?.weeksApart;
+        const newGap = (current.widestGap ?? current.largestRise)?.weeksApart;
+        // A minute threshold cannot judge metres; still show the swim steps and compare spacing.
+        if (oldGap && current.measure !== "longest swim metres" && now > was && materialWeekGap(now, was)) {
+          reasons.push(`larger step in ${current.measure} after losing an intermediate build`);
+        }
+        if (oldGap && newGap && newGap > oldGap) reasons.push("wider gap between remaining builds");
+        const oldSupport = previous.leastSupport?.remainingMinutes;
+        const newSupport = current.leastSupport?.remainingMinutes;
+        if (oldSupport != null && newSupport != null && newSupport < oldSupport && materialWeekGap(newSupport, oldSupport)) {
+          reasons.push("less supporting cycling survives one lost build");
+        }
+      }
     }
     return reasons.length ? [{ ...("event" in leg ? { event: leg.event } : { ongoing: leg.ongoing }),
       modality: leg.modality, reasons, ...(prior && { accepted: prior }) }] : [];
