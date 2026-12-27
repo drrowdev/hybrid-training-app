@@ -578,7 +578,22 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
     const scoped = detailPhases(replacement, facts.start);
-    const inherited = phasesFrom(head.intents, head.facts.start);
+    const raceActions = read.assessment?.raceActions;
+    // A season decision also covers phases the writer left out of its patch.
+    // Keep explicit new practice intact so a contradiction still needs repair.
+    const answered = raceReviews.flatMap((review) => {
+      if (!("source" in review) || !review.answer) return [];
+      const choices = raceActions?.filter((item) => item.source === review.source);
+      return [{ source: review.source, choice: choices?.length === 1 ? choices[0]!.choice : undefined }];
+    });
+    const inherited = phasesFrom(head.intents, head.facts.start).map((phase) => {
+      if (!phase.raceFocus || assessment?.request.scope !== "season") return phase;
+      const focus = phaseRaceFocus(phase, state.intake, input.conversation?.performance);
+      if (!focus || !answered.some(({ source, choice }) => source === focus.source && choice === "observe")) return phase;
+      const rest = { ...phase };
+      delete rest.raceFocus;
+      return rest;
+    });
     const written = overwritePhases(inherited, scoped);
     if ("errors" in written) {
       if (recoverWeeklyDraft("boundaries")) continue;
@@ -613,12 +628,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...(saved ? { assessment: saved } : {}) } : {}) };
     }
     const now = headOf(revised.roadmap);
-    const raceActions = read.assessment?.raceActions;
-    const raceConflicts = raceActions ? raceReviews.flatMap((review) => {
-      if (!("source" in review) || !review.answer) return [];
-      const choices = raceActions.filter((item) => item.source === review.source);
-      const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
-      return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
+    const raceConflicts = raceActions ? answered.flatMap(({ source, choice }) => {
+      const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === source);
+      return choice && (choice === "practice") === practice ? [] : [source];
     }) : [];
     const swimWeek = now.facts.start === mondayOfYmd(today) ? now.facts.start : swimStartOf(today);
     const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimWeek, today, state.intake);
@@ -681,7 +693,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
-    const lost = missingDecisions(detailPhases([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], facts.start), now.intents);
+    const lost = missingDecisions(detailPhases([...phasesFrom(head.intents, mondayOfYmd(today)), ...(repair?.plan?.previous.phases ?? [])], facts.start), now.intents);
     const tradeoffs = [
       ...(ignoredGuide ? ["I couldn’t verify a proposed event estimate, so I left it out."] : []),
       ...(replacementSwims

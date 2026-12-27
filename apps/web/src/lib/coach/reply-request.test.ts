@@ -1288,6 +1288,39 @@ describe("requested assessments without changing goals", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it.each(["observe", "practice"] as const)("DC-K4: applies a season-wide %s decision to inherited race practice only on approval", async (choice) => {
+    const { deps, replies, ask, store } = await setup();
+    const race = { kind: "activity-result", activityId: "8521", date: "2027-01-15", startedAt: "2027-01-15T10:00:00.000Z",
+      time: "10:00", originalSport: "running", recordedAs: "run", recordedSeconds: 3100, modality: "run", title: "Trail race", competition: true };
+    const told = { ...intake, activityResults: [race] };
+    const source = sourceOf(resultsOf(told)[0]!);
+    const quote = "I slowed on the descents.";
+    const held = structuredClone(roadmap);
+    const later = headOf(held.roadmap).intents[1]!;
+    later.raceFocus = { source, quote, why: "Check downhill rhythm." };
+    await store.saveState({ intake: told, roadmap: held });
+    await replies.keep({ reading: "words", text: quote, costUsd: 0, quote: null, noteId: null, questionId: null,
+      followUp: { performance: { decision: "monitor", ref: source, quote } } });
+    const raceActions = [{ source, choice }];
+    const corrected = review("revise", [change], { raceActions });
+    ask.mockResolvedValueOnce(route());
+    if (choice === "observe") {
+      ask.mockResolvedValueOnce(review("revise", [{ ...change, raceFocus: later.raceFocus }], { raceActions }));
+    }
+    ask.mockResolvedValue(corrected);
+    const result = await tellRequest(deps, { text });
+    expect(result.body.kind).toBe("previewed");
+    if (choice === "observe") expect(ask.mock.calls[2]?.[1].correction).toBe("race");
+    const id = idOf(result);
+    const proposed = (await replies.seasonProposal(id))!.candidate.phases[1]!;
+    expect(proposed.raceFocus).toEqual(choice === "observe" ? undefined : later.raceFocus);
+    expect(proposed.targets).toEqual(later.targets);
+    const current = async () => headOf((await store.state())!.roadmap!.roadmap).intents[1]!;
+    expect((await current()).raceFocus).toEqual(later.raceFocus);
+    expect((await applyRequest(deps, { proposalId: id })).body.kind).toBe("applied");
+    expect((await current()).raceFocus).toEqual(proposed.raceFocus);
+  });
+
   it("recovers a legacy clarification's original request and resolves a conflicting race decision before showing it", async () => {
     const { deps, replies, ask, store, tables } = await setup();
     const race = { kind: "activity-result", activityId: "5781", date: "2027-01-16", startedAt: "2027-01-16T10:00:00.000Z",

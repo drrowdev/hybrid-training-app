@@ -7692,3 +7692,16 @@ sport comparisons outside pool planning. Matched tests cover each.
 These are offline checks of application behaviour. A scripted response
 cannot establish that the model makes the right coaching decision. The
 longitudinal model assessment in ADR 0096 remains outstanding.
+
+## [2026-12-27] evidence | Staged season review through first-week delivery
+
+DC-K4, ADR 0096. An isolated, metered run exercised the weekly note,
+running handover, staged season reassessment and weekly layout. The
+corrected proposal was rejected because an unchanged phase still required
+practice for a finding the Coach explicitly chose to observe. The same
+answers now pass through proposal and approval without removing explicit
+new conflicts. A weekly commitment split into shorter dated checks no
+longer appears lost when the checks cover every due week. The first layout
+compiled into calendar entries alongside a retained pool booking. This
+exercised application handlers with local storage, not production writes
+or consecutive live weeks.

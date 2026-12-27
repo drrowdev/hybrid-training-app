@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { commitments, loggedSessions, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
+import { commitments, loggedSessions, missingDecisions, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { livedSoFar } from "./layout-lived";
 import { doneBeforeOf, readDoneBefore } from "./done-before";
@@ -17,6 +17,17 @@ const week = "2027-01-18";
 const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
 
 describe("commitment verification", () => {
+  it("DC-K4: compares each promised week even when the new checks split the same phase", () => {
+    const phase = { ...headOf(roadmap.roadmap).intents[0]!, from: week, until: "2027-02-07", commitments: [decision] };
+    const early = { ...decision, from: week, until: "2027-01-24" };
+    const late = { ...decision, from: "2027-01-25", until: phase.until };
+    const compare = (...checks: Commitment[]) => missingDecisions([phase], [{ ...phase, commitments: checks }]);
+    expect(compare(early, late)).toEqual([]);
+    expect(compare(early, { ...late, from: "2027-02-01" })).toEqual([decision]);
+    expect(compare(early, { ...late, minimum: 45 })).toEqual([decision]);
+    expect(compare(early, { ...late, timing: "phaseEnd" })).toEqual([decision]);
+  });
+
   it("DC-K4: accepts redundant summaries only when they describe the entire ordered prescription", () => {
     const exact = { ...decision, modality: "strength", metric: "movement", minimum: 1, slug: "bench-press-flat",
       setPlan: [4, 4, 4].map((reps) => ({ reps, loadKg: 82.5 })), trainingDay: 1, restSeconds: 180 };

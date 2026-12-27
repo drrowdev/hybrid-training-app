@@ -246,19 +246,21 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
     const from = item.from && item.from > phase.from ? item.from : phase.from;
     const until = item.until && item.until < phase.until ? item.until : phase.until;
     if (until < from) return false;
-    const overlaps = next.filter((other) => other.from <= until && other.until >= from &&
-      (item.timing === "weekly" || other.until >= until));
-    return !overlaps.length || overlaps.some((candidate) => !candidate.commitments?.some((other) =>
-      other.modality === item.modality && other.metric === item.metric &&
-      (!other.from || other.from <= (candidate.from > from ? candidate.from : from)) &&
-      (!other.until || other.until >= (candidate.until < until ? candidate.until : until)) &&
+    const covers = (other: Commitment) => other.modality === item.modality && other.metric === item.metric &&
       (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0) &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
       other.trainingDay === item.trainingDay && (item.loadKg === undefined || other.loadKg === item.loadKg) &&
       (!item.setPlan || JSON.stringify(item.setPlan) === JSON.stringify(other.setPlan)) &&
       (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
-      (item.restSeconds === undefined || other.restSeconds === item.restSeconds) &&
-      (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until))));
+      (item.restSeconds === undefined || other.restSeconds === item.restSeconds);
+    // Several dated checks can cover one weekly promise, even within a single phase.
+    for (let week = from; week <= until; week = addDaysToYmd(week, 7)) {
+      if (!dueInWeek(item, week, phase.until)) continue;
+      const candidate = next.find((entry) => entry.from <= week && entry.until >= week);
+      if (!candidate?.commitments?.some((other) => dueInWeek(other, week, candidate.until) && covers(other) &&
+        (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until)))) return true;
+    }
+    return false;
   }));
 }
 

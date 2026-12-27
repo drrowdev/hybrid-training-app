@@ -50,6 +50,7 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
   const changes: string[] = [];
   if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
   if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
+  if (old?.raceFocus && !phase.raceFocus) changes.push("Drop the practice requirement tied to this race result.");
   if (JSON.stringify(commitments.parse(old?.commitments ?? [])) !== JSON.stringify(commitments.parse(phase.commitments ?? []))) {
     if (phase.commitments?.length && !changes.length) changes.push(phase.objective.trim());
     if (!phase.commitments?.length) changes.push("Previous training commitments removed.");
