@@ -17,7 +17,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity" | "run-plan";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity" | "run-plan" | "sport-balance";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -108,6 +108,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "run-plan", basis: "convention",
     rule: "For Coach runs, explain departures from preferred days or roles. Prepare and finish easily around hard work and recover between hard repeats.",
     source: "Athlete-stated preferences and running session structure from ADR 0093, not a required dose.",
+  },
+  {
+    id: "sport-balance", basis: "convention",
+    rule: "Compare swim visits and the actual week with the season and poolStrategy. Restore displaced work, including shorter rides, or explain the priority, trade-off and when to review. Sport estimates are not quotas.",
+    source: "Weekly allocation review, not an athlete limit.",
   },
 ];
 

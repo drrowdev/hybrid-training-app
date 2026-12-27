@@ -1318,6 +1318,67 @@ describe("laying out the coming week on request", () => {
         (await context.replies.keepSwim({ basis, plan: await storedSwimPlan(over, options), costUsd: 0 })).proposalId;
       const linked = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables).find((row) => (row["items"] as { kind: string }[])[0]!.kind === "week")!["items"] as { swimProposalId?: string; layout: WeekLayout }[])[0]!;
 
+      it.each(["explain", "unanswered", "worse", "restore"] as const)(
+        "DC-K4: reviews the loss outside the longest ride and keeps the better offer (%s)", async (mode) => {
+          const season = structuredClone(roadmap);
+          const head = headOf(season.roadmap);
+          const week = head.skeleton.weeks[0]!;
+          week.minutes = { bike: 520, run: 30, strength: 30, swim: 20, hyrox: 0, mobility: 0 };
+          week.longRide = 390;
+          week.total = 600;
+          head.intents[0]!.protect = ["bike"];
+          const told = { ...intake, availability: { maxWeeklyMinutes: mode === "restore" ? 650 : 600 } };
+          const why = "Keep both technique visits and the long ride. Review the shorter ride after Sunday.";
+          let attempt = 0;
+          const context = await setup({ intake: told, reply: async () => {
+            const second = ++attempt === 2;
+            return result(JSON.stringify({ days: { Mon: [session("strength", 30)], Wed: [session("run", 30, "easy")],
+              Thu: [session("bike", second && mode === "restore" ? 130 : second && mode === "worse" ? 15 : 60, "easy")],
+              Sun: [session("bike", 390, "easy")] }, reasons: ["Keep the long ride."],
+              departures: second && mode !== "unanswered" ? [{ guideline: "sport-balance", why }] : [] }));
+          } });
+          await context.store.saveState({ roadmap: season });
+          const swim = await storedSwimPlan({ sessionMinutes: 35, allocationByWeek: [{ visitMinutes: [35, 35],
+            otherSessions: [{ day: "Sun", modality: "bike", minutes: 390 }] }, { visitMinutes: [35, 35] }] }, { choice: { weeks: 2 } });
+          for (const visit of swim.preview.weeks[0]!.swims) visit.minutes = 35;
+          const id = (await context.replies.keepSwim({ basis: basisOf(head.id, told), plan: swim, costUsd: 0 })).proposalId;
+          expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+          expect(context.briefOf().training.week.poolStrategy).toMatchObject({ dates: ["2027-01-19", "2027-01-22"], visitMinutes: [35, 35] });
+          expect(context.calls).toHaveLength(2);
+          expect(context.calls[1]?.task).toContain("60 of 130");
+          const [saved] = await context.replies.weekProposals("1970-01-01", 1);
+          expect(saved?.swimProposalId).toBe(id);
+          expect(saved?.layout.days.Thu[0]?.minutes).toBe(mode === "restore" ? 130 : 60);
+          expect(saved?.warnings.some((line) => line.includes(why))).toBe(mode === "explain" || mode === "restore");
+          expect(saved?.warnings.some((line) => line.includes("60 of 130"))).toBe(mode !== "restore");
+          expect(saved?.warnings.some((line) => line.includes("70 min") && line.includes("20 min"))).toBe(true);
+          expect((await context.replies.swimProposal(id))?.status).toBe("pending");
+          const write = vi.fn(async () => ({ status: "written" as const, added: [], notAdded: [] }));
+          const importSwims = vi.fn(async () => ({ status: "written" as const, swims: 4 }));
+          const readSwim = context.replies.swimProposal.bind(context.replies);
+          const replies = { ...context.replies, swimProposal: async (key: string) => {
+            const linked = await readSwim(key);
+            if (mode === "worse" && linked?.plan) linked.plan.preview.weeks[0]!.swims[0]!.minutes = 40;
+            return linked;
+          } };
+          const approval = await applyRequest({ ...context.deps, today: WEEK, replies, swims: { write: importSwims },
+            weeks: { preflight: async () => ({ status: "ready" }), write } }, { proposalId: saved!.id });
+          expect(approval.body.kind).toBe(mode === "worse" ? "stale" : "applied");
+          expect(importSwims).toHaveBeenCalledTimes(mode === "worse" ? 0 : 1);
+          expect(write).toHaveBeenCalledTimes(mode === "worse" ? 0 : 1);
+        });
+
+      it("DC-K4: a held-out running objective displaced by issued visits is visible without a retry budget", async () => {
+        const season = structuredClone(roadmap);
+        const week = headOf(season.roadmap).skeleton.weeks[0]!;
+        week.minutes.swim = 30;
+        const context = await setup({ export: withPlan(), reply: async () => result(answer({ Wed: [], Fri: [session("run", 35)] })) });
+        await context.store.saveState({ roadmap: season });
+        expect((await weekLayoutRequest({ ...context.deps, deadline: Date.now() + 60_000 })).body.kind).toBe("made");
+        expect(context.calls).toHaveLength(1);
+        expect(itemOf(context.tables).warnings).toContainEqual(expect.stringContaining("Running: 35 of 90 min"));
+      });
+
       it("sets the week's swims as an active plan does, and the layout is kept with the plan it is made around", async () => {
         const context = await setup();
         const id = await proposedFor(context);

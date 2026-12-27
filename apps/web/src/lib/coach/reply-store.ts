@@ -23,7 +23,7 @@ import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { storedEvidence, storedSeasonEvidence, type Evidence } from "./figure";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
-import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
+import { swimAllocations, type SwimAllocation, type SwimForm, type SwimNotes, type SwimSetupFact, type StoredSwimPreview } from "./swim-choice";
 import { acceptedLayoutOf, layoutOf, type WeekLayout, type WeekScheduling } from "./week-layout";
 import type { WeekWritten } from "./week-write";
 import { MODALITIES } from "./progression-eval";
@@ -121,6 +121,7 @@ export type StoredWeekProposal = {
 
 /** The swimming plan the coach proposes, as it is kept: what it chose, what it rests on, and the swimming module's own preview of it. The athlete's tap writes it through the module; nothing is written before. */
 export type StoredSwimPlan = {
+  allocationByWeek?: SwimAllocation[];
   /** The fields of the swimming module's own setup form: what the module is given again, to be previewed and saved. */
   form: SwimForm;
   start: string;
@@ -422,10 +423,12 @@ export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
       : [],
   ) : [];
   const evidence = storedEvidence.safeParse(plan.evidence);
+  const allocation = swimAllocations.safeParse(plan.allocationByWeek);
   return {
     ...base, ask: [],
     plan: {
       ...(evidence.success ? { evidence: evidence.data } : {}),
+      ...(allocation.success && allocation.data.length === plan.weeks && { allocationByWeek: allocation.data }),
       form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
       setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
       reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, roadmapSwimTargetShortfalls, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],

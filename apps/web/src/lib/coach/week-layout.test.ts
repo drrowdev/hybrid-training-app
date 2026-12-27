@@ -822,7 +822,7 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions: [] } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
     expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/week\.swims.*do not write extra swims/);
   });
 
   it("gives the coach the block under way for the week, where the week is in it, and else the kinds of the weeks of the block it begins, and nothing when there is neither", () => {

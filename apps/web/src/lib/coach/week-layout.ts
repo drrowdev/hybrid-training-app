@@ -115,7 +115,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "If brief.training.week.runs exists, someone else programs running. Do not prescribe runs. Place confirmed runs on runs.days with held: true; omit undated ones and explain. runs.guessed days are optional predictions, not commitments. runs.told, when present, is what the athlete told you of the run on a day of this week: preserve its day, minutes and effort, plan around it and only pair it with a ride as a brick if its contents are known. Use brief.garmin.runsByDay for usual intensity when consistent, otherwise the stated kind.",
   "With week.running you plan all runs. This supersedes earlier messages, even today: never defer to a former provider. Use preferredDays, phase, events, recent runs, prior intervals and feedback. Account for mixed work, bricks and leg loading. Do not repeat completedRunsToday. Prescribe by effort, not a guessed pace or heart rate.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
-  "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Plan around the listed days, durations and intensities. An empty list means no remaining swims.",
+  "You own the whole week. poolStrategy is your earlier allocation, not a booking. Compare it with current priorities, completed work and the dated swims in week.swims. Use those visits once; do not write extra swims. Reconsider material differences under sport-balance, including work outside the longest ride. Unknown time is not spare time.",
   "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. week.progression is a comparison, not permission to increase. For reviewEffort check the session mix and response before increasing work. Do not substitute unrelated work to match a total.",
   PRACTICE_REVIEW,
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
@@ -181,6 +181,7 @@ export type LayoutBriefInput = {
   externalPrograms?: readonly ExternalProgramFact[];
   /** The swims of an active swimming plan that covers the week, which the coach places the week around; null or absent when none does. */
   swimPlan?: SwimPlanWeek;
+  poolStrategy?: import("./swim-choice").SwimAllocation & { dates: string[] };
   program?: readonly ProgramFacts[];
   programDays?: readonly ProgramDays[];
   /** Their usual days from their record: watch data, so it goes with the Garmin consent. */
@@ -316,6 +317,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(Object.keys(cannot).length > 0 ? { cannot } : {}),
         ...(sessionLimits.length > 0 ? { sessionLimits } : {}),
         ...(input.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: input.statedWeeklyMinutes } : {}),
+        ...(input.poolStrategy && { poolStrategy: input.poolStrategy }),
         ...(held ? { held } : {}),
         ...(runs ? { runs: { setElsewhere: true, ...(runs.source ? { by: runs.source } : {}), days: runs.days, ...(runs.guessed && runs.guessed.length > 0 ? { guessed: runs.guessed } : {}), ...(runs.stated.some((run) => run.kind) ? { kinds: Object.fromEntries(runs.stated.filter((run) => run.kind).map((run) => [run.day, run.kind])) } : {}), ...(runs.told && runs.told.length > 0 ? { told: runs.told } : {}) } } : {}),
         ...(input.externalPrograms && input.externalPrograms.length > 0 ? { externalPrograms: input.externalPrograms.map(({ modality, days, minutesPerWeek, basis }) => ({ modality, ...(days ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}), volumeBasis: basis })) } : {}),
