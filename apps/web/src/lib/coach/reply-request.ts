@@ -43,7 +43,7 @@ import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { conversationFor, followUps, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { AssessmentInput, AssessmentRequest } from "./assessment";
 import { reportRef, type FollowUp } from "./follow-up";
-import { replyContextOf, replyRecordAtExport } from "./reply-context";
+import { addRequestedHistory, replyContextOf, replyRecordAtExport } from "./reply-context";
 import { MIN_REVIEW_MS } from "./revision-review";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
@@ -444,6 +444,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       // A paused pre-split initial call has no draft to lose. Existing correction
       // checkpoints continue on the contract under which they were created.
       const stage = resume?.stage ?? (resume && !resume.repair && request.scope === "season" ? { step: "athlete" as const } : undefined);
+      if (request.evidence && state.roadmap && today) {
+        await addRequestedHistory(assessment, deps.store, deps.replies, state.roadmap.roadmap, exported.payload, today, watchRulesFromIntake(state.intake));
+      }
       const result = await proposeSeason({ raw: exported.payload, state, athleteSaid,
         ...(revision && retrySeason ? { previousProposal: retrySeason.candidate.phases } : {}),
         ...(resume ? { background: { repair: resume.repair, stage } } : {}),

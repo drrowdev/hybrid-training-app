@@ -17,6 +17,7 @@ import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askUntil, CoachProviderError, type AzureConfig, type ProviderDeps } from "./provider";
 import { MIN_REVIEW_MS } from "./revision-review";
+import { missingFamilies, reviewHistory } from "./review-history";
 import type { ReplyStore, StoredEffort, StoredReply } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
 import type { KeptLayout } from "./week-layout";
@@ -58,15 +59,21 @@ const EVER = "1970-01-01T00:00:00Z";
 const NOTES_READ = 26;
 
 // Read each outcome independently: a run of approvals must not evict a refusal.
-async function priorChoices(replies: ReplyStore, day: (stamp: string) => string, back: ReadonlySet<string>,
+async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
   decisions: readonly Commitment[]): Promise<NonNullable<Conversation["priorChoices"]>> {
   try {
     const [approved, declined] = await Promise.all([
       replies.seasonProposals(EVER, ANSWERED_READ, ["approved"]),
       replies.seasonProposals(EVER, ANSWERED_READ, ["rejected"]),
     ]);
+    const missing = approved.length === ANSWERED_READ
+      ? missingFamilies(decisions, approved.flatMap((row) => row.adjustment?.commitments ?? [])) : [];
+    const matches = await Promise.all(missing.map((filter) => replies.seasonProposals(EVER, 3, ["approved"], filter)));
+    const all = [...new Map([...approved, ...matches.flat(), ...declined].map((row) => [row.id, row])).values()];
+    const ids = all.filter((row) => row.status === "approved").map((row) => row.id);
+    const back = new Set((await replies.undone(EVER, ids.length, ids)).map((entry) => entry.proposalId));
     const active = new Set(decisions.map(decisionFamily));
-    const choices = [...approved, ...declined].filter((entry) => entry.preview.blocked === null)
+    const choices = all.filter((entry) => entry.preview.blocked === null && !back.has(entry.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map((entry) => {
         const commitments = entry.adjustment?.commitments ?? [];
@@ -74,7 +81,7 @@ async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
         const related = commitments.find((item) => active.has(decisionFamily(item)));
         const reason = (related ?? commitments[0])?.why;
         return { related, choice: { proposedOn: day(entry.createdAt), change: entry.suggestion,
-          answer: entry.status === "approved" && !back.has(entry.id) ? "accepted" as const : "declined" as const,
+          answer: entry.status === "approved" ? "accepted" as const : "declined" as const,
           ...(reason && { coachReason: reason }), ...(scope.length && { scope }) } };
       });
     const retained = new Set(choices.filter(({ choice }) => choice.answer === "declined").slice(-DECLINED_LIMIT));
@@ -157,13 +164,13 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
     const from = query ? EVER : since;
-    const undos = replies.undone(EVER, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return null; });
-    const [said, putBack, proposed, logged, choices] = await Promise.all([
+    const [said, putBack, proposed, logged, choices, history] = await Promise.all([
       replies.replies(from, HISTORY_READ, { chatOnly: true }),
-      undos,
+      replies.undone(EVER, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return null; }),
       replies.proposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_proposals_unread" })); return null; }),
       replies.logProposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_logs_unread" })); return null; }),
-      undos.then((rows) => roadmap && rows ? priorChoices(replies, day, new Set(rows.map((entry) => entry.proposalId)), decisions) : []),
+      roadmap ? priorChoices(replies, day, decisions) : [],
+      roadmap && weekStart ? reviewHistory(store, replies, roadmap, notes, weekStart, decisions, notes.length === NOTES_READ) : { notes, feedback: [] },
     ]);
     const back = new Set(putBack?.map((entry) => entry.proposalId));
     const changes = [...(proposed ?? []), ...(logged ?? [])];
@@ -198,8 +205,8 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     ].filter((stamp): stamp is string => !!stamp).sort().at(-1);
     const excludeOlder = new Set(changes.flatMap(({ statementId }) => statementId ? [statementId] : []));
     if (coveredFrom) for (const row of said) if (row.recordedAt <= coveredFrom) excludeOlder.add(row.id);
-    const conversation = conversationOf(notes, said.filter((row) => !ignored.has(row.id)), day, {
-      since, weekStart, decisions, query: putBack && proposed && logged ? query : "", excludeOlder,
+    const conversation = conversationOf(history.notes, said.filter((row) => !ignored.has(row.id)), day, {
+      since, weekStart, decisions, feedback: history.feedback, query: putBack && proposed && logged ? query : "", excludeOlder,
     });
     const performance = performanceOf(reports.filter((row) => !ignored.has(row.id)), day, options?.state)
       .filter((item) => options?.interpreting || item.answer || item.question);

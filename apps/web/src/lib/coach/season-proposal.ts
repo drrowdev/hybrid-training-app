@@ -333,6 +333,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility, planningChecks: planning,
       strengthAndHyrox, recentCardio: training.recentCardio };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
+      ...(garmin.requestedHistory && { requestedHistory: garmin.requestedHistory }),
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
   }
   const background = input.assessment && input.background;

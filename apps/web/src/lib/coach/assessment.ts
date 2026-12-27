@@ -1,17 +1,32 @@
 import { z } from "zod";
+import { isISODate } from "@hta/domain";
 import type { renderer } from "./figure";
 import type { replyContextOf } from "./reply-context";
+import type { requestedWork } from "./comparable-work";
 import { INVESTIGATE, RACE_FORMAT } from "./performance";
 import { decisionModalities } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { prescriptions, weekDecision } from "./prescriptions";
 
+const date = z.string().refine(isISODate);
+const evidenceRequest = z.object({
+  modality: z.enum(decisionModalities),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/).optional(),
+  from: date.optional(), until: date.optional(),
+}).strict().refine(({ from, until }) => !from || !until || from <= until);
+export type EvidenceRequest = z.infer<typeof evidenceRequest>;
+
 export const assessmentRequest = z.object({
   scope: z.enum(["workout", "sport", "block", "season"]),
   propose: z.boolean(),
+  evidence: evidenceRequest.optional().catch(undefined),
 });
 export type AssessmentRequest = z.infer<typeof assessmentRequest>;
-export type AssessmentInput = { request: AssessmentRequest; context: ReturnType<typeof replyContextOf>; originalRequest?: string };
+export type AssessmentInput = {
+  request: AssessmentRequest;
+  context: ReturnType<typeof replyContextOf> & { garmin: { requestedHistory?: ReturnType<typeof requestedWork> } };
+  originalRequest?: string;
+};
 
 // Only these fixed categories may reach the log or the correction instructions.
 export const assessmentIssues = {
@@ -32,7 +47,7 @@ export const assessmentIssues = {
 } as const;
 export type AssessmentIssue = keyof typeof assessmentIssues;
 
-export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-depth evaluation or reassessment of existing training, even with unchanged goals, return top-level assessment:{"scope":"workout"|"sport"|"block"|"season","propose":boolean}, changes:[] and no short reply. Set propose only if asked to propose or revise programming, never for workout analysis alone. Let the assessment ask about performance, not unclear. Do not invent a goal, note or change to trigger a review. Ordinary questions, race reports, quick recommendations, logging and explicit edits use their usual paths. When answering an open assessment question, link it via updates with an exact quote; never start another assessment for an unrelated message.';
+export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-depth evaluation or reassessment of existing training, even with unchanged goals, return top-level assessment:{"scope":"workout"|"sport"|"block"|"season","propose":boolean}, changes:[] and no short reply. To retrieve missing historical work or feedback add assessment.evidence:{modality,slug?,from?,until?} for one relevant sport, using a known movement slug and ISO dates only when specified. Set propose only if asked to propose or revise programming, never for workout analysis alone. Let the assessment ask about performance, not unclear. Do not invent a goal, note or change to trigger a review. Ordinary questions, race reports, quick recommendations, logging and explicit edits use their usual paths. When answering an open assessment question, link it via updates with an exact quote; never start another assessment for an unrelated message.';
 
 export const STRATEGY_GUIDANCE = [
   "Within detailUntil compare the long ride and supportMinutes in the same week against sustained history. For a HYROX build in that window prescribe a checkable station or transition using a known movement or sequence and a performance trigger, or explain why not. Later, describe how riding consistency and station specificity should progress and what would change the plan, not dated splits or exercises. A guide is not a readiness threshold.",

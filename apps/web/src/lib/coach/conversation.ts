@@ -4,6 +4,8 @@ import type { OpenReport } from "./follow-up";
 import type { PerformanceContext } from "./performance";
 import { decisionFamily, decisionModalities, type Commitment } from "./coach-decisions";
 import { MAX_REPLY_CHARS } from "./reply-limits";
+import type { EvidenceRequest } from "./assessment";
+import { addDaysToYmd } from "../dates";
 
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
@@ -57,13 +59,14 @@ const clip = (text: string) => (text.length > WORDS_CHARS ? `${text.slice(0, WOR
 export type DayOf = (stamp: string) => string;
 const utcDay: DayOf = (stamp) => stamp.slice(0, 10);
 
-type NoteRun = CoachRunView & { note: StoredNote };
+export type NoteRun = CoachRunView & { note: StoredNote };
 type Recall = {
   since: string;
   query: string;
   excludeOlder: ReadonlySet<string>;
   weekStart?: string;
   decisions: readonly Commitment[];
+  feedback?: readonly StoredReply[];
 };
 
 /** Never clip an athlete's correction to fit the remaining space. */
@@ -115,20 +118,44 @@ function olderWords(rows: readonly StoredReply[], notes: readonly NoteRun[], rec
 
 /** A check can fall due after the note that set it left the recent window.
  * Select the latest review for that decision, not the whole old note. */
-function recalledReviews(notes: readonly NoteRun[], recall: Recall): Conversation["yourEarlierNotes"] {
+export function matchingReviews(notes: readonly NoteRun[], recall: Pick<Recall, "decisions" | "weekStart">, target?: EvidenceRequest) {
   const active = new Set(recall.decisions.map(decisionFamily));
   const seen = new Set<string>();
-  const matches = notes.toReversed().flatMap(({ note }, index) => {
+  const matches = notes.toSorted((a, b) => b.note.asOf.localeCompare(a.note.asOf)).flatMap((run, index) => {
+    const { note } = run;
     const reviews = (note.decisionReviews ?? []).filter((review) => !seen.has(decisionFamily(review.decision)));
     for (const review of reviews) seen.add(decisionFamily(review.decision));
-    if (index < EARLIER_NOTES) return [];
+    if (!target && index < EARLIER_NOTES) return [];
     return reviews.flatMap((review) => {
       const due = review.nextCheck?.weekStart === recall.weekStart && !!recall.weekStart;
-      if (!due && !active.has(decisionFamily(review.decision))) return [];
-      return [{ due, note: { writtenOn: note.asOf, asked: [], suggested: null, proposed: null, decisionReviews: [review] } }];
+      if (target) {
+        if (review.decision.modality !== target.modality || (target.slug && target.slug !== review.decision.slug) ||
+          (target.from && addDaysToYmd(review.weekStart, 6) < target.from) || (target.until && review.weekStart > target.until)) return [];
+      } else if (!due && !active.has(decisionFamily(review.decision))) return [];
+      return [{ due, run, review }];
     });
   }).sort((a, b) => Number(b.due) - Number(a.due));
-  return withinBudget(matches.map(({ note }) => note), HISTORY_CHARS, 3).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn));
+  return matches.slice(0, 3);
+}
+
+/** A check-in is attached to its note, not asserted to explain any specific outcome. */
+export function reviewNotes(matches: ReturnType<typeof matchingReviews>, feedback: readonly StoredReply[], day: DayOf): Conversation["yourEarlierNotes"] {
+  const runs = [...new Set(matches.map(({ run }) => run))];
+  const rows = runs.map((run) => {
+    const asked = run.note.questions.flatMap((question, index) => {
+      const theyAnswered = feedback.flatMap((row) => {
+        if (row.noteId !== run.id || row.form || row.followUp || Date.parse(row.recordedAt) < Date.parse(run.createdAt)) return [];
+        const answer = row.answers?.find((entry) => entry.questionId === `q${index}`);
+        return answer ? [{ on: day(row.recordedAt), text: clip(answer.text) }] : [];
+      });
+      return theyAnswered.length ? [{ question, theyAnswered }] : [];
+    });
+    const decisionReviews = matches.filter((item) => item.run === run).map((item) => item.review);
+    const note = { writtenOn: run.note.asOf, asked, suggested: null, proposed: null, decisionReviews };
+    while (asked.length && JSON.stringify(note).length >= HISTORY_CHARS) asked.pop();
+    return note;
+  });
+  return withinBudget(rows, HISTORY_CHARS, 3).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn));
 }
 
 /**
@@ -138,11 +165,18 @@ function recalledReviews(notes: readonly NoteRun[], recall: Recall): Conversatio
 export function conversationOf(notes: readonly NoteRun[], replies: readonly StoredReply[], day: DayOf = utcDay, recall?: Recall): Conversation | null {
   const ordered = notes.toSorted((a, b) => a.note.asOf.localeCompare(b.note.asOf));
   const shown = ordered.slice(-EARLIER_NOTES);
-  const recent = replies.filter((row) => !row.form && (!recall || row.recordedAt >= recall.since));
+  const matches = recall ? matchingReviews(ordered, recall) : [];
+  const recalled = reviewNotes(matches, recall?.feedback ?? [], day);
+  const linked = new Set(matches.filter(({ run }) => recalled.some((note) => note.writtenOn === run.note.asOf)).map(({ run }) => run.id));
+  const remaining = replies.filter((row) => !(row.noteId && linked.has(row.noteId) && (row.answers || row.questionId)));
+  const recent = remaining.filter((row) => !row.form && (!recall || row.recordedAt >= recall.since));
   const answering = new Set<string>();
   const earlier = shown.map((run) => {
     const asked = run.note.questions.map((question, index) => {
-      const mine = recent.filter((reply) => reply.noteId === run.id && (reply.questionId === `q${index}` || reply.answers?.some((answer) => answer.questionId === `q${index}`)));
+      const answers = (reply: StoredReply) => reply.noteId === run.id &&
+        (reply.questionId === `q${index}` || reply.answers?.some((answer) => answer.questionId === `q${index}`));
+      const mine = recent.filter(answers);
+      if (!mine.length && recall?.feedback) mine.push(...recall.feedback.filter(answers));
       for (const reply of mine) answering.add(reply.id);
       return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.answers?.find((answer) => answer.questionId === `q${index}`)?.text ?? reply.text) })) };
     });
@@ -153,8 +187,8 @@ export function conversationOf(notes: readonly NoteRun[], replies: readonly Stor
   const messages = ordinary.map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.text) }));
   const wrote = withinBudget(messages.toReversed(), RECENT_CHARS, ATHLETE_WORDS, true).reverse();
   const visible = new Set(ordinary.slice(ordinary.length - wrote.length));
-  const historical = recall ? olderWords(replies.filter((row) => !answering.has(row.id) && !visible.has(row)), ordered, recall, day) : [];
-  const yourEarlierNotes = recall ? [...recalledReviews(ordered, recall), ...earlier] : earlier;
+  const historical = recall ? olderWords(remaining.filter((row) => !answering.has(row.id) && !visible.has(row)), ordered, recall, day) : [];
+  const yourEarlierNotes = [...recalled, ...earlier];
   return !yourEarlierNotes.length && !wrote.length && !historical.length ? null :
     { yourEarlierNotes, theyWrote: wrote, ...(historical.length ? { historicalStatements: historical } : {}) };
 }
@@ -165,13 +199,14 @@ export function conversationOf(notes: readonly NoteRun[], replies: readonly Stor
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    type Given = { earlierPractice?: { prescribed?: unknown }[]; historicalStatements?: { coachAsked?: string }[];
+    type Given = { evidence?: unknown; earlierPractice?: { prescribed?: unknown }[]; historicalStatements?: { coachAsked?: string }[];
       raceReviews?: { comparisons?: { differenceSeconds: number; earlierMeanSeconds: number }[] }[];
       performance?: { question?: unknown; ref?: string }[]; blockReview?: unknown; races?: { prior?: unknown }[]; racePreparation?: { previous?: unknown; learning?: unknown }[];
       openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
     const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given; revising?: { conversation?: Given; yourEarlierTradeoffs?: unknown }; block?: { intent?: unknown; levers?: unknown } }> } };
     const training = payload.brief?.training;
     if (training) delete training.firstDraft;
+    if (training?.assessment) delete training.assessment.evidence;
     for (const part of [training?.weekly, training?.week, training?.roadmap]) {
       for (const row of part?.earlierPractice ?? []) delete row.prescribed;
       if (!part || !("raceReviews" in part)) continue;
