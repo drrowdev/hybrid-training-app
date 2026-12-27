@@ -1,6 +1,7 @@
 import { addDaysISO, isISODate } from "@hta/domain";
 import { z } from "zod";
-import { commitments, decisionModalities, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
+import { commitments, decisionModalities, exceedsWorkoutTime, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
+import { MINUTES } from "./log-bounds";
 import { eventIdOf, isOngoingGoal, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
@@ -228,7 +229,12 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
   phases.forEach((phase, index) => {
     const at = `Phase ${index + 1}`;
     if (typeof phase !== "object" || phase === null) { errors.push(`${at} is not a phase.`); return; }
-    if (phase.commitments !== undefined && !commitments.safeParse(phase.commitments).success) errors.push(`${at} has invalid training commitments.`);
+    const checks = commitments.safeParse(phase.commitments === undefined ? [] : phase.commitments);
+    if (!checks.success) errors.push(`${at} has invalid training commitments.`);
+    else if (checks.data.some((item) => exceedsWorkoutTime(item) && !earlier.get(phase.id)?.commitments?.some((prior) =>
+      prior.modality === item.modality && prior.metric === item.metric && prior.minimum === item.minimum && prior.slotMinutes === item.slotMinutes))) {
+      errors.push(`${at} asks for a single workout longer than the calendar can hold.`);
+    }
     if (typeof phase.id !== "string" || phase.id === "" || ids.has(phase.id)) errors.push(`${at} has no unique id.`);
     ids.add(String(phase.id));
     if (!ROLES.includes(phase.role)) errors.push(`${at} has no role of ${ROLES.join(", ")}.`);
@@ -256,7 +262,8 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
     }
     if (phase.protect !== undefined && (!Array.isArray(phase.protect) || phase.protect.some((key) => !MODALITIES.includes(key)))) errors.push(`${at} protects something that is not one of ${MODALITIES.join(", ")}.`);
     else if (phase.protect?.some((key) => external.has(key) && !had(phase, (before) => before.protect?.includes(key) === true))) errors.push(`${at} protects a modality the athlete has assigned elsewhere.`);
-    if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 || phase.longRide > MAX_TARGET_MINUTES)) errors.push(`${at} has a long ride that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
+    if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 ||
+      (phase.longRide > MINUTES.max && !had(phase, (before) => before.longRide === phase.longRide)))) errors.push(`${at} has a long ride that is not between 0 and ${MINUTES.max} minutes.`);
     else if (phase.longRide !== undefined && external.has("bike") && !had(phase, (before) => before.longRide !== undefined)) errors.push(`${at} gives a long-ride target for cycling, which the athlete has assigned elsewhere.`);
     if (phase.longestSwimMetres !== undefined && (typeof phase.longestSwimMetres !== "number" || !Number.isFinite(phase.longestSwimMetres) || phase.longestSwimMetres < 0 || phase.longestSwimMetres > MAX_SWIM_SESSION_METRES)) errors.push(`${at} has a longest-swim workout total that is not between 0 and ${MAX_SWIM_SESSION_METRES} metres.`);
     else if (phase.longestSwimMetres !== undefined && external.has("swim") && !had(phase, (before) => before.longestSwimMetres !== undefined)) errors.push(`${at} gives a swim distance target, which the athlete has assigned elsewhere.`);
@@ -338,7 +345,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const weeks: SkeletonWeek[] = [];
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
   let level: ModalityMinutes = facts.level ? filled(facts.level) : filled(withCommitments(baseline, held));
-  // The plan programs no class and no walk, so it holds no more of them than the athlete has: what a target or an earlier season carries beyond that is not planned.
+  // Historical scalar targets reserved classes and walks. Explicit weekly
+  // mobility can also include Coach-authored exercise sessions.
   const classRoom = facts.classes === undefined ? Infinity : round5(facts.classes);
   level = { ...level, mobility: Math.min(level.mobility, classRoom) };
   let previousLong: number | undefined;
@@ -356,7 +364,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
-    target.mobility = Math.min(target.mobility, classRoom);
+    if (!weeklyOf(phase, "mobility")) target.mobility = Math.min(target.mobility, classRoom);
     inPhase.forEach((weekStart, step) => {
       const original = revision?.weeks.get(weekStart);
       const carried = accepted?.get(weekStart);
@@ -378,7 +386,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         else {
           const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
           const written = external.has(key) ? stepped : weeklyOf(phase, key)?.[step] ?? stepped;
-          proposed[key] = pausedIn(phase, key, weekStart) ? 0 : key === "mobility" ? Math.min(written, classRoom) : written;
+          proposed[key] = pausedIn(phase, key, weekStart) ? 0 :
+            key === "mobility" && !weeklyOf(phase, key) ? Math.min(written, classRoom) : written;
           const ceiling = ceilingOf(key, weekStart);
           if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
         }

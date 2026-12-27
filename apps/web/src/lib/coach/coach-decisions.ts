@@ -6,6 +6,7 @@ import type { DoneSession } from "./done-before";
 import { sportLabel } from "./focus";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { loadKg } from "./layout-detail";
+import { MAX_SWIM_MINUTES, MINUTES, sessionMax } from "./log-bounds";
 import type { PhaseIntent } from "./roadmap-candidate";
 import type { LayoutSession } from "./week-layout";
 import type { CatalogMovement, PartMovement } from "./session-parts";
@@ -88,6 +89,12 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
 });
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
+
+/** Check new prescriptions, not historical records, event demands or weekly totals. */
+export function exceedsWorkoutTime(item: Commitment) {
+  const minutes = item.metric === "longRide" ? item.minimum : item.slotMinutes;
+  return minutes !== undefined && minutes > sessionMax(item.modality);
+}
 
 /** A weekly recommendation is a dated proposal, not an accepted workout. */
 export const weeklyAdjustment = z.object({
@@ -186,7 +193,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   });
 }
 
-export const MEASURE_GUIDANCE = `Full-body work requires lower body, press and pull in each qualifying session; sets is the promised minimum working sets per session, null if unspecified. Day counts are at most seven, one with a fixed day. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const MEASURE_GUIDANCE = `Full-body work requires lower body, press and pull in each qualifying session; sets is the promised minimum working sets per session, null if unspecified. Day counts are at most seven, one with a fixed day. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. A single workout (longRide or slotMinutes) fits up to ${MINUTES.max} minutes, ${MAX_SWIM_MINUTES} for swimming. This is not a weekly limit. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. For full-body strength use fullBodyDays for distinct days or fullBodySessions for sessions. Otherwise use trainingDays or sessions. ${MEASURE_GUIDANCE}`;
 export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. ${CHECK_GUIDANCE}`;
 

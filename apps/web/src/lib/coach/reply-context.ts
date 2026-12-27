@@ -53,9 +53,8 @@ export async function addRequestedHistory(assessment: AssessmentInput, store: Co
   const { request, context } = assessment;
   if (!request.evidence) return;
   const target = request.evidence;
-  const end = context.garmin.recordEndsOn;
-  const through = end && end < today ? end : today;
-  context.garmin.requestedHistory = requestedWork(fusedSessionsWithSources(replyRecordAtExport(raw), rules), raw, target, through);
+  // The watch's coverage date is not a cutoff for app workouts completed since.
+  context.garmin.requestedHistory = requestedWork(fusedSessionsWithSources(replyRecordAtExport(raw), rules), raw, target, today);
   const zone = profileTimeZone(raw);
   const reviews = await requestedReviews(store, replies, roadmap, target, (stamp) => localDate(stamp, zone), today);
   if (!reviews.length) return;

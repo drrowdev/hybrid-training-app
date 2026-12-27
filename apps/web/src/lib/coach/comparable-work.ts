@@ -1,6 +1,7 @@
 import { coachSessionOf, doneDetailOf } from "./done-detail";
 import type { EvidenceRequest } from "./assessment";
 import { marksFromExport, statedEffort } from "./effort-ratings";
+import { PLANNED } from "./garmin-modality";
 import type { FusedSource } from "./load-fusion";
 import type { StoredEffort } from "./reply-store";
 
@@ -29,8 +30,9 @@ function workReader(raw: Row, marks: readonly StoredEffort[] = []) {
     return doneDetailOf(typeof id === "string" ? { set_logs: sets.get(id), cardio_logs: cardio.get(id) } : {}, source, true);
   };
   const read = (source: FusedSource, slug?: string) => {
-    const { modality, day: date, minutes } = source;
-    if (!(modality === "run" || modality === "bike" || modality === "swim" || modality === "strength" || modality === "hyrox")) return;
+    const { day: date, minutes } = source;
+    const modality = PLANNED[source.modality];
+    if (!modality) return;
     let recorded = detail(source);
     if (slug) {
       const exercises = recorded?.exercises?.filter((exercise) => exercise.slug === slug);
@@ -54,7 +56,7 @@ export function requestedWork(sessions: readonly FusedSource[], raw: Row, target
   const { read } = workReader(raw);
   const until = target.until && target.until < covered ? target.until : covered;
   const available = sessions.flatMap((source) => {
-    if (source.modality !== target.modality || source.minutes < 0.5 || source.day > until || (target.from && source.day < target.from)) return [];
+    if (PLANNED[source.modality] !== target.modality || source.minutes < 0.5 || source.day > until || (target.from && source.day < target.from)) return [];
     const work = read(source, target.slug);
     return work ? [work] : [];
   }).sort((a, b) => a.date.localeCompare(b.date));

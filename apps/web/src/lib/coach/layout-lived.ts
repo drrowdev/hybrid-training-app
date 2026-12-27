@@ -2,7 +2,7 @@ import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { DoneSession } from "./done-before";
 import { doneDetailOf, coachSessionOf, type CoachSession } from "./done-detail";
-import type { GarminModality, WatchRule } from "./garmin-modality";
+import { PLANNED, type WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSession, type FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
@@ -20,8 +20,7 @@ const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(i
 const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
 const count = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : 0);
 
-/** What a watch sport is in the plan's own kinds of training, as the weekly record counts it (`datedWeeksByModality`): a sport the plan has no kind for is not counted. */
-export const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
+export { PLANNED };
 
 const dayOf = (date: string): Day => DAYS[isoWeekdayYmd(date)]!;
 

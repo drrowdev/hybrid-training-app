@@ -62,6 +62,17 @@ it("held out: restricts a requested lift to recorded working sets within coverag
   expect(read("pull").logged).toEqual([]);
 });
 
+it("DC-R3: targeted recall follows the logged mobility category and excludes ignored classes", () => {
+  const sessions: FusedSource[] = [
+    { date: old, day: old, modality: "class", minutes: 20, session: { id: "logged" } },
+    { date: last, day: last, modality: "other", minutes: 30, session: { id: "ignored" } },
+  ];
+  const raw = { set_logs: [{ session_id: "logged", movement: { slug: "press" }, reps: 8 }] };
+  expect(requestedWork(sessions, raw, { modality: "mobility" }, last).logged).toMatchObject([
+    { date: old, modality: "mobility", minutes: 20, exercises: [{ slug: "press" }] },
+  ]);
+});
+
 it("DC-K4: a long block keeps dated endpoints, distinguishes unobserved weeks, and bounds its sample", () => {
   const intent = { purpose: "Aerobic", stimulus: "Steady", expectedResponse: "Consistent pace", criteria: "Compare pace" };
   const weeks = [old, "2026-06-08", "2026-06-15"].map((weekStart) => ({ weekStart, kind: "build" as const }));

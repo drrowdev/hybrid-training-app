@@ -256,6 +256,32 @@ describe("what the season reaches against what the coach asked and what the even
     const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }]);
     for (const week of half.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
   });
+  it("DC-K4/R3: checks individual workout length without capping weekly totals or event duration", () => {
+    const first = candidate();
+    const phase = first.phases[0]!;
+    phase.targets.bike = 900;
+    phase.longRide = 720;
+    const facts = { ...FACTS, maxWeeklyMinutes: 1500, maxLongRideMinutes: 720 };
+    expect(checkCandidate(first, facts)).toEqual([]);
+    expect(reconcileCandidate(first, facts).skeleton.weeks[1]).toMatchObject({ minutes: { bike: 900 }, longRide: 720 });
+    expect(checkCandidate({ ...first, phases: [{ ...phase, longRide: 721 }, ...first.phases.slice(1)] }, facts)).not.toEqual([]);
+    phase.commitments = [{ modality: "run", metric: "sessions", minimum: 1, timing: "weekly", slotMinutes: 721,
+      why: "Trail event.", expected: "Practice pacing.", review: "Check effort." }];
+    expect(checkCandidate(first, facts)).not.toEqual([]);
+    phase.commitments[0]!.slotMinutes = 643;
+    expect(checkCandidate(first, facts)).toEqual([]);
+  });
+
+  it("DC-R3: explicit weekly mobility can prescribe exercises without inventing an existing class", () => {
+    const plan = candidate();
+    const facts = { ...FACTS, classes: 0, held: {} };
+    plan.phases[0]!.targets.mobility = 25;
+    expect(reconcileCandidate(plan, facts).skeleton.weeks[1]!.minutes.mobility).toBe(0);
+    plan.phases[0]!.weekly = [{ modality: "mobility", minutes: [15, 25] }];
+    expect(checkCandidate(plan, facts)).toEqual([]);
+    expect(reconcileCandidate(plan, facts).skeleton.weeks.slice(0, 2).map((week) => week.minutes.mobility)).toEqual([15, 25]);
+  });
+
   it("DC-K4: a concentrated ride warns without cutting the target; an explicit limit still applies", () => {
     const start = "2027-01-18";
     const facts: RoadmapFacts = { start, recent: RECENT, events: [{ kind: "ride", priority: "A", date: "2027-02-14" }] };

@@ -32,8 +32,7 @@ import { MODALITIES } from "./progression-eval";
 import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import { higherReportedEffort } from "./effort-ratings";
 import { nearOrAboveTime, WEEK_SLACK } from "./week-read";
-import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { KM, METRES, MINUTES, SECONDS } from "./log-bounds";
+import { KM, MAX_SWIM_MINUTES, METRES, MINUTES, SECONDS, sessionMax } from "./log-bounds";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, timedWorkSeconds, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import { decisionsFor, discretionarySports, followUpsFor, hasMovement, optionalForWeek, strengthDetailDue, type Commitment } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
@@ -76,8 +75,7 @@ export type KeptLayout = { id?: string; status: string; weekStart: string; layou
 
 /** Only the swim plan retains its original range. Program workouts use the logger's full range. */
 export const MIN_SESSION_MINUTES = 5;
-export const MAX_SESSION_MINUTES = RIDE_LONG_MAX_MINUTES;
-const sessionMax = (modality: unknown) => modality === "swim" ? MAX_SESSION_MINUTES : MINUTES.max;
+export const MAX_SESSION_MINUTES = MAX_SWIM_MINUTES;
 export const MAX_SESSIONS_PER_DAY = 6;
 /** Space for workout detail within the proposal row, leaving room for warnings, history and explanations. */
 export const MAX_LAYOUT_BYTES = 36_000;

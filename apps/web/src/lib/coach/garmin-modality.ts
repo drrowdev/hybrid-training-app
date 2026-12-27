@@ -1,7 +1,11 @@
+import type { Modality } from "./plan-eval";
+
 /** The sports the coach reasons about, and how a Garmin activity type maps onto them. */
 /** `class` is a scheduled class the athlete named (gymnastics on Wednesday evenings); `other` is any sport the coach does not plan, and a class the athlete leaves out of their plan. */
 export type GarminModality = "run" | "bike" | "swim" | "row" | "strength" | "walk" | "hyrox" | "class" | "other";
 export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swim", "row", "strength", "walk", "hyrox", "class", "other"];
+/** The weekly record and historical retrieval use the same planning categories. */
+export const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
 
 /** An in-app session this close to a Garmin activity's start is the same session. */
 export const SAME_SESSION_MINUTES = 30;
