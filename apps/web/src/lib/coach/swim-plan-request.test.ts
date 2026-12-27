@@ -113,6 +113,22 @@ const compile = (form: FormData) => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("setting up a swimming plan on request", () => {
+  it("DC-SW3: the pool allocator and the workout writer receive the same dated key decisions and projection", async () => {
+    const season = structuredClone(roadmap);
+    const head = headOf(season.roadmap);
+    head.intents[0]!.longestSwimMetres = 1800;
+    head.intents[0]!.keySessions = { longestSwimMetres: [1100, null, 1800] };
+    const context = await setup({ roadmap: season });
+    expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+    const targets = [
+      { weekStart: "2027-01-18", longestSwimMetres: 1100, longestSwimBasis: "coach" },
+      { weekStart: "2027-01-25", longestSwimMetres: 1700, longestSwimBasis: "projection" },
+      { weekStart: "2027-02-01", longestSwimMetres: 1800, longestSwimBasis: "coach" },
+    ];
+    expect(context.swimOf().skeleton).toEqual(expect.arrayContaining(targets.map((row) => expect.objectContaining(row))));
+    expect(context.blockSwimOf().week).toMatchObject(targets);
+  });
+
   it("DC-K4/SW3: reconsiders displaced cycling before the specialist writes any sets", async () => {
     const season = structuredClone(roadmap);
     const head = headOf(season.roadmap);

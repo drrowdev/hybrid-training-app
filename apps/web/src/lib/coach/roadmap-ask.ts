@@ -22,7 +22,7 @@ import type { Skeleton } from "./progression-skeleton";
 import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, workloadFigures, type Figure } from "./figure";
 import { KIND_WORD } from "./week-words";
 import { sayingsOf } from "./season-state";
-import { planDates, weeklyAllocations, writerPhase, type EventDose, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { KEY_SESSIONS, keySessionBrief, keySessions, planDates, weeklyAllocations, writerPhase, type EventDose, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
 import { detailPhases, HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
@@ -53,7 +53,7 @@ function roadmapSystem(staged: boolean) {
   DISTRIBUTION_GUIDANCE,
   "Check every objective, including ongoing legs, against sustained work and the same time budget. In objectives and tradeoffs explain the chosen progression and any gap with its basis. Never predict readiness or chase an estimate.",
   "Phases follow each other with no gap and no overlap. The first starts on roadmap.start, a Monday. Every phase but the last starts on a Monday and ends on a Sunday; the last ends on the date of the last event or goal. Every race with priority A or B has its week inside a phase: give that phase the role taper unless the athlete has asked you for less taper or none (see Tapering). A dated goal (goal: true without horizon) is a day the athlete wants to be ready by, not a race. It has a lighter week but no taper, race week or recovery after it. For either kind of goal: When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal.",
-  "role is one of build, deload, taper, recovery or return. For each sport in targets use a single endpoint or, for a deliberate variation within the phase, an array of whole minutes, one per Monday from phase start. The last entry is the numeric endpoint. Earlier nulls interpolate; zero means no time. Retain wanted variations in rewritten phases. Never allocate external work. Ease race demands without automatically reducing every sport. More than four building weeks in a row without an easier week is warned against.",
+  "role is one of build, deload, taper, recovery or return. For each sport in targets, longRide (minutes) and longestSwimMetres use a single endpoint or an array of whole numbers, one per Monday from phase start. Choose the key sessions independently of weekly totals. End each array with a number. Earlier nulls use the fixed-origin projection; zero means no such work. Retain wanted variations in rewritten phases. Never allocate external work. Ease race demands without automatically reducing every sport. More than four building weeks in a row without an easier week is warned against.",
   RETURN_GUIDANCE,
   `The weekly hours of a phase are the mean of its weeks as the application works them out, so a building phase that climbs averages below its end targets. An easier phase is read against the building before it: a deload or recovery phase should average at most ${Math.round(DELOAD_MAX_SHARE * 100)}% of its weekly hours and the phase after an event at most ${Math.round(RECOVERY_MAX_SHARE * 100)}% of the one before the event; both are conventions with no source, so a target that does not reach them is accepted with a warning, and you say in the objective why you chose otherwise. The phase that holds an event is expected to average fewer weekly hours than the building phase before it, and its event week to be lighter than the week before it. The application warns when it is not and does not refuse: that is the athlete's call.`,
   `Tapering: for an event with priority A the evidence (${TAPER_EVIDENCE.source}) is a taper of about ${TAPER_EVIDENCE.weeks} weeks with training volume cut by ${Math.round(TAPER_EVIDENCE.minCut * 100)} to ${Math.round(TAPER_EVIDENCE.maxCut * 100)}% across them against the weeks before, and intensity and frequency kept. The application warns when the ${TAPER_EVIDENCE.weeks} weeks up to the event are cut by less than ${Math.round(TAPER_EVIDENCE.minCut * 100)}% against the larger of the two weeks before them, so let the taper phases cover those weeks, and say in the objective what you chose and why. That evidence is for endurance sport: say in assumptions that applying it to an event of another kind is an assumption. For an event with priority B nothing in the evidence says how much to cut: it is yours to judge, with the reason in its objective. The athlete may ask for less taper than the evidence supports, or none. When they do, and revising.yourEarlierTradeoffs does not show that you have already told them what the evidence says, do the part of what they ask that it supports, keep the taper, and say in tradeoffs what you kept and why and that you will plan it their way if they confirm. When they confirm or repeat the request after you have said so, plan it as they asked, with the role they choose for the phase, and say in tradeoffs what it costs against the evidence. The application warns and does not refuse.`,
@@ -72,7 +72,7 @@ function roadmapSystem(staged: boolean) {
   "basis says where the numbers of a phase come from: stated (the athlete said it), measured (their own record), derived (worked out from those), assumed or unknown. List each assumption under assumptions. Never present a guess as a measurement.",
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. Write it the way you would tell them out loud what this stretch is for, in terms of their goals, their events and what they did lately, and never describe the data or the application: no \"the watch shows\", \"the record\", plan, ramp, split or target. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
   "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. Otherwise replace only affected whole phases, preserving their outer dates even when splitting or combining them. Omit unchanged phases. Compare revising.lived with current, athleteSaid, coachSuggested and yourEarlierTradeoffs. In revising.conversation the athlete’s latest statement on each issue wins; symptoms stay open until they say otherwise. Your own questions are not symptoms. Do not extrapolate a temporary reduction across the season without supporting evidence. Address new event demands from startsOn or the first remaining week, preserving other events and tapers. Explain changes, evidence duration and compromises in tradeoffs, including any gap between progression and event demands. Do not infer recovery or change earlierDoses to fit.",
-  'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":minutes,"run":minutes,"hyrox":minutes,"swim":minutes,"mobility":minutes,"bike":minutes},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Each minutes value is a number or weekly array. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
+  'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":minutes,"run":minutes,"hyrox":minutes,"swim":minutes,"mobility":minutes,"bike":minutes},"longRide":minutes,"longestSwimMetres":metres,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Each minutes or metres value is a number or weekly array. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
   HORIZON_GUIDANCE,
   staged ? `Existing strategy decisions carry forward. Only additional promises need new phase commitments. ${CHECK_GUIDANCE}` : DECISION_GUIDANCE,
   "Commitments are positive minimums only. For recovery, optional work or a temporary omission with no minimum, leave that check out and explain the decision and review trigger in the objective or tradeoffs. A zero phase target is distinct from a commitment. Never add a session to satisfy the format.",
@@ -145,6 +145,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   const gap = currentInterruption(facts.recent, facts.returning);
   const window = planningWindow(facts.start, input.acceptedWeeks?.weeks ?? []);
+  const acceptedKeys = input.acceptedWeeks && input.revising
+    ? keySessionBrief({ facts, intents: input.revising.current, skeleton: input.acceptedWeeks }) : undefined;
   const continuing = facts.events.filter((event) => isOngoingGoal(event) && event.date < facts.start);
   const events = facts.events.filter((event) => event.date >= facts.start);
   const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history, window.detailUntil) : [];
@@ -190,7 +192,10 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.revising ? {
           revising: {
             current: detailPhases(input.revising.current, facts.start).map(writerPhase).map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), ...(phase.commitments?.length ? { commitments: phase.commitments } : {}), basis: phase.basis })),
-            ...(input.acceptedWeeks ? { acceptedWeeks: window.weeks } : {}),
+            ...(input.acceptedWeeks ? { acceptedWeeks: window.weeks.map((week) => {
+              const { longRideMinutes, ...keys } = acceptedKeys?.get(week.weekStart) ?? {};
+              return { ...week, longRide: longRideMinutes, ...keys };
+            }) } : {}),
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
             ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),
@@ -312,6 +317,16 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
       !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect", "commitments"].includes(key))));
     delete clean.swimOrigin;
+    const sequences = KEY_SESSIONS.filter((key) => Array.isArray(clean[key]));
+    if (sequences.length) {
+      const parsed = keySessions.safeParse(Object.fromEntries(sequences.map((key) => [key, clean[key]])));
+      if (!parsed.success || clean.keySessions !== undefined || sequences.some((key) => parsed.data[key]?.at(-1) == null)) {
+        errors.push(`Phase ${index + 1} has invalid weekly key sessions.`);
+        return clean;
+      }
+      clean.keySessions = parsed.data;
+      for (const key of sequences) clean[key] = parsed.data[key]!.at(-1);
+    }
     // Only the dated strategy can supply monitoring decisions.
     delete clean.followUps;
     if (isRow(clean.targets)) {
@@ -363,7 +378,9 @@ export function withRoadmapPlan(brief: SpecialistBrief | undefined, candidate: R
   const training = {
     ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
     roadmap: {
-      phases: candidate.phases.map((phase) => ({ from: phase.from, until: phase.until, role: phase.role, objective: phase.objective, ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}) })),
+      phases: candidate.phases.map((phase) => ({ from: phase.from, until: phase.until, role: phase.role, objective: phase.objective,
+        ...(phase.longestSwimMetres !== undefined && { longestSwimMetres: phase.keySessions?.longestSwimMetres ?? phase.longestSwimMetres }),
+        ...(phase.keySessions?.longRide && { longRide: phase.keySessions.longRide }) })),
       ...(candidate.assumptions && candidate.assumptions.length > 0 ? { assumptions: candidate.assumptions } : {}),
       ...(candidate.tradeoffs && candidate.tradeoffs.length > 0 ? { tradeoffs: candidate.tradeoffs } : {}),
     },

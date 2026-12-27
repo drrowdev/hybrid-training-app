@@ -182,6 +182,10 @@ describe("drawing the season again for events that changed", () => {
       { kind: "external-program", modality: "bike" },
     ]);
     const seeded = structuredClone(roadmap);
+    const first = headOf(seeded.roadmap).intents[0]!;
+    first.longRide = 75;
+    first.longestSwimMetres = 1800;
+    first.keySessions = { longRide: [45, 0, 75], longestSwimMetres: [1200, 0, 1800] };
     headOf(seeded.roadmap).doses = [dose("2027-06-06", "Swim.", "swim"), dose("2027-06-06", "Ride.", "bike"), dose("2027-06-06", "Hybrid.", "hyrox")];
 
     const ask = asking(JSON.stringify(response));
@@ -194,7 +198,9 @@ describe("drawing the season again for events that changed", () => {
       expect(phase.protect ?? []).not.toContain("swim");
       expect(phase.protect ?? []).not.toContain("bike");
       expect(phase).not.toHaveProperty("longRide");
+      expect(phase).not.toHaveProperty("longestSwimMetres");
     }
+    expect(result.redraw.candidate.phases[0]).not.toHaveProperty("keySessions");
     expect(sentTo(ask).earlierDoses?.map((entry) => [entry.event, entry.modality])).toEqual([["2027-06-06", "hyrox"]]);
     expect(result.redraw.candidate.doses?.map((entry) => entry.modality)).toContain("hyrox");
     expect(result.redraw.candidate.doses?.map((entry) => entry.modality)).not.toContain("swim");

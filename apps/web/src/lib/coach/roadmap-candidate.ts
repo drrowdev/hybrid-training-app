@@ -1,5 +1,6 @@
 import { addDaysISO, isISODate } from "@hta/domain";
 import { z } from "zod";
+import type { Revision } from "./accepted-roadmap";
 import { commitments, decisionModalities, exceedsWorkoutTime, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
 import { MINUTES } from "./log-bounds";
 import { eventIdOf, plannedEvents, racedEvents, type TrainingEvent } from "./events";
@@ -37,6 +38,8 @@ export type PhaseIntent = {
   targets: Partial<ModalityMinutes>;
   /** Minutes from the phase's first Monday. Null uses the normal interpolation. */
   weekly?: z.infer<typeof weeklyAllocations>;
+  /** Dated key sessions, independent of the total time allocated to the sport. */
+  keySessions?: z.infer<typeof keySessions>;
   /** Original distance curve when the first part of a swim phase has elapsed. Never supplied by the writer. */
   swimOrigin?: { from: string; metres: number };
   /** The longest ride at the end of the phase, in minutes. */
@@ -124,9 +127,28 @@ const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fr
 /** The athlete's own weeks as a rise is taken from them: rounded down to five, so that a week held to a rise from them is never more than the checks' rise from the minutes they really did. */
 const settled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, Math.floor(Math.max(0, minutes[key] ?? 0) / 5) * 5])) as ModalityMinutes;
 const MAX_TARGET_MINUTES = 3000;
+const MAX_SWIM_SESSION_METRES = 50_000;
+export const KEY_SESSIONS = ["longRide", "longestSwimMetres"] as const;
+const weeklyValues = (maximum: number) => z.array(z.number().int().min(0).max(maximum).nullable()).min(1);
+export const keySessions = z.object({
+  longRide: weeklyValues(MINUTES.max).optional(),
+  longestSwimMetres: weeklyValues(MAX_SWIM_SESSION_METRES).optional(),
+}).strict();
+
+export function validKeySessions(phase: { from: string; until: string; keySessions?: unknown; longRide?: unknown; longestSwimMetres?: unknown }) {
+  if (phase.keySessions === undefined) return true;
+  const parsed = keySessions.safeParse(phase.keySessions);
+  if (!parsed.success) return false;
+  const count = weeksBetween(phase.from, mondayOf(phase.until)) + 1;
+  return KEY_SESSIONS.every((key) => {
+    const series = parsed.data[key];
+    return !series || (series.length === count && series.at(-1) != null && series.at(-1) === phase[key]);
+  });
+}
+
 export const weeklyAllocations = z.array(z.object({
   modality: z.enum(decisionModalities),
-  minutes: z.array(z.number().int().min(0).max(MAX_TARGET_MINUTES).nullable()).min(1),
+  minutes: weeklyValues(MAX_TARGET_MINUTES),
 }).strict()).max(decisionModalities.length).refine((rows) => new Set(rows.map((row) => row.modality)).size === rows.length);
 
 export function weeklyOf(phase: PhaseIntent, key: keyof ModalityMinutes) {
@@ -135,20 +157,23 @@ export function weeklyOf(phase: PhaseIntent, key: keyof ModalityMinutes) {
 
 /** Keep endpoint consumers numeric while the writer sees one value or series per sport. */
 export function writerPhase(phase: PhaseIntent) {
-  const { weekly, ...rest } = phase;
+  const { weekly, keySessions, ...rest } = phase;
   delete rest.swimOrigin;
-  return { ...rest, targets: { ...phase.targets, ...Object.fromEntries((weekly ?? []).map(({ modality, minutes }) => [modality, minutes])) } };
+  return { ...rest, ...keySessions, targets: { ...phase.targets, ...Object.fromEntries((weekly ?? []).map(({ modality, minutes }) => [modality, minutes])) } };
 }
 
 export function phaseFrom(phase: PhaseIntent, start: string): PhaseIntent {
   if (phase.from >= start) return phase;
-  const { weekly, ...rest } = phase;
+  const { weekly, keySessions, ...rest } = phase;
   const elapsed = weeksBetween(phase.from, start);
   const remaining = weekly?.flatMap(({ modality, minutes }) =>
     minutes.length > elapsed ? [{ modality, minutes: minutes.slice(elapsed) }] : []);
-  return { ...rest, from: start, ...(remaining?.length && { weekly: remaining }) };
+  return { ...rest, from: start, ...(remaining?.length && { weekly: remaining }),
+    ...(keySessions && { keySessions: {
+      ...(keySessions.longRide && { longRide: keySessions.longRide.slice(elapsed) }),
+      ...(keySessions.longestSwimMetres && { longestSwimMetres: keySessions.longestSwimMetres.slice(elapsed) }),
+    } }) };
 }
-const MAX_SWIM_SESSION_METRES = 50_000;
 const pauses = (phase: PhaseIntent, key: keyof ModalityMinutes) => JSON.stringify((phase.commitments ?? [])
   .filter((item) => item.metric === "pause" && item.modality === key).map((item) => [item.from, item.until]));
 
@@ -170,7 +195,7 @@ export function swimBaseline(swimming: RoadmapFacts["swimming"]) {
   return swimming?.recentLongestSessionMetres === undefined ? undefined : toLength(swimming.recentLongestSessionMetres, swimming.poolMetres);
 }
 
-/** Interpolates each phase's end-of-phase longest workout total from the recent measurement or previous phase. */
+/** A null week uses the original phase's projection, not the previous override. */
 export function longestSwimByWeek(
   phases: readonly PhaseIntent[],
   weeks: readonly Pick<SkeletonWeek, "weekStart">[],
@@ -181,18 +206,42 @@ export function longestSwimByWeek(
   for (const phase of phases) {
     if (phase.longestSwimMetres === undefined) continue;
     const phaseWeeks = weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
-    if (phaseWeeks.length === 0) continue;
     const end = phase.longestSwimMetres;
     const start = phase.swimOrigin?.metres ?? previous ?? end;
-    const offset = phase.swimOrigin ? weeksBetween(phase.swimOrigin.from, phase.from) : 0;
+    const origin = phase.swimOrigin?.from ?? phase.from;
+    const count = weeksBetween(origin, mondayOf(phase.until)) + 1;
     const weekly = weeklyOf(phase, "swim");
-    phaseWeeks.forEach((week, index) => {
-      const interpolated = start + ((end - start) * (offset + index + 1)) / (offset + phaseWeeks.length);
-      targets.set(week.weekStart, weekly?.[index] === 0 || pausedIn(phase, "swim", week.weekStart) ? 0 : toLength(interpolated, swimming.poolMetres));
+    phaseWeeks.forEach((week) => {
+      const index = weeksBetween(phase.from, week.weekStart);
+      const projected = start + ((end - start) * (weeksBetween(origin, week.weekStart) + 1)) / count;
+      const metres = phase.keySessions?.longestSwimMetres?.[index] ?? projected;
+      targets.set(week.weekStart, weekly?.[index] === 0 || pausedIn(phase, "swim", week.weekStart) ? 0 : toLength(metres, swimming.poolMetres));
     });
     previous = end;
   }
   return targets;
+}
+
+/** The effective targets the writers can use, distinguishing a chosen value
+ * (including zero) from an app projection or a constrained choice. */
+export function keySessionBrief(head: Pick<Revision, "skeleton" | "facts"> & { intents: readonly PhaseIntent[] }) {
+  const swim = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
+  const external = new Set(head.facts.externalPrograms?.map((entry) => entry.modality));
+  return new Map(head.skeleton.weeks.map(({ weekStart, longRide, minutes }) => {
+    const phase = head.intents.find((item) => item.from <= weekStart && weekStart <= item.until);
+    const chosen = (key: typeof KEY_SESSIONS[number]) => phase && (phase.keySessions?.[key]?.[weeksBetween(phase.from, weekStart)] ??
+      (weekStart === mondayOf(phase.until) ? phase[key] : undefined));
+    const basis = (asked: number | undefined, effective: number) =>
+      asked === undefined ? "projection" : asked === effective ? "coach" : "adjusted";
+    const requestedRide = chosen("longRide");
+    const ride = longRide ?? (requestedRide === 0 ? 0 : undefined);
+    const metres = swim.get(weekStart);
+    return [weekStart, {
+      ...(ride !== undefined && !external.has("bike") && { longRideMinutes: ride, longRideBasis: basis(requestedRide, ride) }),
+      ...(metres != null && (minutes.swim > 0 || metres === 0) && !external.has("swim") &&
+        { longestSwimMetres: metres, longestSwimBasis: basis(chosen("longestSwimMetres"), metres) }),
+    }];
+  }));
 }
 
 /** An elapsed event is evidence, not a date that a remaining phase must cover. */
@@ -225,7 +274,8 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
       external.has("bike") ? null : entry.longRide ?? null, external.has("swim") ? null : entry.longestSwimMetres ?? null,
     ]);
     const prior = phaseFrom(before, phase.from);
-    return shape(phase) === shape(before) && MODALITIES.every((key) =>
+    return shape(phase) === shape(before) && KEY_SESSIONS.every((key) =>
+      JSON.stringify(phase.keySessions?.[key]) === JSON.stringify(prior.keySessions?.[key])) && MODALITIES.every((key) =>
       JSON.stringify(weeklyOf(phase, key)) === JSON.stringify(weeklyOf(prior, key)));
   };
   const had = (phase: PhaseIntent, fault: (before: PhaseIntent) => boolean): boolean => {
@@ -252,6 +302,7 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
     if (phase.until < phase.from) errors.push(`${at} ends before it starts.`);
     if (weekday(phase.from) !== 1) errors.push(`${at} does not start on a Monday.`);
     if (index < phases.length - 1 && weekday(phase.until) !== 0) errors.push(`${at} does not end on a Sunday.`);
+    if (!validKeySessions(phase)) { errors.push(`${at} needs a valid key session value for each week ending at its target.`); return; }
     if (phase.weekly !== undefined) {
       const parsed = weeklyAllocations.safeParse(phase.weekly);
       if (!parsed.success) { errors.push(`${at} has invalid or repeated weekly allocations.`); return; }
@@ -377,9 +428,12 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const unchanged = new Set(MODALITIES.filter((key) => external.has(key) || (previous &&
       previous.targets[key] === phase.targets[key] && JSON.stringify(weeklyOf(previous, key)) === JSON.stringify(weeklyOf(phase, key)) &&
       pauses(previous, key) === pauses(phase, key) && !!previous.protect?.includes(key) === !!phase.protect?.includes(key))));
-    const keep = previous && previous.longRide === phase.longRide && unchanged.size === MODALITIES.length;
+    const sameRide = previous && previous.longRide === phase.longRide &&
+      JSON.stringify(previous.keySessions?.longRide) === JSON.stringify(phase.keySessions?.longRide);
+    const keep = sameRide && unchanged.size === MODALITIES.length;
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
+    let rideOrigin = previousLong;
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     if (!programmedMobility) target.mobility = Math.min(target.mobility, classRoom);
     inPhase.forEach((weekStart, step) => {
@@ -433,11 +487,12 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], floors[key])) note(key, Math.max(ramped[key], floors[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
-      const preserveRide = carried ?? (unchanged.has("bike") && previous?.longRide === phase.longRide ? original : undefined);
+      const preserveRide = carried ?? (sameRide ? original : undefined);
       const ride = preserveRide ? preserveRide.longRide : phase.longRide;
       if (ride !== undefined && minutes.bike > 0 && !external.has("bike")) {
-        const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
-        const wanted = preserveRide ? ride : round5(start + ((ride - start) * (step + 1)) / inPhase.length);
+        rideOrigin ??= longRideRoom(minutes.bike, facts.longRideShare);
+        const wanted = preserveRide ? ride : phase.keySessions?.longRide?.[step] ??
+          round5(rideOrigin + ((ride - rideOrigin) * (step + 1)) / inPhase.length);
         longRide = Math.max(0, Math.min(wanted, limit, minutes.bike));
         if (longRide < wanted) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride",
           because: limit <= minutes.bike ? "session limit" : "riding share" });

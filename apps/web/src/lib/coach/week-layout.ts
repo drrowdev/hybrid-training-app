@@ -9,7 +9,7 @@ import { CIRCUIT_AND_CARDIO_FORMAT, MOVEMENT_FORMAT } from "./parts-format";
 import { eventBrief, isOngoingGoal, maxWeeklyMinutesFromIntake, ongoingGoalBrief } from "./events";
 import { decisionReferences, type Conversation } from "./conversation";
 import { commitmentsFromIntake, externalProgramsFromIntake, isExternallyProgrammed, runScheduleFromIntake } from "./intake";
-import { stableId } from "./roadmap-candidate";
+import { keySessionBrief, stableId } from "./roadmap-candidate";
 import type { CoachSession } from "./done-detail";
 import type { completedWeek, LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./layout-lived";
 import { cleanParts, loadKg, loadWarnings, MAX_CARDIO_REPEATS, MAX_SETS_OR_ROUNDS, MAX_STEPS, movementsOf, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS, withoutLiftRamps, WORKOUT_CUE_CHARS } from "./layout-detail";
@@ -255,10 +255,16 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
     ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway: daysBetweenYmd(today, event.date), ...(event.date <= end ? { inWeek: true } : {}),
   }));
   const runs = input.externalRuns;
+  const keySessions = keySessionBrief(head);
+  const keysFor = (date: string, optionalRide: boolean) => {
+    const { longRideMinutes, ...other } = keySessions.get(date) ?? {};
+    if (longRideMinutes === undefined) return other;
+    return { ...other, ...(optionalRide ? { optionalLongRideMinutes: longRideMinutes } : { longRideMinutes }) };
+  };
   const ahead = head.skeleton.weeks.filter((entry) => entry.weekStart > weekStart).slice(0, AHEAD_WEEKS).map((entry) => {
     const options = optionalForWeek(head.intents, entry.weekStart);
     return { weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...options,
-      ...(entry.longRide !== undefined ? options.optional?.includes("bike") ? { optionalLongRideMinutes: entry.longRide } : { longRideMinutes: entry.longRide } : {}),
+      ...keysFor(entry.weekStart, !!options.optional?.includes("bike")),
       ...(entry.race ? { event: true } : {}) };
   });
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
@@ -314,7 +320,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(progression.length ? { progression } : {}),
         ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total,
           ...(discretionary.size ? { optional: [...discretionary] } : {}),
-          ...(week.longRide !== undefined ? discretionary.has("bike") ? { optionalLongRideMinutes: week.longRide } : { longRideMinutes: week.longRide } : {}),
+          ...keysFor(weekStart, discretionary.has("bike")),
           ...(week.race ? { event: true } : {}) } } : {}),
         ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
         ...(input.usualSessions ? { usualSessions: { weeksRead: input.usualSessions.weeks, ...Object.fromEntries(Object.entries(input.usualSessions.kinds).map(([kind, usual]) => [kind, { sessionsPerWeek: usual.perWeek, typicalMinutes: usual.minutes }])) } } : {}),

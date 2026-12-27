@@ -7,6 +7,9 @@ import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import { parseRoadmapState } from "./coach-state";
+import { weekLayoutBrief } from "./week-layout";
+import { weeklyNoteBrief } from "./weekly-note";
+import { scheduleKey, weeklyDifferences } from "./prescription-review";
 import type { Unavailable } from "./limits";
 import { weekChanges } from "./revision-reader";
 import { RECOVERY_MAX_SHARE } from "./plan-audit";
@@ -151,6 +154,114 @@ describe("a roadmap the coach proposes and code accepts", () => {
     const warnings = headOf(accepted(acceptCandidate(steep, context())).roadmap).warnings.filter((warning) => /ramp/.test(warning));
     expect(warnings.length).toBeGreaterThan(0);
     expect(warnings.every((warning) => warning.includes("a convention with no source"))).toBe(true);
+  });
+});
+
+describe("Coach-authored key sessions", () => {
+  const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-17", priority: "B", kind: "ride" }],
+    recent: Array.from({ length: 12 }, () => ({ bike: 500, swim: 95 })), swimming: { recentLongestSessionMetres: 1500, poolMetres: 25 } };
+  const first = { ...phase("build", facts.start, "2027-01-24", { bike: 500, swim: 95 }, 135), longestSwimMetres: 1500 };
+  const block = phase("build", "2027-01-25", "2027-02-17", { bike: 500, swim: 95 });
+  const parse = (longRide: unknown, longestSwimMetres: unknown) => parseCandidateReply(JSON.stringify({
+    id: "keys", phases: [first, { ...block, longRide, longestSwimMetres }],
+  }));
+  const plan = (longRide: unknown, longestSwimMetres: unknown) => {
+    const parsed = parse(longRide, longestSwimMetres);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    return parsed.candidate;
+  };
+  const accept = (written: RoadmapCandidate, data = facts) => accepted(acceptCandidate(written, context({}, data))).roadmap;
+  const rides = (roadmap: AcceptedRoadmap) => headOf(roadmap).skeleton.weeks.map((week) => week.longRide);
+  const swims = (roadmap: AcceptedRoadmap) => {
+    const head = headOf(roadmap);
+    return [...longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming).values()];
+  };
+  const carry = (roadmap: AcceptedRoadmap, start: string) => {
+    const restored = parseRoadmapState(JSON.parse(JSON.stringify({ roadmap, tradeoffs: [], assumptions: [] })))!;
+    const next = patchRoadmap(restored.roadmap, { id: start, base: headOf(roadmap).id, at: start, unavailable: [],
+      facts: { ...facts, start, swimming: { ...facts.swimming, recentLongestSessionMetres: 800 }, recent: [...facts.recent, { bike: 0 }] } });
+    if (!next.committed) throw new Error(next.detail.join());
+    return next.roadmap;
+  };
+
+  it("DC-K4: a 135 to 420 minute endpoint uses one fixed origin; legacy accepted rides are not recalculated", () => {
+    const original = accept(plan(420, 2300));
+    expect(rides(original)).toEqual([135, 205, 280, 350, 420]);
+    const legacy = structuredClone(original);
+    const previous = [135, 205, 315, 395, 420];
+    for (const skeleton of [headOf(legacy).skeleton, headOf(legacy).plain]) {
+      skeleton.weeks.forEach((week, i) => { week.longRide = previous[i]!; });
+    }
+    const carried = carry(legacy, "2027-02-01");
+    expect(rides(carried)).toEqual([315, 395, 420]);
+    const head = headOf(carried);
+    const edited = reviseRoadmap(carried, { id: "wording", base: head.id, at: head.facts.start, facts: head.facts, unavailable: [],
+      candidate: { id: "wording", phases: head.intents.map((intent) => ({ ...intent, objective: "Keep riding." })) } });
+    if (!edited.committed) throw new Error(edited.detail.join());
+    expect(rides(edited.roadmap)).toEqual([315, 395, 420]);
+    expect(rides(legacy)).toEqual(previous);
+  });
+
+  it("DC-K4: matched totals and endpoints can carry distinct rides and swims through review, reload and a partial phase", () => {
+    const scalar = accept(plan(420, 2300));
+    const wave = accept(plan([260, 0, null, 420], [1800, 0, null, 2300]));
+    const [before, after] = [headOf(scalar), headOf(wave)];
+    expect(before.skeleton.weeks.map((week) => week.minutes)).toEqual(after.skeleton.weeks.map((week) => week.minutes));
+    expect(rides(wave)).toEqual([135, 260, 0, 350, 420]);
+    expect(swims(wave)).toEqual([1500, 1800, 0, 2100, 2300]);
+    expect(scheduleKey(before)).not.toBe(scheduleKey(after));
+    const differences = weeklyDifferences(before, after, weekChanges(before.skeleton, after.skeleton, facts.start));
+    expect(differences.map((row) => row.weekStart)).toEqual(["2027-01-25", "2027-02-01"]);
+    const next = carry(carry(wave, "2027-01-25"), "2027-02-01");
+    expect(rides(next)).toEqual([0, 350, 420]);
+    expect(swims(next)).toEqual([0, 2100, 2300]);
+    const head = headOf(next);
+    const weekStart = head.facts.start;
+    const weekly = weekLayoutBrief({ head, weekStart, today: weekStart, sessionLimits: [], unavailable: [] });
+    const explicit = { longRideMinutes: 0, longRideBasis: "coach", longestSwimMetres: 0, longestSwimBasis: "coach" };
+    const projected = { longRideMinutes: 350, longRideBasis: "projection", longestSwimMetres: 2100, longestSwimBasis: "projection" };
+    expect(weekly.training).toMatchObject({ week: { plan: explicit, ahead: [projected, { longRideMinutes: 420, longestSwimMetres: 2300 }] } });
+    const note = weeklyNoteBrief({ before: after, head, lived: { weeks: [], plannedTotal: 0, livedTotal: 0, asOf: weekStart } });
+    expect(note.training).toMatchObject({ weekly: { ahead: [explicit, projected, { longRideMinutes: 420 }] } });
+    const brief = roadmapBrief({ today: weekStart, facts: head.facts, weeklyTime: { minutes: 600, stated: false },
+      sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, acceptedWeeks: head.skeleton,
+      revising: { current: head.intents, lived: null } });
+    expect(brief.training).toMatchObject({ roadmap: { revising: { current: [
+      { longRide: [0, null, 420], longestSwimMetres: [0, null, 2300] },
+    ], acceptedWeeks: [{ longRide: 0, longestSwimMetres: 0 }, { longRide: 350, longestSwimMetres: 2100 }, {}] } } });
+  });
+
+  it("held out: exact odd durations, pool rounding and a stated ride limit affect only the relevant dates", () => {
+    const written = plan([223, 650, 98, 280], [1641, 1050, 1700, 2300]);
+    const limited = accept(written, { ...facts, maxLongRideMinutes: 310 });
+    expect(rides(limited)).toEqual([135, 223, 310, 98, 280]);
+    expect(swims(limited)).toEqual([1500, 1650, 1050, 1700, 2300]);
+    expect(headOf(limited).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-01", of: "long ride", proposed: 650, used: 310, because: "session limit",
+    }));
+    expect(rides(accept(written))).toEqual([135, 223, 500, 98, 280]);
+    const layout = weekLayoutBrief({ head: headOf(limited), weekStart: block.from, today: block.from, sessionLimits: [], unavailable: [] });
+    expect(layout.training).toMatchObject({ week: { plan: { longRideBasis: "coach", longestSwimBasis: "adjusted" },
+      ahead: expect.arrayContaining([expect.objectContaining({ longRideMinutes: 310, longRideBasis: "adjusted" })]) } });
+  });
+
+  it("DC-K4: rejects malformed weeks and assignments to outside programmes without losing legacy scalar endpoints", () => {
+    for (const invalid of [[], [120, 140, 160, null], [null, -1, 90, 120], [15.5, 2, 3, 4], [10, "20", 30, 40]]) {
+      expect(parse(invalid, 2000)).toHaveProperty("errors");
+      expect(parse(420, invalid)).toHaveProperty("errors");
+    }
+    expect(parse([721, 120, 140, 200], 2000)).toHaveProperty("errors");
+    expect(parse(420, [50001, 1200, 1400, 2000])).toHaveProperty("errors");
+    expect(checkCandidate(plan([120, 140, 200], 2000), facts)).not.toEqual([]);
+    expect(checkCandidate(plan(420, [1200, 1400, 2000]), facts)).not.toEqual([]);
+    const assigned = plan([720, 0, null, 420], [1200, 0, null, 2000]);
+    expect(checkCandidate(assigned, facts)).toEqual([]);
+    for (const modality of ["swim", "bike"] as const) {
+      const protectedPlan = structuredClone(assigned);
+      for (const phase of protectedPlan.phases) delete phase.targets[modality];
+      expect(checkCandidate(protectedPlan, { ...facts, externalPrograms: [{ modality, basis: "stated" }] })).toContainEqual(
+        expect.stringMatching(/^Phase 2 gives .*assigned elsewhere/));
+    }
   });
 });
 
