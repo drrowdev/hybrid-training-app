@@ -113,6 +113,12 @@ function initial(scenario: Scenario): State {
     case "week": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture() }, ...readyItems(false)] };
     case "week-runs": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }, ...readyItems(false)] };
     case "week-swim": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }, ...readyItems(false)] };
+    case "week-swim-untimed": {
+      const week = weekLayoutFixture("open", false, true);
+      delete week.swim;
+      for (const day of week.days) for (const session of day.sessions) if (session.setBy === "swim_plan") session.minutes = null;
+      return { ...base, items: [{ kind: "week", id: "week-0", week }, ...readyItems(false)] };
+    }
     case "week-swim-replace": return { ...base, items: [{ kind: "week", id: "week-0", week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }, ...readyItems(false)] };
     case "week-block": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }, ...readyItems(false)] };
     case "week-why": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, false, true) }, ...readyItems(false)] };

@@ -258,6 +258,19 @@ export function recentSwimsFromExport(raw: Record<string, unknown>, rules?: read
   };
 }
 
+/** A pace needs distance and elapsed time from the same pool sessions, not open water or rest-only totals. */
+export function elapsedPoolPace(raw: Row, rules?: readonly WatchRule[]): number | null {
+  const today = exportDay(raw);
+  if (!today) return null;
+  const monday = mondayOfYmd(today);
+  const recentFrom = addDaysToYmd(monday, -EFFORT_RECENT_WEEKS * 7);
+  const pool = swims(raw, rules, addDaysToYmd(monday, -EFFORT_WEEKS * 7), today).filter((swim) => !swim.open && swim.metres > 0);
+  const recent = pool.filter((swim) => swim.date >= recentFrom);
+  const seconds = recent.length ? median(recent.map((swim) => swim.seconds)) : pool.reduce((n, swim) => n + swim.seconds, 0);
+  const metres = recent.length ? median(recent.map((swim) => swim.metres)) : pool.reduce((n, swim) => n + swim.metres, 0);
+  return seconds && metres ? Math.round((metres / (seconds / 60)) * 10) / 10 : null;
+}
+
 /** What the coach is told of `swim`, once, for every brief that carries it. */
 export const SWIM_PROMPT =
   "brief.garmin.progress.swim, when present, is the watch's swims by week (weekStart, swims, openWaterSwims, metres, minutes recorded with rests, movingMinutes spent swimming, restPct the share of the recorded time that was rest, pacePer100m in seconds for the week's pool swims, poolLengthsM). Pace is from the time spent swimming, so rests between repeats do not slow it; restPct says how the sessions were built and is not fitness. pace compares the recent weeks (recent, recentSwims) with the weeks before (earlier, earlierSwims) in one pool length (poolLengthM), and rangePer100m is how far one swim's pace differs from another's in that pool: read a change against it before calling it one, and say so when there is no earlier swim in that pool. Open water has no pace. Give pace in seconds per 100 m as it is given. Say where metres and pace moved or did not, and what the watch cannot say; the swim sets, drills and why are his to tell.";

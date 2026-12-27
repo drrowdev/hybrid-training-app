@@ -356,7 +356,7 @@ export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind:
 export type MovementName = (slug: string) => string | undefined;
 
 /** `told` is what the athlete said of a run that someone else sets, on the day of it. `setBy` is the swimming plan, for a swim it sets. */
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number | null; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
 export type LayoutDayView = {
   day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
   /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
@@ -566,7 +566,7 @@ export function weekLayoutView(
         ? (extra.done.days.find((one) => one.date === date)?.sessions ?? []).map((session) => doneViewOf(session, name))
         : null,
       sessions: layout.days[entry].map((session) => ({
-        modality: session.modality, label: MODALITY_LABEL[session.modality], title: withDays(session.title, day), minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ? withDays(session.note, day) : null,
+        modality: session.modality, label: MODALITY_LABEL[session.modality], title: withDays(session.title, day), minutes: session.swimTimeUnknown ? null : session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ? withDays(session.note, day) : null,
         told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], date) : null,
         detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
       })),
@@ -792,7 +792,8 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
     facts: plan.setup.map((fact) => ({ label: fact.label, value: fact.value, basis: fact.basis, from: fact.from ? clipQuote(fact.from) : null })),
     weeks: plan.preview.weeks.map((week) => ({
       startLabel: `Week of ${day(week.startDate)}`,
-      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines], about: swim.minutes ? `about ${Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
+      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines],
+        about: swim.minutes ? `about ${swim.elapsedBasis ? swim.minutes : Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
     })),
     sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
     replaces: plan.replaces ? (plan.replaces.poolM !== undefined ? `Replaces your swim plan for a ${poolLabel(plan.replaces.poolM)} pool.` : `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.`) : null,

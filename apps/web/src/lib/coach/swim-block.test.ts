@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { SwimCourseWorkout } from "@hta/domain";
-import { checkSwimBlock, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimLimitations, SWIM_BLOCK_SYSTEM, swimBlockRetryTask, type BlockCheckInput, type BlockDraft } from "./swim-block";
+import { checkSwimBlock, dayNamesOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimLimitations, SWIM_BLOCK_SYSTEM, swimBlockRetryTask, type BlockCheckInput, type BlockDraft } from "./swim-block";
+import { elapsedPoolPace } from "./swim-facts";
+import { parseSwimCourseFile } from "../swim/course-file";
+import { planPrivateSwimCourse } from "../swim/course-planning";
+import { parseSetupForm } from "../swim/forms";
+import { formDataOf, previewDigestOf, storedPreviewOf, swimFormOf } from "./swim-choice";
+import { activeSwimsFit, proposedSwimWeek, scheduledSwims, swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { swimTimeConflicts } from "./swim-availability";
+import { checkLayout, layoutOf } from "./week-layout";
+import { layoutVsLived } from "./layout-lived";
+import { scheduledSessions, sessionCheck } from "./coach-decisions";
 import type { CompleteSwimFacts } from "./swim-choice";
 import { COACH_WEEKS, fixtureCourse } from "./swim-proposal-fixtures";
 
@@ -45,6 +55,73 @@ describe("reading the coach's answer as weeks of swims", () => {
 });
 
 describe("what the coach's weeks are held to", () => {
+  it.each([null, 25])("DC-SW3/SW5: the reviewed elapsed time survives a course round-trip (metres/min: %s)", (pace) => {
+    const start = "2027-01-18";
+    const choice = { weeks: 1, weekdays: [2, 5], sessionMinutes: 25, goal: "technique" as const, reasons: [] };
+    const workout = swimWith({ repeats: 7, distanceMetres: 75, stroke: "freestyle", effort: "steady", equipment: [], restSeconds: 20 });
+    const first = { ...workout, title: "Endurance · 825 m (~20 min)", sections: workout.sections.map((section) => section.kind === "cooldown"
+      ? { ...section, items: [{ ...section.items[0]!, repeats: 2, distanceMetres: 50, restSeconds: 10 }] } : section) };
+    const second = { ...workout, title: "35-minute easy swim – 0.825 km" };
+    const written = checkSwimBlock(draft({ weeks: [{ workouts: [first, second] }] }), input({
+      ...choice, metresPerMinute: pace, visitMinutes: new Map([["2027-01-22", 35]]),
+    }));
+    if (!written.ok) throw new Error(written.reasons.join());
+    const form = formDataOf(swimFormOf(choice, facts, start, written.course));
+    const source = parseSwimCourseFile(String(form.get("courseFile")));
+    const compiled = planPrivateSwimCourse({ source, ...parseSetupForm(form, "course"), poolChoices: [] });
+    expect(compiled.workouts[0]!.definition.issued).toMatchObject({ estimatedMs: null, totalLengths: 33, budget: { minutes: null, accountedMs: 130000 } });
+    const preview = storedPreviewOf({ ...compiled.preview, overlaps: [] });
+    const expected = pace ? [33, 33] : [25, 35];
+    expect(preview.weeks[0]!.swims.map((swim) => swim.minutes)).toEqual(expected);
+    expect(preview.weeks[0]!.swims.map((swim) => swim.elapsedBasis)).toEqual([pace ? "pace" : "coach", pace ? "pace" : "coach"]);
+    expect(preview.weeks[0]!.swims.map((swim) => swim.title)).toEqual(["Endurance", "easy swim"]);
+    const record = { swim_plans: [{ id: "plan", status: "active", started_on: start, ends_on: compiled.endsOn }],
+      swim_workouts: compiled.workouts.map((row) => ({ ...row, plan_id: "plan", status: "scheduled" })) };
+    const proposed = proposedSwimWeek({ preview, start, sessionMinutes: 25 }, start, start);
+    const active = swimPlanWeek(record, start, start);
+    for (const plan of [active, proposed]) {
+      expect(plan?.sessions.map((swim) => swim.minutes)).toEqual(expected);
+      expect(plan?.sessions.map((swim) => swim.title)).toEqual(["Endurance · 825 m", "easy swim · 825 m"]);
+    }
+    expect(scheduledSwims(record, start, start, {}).map((swim) => swim.estimatedMinutes)).toEqual(expected);
+    expect(swimTimeConflicts(() => 59, active!.sessions, 25)).toHaveLength(1);
+    const changed = structuredClone(preview);
+    changed.weeks[0]!.swims[0]!.minutes = 15;
+    expect(previewDigestOf(changed)).not.toBe(previewDigestOf(preview));
+    const measured = { ...record, exported_at: `${start}T07:00:00Z`,
+      garmin_activities: [{ started_at: "2027-01-12T08:00:00Z", sport: "lap_swimming", distance_m: 825, duration_s: 2100, summary: { movingDuration: 1200 } }] };
+    expect(swimPlanWeek(measured, start, start)?.sessions[0]?.minutes).toBe(35);
+    expect(activeSwimsFit({ ...record, limitations: [{ region: "shoulder_scapular", resolved_at: null }] }, start, start)).toBe(false);
+  });
+
+  it("DC-SW3/DC-K4: an untimed legacy visit survives readback but cannot establish that a cap fits", () => {
+    const weekStart = "2027-01-18";
+    const facts = { weekStart, unavailable: [], sessionLimits: [], externalRuns: false };
+    const plan = { sessions: [{ day: "Fri" as const, date: "2027-01-22", title: "Technique", minutes: null,
+      intensity: "easy" as const, lines: ["Easy freestyle"] }] };
+    const held = withSwimPlan({ days: {}, reasons: ["Technique practice."] }, plan);
+    const read = checkLayout(held, facts);
+    if (!read.ok) throw new Error(read.reasons.join());
+    const layout = layoutOf(read.layout)!;
+    expect(layout.days.Fri[0]?.swimTimeUnknown).toBe(true);
+    expect(checkLayout(layout, { ...facts, statedWeeklyMinutes: 120 }).ok).toBe(false);
+    expect(checkLayout(layout, { ...facts, sessionLimits: [{ modality: "swim", maxMinutes: 40 }] }).ok).toBe(false);
+    expect(swimTimeConflicts(() => 120, plan.sessions, 30)).toHaveLength(1);
+    const decision = { modality: "swim", metric: "minutes", timing: "weekly", minimum: 15, why: "Practice", expected: "Consistency", review: "Review" } as const;
+    expect(sessionCheck(decision, weekStart, scheduledSessions(layout.days), "scheduled")).toMatchObject({ status: "unknown", value: null });
+    const review = layoutVsLived(layout, [], "2027-01-24");
+    expect(review?.days[0]?.layout[0]?.minutes).toBeNull();
+    expect(review?.week.swim?.layout).toBeNull();
+  });
+
+  it("DC-SW3/SW9: the specialist cannot supply its own timing authority or understate rests", () => {
+    const forged = { ...COACH_WEEKS[0]![0]!, elapsed: { minutes: 10, basis: "pace" } };
+    expect(parseSwimBlock(JSON.stringify({ weeks: [{ workouts: [forged] }] }))).toHaveProperty("errors");
+    expect(refused({}, { metresPerMinute: null, visitMinutes: new Map([["2027-01-19", 41]]), sessionMinutes: 30,
+      sessionLimits: [{ modality: "swim", maxMinutes: 40 }] })).toHaveLength(1);
+    expect(refused({}, { metresPerMinute: null, visitMinutes: new Map([["2027-01-19", 1]]) })).toHaveLength(1);
+  });
+
   it("takes weeks that are written for the athlete's strokes, equipment and pool, and gives the swimming module's course", () => {
     const result = checkSwimBlock(draft(), input());
     expect(result).toMatchObject({ ok: true, course: { version: "swim-course-1", weeks: [{ workouts: [{}, {}] }, { workouts: [{}, {}] }, { workouts: [{}, {}] }] } });
@@ -115,8 +192,9 @@ describe("what the coach's weeks are held to", () => {
     expect(refused({}, { metresPerMinute: 36.5, sessionLimits: [{ modality: "swim", maxMinutes: 30 }] })[0]).toContain("31 min");
     expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 60 }] })).ok).toBe(true);
     expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Mon"] }] })).ok).toBe(true);
-    // Without a pace from their record the swim's time is not known, and is not held to the limit.
-    expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30 }], metresPerMinute: null })).ok).toBe(true);
+    // A capped visit needs an estimate even when there is no pace history.
+    expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30 }], metresPerMinute: null })).ok).toBe(false);
+    expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30 }], metresPerMinute: null, sessionMinutes: 30 })).ok).toBe(true);
   });
 
   it("DC-SW9: checks the issued strokes against active, not historical, regional limitations", () => {
@@ -190,15 +268,15 @@ describe("what the coach is given to write the swims from", () => {
   });
 
   it("is the metres they swim to a minute of their recent swims, rests included, else of the weeks the watch has, and none without a swim to say it", () => {
-    expect(metresPerMinuteOf({ swims: 4, weeks: 6, medianMetres: 1400, medianMinutes: 40, shortestMetres: null, longestMetres: null, weekdays: [] })).toBe(35);
-    const none = { swims: 0, weeks: 6, medianMetres: null, medianMinutes: null, shortestMetres: null, longestMetres: null, weekdays: [] };
-    expect(metresPerMinuteOf(none)).toBeNull();
-    expect(metresPerMinuteOf(null)).toBeNull();
-    // Without a swim in the last weeks, what the longer record holds: 2500 m in 70 minutes.
-    expect(metresPerMinuteOf(null, [{ metres: 1500, minutes: 40 }, { metres: 0, minutes: 0 }, { metres: 1000, minutes: 30 }])).toBe(35.7);
-    expect(metresPerMinuteOf(none, [{ metres: 0, minutes: 0 }])).toBeNull();
-    // A recent swim is the pace when there is one: the longer record does not replace it.
-    expect(metresPerMinuteOf({ ...none, medianMetres: 1400, medianMinutes: 40 }, [{ metres: 1000, minutes: 10 }])).toBe(35);
+    const pace = (...garmin_activities: unknown[]) => elapsedPoolPace({ exported_at: "2027-01-17T08:00:00Z", garmin_activities });
+    const recent = { started_at: "2027-01-12T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1400, summary: { movingDuration: 1800 } };
+    const older = { ...recent, started_at: "2026-11-30T07:00:00Z", distance_m: 1500 };
+    const open = { ...recent, sport: "open_water_swimming", distance_m: 3000 };
+    const missing = { ...recent, distance_m: null, duration_s: 600 };
+    expect(pace()).toBeNull();
+    expect(pace(open, missing)).toBeNull();
+    expect(pace(older, { ...older, distance_m: 1000, duration_s: 1800 }, open, missing)).toBe(35.7);
+    expect(pace(older, recent, open, missing)).toBe(35);
   });
 
   it("tells the coach to write every swim of its own, from what they said, and to say nothing of how the work was done", () => {

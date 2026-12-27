@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient } from "./fake-client";
-import { scheduleRequestId } from "../schedule/storage";
+import { scheduleInputHash, scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
-import { formDataOf } from "./swim-choice";
+import { formDataOf, previewDigestOf, storedPreviewOf } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { fixtureCourse, jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
@@ -33,6 +33,30 @@ function actions(over: { sameDay?: readonly { date: string; title: string }[]; p
 const fieldsOf = (call: FormData) => Object.fromEntries([...call.entries()].map(([key, value]) => [key, String(value)]));
 
 describe("writing an accepted swimming plan with the swimming module", () => {
+  it("DC-SW5/SW7: replay requires the same reviewed elapsed times even on a recurring course", async () => {
+    const plan = await storedSwimPlan();
+    const source = fixtureCourse();
+    const timed = (minutes: number) => JSON.stringify({ ...source, weeks: source.weeks.map((week) => ({
+      workouts: week.workouts.map((workout) => ({ ...workout, elapsed: { minutes, basis: "coach" } })),
+    })) });
+    plan.form.courseFile = timed(35);
+    const preview = await offlinePreview()(plan.form);
+    if (!preview.ok) throw new Error("Course not previewed");
+    plan.preview = storedPreviewOf(preview.preview);
+    plan.digest = previewDigestOf(plan.preview);
+    const swimModule = actions();
+    const replay = (courseHash?: string) => {
+      const row = activePlan();
+      const active = { ...row, definition: { ...row.definition, schedule: { ...row.definition.schedule, courseHash } } };
+      return swimWriter(own([active]), "user-a", swimModule.actions).write({ proposalId: "p", plan });
+    };
+    expect(await replay(scheduleInputHash(timed(35)))).toMatchObject({ status: "exists" });
+    expect(await replay(scheduleInputHash(timed(30)))).toEqual({ status: "changed" });
+    expect(await replay()).toEqual({ status: "changed" });
+    plan.form.courseFile = timed(30);
+    expect(await swimWriter(own(), "user-a", swimModule.actions).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
+    expect(swimModule.create).not.toHaveBeenCalled();
+  });
   it("accepts an unchanged preview after JSONB reordered its object keys", async () => {
     const plan = await storedSwimPlan({}, { sameDay: [{ date: "2027-01-19", title: "Strength" }] });
     const reordered = { ...plan, preview: jsonbReordered(plan.preview) as StoredSwimPlan["preview"] };

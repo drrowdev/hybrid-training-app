@@ -59,6 +59,9 @@ export function planPrivateSwimCourse(input: {
         throw new SwimInputError(`Week ${weekIndex + 1}, swim ${workoutIndex + 1}: ${compiled.error.message}`);
       }
       const issued = compiled.value.workout;
+      if (workout.elapsed && workout.elapsed.minutes * 60_000 <= issued.budget.accountedMs) {
+        throw new SwimInputError(`Week ${weekIndex + 1}, swim ${workoutIndex + 1}: allow time to swim as well as the listed rests and send-offs.`);
+      }
       const slot = scheduled.slots[workoutIndex];
       if (!slot) throw new SwimInputError("The plan needs more swim days.");
       if (compiled.value.sourceTotalDiffers && compiled.value.reportedDistanceMetres !== null) {
@@ -74,6 +77,7 @@ export function planPrivateSwimCourse(input: {
       };
       weekPreview.workouts.push({
         ...workoutPresentation(issued), title: swimCourseWorkoutTitle(workout.title, key), slotId: key,
+        ...(workout.elapsed && { elapsed: workout.elapsed }),
         date: slot.dateISO, course: formatPoolCourse(course),
       });
       metres += compiled.value.distanceMetres;

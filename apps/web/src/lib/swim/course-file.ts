@@ -28,12 +28,18 @@ export const swimCourseWorkoutSchema = z.object({
     items: z.array(item).min(1).max(100),
   }).strict()).min(3).max(20),
 }).strict();
+// The specialist writes sets only. Elapsed time is added after compilation,
+// so neither a model reply nor a manual set edit can assert an estimate.
+export const elapsedSchema = z.object({
+  minutes: z.number().int().positive().max(1440), basis: z.enum(["pace", "coach"]),
+}).strict();
+const savedWorkout = swimCourseWorkoutSchema.extend({ elapsed: elapsedSchema.optional() });
 export const swimCourseSchema = z.object({
   version: z.literal(SWIM_COURSE_VERSION),
   title: text.max(100),
   source: z.object({ reference: text.max(500), edition: text.max(100) }).strict(),
   weeks: z.array(z.object({
-    workouts: z.array(swimCourseWorkoutSchema).max(7),
+    workouts: z.array(savedWorkout).max(7),
   }).strict()).min(1).max(16),
   weekdaysByWeek: z.array(z.array(z.number().int().min(0).max(6)).max(7)).max(16).optional(),
   calendarWeeks: z.literal(true).optional(),

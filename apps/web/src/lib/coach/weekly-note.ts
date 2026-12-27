@@ -202,7 +202,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const last = lived.weeks.at(-1);
   const delivery = last && last.weekStart === input.layout?.weekStart && !input.recordEnds ? MODALITIES.flatMap((modality) => {
     const accepted = input.layout?.week[modality];
-    if (!accepted || reviewExclusion(before, last.weekStart, modality) || accepted.layout >= last.planned[modality] || !nearOrAboveTime(accepted.did, accepted.layout)) return [];
+    if (!accepted || accepted.layout === null || reviewExclusion(before, last.weekStart, modality) || accepted.layout >= last.planned[modality] || !nearOrAboveTime(accepted.did, accepted.layout)) return [];
     return [{ modality, weekStart: last.weekStart, seasonMinutes: last.planned[modality], acceptedLayoutMinutes: accepted.layout,
       loggedMinutes: accepted.did, basis: "logged time near or above the accepted workout time, below-target prescription; verify the work separately" }];
   }) : [];

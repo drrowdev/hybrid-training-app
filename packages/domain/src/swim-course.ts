@@ -24,6 +24,8 @@ export interface SwimCourseSection {
 
 export interface SwimCourseWorkout {
   readonly title: string;
+  /** Reviewed calendar estimate, not a calibrated prescription time or a measured result. */
+  readonly elapsed?: { readonly minutes: number; readonly basis: "pace" | "coach" };
   readonly sourcePage?: number;
   readonly reportedDistanceMetres?: number;
   readonly sections: readonly SwimCourseSection[];
