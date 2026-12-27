@@ -120,18 +120,17 @@ describe("reading the coach's answer as a layout", () => {
     expect(parseWeekLayout(JSON.stringify({ days: week() }))).toMatchObject({ draft: { reasons: [] } });
   });
 
-  it("DC-K4: drops only optional ungrounded claims and keeps required explanations and workout conditions strict", () => {
+  it("DC-K4: drops optional ungrounded claims but keeps workout conditions strict", () => {
     const brief = weekLayoutBrief({ head, weekStart: WEEK, today: WEEK, unavailable: [], sessionLimits: [] });
     const read = parseWeekLayout(JSON.stringify({ days: week(), reasons: [1, "{{invalid}}", "Allow for {{strengthPlan0}}."],
       departures: [{ guideline: "long-run", why: "{{runPlan0}} {{missing}}" }, { guideline: "week-rise", why: "Review {{runPlan0}}." }] }), brief);
     if ("errors" in read) throw new Error(read.errors.join());
     expect(read.draft.evidence?.map(({ field }) => field)).toEqual(["reasons.0", "departures.0.why"]);
     expect(read.draft.departures).toMatchObject([{ guideline: "week-rise" }]);
-    expect(checkLayout(read.draft, facts({ explain: true })).ok).toBe(true);
-    expect(checkLayout(drafted(week(), "Reduce intensity."), facts({ explain: true })).ok).toBe(true);
+    expect(checkLayout(read.draft, facts()).ok).toBe(true);
+    expect(checkLayout(drafted(week(), "Reduce intensity."), facts()).ok).toBe(true);
     const malformed = { explanation: "unreadable" };
     expect(checkLayout(drafted(week(), malformed), facts()).ok).toBe(true);
-    expect(checkLayout(drafted(week(), malformed), facts({ explain: true })).ok).toBe(false);
     expect(checkLayout(drafted({}, [1]), facts()).ok).toBe(false);
     expect(parseWeekLayout(answer({ Tue: [{ ...session("run", 40), note: ["Only if comfortable."] }] }))).toHaveProperty("errors");
   });

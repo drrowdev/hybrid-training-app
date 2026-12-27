@@ -133,7 +133,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const writable = deps.env["COACH_WRITE_WEEKS"] === "1";
   // What the week is and what became of what the season asked for it, from the plan as it stands: the coach is told it to explain the week, and the card keeps the week's kind with the event.
   const account = weekAccountOf(head, weekStart);
-  const explain = account !== null && account.kind !== "build";
 
   let kept: StoredWeekProposal[];
   const readSwim = () => deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT);
@@ -408,7 +407,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       approvedLifts: decisions, completedLiftDays: doneSoFar.filter((day) => day.sessions.some((s) => s.modality === "strength")).map((day) => day.day),
       fixedMinutes: commitmentsFromIntake(state.intake, { held: true }),
       ...(!resolution && strengthLoading ? { strengthLoading } : {}),
-      ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
       ...(externalRuns ? { runDays, statedRunDays, toldRunDays: toldRuns.map((run) => run.day), ...(guessedRunDays.length > 0 ? { guessedRunDays } : {}) } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),

@@ -568,8 +568,6 @@ export type LayoutFacts = {
   blockLifts?: readonly string[];
   /** What the week owes the events it trains for, and the quality runs someone else sets in it: a sport with fewer sessions, or a week with fewer hard ones, is warned of. Absent when no event asks for anything. */
   practice?: GuidelineInput["practice"];
-  /** The week is not a plain build week, or holds back some of what the season asked for: a layout with no reason is refused, since the athlete is owed what kind of week it is and why. */
-  explain?: boolean;
 };
 
 export type LayoutCheck = { ok: true; layout: WeekLayout; warnings: string[]; scheduledDays?: WeekLayout["days"] } | { ok: false; reasons: string[] };
@@ -959,7 +957,6 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
     if (total > facts.statedWeeklyMinutes) reasons.push(`The week totals ${total} min including training already done and external commitments. The athlete has ${facts.statedWeeklyMinutes} min.`);
   }
   if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
-  if (facts.explain && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The week is not a plain build week or holds back some of what the season asked for, and the layout says nothing of what kind of week it is and why.");
   if (!reasons.length) {
     const encoded = JSON.stringify(days);
     // Previously stored layouts were measured in UTF-16 code units. Don't invalidate them on read.

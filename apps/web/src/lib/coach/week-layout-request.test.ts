@@ -598,7 +598,7 @@ describe("laying out the coming week on request", () => {
     }
   });
 
-  it("refuses a layout of a week that is not a plain build week and says nothing of why, and asks again with what was wrong; a build week with nothing changed may say nothing: varying only the week's kind", async () => {
+  it("DC-K4: keeps executable weeks without buying a rewrite solely for missing taper commentary", async () => {
     const lighter = async (kind: "build" | "taper") => {
       const context = await setup({ reply: async () => result(answer({}, [])) });
       const state = (await context.store.state())!;
@@ -610,10 +610,10 @@ describe("laying out the coming week on request", () => {
     const plain = await lighter("build");
     expect(plain.result.body).toEqual({ kind: "made" });
     const taper = await lighter("taper");
-    expect(taper.result.body).toEqual({ kind: "refused" });
-    expect(taper.context.calls).toHaveLength(2);
-    expect(taper.context.calls[1]!.task).toContain("says nothing of what kind of week it is and why");
-    expect(proposals(taper.context.tables)).toEqual([]);
+    expect(taper.result.body).toEqual({ kind: "made" });
+    expect(taper.context.calls).toHaveLength(plain.context.calls.length);
+    expect(taper.context.briefOf().training.week.plan).toMatchObject({ kind: "taper" });
+    expect(proposals(taper.context.tables)).toHaveLength(1);
   });
 
   it("writes nothing to the athlete's programs, sessions or plan, and changes no state", async () => {

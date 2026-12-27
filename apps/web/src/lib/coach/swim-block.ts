@@ -301,7 +301,6 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
       longestByWeek[w] = Math.max(longestByWeek[w] ?? 0, compiled.value.distanceMetres);
     });
   });
-  if (draft.reasons.length === 0) reasons.push("Say in reasons what these weeks do and why.");
   if (reasons.length > 0) return { ok: false, reasons };
 
   // A block of weeks that are all the same, or of swims that mostly repeat, is not what a coach writes unless the athlete asked for it, which the code cannot tell: it is asked for again once, and said when it stands.
