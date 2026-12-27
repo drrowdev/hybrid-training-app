@@ -158,8 +158,59 @@ describe("the weekly note", () => {
     expect(brief().season.eventAsks).toEqual([]);
     expect(brief().season).not.toHaveProperty("preparation");
     expect(brief().season).toMatchObject({ events: [{ date: "2027-04-16" }] });
+    expect(brief().season).toMatchObject({ goalOutlook: [{ event: "2027-04-16", remainingBuildWeeks: 5,
+      legs: [{ modality: "hyrox", allocatedBuildWeeks: 0 }] }] });
     expect(brief().held).toEqual({ mobility: 75 });
     expect(brief()).not.toHaveProperty("unavailable");
+  });
+
+  it("DC-K4: privately rechecks a distant ride against available build weeks without treating its estimate as a race verdict", () => {
+    const event = "2027-03-14";
+    const now = revision([week("2026-11-23", { bike: 70 }), week("2027-02-08", { bike: 180 }), week("2027-03-08", { bike: 250 })],
+      head.facts.start, { doses: [{ event, modality: "bike", minimum: { peakWeekMinutes: 150 }, recommended: {},
+        basis: "assumed", why: "A provisional training estimate." }] });
+    now.facts.events = [{ kind: "ride", priority: "A", date: event }];
+    const read = () => weeklyNoteBrief({ before: head, head: now, lived }).training;
+    const expected = (plan: number) => ({ weekly: { season: { goalOutlook: [{ legs: [{ priorEstimate: {
+      basis: "assumed", comparisons: [{ plan, minimum: 150 }],
+    } }] }], eventAsks: [] } } });
+    expect(read()).toMatchObject(expected(180));
+    expect(read()).toMatchObject({ weekly: { season: { buildDistribution: [{ event, allocatedBuilds: 2,
+      withoutBusiestBuild: { lostWeek: "2027-02-08", peakMinutes: 70, remainingMinutes: 70 } }] } } });
+    now.unavailable = [{ modality: "bike", from: "2027-02-08", until: "2027-02-14" }];
+    expect(read()).toMatchObject(expected(70));
+    expect(read()).toMatchObject({ weekly: { season: { buildDistribution: [{ event, allocatedBuilds: 1,
+      withoutBusiestBuild: { lostWeek: "2026-11-23", peakMinutes: 0, remainingMinutes: 0 } }] } } });
+    expect(read()).not.toHaveProperty("weekly.racePreparation");
+    expect(read()).not.toHaveProperty("weekly.figures");
+  });
+
+  it("DC-K4: weighs later opportunities on an ordinary week, including a continuing goal but not past races or deferred goals", () => {
+    const now = revision([week("2026-11-23", { run: 45 }), week("2026-11-30", {}, "deload"),
+      week("2027-01-04", { bike: 80, swim: 30 }), week("2027-01-11", { run: 45, bike: 120 })], head.facts.start);
+    now.facts.events = [
+      { kind: "run", priority: "A", date: "2026-11-15" },
+      { kind: "triathlon", name: "Endurance", priority: "B", date: "2026-11-08", goal: true, horizon: true },
+      { kind: "ride", priority: "A", date: "2027-01-15" },
+      { kind: "swim", priority: "B", date: "2027-02-01", goal: true, from: "2027-01-18" },
+      { kind: "general", priority: "B", date: "2027-03-01" },
+    ];
+    now.unavailable = [{ modality: "swim", from: "2026-11-23", until: "2026-11-29" }];
+    const was = structuredClone(now);
+    was.skeleton.weeks[0]!.minutes.run = 60;
+    was.skeleton.weeks[2]!.minutes.bike = 55;
+    const brief = weeklyNoteBrief({ before: was, head: now, lived });
+    expect(brief.training).toMatchObject({ weekly: { season: { goalOutlook: [
+      { ongoing: "Endurance", remainingBuildWeeks: 3, legs: [
+        { modality: "swim", availableBuildWeeks: 2, inDetail: 0, firstAllocation: "2027-01-04" },
+        { modality: "bike", changeInBuildMinutes: 25 }, { modality: "run", changeInBuildMinutes: -15 },
+      ] },
+      { event: "2027-01-15", remainingBuildWeeks: 2, legs: [{ modality: "bike", allocatedBuildWeeks: 1 }] },
+      { event: "2027-03-01", legs: [] },
+    ] } } });
+    expect(brief.training).not.toHaveProperty("weekly.season.preparation");
+    expect(brief.training).not.toHaveProperty("weekly.racePreparation");
+    expect(brief.training).not.toHaveProperty("weekly.figures");
   });
 
   it("holds nothing of sleep, variability, resting heart rate or stress, and the instructions leave how the athlete is to the athlete", () => {
@@ -209,7 +260,7 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, lastTried: tried })).not.toHaveProperty("garmin");
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.lastTried/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.endsOn/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Give no verdict on a week the record does not cover, never say they skipped or missed a session in it/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Never infer missed sessions from missing data/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
@@ -222,7 +273,7 @@ describe("the weekly note", () => {
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/A gap, even one marked forNextEvent, is a clue, not an instruction to ask/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask zero questions when nothing material is missing/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/start from the minutes of the week they did and move toward what each phase aims for/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Performance never changes accepted weeks automatically/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/When there is no read, no complete week has gone by: give no verdict/);
     // DC-P4: how they are is theirs to say, so what they wrote of an injury, pain or illness is asked about until a later statement ends it, and an ended one is left out.
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/injury, pain or illness is still open until a later statement ends it/);

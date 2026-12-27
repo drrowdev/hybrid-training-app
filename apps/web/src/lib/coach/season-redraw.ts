@@ -15,7 +15,7 @@ import { prepareModelPayload } from "./outbound";
 import { correctionCause, RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { demandChanged, eventIdOf, eventLegs, eventsFromIntake } from "./events";
-import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
+import { planDates, readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
 import { phasesOf, seasonContext } from "./season-state";
@@ -65,7 +65,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   }
   const facts = correctedPlanningFacts(season.facts(roadmapFactsOf(built, { externalRuns })), raw, told);
   const racing = facts.events.filter((event) => event.priority !== "C");
-  const lastEvent = racing.map((event) => event.date).sort().at(-1);
+  const lastEvent = planDates(facts).at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
   // A dose follows its event, found by id and not by day: an event that moved keeps what the coach said it asks, on its new day, and one that is gone keeps none. A dose kept before ids is for the event that was on its day in the season as it stood.
   const priorEvents = eventsFromIntake(state.intake);
@@ -84,13 +84,25 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     // A legacy target for a reserved run is not a prescription from the new owner.
     const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) =>
       !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality)));
-    const { longRide, protect: priorProtection, ...retained } = phase;
+    const { longRide, longestSwimMetres, swimOrigin, keySessions, weekly: priorWeeks, protect: priorProtection, ...retained } = phase;
+    const bike = !facts.externalPrograms?.some((program) => program.modality === "bike");
+    const swim = !facts.externalPrograms?.some((program) => program.modality === "swim");
+    const retainedKeys = {
+      ...(bike && keySessions?.longRide && { longRide: keySessions.longRide }),
+      ...(swim && keySessions?.longestSwimMetres && { longestSwimMetres: keySessions.longestSwimMetres }),
+    };
+    const weekly = priorWeeks?.filter(({ modality }) =>
+      !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality));
     const protect = priorProtection?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
     return {
       ...retained,
       targets,
+      ...(weekly?.length && { weekly }),
       ...(protect && protect.length > 0 ? { protect } : {}),
-      ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && longRide !== undefined ? { longRide } : {}),
+      ...(bike && longRide !== undefined && { longRide }),
+      ...(swim && longestSwimMetres !== undefined && { longestSwimMetres }),
+      ...(swim && swimOrigin && { swimOrigin }),
+      ...(Object.keys(retainedKeys).length && { keySessions: retainedKeys }),
     };
   });
   const memory = intakeToLedger(told, today);
@@ -111,7 +123,8 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     }), input.repair),
   }, { granted: true, garmin: true });
 
-  const compared = input.repair?.prescription.initialGaps?.length ? input.repair.previous : undefined;
+  const compared = input.repair && (input.repair.prescription.initialGaps?.length || input.repair.prescription.brittle?.length)
+    ? input.repair.previous : undefined;
   let result: CoachResult;
   try {
     const transfer = handoff ? ` ${input.retryRunning ? "The last draft omitted running targets. " : ""}The athlete just transferred running to you. All remaining phases are affected: replace them with explicit targets.run in minutes, zero for a deliberate pause. Previous external running instructions are history.` : "";
@@ -119,7 +132,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       ? "Write all phases of the new season. The previous season is history only. Use compact JSON, short IDs and one short clause per explanation. Omit unused fields and repeated reasoning. Keep substantive commitments through detailUntil."
       : PROPOSAL_TASK_ADDENDUM;
     const comparison = compared
-      ? " Compare initialGaps against simulatedBuildBalance. These are estimates, not requirements. Check earlier investment, what yields, and support riding alongside the longest ride. Never add work solely to close a gap. Keep firstDraft doses by returning doses:[]. Explain remaining compromises and the decision needed. Only if keeping firstDraft intact, return just phases:[] and tradeoffs with your additional reasoning." : "";
+      ? " Compare any initialGaps and brittle dependencies against simulatedBuildBalance. These are estimates, not requirements. Never add work solely to close a gap. Keep firstDraft doses by returning doses:[]. Explain remaining compromises and the decision needed. Only if keeping firstDraft intact, return just phases:[] and tradeoffs with your additional reasoning." : "";
     result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${scope}${transfer}${comparison}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
       stage: input.repair || input.retryRunning ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
   } catch (error) {

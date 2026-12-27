@@ -292,7 +292,7 @@ export type NoteView = {
   last: LastWeekView | null;
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
-  suggestion: { text: string; dismissed: boolean } | null;
+  suggestion: { text: string; dismissed: boolean; unapplied?: true } | null;
   /** Figures the note states that are not in what the coach was given. */
   unmatched: string[];
 };
@@ -356,7 +356,7 @@ export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind:
 export type MovementName = (slug: string) => string | undefined;
 
 /** `told` is what the athlete said of a run that someone else sets, on the day of it. `setBy` is the swimming plan, for a swim it sets. */
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number | null; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
 export type LayoutDayView = {
   day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
   /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
@@ -566,7 +566,7 @@ export function weekLayoutView(
         ? (extra.done.days.find((one) => one.date === date)?.sessions ?? []).map((session) => doneViewOf(session, name))
         : null,
       sessions: layout.days[entry].map((session) => ({
-        modality: session.modality, label: MODALITY_LABEL[session.modality], title: withDays(session.title, day), minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ? withDays(session.note, day) : null,
+        modality: session.modality, label: MODALITY_LABEL[session.modality], title: withDays(session.title, day), minutes: session.swimTimeUnknown ? null : session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ? withDays(session.note, day) : null,
         told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], date) : null,
         detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
       })),
@@ -727,7 +727,7 @@ export type SwimDayView = { date: string; dateLabel: string; title: string; tota
 export type SwimWeekView = { startLabel: string; swims: SwimDayView[] };
 /** The coach's swimming plan as the card draws it: what it is in a line, what it rests on, the module's own preview of its weeks, and what it is said to meet. */
 export type SwimPlanView = {
-  /** "6 weeks · Tue, Fri · 45 min". */
+  /** Recurring days or the total swim count for a variable schedule. */
   summary: string;
   facts: SwimFactView[];
   weeks: SwimWeekView[];
@@ -775,6 +775,8 @@ const weekdayOf = (date: string): string => DAY_NAMES[new Date(`${date}T00:00:00
 /** The swimming plan of a proposal as the card draws it. */
 export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel, undoable = false): SwimPlanView {
   const days = [...plan.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((value) => DAY_NAMES[value]!).join(", ");
+  const recurring = plan.preview.weeks.every((week) => week.swims.map((swim) => weekdayOf(swim.date)).join(", ") === days);
+  const count = plan.preview.weeks.reduce((sum, week) => sum + week.swims.length, 0);
   const notes: string[] = [];
   if (plan.notes.absentDates.length > 0) {
     const shown = plan.notes.absentDates.slice(0, MAX_NOTE_DATES).map((date) => `${weekdayOf(date)} ${day(date)}`);
@@ -786,11 +788,12 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
   if (plan.notes.repeats) notes.push("Several of these swims are the same.");
   if (plan.smaller) notes.push(`These swims are about ${plan.smaller.plannedMetres} m. Your last swims were about ${plan.smaller.recentMetres} m.`);
   return {
-    summary: `${plan.weeks} weeks · ${days}`,
+    summary: `${plan.weeks} ${plan.weeks === 1 ? "week" : "weeks"} · ${recurring ? days : `${count} ${count === 1 ? "swim" : "swims"}`}`,
     facts: plan.setup.map((fact) => ({ label: fact.label, value: fact.value, basis: fact.basis, from: fact.from ? clipQuote(fact.from) : null })),
     weeks: plan.preview.weeks.map((week) => ({
       startLabel: `Week of ${day(week.startDate)}`,
-      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines], about: swim.minutes ? `about ${Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
+      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines],
+        about: swim.minutes ? `about ${swim.elapsedBasis ? swim.minutes : Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
     })),
     sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
     replaces: plan.replaces ? (plan.replaces.poolM !== undefined ? `Replaces your swim plan for a ${poolLabel(plan.replaces.poolM)} pool.` : `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.`) : null,

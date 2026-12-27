@@ -5,7 +5,8 @@ import { parseRoadmapState, parseStoredNote, type CoachState, type RoadmapState 
 import { recordEndsOf } from "./note-record";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
-import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
+import { checkCandidate, hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
+import { EXPLANATION_CHARS } from "./figure";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import { writeWeekNote, type Ask } from "./week-run";
@@ -57,6 +58,37 @@ const asking = (text = note(), costUsd = 0.3) => vi.fn<Ask>(async () => answer(t
 const state = (extra: Partial<CoachState> = {}): CoachState => ({ intake, roadmap: kept(FIRST), shared: true, ...extra });
 const week = (asOf: string, ask: Ask, s: CoachState = state()) => writeWeekNote({ raw: syntheticExport({ asOf }), state: s, ask });
 
+it.each(["interpolated", "weekly"])("DC-K4: no change after missed cycling preserves every %s allocation and ride", async (shape) => {
+  const built = athleteSkeleton(syntheticExport({ asOf: FIRST }), intake, { asOf: FIRST });
+  const candidate = proposalFrom(built);
+  const first = candidate.phases[0]!;
+  const dates = built.skeleton.weeks.filter((row) => row.weekStart <= first.until);
+  expect(dates).toHaveLength(3);
+  first.targets.bike = 325;
+  if (shape === "weekly") first.weekly = [{ modality: "bike", minutes: [315, 290, 325] }];
+  first.longRide = 185;
+  const facts = { ...roadmapFactsOf(built), level: { ...built.skeleton.baseline, bike: 220 } };
+  const accepted = acceptCandidate(candidate, { at: FIRST, facts, baseline: built.skeleton });
+  if (!accepted.accepted) throw new Error(accepted.reasons.join());
+  const original = headOf(accepted.roadmap);
+  expect(original.skeleton.weeks.slice(0, 3).map((row) => row.minutes.bike)).toEqual([shape === "weekly" ? 315 : 255, 290, 325]);
+  let current = state({ roadmap: { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] } });
+  for (const day of [SECOND, "2027-01-31"]) {
+    const ask = asking(note({ change: null }));
+    const result = await week(day, ask, current);
+    if (result.status !== "done") throw new Error(JSON.stringify(result));
+    const now = headOf(result.roadmap.roadmap);
+    const remaining = original.skeleton.weeks.filter((entry) => entry.weekStart >= now.facts.start);
+    expect(now.skeleton.weeks.map(({ minutes, longRide }) => ({ minutes, longRide })))
+      .toEqual(remaining.map(({ minutes, longRide }) => ({ minutes, longRide })));
+    expect(result.note.ahead[0]!.minutes.bike).toBe(day === SECOND ? 290 : 325);
+    expect(result.note.last?.rows.find((row) => row.modality === "bike")?.did).toBe(0);
+    expect(result.note.change).toBeUndefined();
+    expect(JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly.observedTraining.at(-1).logged.bike).toBe(0);
+    current = { ...current, roadmap: parseRoadmapState(JSON.parse(JSON.stringify(result.roadmap))) };
+  }
+});
+
 it.each(["2027-01-24", "2027-01-31"])("DC-K4: a fitness block ending on Sunday is reviewed once, including a delayed note on %s", async (date) => {
   const block = { name: "Triathlon fitness", kind: "triathlon", triDistance: "half", date: SECOND, goal: true, horizon: true, provenance: "reported" };
   const goals = { goals: { events: [block, ...intake.goals.events] } };
@@ -79,7 +111,11 @@ it.each(["2027-01-24", "2027-01-31"])("DC-K4: a fitness block ending on Sunday i
   const rolled = await week(addDaysToYmd(date, 7), later, state({ intake: goals, roadmap: result.roadmap }));
   if (rolled.status !== "done") throw new Error(rolled.status);
   expect(headOf(rolled.roadmap.roadmap).facts.events[0]).toMatchObject({ date: SECOND, horizon: true });
-  expect(JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly).not.toHaveProperty("reviewGoals");
+  const weekly = JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly;
+  expect(weekly).not.toHaveProperty("reviewGoals");
+  expect(weekly.season.goalOutlook).toMatchObject([{ ongoing: block.name, legs: [{ modality: "swim" }, { modality: "bike" }, { modality: "run" }] },
+    { event: "2027-04-16" }, { event: "2027-09-04" }]);
+  expect(weekly.observedTraining.at(-1)).toMatchObject({ weekStart, planned: head.skeleton.weeks[0]!.minutes, logged: expect.any(Object) });
 });
 
 it("DC-K4: restores a reported ongoing goal after a legacy roll, but never a past race or a removed goal", async () => {
@@ -139,6 +175,33 @@ it("DC-K4: carries the same return evidence from a weekly note into a proposed s
   expect(outcome.roadmap).toEqual(snapshot);
 });
 
+it("DC-K4: shows accepted sessions alongside the original season and log, never a pending replacement or stale sync", async () => {
+  const current = state();
+  const prior = structuredClone(current);
+  const weekStart = "2027-01-18";
+  const layout = (status: string, minutes: number) => ({ status, weekStart, layout: { weekStart, reasons: [],
+    days: { Mon: [{ modality: "run" as const, intensity: "easy" as const, title: "Steady", minutes }],
+      Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } } });
+  const raw = syntheticExport({ asOf: SECOND, noRunsFrom: weekStart });
+  const read = async (stale: boolean) => {
+    const ask = asking();
+    const result = await writeWeekNote({ raw, state: current, ask, layouts: [layout("approved", 25), layout("pending", 60)],
+      ...(stale && { record: { endsOn: SECOND } }) });
+    if (result.status !== "done") throw new Error(result.status);
+    return JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly;
+  };
+  const complete = await read(false);
+  expect(complete.observedTraining).toMatchObject([{ weekStart, planned: headOf(prior.roadmap!.roadmap).skeleton.weeks[0]!.minutes,
+    acceptedLayout: { run: 25 }, logged: { run: 0 } }]);
+  expect(complete.rebuildReview.sports).toContainEqual(expect.objectContaining({ modality: "run",
+    recent: expect.arrayContaining([expect.objectContaining({ weekStart, acceptedMinutes: 25 })]) }));
+  const stale = await read(true);
+  expect(stale).not.toHaveProperty("observedTraining");
+  expect(stale).not.toHaveProperty("aheadOfPlan");
+  expect(stale).not.toHaveProperty("decisions");
+  expect(current).toEqual(prior);
+});
+
 it("DC-K4: carries only observation-linked decision advice into later planning without changing the plan", async () => {
   const initial = state();
   const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
@@ -174,6 +237,21 @@ describe("competition follow-through", () => {
     development: "{{race0Difference0}} after the carry; the split alone cannot establish why.",
     next: "After recovery, practise a solo carry into an easy run.", check: "Compare equal-distance repeats at the same effort." };
   const report = { raceReviews: [review], change: "Plan a controlled transition practice." };
+  it("held out: a reported race can inform an ongoing objective after block end without making its intervention evergreen", async () => {
+    const goal = { kind: "hyrox", goal: true, horizon: true, name: "Station skill", date: FIRST, provenance: "reported" };
+    const told = { goals: { events: [goal, intake.goals.events[1]] }, activityResults: [race] };
+    const ask = asking(note(report));
+    const result = await week(SECOND, ask, state({ intake: told, roadmap: kept(FIRST, told) }));
+    if (result.status !== "done") throw new Error(JSON.stringify(result));
+    expect(ask.mock.calls[0]![0].prepared.payload.brief?.training).toMatchObject({ weekly: {
+      races: [{ nextEvent: { name: goal.name, blockThrough: FIRST } }],
+    } });
+    const use = (date: string) => racePlanning(result.roadmap.raceReviews, told, eventsFromIntake(told), date);
+    expect(use("2027-01-31")).toMatchObject([{ next: review.next }]);
+    goal.date = "2027-03-14";
+    expect(use("2027-01-31")).toMatchObject([{ next: review.next }]);
+    expect(use("2027-05-16")).toEqual([]);
+  });
   const strategy = { ref: "start0", expectation: "Aim to hold an even effort in the winter pairs.", premise: "Comparable solo station times are unknown.",
     pacing: "Start at the effort you rehearsed.", nutrition: "Use your practised drinks.", taper: "Shorten the final practice." };
 
@@ -242,10 +320,17 @@ describe("competition follow-through", () => {
     const source = sourceOf(race);
     const told = { activityResults: [race] };
     const context = [{ ref: source, date: SECOND, title: race.title, answer: { decision: "monitor" as const, quote: "I lost my rhythm", on: SECOND } }];
-    const phase = { ...headOf(state().roadmap!.roadmap).intents[0]!, raceFocus: { source, why: "Work on the transition during normal practice." } };
+    const original = headOf(state().roadmap!.roadmap);
+    const why = "Observe the transition in ordinary practice without adding a separate test. ".repeat(5) + "Stop if it changes your stride.";
+    const phase = { ...original.intents[0]!, raceFocus: { source, why } };
     expect(bindRaceFocus([phase], racePlanning([], told, [], SECOND))).toBe(false);
     expect(bindRaceFocus([phase], racePlanning([], told, [], SECOND, [], context))).toBe(true);
-    expect(phaseRaceFocus(phase, told, context)).toMatchObject({ quote: context[0]!.answer.quote });
+    expect(phaseRaceFocus(phase, told, context)).toMatchObject({ quote: context[0]!.answer.quote, why });
+    const candidate = { id: "review", phases: [phase, ...original.intents.slice(1)] };
+    expect(checkCandidate(candidate, original.facts)).toEqual([]);
+    const tooLong = { ...phase, raceFocus: { source, why: "x".repeat(EXPLANATION_CHARS + 1) } };
+    expect(bindRaceFocus([tooLong], racePlanning([], told, [], SECOND, [], context))).toBe(false);
+    expect(checkCandidate({ ...candidate, phases: [tooLong, ...original.intents.slice(1)] }, original.facts)).not.toEqual([]);
     expect(phaseRaceFocus(phase, {}, context)).toBeUndefined();
     context[0]!.answer.quote = "Actually, we waited.";
     expect(phaseRaceFocus(phase, told, context)).toBeUndefined();
@@ -610,8 +695,7 @@ describe("the weekly note when the watch's record ends before the week does", ()
     expect(headOf(result.roadmap.roadmap).facts.start).toBe("2027-01-25");
   });
 
-  it("does not read a week the record does not show as a week of doing little: the weeks ahead are carried forward from the last week it does cover", async () => {
-    // The athlete's running stops on the 19th. With the record complete that is what they did, and the weeks ahead follow it; with a record that ends on the 19th it is only where the record ends.
+  it("DC-K4: a missing record and a covered running gap change the review evidence, not the accepted weeks", async () => {
     const raw = syntheticExport({ asOf: SECOND, noRunsFrom: "2027-01-19" });
     const completeAsk = asking();
     const staleAsk = asking();
@@ -621,7 +705,8 @@ describe("the weekly note when the watch's record ends before the week does", ()
       sports: expect.arrayContaining([expect.objectContaining({ modality: "run", weeksWithoutSportLogged: 1 })]),
     } });
     expect(brief(staleAsk).training.weekly).not.toHaveProperty("rebuildReview");
-    expect(firstAhead(stopped, "run")).toBeLessThan(firstAhead(unseen, "run"));
+    expect(firstAhead(stopped, "run")).toBe(firstAhead(unseen, "run"));
+    expect(firstAhead(stopped, "run")).toBe(headOf(state().roadmap!.roadmap).skeleton.weeks[1]!.minutes.run);
     // The weeks ahead start on the same day either way: the week the record does not cover is dropped from the plan as it is when the record is whole.
     expect(headOf(unseen.roadmap.roadmap).facts.start).toBe(headOf(stopped.roadmap.roadmap).facts.start);
     // Varying only the day the record ends: a record that runs on past the week is the complete record, and is read as it is.
@@ -675,8 +760,10 @@ describe("the weekly note when the watch's record ends before the week does", ()
     const raw = syntheticExport({ asOf: SECOND, illWeek: "2027-01-18" });
     const ill = done(await run(raw, asking()));
     const unseen = done(await run(raw, asking(), { endsOn: "2027-01-20" }));
-    expect(firstAhead(ill, "strength")).toBeLessThanOrEqual(firstAhead(unseen, "strength"));
-    expect(headOf(unseen.roadmap.roadmap).skeleton.weeks.reduce((sum, entry) => sum + entry.total, 0)).toBeGreaterThan(headOf(ill.roadmap.roadmap).skeleton.weeks.reduce((sum, entry) => sum + entry.total, 0));
+    expect(firstAhead(ill, "strength")).toBe(firstAhead(unseen, "strength"));
+    expect(headOf(unseen.roadmap.roadmap).skeleton.weeks).toEqual(headOf(ill.roadmap.roadmap).skeleton.weeks);
+    expect(ill.note.last).toBeDefined();
+    expect(unseen.note.last).toBeUndefined();
   });
 
   it("finds nothing new, as it did, when no week of the plan is over, whatever the record says", async () => {

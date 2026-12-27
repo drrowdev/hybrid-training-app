@@ -2,6 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Row = Record<string, unknown>;
 
+function contains(value: unknown, subset: unknown): boolean {
+  if (Array.isArray(subset)) return Array.isArray(value) && subset.every((part) => value.some((row) => contains(row, part)));
+  if (subset && typeof subset === "object") return !!value && typeof value === "object" &&
+    Object.entries(subset).every(([key, part]) => contains((value as Row)[key], part));
+  return value === subset;
+}
+
 /** A column, or a path into a json column as PostgREST reads it: `items->0->>kind` is the `kind` of the first item, as text. */
 function valueAt(row: Row, column: string): unknown {
   const [name, ...rest] = column.split(/(->>|->)/);
@@ -35,6 +42,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
     let limit = Infinity;
     let one: "single" | "maybe" | null = null;
     let wantsRows = false;
+    let projection: string | undefined;
     const run = () => {
       if (failing.has(table)) return { data: null, error: { message: "boom", code: "XX000" } };
       const rows = tables[table]!;
@@ -84,18 +92,20 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
           return 0;
         });
         out = out.slice(0, limit);
+        if (projection === "statementId:items->0->>statementId") out = out.map((row) => ({ statementId: valueAt(row, "items->0->>statementId") }));
       }
       if (one === "single") return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: "no row", code: "PGRST116" } };
       if (one === "maybe") return { data: out[0] ?? null, error: null };
       return { data: op === "select" || wantsRows ? out : null, error: null };
     };
     const api = {
-      select() { if (op !== "select") wantsRows = true; return api; },
+      select(columns?: string) { projection = columns; if (op !== "select") wantsRows = true; return api; },
       insert(row: Row | Row[]) { op = "insert"; if (Array.isArray(row)) batch = row; else payload = row; return api; },
       update(patch: Row) { op = "update"; payload = patch; return api; },
       upsert(row: Row, options: { onConflict: string }) { op = "upsert"; payload = row; upsertKey = options.onConflict; return api; },
       delete() { op = "delete"; return api; },
       eq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) === value); return api; },
+      contains(column: string, subset: unknown) { filters.push((row) => contains(valueAt(row, column), subset)); return api; },
       neq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) !== value); return api; },
       lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
       is(column: string, value: null) { filters.push((row) => (value === null ? valueAt(row, column) == null : valueAt(row, column) === value)); return api; },

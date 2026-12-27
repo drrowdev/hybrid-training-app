@@ -223,7 +223,7 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
         if (!isRace && unavailableOn(facts.unavailable ?? [], session.modality, addDaysISO(week.weekStart, DAYS.indexOf(day)))) add("fail", "scheduled_while_unavailable", `${week.weekStart} ${day}: a ${session.modality} session on a day the athlete said they cannot do it.`);
-        const limit = isRace ? null : limitOn(facts.sessionLimits ?? [], session.modality, day);
+        const limit = isRace ? null : limitOn(facts.sessionLimits ?? [], session.modality, day, addDaysISO(week.weekStart, DAYS.indexOf(day)));
         if (limit !== null && session.minutes > limit) add("fail", "over_session_limit", `${week.weekStart} ${day}: a ${session.modality} session of ${session.minutes} min, the athlete can fit in ${limit}.`);
         if (!isRace && session.minutes > (facts.maxSessionMinutes?.[session.modality] ?? MAX_SESSION_MINUTES)) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
         for (const term of facts.restricted) {

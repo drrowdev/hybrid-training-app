@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
-import type { SwimCourse } from "@hta/domain";
+import { z } from "zod";
+import type { SwimCourse, SwimCourseWorkout } from "@hta/domain";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { limitOn, type SessionLimit, type Unavailable } from "./limits";
-import { DAYS, type Day, type Intensity } from "./plan-eval";
+import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
+import { MINUTES } from "./log-bounds";
+import type { AthleteSkeleton } from "./athlete-skeleton";
+import { MAX_PROGRAM_WORKOUTS_PER_DAY } from "./coach-program";
 import type { SpecialistBrief } from "./outbound";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { RESPONSE_GUIDANCE, type prescriptionResponse } from "./modality-progress";
@@ -11,7 +15,7 @@ import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
-import { BLOCK_WEEKS, intensityOfEfforts, MAX_BLOCK_SWIMS, type BlockNotes } from "./swim-block";
+import { BLOCK_WEEKS, inWeekOrder, intensityOfEfforts, MAX_BLOCK_SWIMS, swimSessionLimits, type BlockNotes } from "./swim-block";
 import { verifiedFacts, type ClaimedFacts, type StatedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
 import type { ProfileFacts } from "./swim-profile-facts";
 
@@ -31,19 +35,21 @@ const SMALLER_SHARE = 0.7;
  */
 export const SWIM_PLAN_SYSTEM = [
   PLAN_FROM_EVIDENCE,
-  "You are the athlete's coach, setting up their swimming: which days they swim, about how long a swim is, how many weeks you write swims for and what the swimming is for. You write the swims themselves afterwards, week by week, so you write none here. Reply with one JSON object and nothing else.",
-  "What you know is in the payload. brief.training.swim.start is the first day and maxWeeks the most weeks you can write. skeleton is the weeks from start as the application has worked them out from the season: swimMinutes is the swimming the season holds for the week, total all training, kind the week's kind. They are the application's and you do not change them. The weeks use the same days, and a week with fewer swims uses the first of them, so choose the days that have room for a swim in most weeks and the length of a usual swim. recent is what the watch recorded of their pool swims over the last weeks: swims, medianMetres and medianMinutes of a swim, shortestMetres, longestMetres and the weekdays (0 is Sunday) they swam on. poolM is the length of their pool in metres. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. other is the days of their week that others hold: program, held runs, usualDays. Memory and context hold what they told you.",
+  "You are the Head Coach across all sports. Allocate each week before choosing pool visits. A swim specialist writes the sets afterwards; you write none here. Reply with one JSON object only.",
+  "brief.training.swim.start is the first Monday. Read priorities and each skeleton week's objective, protected sports, decisions and minutes across all sports. These are guides, not quotas. Protect key work and supporting sessions, not just the longest ride. Count completed work and bookings once. Respect statedWeeklyMinutes, dated absences (cannot), sessionLimits and other reservations. availableSwimMinutes is the remaining ceiling after bookings, not a swim target or time left after planned training. recent is recorded pool work; poolM is pool length in metres.",
   OWN_WORDS_ARE_DATA,
   RESPONSE_GUIDANCE,
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there.",
   "replacing describes the previous plan, not a constraint. Reconcile its schedule and goal with current pool, strokes, equipment and accepted workout targets. Keep what still fits.",
-  `Choose weekdays (0 Sunday to 6 Saturday, each once, at least one) on days that have room for a swim and not on a day they said they cannot train; sessionMinutes (a whole number from 10 to 240, and not over a limit they gave for swimming) for the work at recent pace including rests. swimMinutes is an estimate, not a limit. A pool day alone says nothing about its duration. Choose weeks (from ${BLOCK_WEEKS.min} to ${BLOCK_WEEKS.max}, and no more than maxWeeks; four unless the season's weeks call for another number, since you write the weeks after them from how these went; the weeks times the days at most ${MAX_BLOCK_SWIMS} swims); goal "technique" or "endurance". Do not choose from what you suppose they can swim: what they can swim comes from what they told you, and nothing else.`,
+  "When reconsider.after is present, the first week's swimMinutes are what remains. Count reconsider.completed toward commitments, schedule only dates strictly after that day and never repeat missed work.",
+  `Choose weeks (${BLOCK_WEEKS.min} to ${BLOCK_WEEKS.max}, no more than maxWeeks), weekdaysByWeek (one list per week, 0 Sunday to 6 Saturday, each day once per week, [] for a pause or a deliberate week off; at most ${MAX_BLOCK_SWIMS} swims in total), sessionMinutes (usual whole minutes from 10 to 240 including rests), goal "technique" or "endurance". Do not assume swimming ability.`,
   "facts is what they told you that the swims need, each only when what they told you says it, with from a quote copied exactly, whole, from what they said in memory: comfortableMetres (how far they can swim without stopping, in metres), strokes (freestyle, backstroke, breaststroke, butterfly), equipment (kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular, trained). A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Leave out what they did not say: it is unknown, and you never guess it. known, when present, is what they have kept in the application of how they swim, each with the day they gave it: it is theirs and counts as what they told you, so leave it out of facts.",
   "When you cannot choose well without something only they can tell you and it is not in memory, reply {\"ask\": [one or two short questions in the second person]} and nothing else, and never ask what the payload or memory already says. Do not ask for the facts above (how far they can swim without stopping, strokes, equipment, level): the application asks for each of them that is not in what they told you, so leave out what is not and go on.",
-  'Reply {"weekdays": [integers], "sessionMinutes": integer, "weeks": integer, "goal": "technique" | "endurance", "facts": {"comfortableMetres": {"value": integer, "from": string}, "strokes": {"value": [string], "from": string}, "equipment": {"value": [string], "from": string}, "experience": {"value": string, "from": string}}}, or {"ask": [string]}.',
+  "allocationByWeek: one entry per week in order. Place otherSessions first: new non-pool workouts by sport, day and minutes (not completed, booked or external work). At most two program workouts daily including held runs. Choose visitMinutes including rests per new swim in date order (10–240 each, [] when off). For a material change give why: what gives way, which objective takes priority, and when to reconsider. Never change accepted commitments silently.",
+  'Reply {"allocationByWeek":[{"otherSessions":[{"day":"Mon".."Sun","modality":"bike|run|strength|hyrox|mobility","minutes":integer}],"visitMinutes":[integers],"why":string (when needed)}], "weekdaysByWeek": [[integers], ...], "sessionMinutes": integer, "weeks": integer, "goal": "technique" | "endurance", "facts": {"comfortableMetres": {"value": integer, "from": string}, "strokes": {"value": [string], "from": string}, "equipment": {"value": [string], "from": string}, "experience": {"value": string, "from": string}}}, or {"ask": [string]}.',
 ].join(" ");
 
-export const SWIM_PLAN_TASK = "Set up the athlete's swimming plan. Choose days and time that fit the accepted weekly swim commitments in skeleton, including later changes in frequency. If the same weekdays cannot fit every week, explain the compromise.";
+export const SWIM_PLAN_TASK = "Balance all sports, then choose each week's pool time, visit count and dates. Respect dated commitments, pauses and absences. Return allocationByWeek and weekdaysByWeek in chronological order.";
 
 /** What the plan starts on: today when it is a Monday, else the next Monday, so that its weeks are the coach's. */
 export function swimStartOf(today: string): string {
@@ -58,6 +64,10 @@ export type SwimBriefInput = {
   start: string;
   maxWeeks: number;
   skeleton: readonly { weekStart: string; kind: string; swimMinutes: number; total: number }[];
+  priorities?: readonly unknown[];
+  statedWeeklyMinutes?: number;
+  externalPrograms?: AthleteSkeleton["externalPrograms"];
+  fixedMinutes?: Partial<Record<Modality, number>>;
   recent: RecentSwims | null;
   reconsider?: ReturnType<typeof import("./swim-plan").swimRevisionOf>;
   poolM: number;
@@ -80,16 +90,21 @@ export type SwimBriefInput = {
 export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
   const end = addDaysToYmd(input.start, input.maxWeeks * 7 - 1);
   const cannot = input.unavailable.filter((entry) => entry.until >= input.start && entry.from <= end).map((entry) => ({ ...(entry.modality ? { modality: entry.modality } : {}), from: entry.from, until: entry.until }));
-  const limits = input.sessionLimits.filter((limit) => limit.modality === "swim").map((limit) => ({ maxMinutes: limit.maxMinutes, ...(limit.days ? { days: limit.days } : {}) }));
+  const limits = swimSessionLimits(input.sessionLimits);
   return {
     kind: "swim-plan",
     training: {
       swim: {
         today: input.today, start: input.start, maxWeeks: input.maxWeeks, poolM: input.poolM,
+        ...(input.priorities?.length && { priorities: input.priorities }),
+        ...(input.statedWeeklyMinutes !== undefined && { statedWeeklyMinutes: input.statedWeeklyMinutes }),
         skeleton: input.skeleton, ...(input.recent ? { recent: input.recent } : {}),
         ...(input.reconsider ? { reconsider: input.reconsider } : {}),
         ...(cannot.length > 0 ? { cannot } : {}), ...(limits.length > 0 ? { sessionLimits: limits } : {}),
         other: {
+          ...(input.externalPrograms?.length && { externalPrograms: input.externalPrograms }),
+          ...(input.fixedMinutes && Object.keys(input.fixedMinutes).length && { fixedMinutes: input.fixedMinutes }),
+          ...(input.sessionLimits.some((limit) => limit.modality !== "swim") && { sessionLimits: input.sessionLimits.filter((limit) => limit.modality !== "swim") }),
           ...(input.held && input.held.length > 0 ? { held: input.held } : {}),
           ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         },
@@ -106,7 +121,17 @@ export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
 
 /* ─────────── what the coach answered ─────────── */
 
-export type SwimChoice = { weekdays: number[]; sessionMinutes: number; weeks: number; goal: "technique" | "endurance"; reasons: string[] };
+export const swimAllocations = z.array(z.object({
+  visitMinutes: z.array(z.number().int().min(SWIM_MINUTES.min).max(SWIM_MINUTES.max)).max(7),
+  otherSessions: z.array(z.object({
+    day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]),
+    modality: z.enum(["bike", "run", "hyrox", "strength", "mobility"]),
+    minutes: z.number().int().positive().max(MINUTES.max),
+  })).max(DAYS.length * MAX_PROGRAM_WORKOUTS_PER_DAY).optional(),
+  why: z.string().trim().min(1).max(REASON_CHARS).refine((text) => !/[{}]/.test(text)).optional().catch(undefined),
+})).max(SWIM_WEEKS.max);
+export type SwimAllocation = z.infer<typeof swimAllocations>[number];
+export type SwimChoice = { weekdays: number[]; weekdaysByWeek?: number[][]; allocationByWeek?: SwimAllocation[]; sessionMinutes: number; weeks: number; goal: "technique" | "endurance"; reasons: string[] };
 export type SwimDraft = { choice: SwimChoice; claimed: ClaimedFacts };
 
 type Row = Record<string, unknown>;
@@ -162,17 +187,21 @@ export function parseSwimReply(reply: string): { ask: string[] } | { draft: Swim
     return { ask: asks.map((line) => line.trim()) };
   }
   const errors: string[] = [];
-  const weekdays = Array.isArray(raw["weekdays"]) && raw["weekdays"].every((day) => typeof day === "number") ? (raw["weekdays"] as number[]) : null;
+  const dayList = (value: unknown): value is number[] => Array.isArray(value) && value.every((day) => typeof day === "number");
+  const byWeek = raw["weekdaysByWeek"];
+  if (byWeek !== undefined && (!Array.isArray(byWeek) || !byWeek.every(dayList))) return { errors: ["Give one list of weekdays per week."] };
+  const allocation = swimAllocations.optional().safeParse(raw.allocationByWeek);
+  if (!allocation.success) return { errors: ["Give each week's visit minutes and other sessions."] };
+  const weekdays = byWeek ? [...new Set(byWeek.flat())] : dayList(raw["weekdays"]) ? raw["weekdays"] : null;
   if (!weekdays) errors.push("weekdays is not a list of numbers.");
   if (typeof raw["sessionMinutes"] !== "number") errors.push("sessionMinutes is not a number.");
   if (typeof raw["weeks"] !== "number") errors.push("weeks is not a number.");
   if (raw["goal"] !== "technique" && raw["goal"] !== "endurance") errors.push("goal is technique or endurance.");
   const said = raw["reasons"];
-  if (said !== undefined && said !== null && !strings(said)) errors.push("The reasons are not a list of sentences.");
   const claimed = claimedOf(raw["facts"], errors);
   if (errors.length > 0 || !weekdays) return { errors };
-  const reasons = (strings(said) ?? []).flatMap((reason) => textOf(reason, REASON_CHARS) ?? []).slice(0, MAX_REASONS);
-  return { draft: { choice: { weekdays, sessionMinutes: raw["sessionMinutes"] as number, weeks: raw["weeks"] as number, goal: raw["goal"] as "technique" | "endurance", reasons }, claimed } };
+  const reasons = (Array.isArray(said) ? said : [said]).flatMap((reason) => textOf(reason, REASON_CHARS) ?? []).slice(0, MAX_REASONS);
+  return { draft: { choice: { weekdays, ...(byWeek ? { weekdaysByWeek: byWeek } : {}), ...(allocation.data && { allocationByWeek: allocation.data }), sessionMinutes: raw["sessionMinutes"] as number, weeks: raw["weeks"] as number, goal: raw["goal"] as "technique" | "endurance", reasons }, claimed } };
 }
 
 /* ─────────── what code holds the plan to ─────────── */
@@ -249,19 +278,28 @@ export type SwimCheckInput = {
 
 /**
  * Holds the coach's choice to what the swimming module can write and to what the athlete stated. Refused: days that are not a weekday of the module, repeated or none; a swim not a whole number of minutes from 10 to 240, or over the limit
- * they gave for swimming on a day it holds; fewer than 2 weeks or more than the season has, or than the coach writes at a time; a goal that is not one. The facts it says they told it stand only where their words say them (`verifiedFacts`); the rest are
+ * they gave for swimming on a recurring day; more weeks than the season has, or than the coach writes at a time; a goal that is not one. The facts it says they told it stand only where their words say them (`verifiedFacts`); the rest are
  * unknown, which is for the request to ask (`completeSwimFacts`): none has a default. What the swims themselves meet is held and said by `checkSwimBlock`.
  */
 export function checkSwimDraft(draft: SwimDraft, input: SwimCheckInput): SwimCheck {
   const { choice } = draft;
   const reasons: string[] = [];
-  const days = choice.weekdays;
+  const byWeek = choice.weekdaysByWeek?.map(inWeekOrder);
+  if (choice.allocationByWeek && (!byWeek || choice.allocationByWeek.length !== choice.weeks ||
+    choice.allocationByWeek.some(({ visitMinutes }, index) => visitMinutes.length !== byWeek[index]?.length ||
+      byWeek[index]?.some((day, i) => day !== choice.weekdaysByWeek?.[index]?.[i])))) {
+    reasons.push("Match each week's visit minutes to its swim days in date order.");
+  }
+  const days = byWeek ? [...new Set(byWeek.flat())] : choice.weekdays;
+  if (byWeek && (byWeek.length !== choice.weeks || byWeek.some((week) => new Set(week).size !== week.length))) reasons.push("Give each week's swim days once, including an empty list for a week off.");
   if (days.length < 1 || days.length > 7 || days.some((day) => !Number.isInteger(day) || day < 0 || day > 6) || new Set(days).size !== days.length) reasons.push("The swim days are each a weekday once, from 0 (Sunday) to 6.");
   if (!Number.isInteger(choice.sessionMinutes) || choice.sessionMinutes < SWIM_MINUTES.min || choice.sessionMinutes > SWIM_MINUTES.max) reasons.push(`A swim is a whole number of minutes from ${SWIM_MINUTES.min} to ${SWIM_MINUTES.max}.`);
   const most = Math.min(SWIM_WEEKS.max, input.maxWeeks);
   if (!Number.isInteger(choice.weeks) || choice.weeks < SWIM_WEEKS.min || choice.weeks > most) reasons.push(`The weeks are from ${SWIM_WEEKS.min} to ${most}.`);
-  if (reasons.length === 0 && days.length * choice.weeks > MAX_BLOCK_SWIMS) reasons.push(`A block is at most ${MAX_BLOCK_SWIMS} swims: ${choice.weeks} weeks of ${days.length} days is more.`);
-  if (reasons.length === 0) {
+  if (byWeek && byWeek.flat().length > MAX_BLOCK_SWIMS) reasons.push(`A block is at most ${MAX_BLOCK_SWIMS} swims.`);
+  if (!byWeek && reasons.length === 0 && days.length * choice.weeks > MAX_BLOCK_SWIMS) reasons.push(`A block is at most ${MAX_BLOCK_SWIMS} swims: ${choice.weeks} weeks of ${days.length} days is more.`);
+  // The usual duration isn't a promise about every visit. Check actual dated workouts in checkSwimBlock.
+  if (!byWeek && reasons.length === 0) {
     for (const day of days) {
       const name = DAYS[(day + 6) % 7]!;
       const limit = limitOn(input.sessionLimits, "swim", name);
@@ -271,7 +309,7 @@ export function checkSwimDraft(draft: SwimDraft, input: SwimCheckInput): SwimChe
   if (reasons.length > 0) return { ok: false, reasons };
 
   const stated = verifiedFacts(draft.claimed, input.texts, input.poolM, input.answers ?? []);
-  return { ok: true, choice: { ...choice, weekdays: [...days].sort((a, b) => a - b) }, facts: swimFactsOf(stated, input.poolM) };
+  return { ok: true, choice: { ...choice, weekdays: [...days].sort((a, b) => a - b), ...(byWeek ? { weekdaysByWeek: byWeek } : {}) }, facts: swimFactsOf(stated, input.poolM) };
 }
 
 /* ─────────── what is asked of the swimming module ─────────── */
@@ -329,13 +367,13 @@ export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) =
 /* ─────────── what the module's preview is kept as ─────────── */
 
 /** A swim of the plan as it is kept for the card: its day, what it is, how far, one line to a section of it, and about how long it takes at the athlete's recent pace when their record says it, and how hard its main set is. */
-export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number; intensity?: Intensity };
+export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number; elapsedBasis?: NonNullable<SwimCourseWorkout["elapsed"]>["basis"]; intensity?: Intensity; metres?: number };
 export type StoredSwimPreview = { course: string; weeks: { startDate: string; swims: StoredSwim[] }[]; sameDay: { date: string; title: string }[] };
 
 type PreviewStep = { section: string; title: string; detail: string; effort: string; rest: string; guidance?: string };
 type PreviewLike = {
   course: string;
-  weeks: { startDate: string; workouts: { date: string; title: string; total: string; steps: PreviewStep[] }[] }[];
+  weeks: { startDate: string; workouts: { date: string; title: string; total: string; steps: PreviewStep[]; elapsed?: SwimCourseWorkout["elapsed"] }[] }[];
   overlaps: readonly { date: string; title: string }[];
 };
 
@@ -376,24 +414,31 @@ export function previewLinesOf(steps: readonly PreviewStep[]): string[] {
 const COURSE_LABEL = /^Week \d+ [A-G] · /;
 
 /** The swims of a preview as they are kept; `minutes` is about how long each takes, by its date, where it is known. */
-export function storedPreviewOf(preview: PreviewLike, minutes: ReadonlyMap<string, number | null> = new Map()): StoredSwimPreview {
+export function storedPreviewOf(preview: PreviewLike, minutes: ReadonlyMap<string, number | null> = new Map(), source?: SwimCourse): StoredSwimPreview {
   return {
     course: preview.course,
-    weeks: preview.weeks.map((week) => ({
+    weeks: preview.weeks.map((week, w) => ({
       startDate: week.startDate,
-      swims: week.workouts.map((swim) => {
-        const about = minutes.get(swim.date);
-        return { date: swim.date, title: swim.title.replace(COURSE_LABEL, ""), total: swim.total, lines: previewLinesOf(swim.steps), intensity: intensityOfEfforts(swim.steps.filter((step) => /^main/i.test(step.section)).map((step) => step.effort)), ...(typeof about === "number" ? { minutes: about } : {}) };
+      swims: week.workouts.map((swim, i) => {
+        const elapsed = swim.elapsed ?? source?.weeks[w]?.workouts[i]?.elapsed;
+        const about = elapsed?.minutes ?? minutes.get(swim.date);
+        const metres = metresOfTotal(swim.total);
+        const efforts = source?.weeks[w]?.workouts[i]?.sections.filter((section) => section.kind === "main")
+          .flatMap((section) => section.items.map((item) => item.effort)) ?? swim.steps.filter((step) => /^main/i.test(step.section)).map((step) => step.effort);
+        return { date: swim.date, title: swim.title.replace(COURSE_LABEL, ""), total: swim.total, lines: previewLinesOf(swim.steps),
+          intensity: intensityOfEfforts(efforts), ...(typeof about === "number" ? { minutes: about } : {}),
+          ...(elapsed && { elapsedBasis: elapsed.basis }), ...(metres ? { metres } : {}) };
       }),
     })),
     sameDay: preview.overlaps.map((entry) => ({ date: entry.date, title: entry.title })),
   };
 }
 
-/** Ignore object-key order (including JSONB's), but retain array order and the preview's content. The module's IDs and coach's minutes are excluded. */
+/** Legacy estimates were not part of a course. Bind new reviewed estimates, including their basis, to the preview. */
 export const previewDigestOf = (preview: StoredSwimPreview): string =>
   createHash("sha256").update(JSON.stringify(
-    { ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines })) })) },
+    { ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines,
+      ...(swim.elapsedBasis && { minutes: swim.minutes, elapsedBasis: swim.elapsedBasis }) })) })) },
     (_key, value: unknown) => {
       if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
       return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));

@@ -118,7 +118,7 @@ export const BASELINE_WEEKS = 6;
 export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
 /** `total` is the week's minutes; `effort` is what they cost, in minutes of ordinary moderate training (the same as `total` when every modality is weighted 1). */
 /** `longRide` is the day's longest ride, in minutes, in a plan with a long ride to train for; it is in `minutes.bike` too. */
-export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number; longRide?: number };
+export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number; longRide?: number; programmedMobility?: true };
 export type SkeletonPhase = { index: number; kind: SkeletonKind; startDate: string; endDate: string; weeklyHours: number };
 /** `longRideShare` records the athlete's usual split when known. */
 export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number; effort: number }; longRideShare?: number };

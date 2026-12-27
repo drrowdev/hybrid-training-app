@@ -55,13 +55,14 @@ const advice = {
   raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
   returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
 };
+const weeklyTarget = { anyOf: [integer, list(nullable(integer)), { type: "null" }] };
 const programme = {
   id: text,
   phases: list(object({
     id: text, from: text, until: text, role: choice(ROLES), basis, objective: text,
-    targets: object(Object.fromEntries(decisionModalities.map((key) => [key, nullable(integer)]))),
-    longRide: nullable(integer), longestSwimMetres: { ...nullable(integer),
-      description: "Coach-planned swimming: total workout metres at phase end, 0 for zero swim minutes. Null for external swimming." },
+    targets: object(Object.fromEntries(decisionModalities.map((key) => [key, weeklyTarget]))),
+    longRide: weeklyTarget, longestSwimMetres: { ...weeklyTarget,
+      description: "Longest whole swim workout in metres: endpoint or weekly array. Null for external swimming." },
     protect: nullable(list(modality)),
     raceFocus: nullable(object({ source: text, why: text })), commitments: list(decision()),
   })),

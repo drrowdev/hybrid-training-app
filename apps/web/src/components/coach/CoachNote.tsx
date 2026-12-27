@@ -147,7 +147,7 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onAnswers, onDism
             <div className={styles.suggestion}>
               <span className={styles.suggestionIcon}><IconBulb /></span>
               <div>
-                <span className={styles.eyebrow}>Suggestion</span>
+                <span className={styles.eyebrow}>{note.suggestion!.unapplied ? "Not added to your plan" : "Suggestion"}</span>
                 <p>{note.suggestion!.text}</p>
                 <button type="button" className={`cp-btn ghost ${styles.small}`} data-testid="coach-dismiss-suggestion" onClick={dismiss}>Dismiss</button>
               </div>

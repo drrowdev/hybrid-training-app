@@ -31,7 +31,7 @@ import type { OutboxEntry } from "@/lib/offline/outbox-core";
 import { useSessionLoggingState } from "./SessionLoggingState";
 import { SessionDock } from "./SessionDock";
 import { readResume, writeResume } from "@/lib/sessions/session-resume";
-import { formatMinutesToClock, parseClockToSeconds } from "@/lib/cardio/units";
+import { formatMinutesToClock, MAX_CARDIO_MINUTES, parseClockToSeconds } from "@/lib/cardio/units";
 
 type LogAction = typeof logCardioSessionAction;
 
@@ -215,8 +215,12 @@ export function CardioLogForm({
     if (roundMode === "marker") durationMin = String(MARKER_DURATION_MIN);
     else if (clockDuration) {
       const seconds = parseClockToSeconds(duration);
-      if (seconds == null || seconds < 1 || seconds > 36000) {
+      if (seconds == null || seconds < 1) {
         setError("Enter the time as m:ss, for example 1:45.");
+        return;
+      }
+      if (seconds > MAX_CARDIO_MINUTES * 60) {
+        setError(`Enter a time of ${formatMinutesToClock(MAX_CARDIO_MINUTES)} or less.`);
         return;
       }
       durationMin = String(seconds / 60);
@@ -429,7 +433,7 @@ export function CardioLogForm({
                 inputMode="numeric"
                 min={1}
                 step={1}
-                max={600}
+                max={MAX_CARDIO_MINUTES}
                 required
                 value={duration}
                 onChange={(e) => setDuration(e.target.value)}

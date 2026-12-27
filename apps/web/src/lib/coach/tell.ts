@@ -1,9 +1,11 @@
 import { derivedEventId, EVENT_KINDS, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
+import { MAX_CARDIO_MINUTES } from "../cardio/units";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
 import { isExternallyProgrammed, noteKey, runScheduleFromIntake } from "./intake";
+import { describeWindow, type SessionLimit } from "./limits";
 import { resultsOf, type ActivityResult } from "./activity-result";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
@@ -35,8 +37,8 @@ export type Tell =
   | { kind: "avoid"; label: string; slugs?: string[]; patterns?: string[]; from?: string; until?: string }
   | { kind: "clear-avoid"; label: string }
   /** The longest a session of a kind can be, on the days named or on every day. */
-  | { kind: "session-limit"; modality: Modality; maxMinutes: number; days?: Day[] }
-  | { kind: "clear-limit"; modality: Modality; days?: Day[] }
+  | ({ kind: "session-limit" } & SessionLimit)
+  | ({ kind: "clear-limit" } & Omit<SessionLimit, "maxMinutes">)
   /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
   | { kind: "unavailable"; modality?: Modality; from: string; until: string }
   | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
@@ -109,10 +111,10 @@ export function describeTell(tell: Tell): string {
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "no limit on the hours a week";
     case "build-to": return tell.level === "none" ? `no level chosen to build towards for the event on ${tell.date}` : `build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${tell.date}`;
-    case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}`;
+    case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}${describeWindow(tell)}`;
     case "unavailable": return `cannot do ${tell.modality ?? "any training"} from ${tell.from} until ${tell.until}`;
     case "clear-unavailable": return `can do ${tell.modality ?? "any training"} again from ${tell.from} until ${tell.until}`;
-    case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
+    case "clear-limit": return `remove the limit on ${tell.modality} sessions${days(tell.days)}${describeWindow(tell)}`;
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
     case "focus": return `wants to ${tell.stance === "maintain" ? "keep" : tell.stance} ${SPORT[tell.modality]}${tell.stance === "maintain" ? " where it is" : ""}${tell.until ? ` until ${tell.until}` : ""}`;
@@ -156,7 +158,7 @@ export const EVENT_NAME_MAX = 80;
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
-export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
+export const SESSION_MINUTES_RANGE = { min: 10, max: MAX_CARDIO_MINUTES } as const;
 /** The longest a name for who sets their runs is: it is shown beside the runs. A bound on what a form takes. */
 export const RUN_SOURCE_MAX = 40;
 /** Minutes a week a fixed session is held to: from a short mobility slot to a long training day. Bounds on what a form takes. */
@@ -245,7 +247,7 @@ export function swimFactsChangeOfTell(tell: SwimFactsTell): SwimFactsChange {
 
 /**
  * What the athlete's record says once they have told the coach this. A new thing is reported, dated, and replaces what it contradicts: an event
- * on the same date, the hours a week, a session limit for the same kind and days. Pure: the intake given is not changed. With the movement catalog, what the athlete
+ * on the same date, the hours a week, a session limit for the same kind, days and dates. Pure: the intake given is not changed. With the movement catalog, what the athlete
  * cannot do is checked against it: a movement that matches nothing is refused, not recorded as something that would never apply.
  */
 export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[], world?: TellWorld): Row {
@@ -367,17 +369,23 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     }
   } else if (tell.kind === "session-limit" || tell.kind === "clear-limit") {
     if (!MODALITY_LIST.includes(tell.modality)) throw new TellError(`A session is one of ${MODALITY_LIST.join(", ")}.`);
+    const { from, until } = tell;
+    if ((from !== undefined && !isCalendarDay(from)) || (until !== undefined && !isCalendarDay(until))) throw new TellError("The dates are given as YYYY-MM-DD.");
+    if (from && until && from > until) throw new TellError("The first day is after the last.");
     const days = tell.days === undefined ? [] : DAYS.filter((day) => tell.days!.includes(day));
     if (tell.days !== undefined && days.length === 0) throw new TellError(`A day is one of ${DAYS.join(", ")}.`);
     const sameDays = (existing: Row) => JSON.stringify(Array.isArray(existing["days"]) ? DAYS.filter((day) => (existing["days"] as unknown[]).includes(day)) : []) === JSON.stringify(days.length === 7 ? [] : days);
     const before = Array.isArray(next["sessionLimits"]) ? next["sessionLimits"] : [];
-    const kept = before.filter((existing) => !isRow(existing) || existing["modality"] !== tell.modality || !sameDays(existing));
+    const kept = before.filter((existing) => !isRow(existing) || existing["modality"] !== tell.modality ||
+      existing.from !== from || existing.until !== until || !sameDays(existing));
     if (tell.kind === "clear-limit") {
       if (kept.length === before.length) throw new TellError(`There is no ${tell.modality} limit${days.length > 0 ? ` for ${days.join(", ")}` : ""} to remove.`);
       next["sessionLimits"] = kept;
     } else {
       if (!Number.isFinite(tell.maxMinutes) || tell.maxMinutes < SESSION_MINUTES_RANGE.min || tell.maxMinutes > SESSION_MINUTES_RANGE.max) throw new TellError(`A session limit is between ${SESSION_MINUTES_RANGE.min} and ${SESSION_MINUTES_RANGE.max} minutes.`);
-      next["sessionLimits"] = [...kept, { modality: tell.modality, maxMinutes: Math.round(tell.maxMinutes), ...(days.length > 0 && days.length < 7 ? { days } : {}), ...stamp }];
+      if (until && until < today) throw new TellError(`${until} has passed.`);
+      next["sessionLimits"] = [...kept, { modality: tell.modality, maxMinutes: Math.round(tell.maxMinutes), ...(days.length > 0 && days.length < 7 ? { days } : {}),
+        ...(from && { from }), ...(until && { until }), ...stamp }];
     }
   } else if (tell.kind === "pool") {
     const metres = tell.lengthM;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PoolCourse, SwimCourse, TrainingCommitment, StandaloneSwimTrainingStatus } from "@hta/domain";
+import type { PoolCourse, SwimCourse, SwimCourseWorkout, TrainingCommitment, StandaloneSwimTrainingStatus } from "@hta/domain";
 import type { SwimCourseEditInput } from "./course-view";
 
 export type SwimPoolEditContext = {
@@ -68,6 +68,7 @@ export type SwimPlanPreview = {
     workouts: (Pick<SwimWorkoutView, "title" | "total" | "budgetMinutes" | "calibrationLabel" | "steps"> & {
       slotId: string;
       date: string;
+      elapsed?: SwimCourseWorkout["elapsed"];
       course?: string;
     })[];
   }[];

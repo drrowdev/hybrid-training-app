@@ -212,7 +212,7 @@ function WeekDays({ model, week, index }: { model: SeasonPageModel; week: Season
               {entry.sessions.map((session, i) => (
                 <div key={`${session.title}-${i}`} className={styles.session} style={style({ "--c": `var(--m-${session.modality})` })}>
                   <span>{session.title}</span>
-                  <small>{session.minutes} min{session.held ? ` · ${session.held}` : ""}</small>
+                  <small>{session.minutes === null ? "Time unknown" : `${session.minutes} min`}{session.held ? ` · ${session.held}` : ""}</small>
                 </div>
               ))}
             </div>

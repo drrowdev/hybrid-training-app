@@ -9,7 +9,10 @@ import type { LayoutSession, WeekLayout } from "./week-layout";
 
 export { COACH_PROGRAM_ID };
 const MAX_TITLE = 100;
-const MAX_SESSIONS_PER_DAY = 2;
+export const MAX_PROGRAM_WORKOUTS_PER_DAY = 2;
+
+export const usesProgramSlot = (session: Pick<LayoutSession, "modality" | "held">) =>
+  session.modality !== "swim" && (!session.held || session.modality === "run");
 
 export type CoachProgramRow = {
   /** Stable identity of the session in the coach's plan: week, day and slot. */
@@ -126,17 +129,17 @@ const cardioPartOf = (slug: string, minutes: number, label: string): CoachPart =
 });
 
 /**
- * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises, and a ride that is one cardio part. A run, a mobility session or a ride
- * written as steps carries steps and no exercises, a swim is the swimming module's, and a day that has gone is not written from the layout. A session that cannot be built is left out and named; nothing here blocks the rest of the week.
+ * Write the Coach's executable workouts, including mobility drills. Historical step-only layouts have no exercises to write. The swimming module owns swims.
  * Two more kinds of row are written when the movement for them is given: a place for a run someone else sets, on the day it is set (`cardioSlug`, one steady interval of the minutes given, which the watch's run of that day marks done), and, for the days that have
  * gone, what the athlete did on them (`recorded`).
  */
 export function weekToRows(layout: WeekLayout, options: {
   today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string;
   recorded?: readonly RecordedSession[]; cardioSlug?: (modality: "run" | "bike" | "row") => string | undefined;
-}): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {
+}): { rows: CoachProgramRow[]; skipped: WeekSkip[]; sessions: Map<CoachProgramRow, LayoutSession> } {
   const rows: CoachProgramRow[] = [];
   const skipped: WeekSkip[] = [];
+  const sessions = new Map<CoachProgramRow, LayoutSession>();
   DAYS.forEach((day: Day, dayIndex) => {
     const date = addDaysToYmd(layout.weekStart, dayIndex);
     const buildable: { session: LayoutSession; parts: CoachPart[]; title: string; basis?: Basis; linkSessionId?: string }[] = [];
@@ -145,26 +148,26 @@ export function weekToRows(layout: WeekLayout, options: {
       const skip = (reason: WeekSkip["reason"]) => skipped.push({ date, title, modality: session.modality, reason });
       // The swimming plan already holds this swim: it is neither added to the program nor left out of it.
       if (session.setBy === "swim_plan") continue;
+      if (!usesProgramSlot(session)) { skip(session.held ? "external" : "swim"); continue; }
       if (session.held) {
-        const slug = session.modality === "run" && date >= options.today ? options.cardioSlug?.("run") : undefined;
+        const slug = date >= options.today ? options.cardioSlug?.("run") : undefined;
         if (!slug) { skip("external"); continue; }
-        if (buildable.length >= MAX_SESSIONS_PER_DAY) { skip("cannot_build"); continue; }
+        if (buildable.length >= MAX_PROGRAM_WORKOUTS_PER_DAY) { skip("cannot_build"); continue; }
         buildable.push({ session, parts: [cardioPartOf(slug, session.minutes, "Run set in your other app")], title, basis: { setElsewhere: true } });
         continue;
       }
-      if (session.modality === "swim") { skip("swim"); continue; }
       if (date < options.today) { skip("past"); continue; }
       const read = readParts(session.parts);
       if (read.problems.length > 0) { skip("cannot_build"); continue; }
       if (read.parts.length === 0) { skip("no_parts"); continue; }
-      if (buildable.length >= MAX_SESSIONS_PER_DAY) { skip("cannot_build"); continue; }
+      if (buildable.length >= MAX_PROGRAM_WORKOUTS_PER_DAY) { skip("cannot_build"); continue; }
       buildable.push({ session, parts: read.parts, title });
     }
     for (const done of (options.recorded ?? []).filter((entry) => entry.date === date && date < options.today)) {
       const title = done.title.trim().slice(0, MAX_TITLE) || `${day} ${done.modality}`;
       const slug = done.kind === "cardio" ? options.cardioSlug?.(done.modality) : undefined;
       const parts = done.kind === "strength" ? done.parts : slug ? [cardioPartOf(slug, done.minutes, "Recorded by your watch")] : [];
-      if (parts.length === 0 || buildable.length >= MAX_SESSIONS_PER_DAY) { skipped.push({ date, title, modality: done.modality === "row" ? "hyrox" : done.modality, reason: "cannot_build" }); continue; }
+      if (parts.length === 0 || buildable.length >= MAX_PROGRAM_WORKOUTS_PER_DAY) { skipped.push({ date, title, modality: done.modality === "row" ? "hyrox" : done.modality, reason: "cannot_build" }); continue; }
       const modality: Modality = done.modality === "row" ? "hyrox" : done.modality;
       buildable.push({
         session: { modality, title, minutes: done.minutes, intensity: "moderate" }, parts, title, basis: { recorded: true },
@@ -176,11 +179,14 @@ export function weekToRows(layout: WeekLayout, options: {
       const ref = `coach:${layout.weekStart}:${day}:${slot}`;
       const built = sessionRow(session, parts,
         { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog, basis);
-      if (built.row) rows.push(linkSessionId ? { ...built.row, linkSessionId } : built.row);
-      else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
+      if (built.row) {
+        const row = linkSessionId ? { ...built.row, linkSessionId } : built.row;
+        rows.push(row);
+        sessions.set(row, session);
+      } else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
     });
   });
-  return { rows, skipped };
+  return { rows, skipped, sessions };
 }
 
 /**
@@ -207,9 +213,14 @@ export function planToProgram(plan: CoachPlan, options: { today: string; catalog
 
   weeks.forEach((week, weekIndex) => {
     DAYS.forEach((day: Day, dayIndex) => {
-      const sessions = week.days[day] ?? [];
       const date = addDaysToYmd(week.weekStart, dayIndex);
-      if (sessions.length > MAX_SESSIONS_PER_DAY) {
+      const sessions = (week.days[day] ?? []).filter((session) => {
+        const reason = date < options.today ? "past" : session.race ? "race" : session.external ? "external" : session.modality === "swim" ? "swim" : null;
+        if (!reason) return true;
+        skipped.push({ date, title: session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`, reason });
+        return false;
+      });
+      if (sessions.length > MAX_PROGRAM_WORKOUTS_PER_DAY) {
         issues.push({ where: `${date}`, code: "too_many_sessions", detail: `${sessions.length} sessions in one day; two at most.` });
         return;
       }
@@ -217,10 +228,6 @@ export function planToProgram(plan: CoachPlan, options: { today: string; catalog
         const slot = sessions.length === 1 ? "single" : sessionIndex === 0 ? "am" : "pm";
         const ref = `coach:${week.weekStart}:${day}:${slot}`;
         const title = session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`;
-        if (date < options.today) { skipped.push({ date, title, reason: "past" }); return; }
-        if (session.race) { skipped.push({ date, title, reason: "race" }); return; }
-        if (session.external) { skipped.push({ date, title, reason: "external" }); return; }
-        if (session.modality === "swim") { skipped.push({ date, title, reason: "swim" }); return; }
         const read = readParts(session.parts);
         for (const problem of read.problems) issues.push({ where: ref, code: problem.code, detail: problem.detail });
         if (read.parts.length === 0) {

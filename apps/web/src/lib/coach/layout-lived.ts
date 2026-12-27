@@ -2,11 +2,13 @@ import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { DoneSession } from "./done-before";
 import { doneDetailOf, coachSessionOf, type CoachSession } from "./done-detail";
-import type { GarminModality, WatchRule } from "./garmin-modality";
+import { PLANNED, type WatchRule } from "./garmin-modality";
 import { fusedSessionsWithSources, type FusedSession, type FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import { DETAIL_WEEKS } from "./planning-horizon";
+import { comparableWork } from "./comparable-work";
+import { movementsOf } from "./layout-detail";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession, type WeekLayout } from "./week-layout";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
@@ -18,8 +20,7 @@ const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(i
 const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
 const count = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : 0);
 
-/** What a watch sport is in the plan's own kinds of training, as the weekly record counts it (`datedWeeksByModality`): a sport the plan has no kind for is not counted. */
-export const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
+export { PLANNED };
 
 const dayOf = (date: string): Day => DAYS[isoWeekdayYmd(date)]!;
 
@@ -28,11 +29,11 @@ export const runsOn = (sessions: readonly FusedSource[], date: string) =>
 
 /** A synced run may not have a calendar entry. Match any app copy by id,
  * never by date alone: there may be another workout on that day. */
-export function runOverlaps(raw: Row, layout: WeekLayout, today: string, rules: readonly WatchRule[]) {
+export function runOverlaps(raw: Row, layout: WeekLayout, today: string, rules: readonly WatchRule[], sources?: readonly FusedSource[]) {
   if (today < layout.weekStart || today > addDaysToYmd(layout.weekStart, 6) ||
     !layout.days[dayOf(today)].some((s) => s.modality === "run" && !s.held)) return [];
   const planned = rowsOf(raw.planned_sessions);
-  return runsOn(fusedSessionsWithSources(raw, rules), today).map(({ session, activity, minutes }) => {
+  return runsOn(sources ?? fusedSessionsWithSources(raw, rules), today).map(({ session, activity, minutes }) => {
     const sessionId = session ? text(session, "id") : null;
     const plan = sessionId && planned.find((row) => row.completed_session_id === sessionId && row.deleted_at == null);
     return {
@@ -88,6 +89,16 @@ export function livedSoFar(sessions: readonly FusedSource[], weekStart: string, 
     did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])),
     sessions: each.get(date) ?? [],
   }));
+}
+
+/** Today can have both completed and new sessions. The card's elapsed days still stop at yesterday. */
+export function completedWeek(sessions: readonly FusedSource[], weekStart: string, today: string, raw?: Row) {
+  const through = today < addDaysToYmd(weekStart, 6) ? today : addDaysToYmd(weekStart, 6);
+  const doneSoFar = livedSoFar(sessions, weekStart, addDaysToYmd(through, 1), raw);
+  const doneMinutes = Object.fromEntries(MODALITIES.map((kind) =>
+    [kind, doneSoFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)]));
+  const todaySessions = doneSoFar.find((day) => day.date === today)?.sessions ?? [];
+  return { doneSoFar, doneMinutes, todaySessions };
 }
 
 /** How many of the athlete's latest complete weeks their usual days are read over, at most. */
@@ -192,11 +203,11 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   return out;
 }
 
-export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts" | "note" | "brick" | "steps" | "metres" | "setBy">;
+export type LaidSession = Pick<LayoutSession, "modality" | "title" | "intensity" | "held" | "parts" | "note" | "brick" | "steps" | "metres" | "setBy"> & { minutes: number | null };
 export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
 
-function prescribedSession({ modality, title, minutes, intensity, held, parts, note, brick, setBy, steps, metres }: LayoutSession): LaidSession {
-  const base = { modality, title, minutes, intensity };
+function prescribedSession({ modality, title, minutes, intensity, held, parts, note, brick, setBy, steps, metres, swimTimeUnknown }: LayoutSession): LaidSession {
+  const base = { modality, title, minutes: swimTimeUnknown ? null : minutes, intensity };
   if (held && !(modality === "swim" && setBy === "swim_plan")) return { ...base, held };
   return { ...base, ...(held && { held, setBy }), ...(!held && parts?.length && { parts }),
     ...(steps?.length && { steps }), ...(modality === "swim" && metres && { metres }),
@@ -208,12 +219,16 @@ function prescribedSession({ modality, title, minutes, intensity, held, parts, n
 export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, sessions: readonly FusedSource[],
   raw: Row, covered: string, marks: readonly StoredEffort[] = marksFromExport(raw)) {
   const latest = marks.toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
-  return Array.from({ length: DETAIL_WEEKS - 1 }, (_, i) => addDaysToYmd(lastWeek, (i + 1 - DETAIL_WEEKS) * 7)).flatMap((weekStart) => {
+  const since = addDaysToYmd(lastWeek, (1 - DETAIL_WEEKS) * 7);
+  const prescribedIn = (weekStart: string) => {
     const layout = acceptedLayoutOf(kept, weekStart)?.layout;
     if (!layout) return [];
-    const prescribed = DAYS.flatMap((day, i) => layout.days[day].map(prescribedSession)
+    return DAYS.flatMap((day, i) => layout.days[day].map(prescribedSession)
       .filter((session) => session.parts || session.steps || session.note || session.metres)
       .map((session) => ({ date: addDaysToYmd(weekStart, i), ...session })));
+  };
+  const recent = Array.from({ length: DETAIL_WEEKS - 1 }, (_, i) => addDaysToYmd(since, i * 7)).flatMap((weekStart) => {
+    const prescribed = prescribedIn(weekStart);
     if (!prescribed.length) return [];
     const end = addDaysToYmd(weekStart, 6);
     const logged = sessions.flatMap((source) => {
@@ -224,6 +239,16 @@ export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, s
     });
     return [{ weekStart, prescribed, logged, coverage: end <= covered ? "complete" : "incomplete" }];
   });
+  const targets = [...recent.flatMap(({ prescribed }) => prescribed), ...prescribedIn(lastWeek)]
+    .flatMap(({ modality, minutes, parts }) => minutes === null ? [] : [{ modality, minutes, slugs: [...new Set(movementsOf(parts ?? []).map(({ slug }) => slug))] }]);
+  const older = comparableWork(sessions, raw, since, covered, targets, latest);
+  const samples = [...new Set(older.map(({ date }) => mondayOfYmd(date)))].sort().map((weekStart) => {
+    const logged = older.filter(({ date }) => mondayOfYmd(date) === weekStart);
+    const prescribed = prescribedIn(weekStart).filter((session) => logged.some((work) => work.modality === session.modality));
+    const included = JSON.stringify(prescribed).length <= 1500;
+    return { weekStart, prescribed: included ? prescribed : [], ...(!included && { prescriptionOmitted: true }), logged, coverage: "sample" };
+  });
+  return [...recent, ...samples];
 }
 
 /**
@@ -244,7 +269,7 @@ export type LayoutVsLived = {
   calendar?: { date: string; modality: Modality; minutes?: number; status: string; fromLayout?: boolean }[];
   weekStart: string;
   days: DayVsLived[];
-  week: Partial<Record<Modality, { layout: number; did: number }>>;
+  week: Partial<Record<Modality, { layout: number | null; did: number }>>;
 };
 
 export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
@@ -253,14 +278,17 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
   const lived = livedByDay(sessions, layout.weekStart, end < asOf ? end : asOf);
   const each = sessionsByDay(sessions, layout.weekStart, end < asOf ? end : asOf, raw);
   const days: DayVsLived[] = [];
-  const layoutTotal: Partial<Record<Modality, number>> = {};
+  const layoutTotal: Partial<Record<Modality, number | null>> = {};
   const didTotal: Partial<Record<Modality, number>> = {};
   DAYS.forEach((day, index) => {
     const date = addDaysToYmd(layout.weekStart, index);
     if (date > asOf) return;
     const laid = layout.days[day].map(prescribedSession);
     const did = lived.get(date) ?? {};
-    for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
+    for (const session of laid) {
+      const previous = layoutTotal[session.modality];
+      layoutTotal[session.modality] = previous === null || session.minutes === null ? null : (previous ?? 0) + session.minutes;
+    }
     for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;
     if (laid.length === 0 && Object.keys(did).length === 0) return;
     const done = each.get(date) ?? [];
@@ -270,9 +298,9 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
     });
   });
   const week = Object.fromEntries(MODALITIES.flatMap((modality) => {
-    const had = layoutTotal[modality] ?? 0;
+    const had = layoutTotal[modality];
     const did = Math.round(didTotal[modality] ?? 0);
-    return had > 0 || did > 0 ? [[modality, { layout: had, did }]] : [];
+    return had === null || (had ?? 0) > 0 || did > 0 ? [[modality, { layout: had === undefined ? 0 : had, did }]] : [];
   }));
   return { weekStart: layout.weekStart, days, week, ...(layout.racePractice ? { racePractice: layout.racePractice } : {}) };
 }
@@ -303,7 +331,10 @@ export function acceptedVsLived(kept: readonly KeptLayout[], weekStart: string, 
     calendar.push({ date, modality, fromLayout, ...(count(coach, "minutes") > 0 ? { minutes: count(coach, "minutes") } : {}),
       status: row["skipped_at"] ? "skipped" : row["completed_session_id"] ? "completed" : "scheduled" });
   }
+  const inactive = new Set(rowsOf(raw["swim_plans"]).flatMap((plan) =>
+    typeof plan.id === "string" && ["finished", "archived", "paused"].includes(String(plan.status)) ? [plan.id] : []));
   for (const swim of rowsOf(raw["swim_workouts"])) {
+    if (swim.status === "scheduled" && typeof swim.plan_id === "string" && inactive.has(swim.plan_id)) continue;
     const date = text(swim, "scheduled_date");
     if (date && date >= weekStart && date <= end) calendar.push({ date, modality: "swim", status: text(swim, "status") ?? "unknown" });
   }

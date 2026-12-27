@@ -28,7 +28,7 @@ import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { correctionCause, detailedDifferences, eventProgressionGaps, improvesPlan, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
-import { hasSwimProgression, PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { hasSwimProgression, planDates, PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, withProgramme, type CommitmentDraft } from "./roadmap-ask";
 import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repair";
 import { reviewRevision } from "./revision-review";
@@ -102,7 +102,7 @@ function invalidPhases(reasons: string[], candidate: RoadmapCandidate, facts: Ro
     const phase = candidate.phases[index];
     if (!phase) return [];
     const external = facts.externalPrograms?.map(({ modality }) => modality).filter((modality) =>
-      phase.targets[modality] !== undefined || (Array.isArray(phase.protect) && phase.protect.includes(modality)) ||
+      phase.targets[modality] !== undefined || phase.weekly?.some((row) => row.modality === modality) || (Array.isArray(phase.protect) && phase.protect.includes(modality)) ||
       (modality === "bike" && phase.longRide !== undefined) || (modality === "swim" && phase.longestSwimMetres !== undefined)) ?? [];
     return [{ from: phase.from, until: phase.until, external,
       ...(hasSwimProgression(facts) && phase.longestSwimMetres === undefined
@@ -269,7 +269,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   if (!today) return { status: "stopped", reason: "no_date" };
   const head = headOf(state.roadmap.roadmap);
   const facts = correctedPlanningFacts(head.facts, raw, state.intake);
-  const lastEvent = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
+  const lastEvent = planDates(facts).at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
 
   const externalRuns = isExternallyProgrammed(state.intake, "run");
@@ -333,6 +333,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility, planningChecks: planning,
       strengthAndHyrox, recentCardio: training.recentCardio };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
+      ...(garmin.requestedHistory && { requestedHistory: garmin.requestedHistory }),
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
   }
   const background = input.assessment && input.background;
@@ -577,7 +578,22 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
     const scoped = detailPhases(replacement, facts.start);
-    const inherited = phasesFrom(head.intents, head.facts.start);
+    const raceActions = read.assessment?.raceActions;
+    // A season decision also covers phases the writer left out of its patch.
+    // Keep explicit new practice intact so a contradiction still needs repair.
+    const answered = raceReviews.flatMap((review) => {
+      if (!("source" in review) || !review.answer) return [];
+      const choices = raceActions?.filter((item) => item.source === review.source);
+      return [{ source: review.source, choice: choices?.length === 1 ? choices[0]!.choice : undefined }];
+    });
+    const inherited = phasesFrom(head.intents, head.facts.start).map((phase) => {
+      if (!phase.raceFocus || assessment?.request.scope !== "season") return phase;
+      const focus = phaseRaceFocus(phase, state.intake, input.conversation?.performance);
+      if (!focus || !answered.some(({ source, choice }) => source === focus.source && choice === "observe")) return phase;
+      const rest = { ...phase };
+      delete rest.raceFocus;
+      return rest;
+    });
     const written = overwritePhases(inherited, scoped);
     if ("errors" in written) {
       if (recoverWeeklyDraft("boundaries")) continue;
@@ -612,14 +628,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...(saved ? { assessment: saved } : {}) } : {}) };
     }
     const now = headOf(revised.roadmap);
-    const raceActions = read.assessment?.raceActions;
-    const raceConflicts = raceActions ? raceReviews.flatMap((review) => {
-      if (!("source" in review) || !review.answer) return [];
-      const choices = raceActions.filter((item) => item.source === review.source);
-      const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
-      return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
+    const raceConflicts = raceActions ? answered.flatMap(({ source, choice }) => {
+      const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === source);
+      return choice && (choice === "practice") === practice ? [] : [source];
     }) : [];
-    const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimStartOf(today), today, state.intake);
+    const swimWeek = now.facts.start === mondayOfYmd(today) ? now.facts.start : swimStartOf(today);
+    const replacementSwims = (assessment || adjustment) && swimRevisionOf(revised.roadmap, raw, swimWeek, today, state.intake);
     const replacing = new Set(replacementSwims ? [replacementSwims, ...replacementSwims.changes].map((item) => item.weekStart) : []);
     // A season proposal cannot edit issued sets. Leave eligible bookings to
     // the linked swim writer, but still check the new budget and pool pace.
@@ -636,7 +650,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const reductions = returnWarnings(reduced, grounded);
     const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
       guides.some((guide) => !doses.includes(guide)));
-    const prescription = prescriptionReview(head, now, { raceConflicts, conflicts: scheduled.filter(shortfall),
+    const prescription = prescriptionReview(head, now, { raceConflicts, conflicts: scheduled.filter(shortfall), strategy: assessment?.request.scope === "season",
       feasibility: [...introduced, ...reductions, ...progression] });
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { plan: { prescription, previous: read.candidate } } : {});
@@ -646,8 +660,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // The draft has passed the ordinary phase, race and prescription checks.
     // Never publish it with a missing decision, even on the final attempt.
     if (partial) {
-      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, protect, raceFocus, longRide, longestSwimMetres, commitments }) =>
-        ({ id, role, from, until, objective, basis, targets, protect, raceFocus, longRide, longestSwimMetres, commitments }));
+      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, keySessions, commitments }) =>
+        ({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, keySessions, commitments }));
       const failure = reject("commitments", { draft: { ...partial, candidate: { ...partial.candidate, phases, doses: guides } } });
       if (failure) return failure;
       continue;
@@ -666,7 +680,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // Only compare complete alternatives. An unreadable reply stays private
     // and resumable; a contradictory first draft is never a fallback.
     if (!retained && repair?.original && repair.plan &&
-      (contradictory || !improvesPlan(repair.plan, prescription, now))) {
+      (contradictory || !improvesPlan(repair.plan, prescription, now, {
+        allowEqual: !!repair.plan.prescription.brittle?.length && !!advice?.sections.some((section) => section.label === "Why"),
+      }))) {
       retained = { candidate: repair.plan.previous, assessment: repair.original.assessment };
       continue;
     }
@@ -677,7 +693,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
-    const lost = missingDecisions(detailPhases([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], facts.start), now.intents);
+    const lost = missingDecisions(detailPhases([...phasesFrom(head.intents, mondayOfYmd(today)), ...(repair?.plan?.previous.phases ?? [])], facts.start), now.intents);
     const tradeoffs = [
       ...(ignoredGuide ? ["I couldn’t verify a proposed event estimate, so I left it out."] : []),
       ...(replacementSwims

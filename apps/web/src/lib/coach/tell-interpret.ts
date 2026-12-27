@@ -7,7 +7,6 @@ import { INVESTIGATE, performanceReply, RACE_FORMAT } from "./performance";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
-import { MAX_BLOCK_WEEKS as DEFAULT_GOAL_WEEKS } from "./block";
 import { STANCES, type Focus, type Stance } from "./focus";
 import type { SpecialistBrief } from "./outbound";
 import { figurePrompt, renderer, type Evidence } from "./figure";
@@ -23,6 +22,7 @@ import { HORIZON_GUIDANCE } from "./planning-horizon";
 /** What the coach says back when it is asked something: at most this many sentences, and this many characters. A bound on what is shown, not a statement of how long an answer should be. */
 export const REPLY_SENTENCES = 3;
 export const REPLY_MAX_CHARS = 700;
+const DEFAULT_GOAL_WEEKS = 6;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
@@ -47,8 +47,8 @@ export const TELL_SYSTEM = [
   "- commitment: modality, minutesPerWeek, what. commitmentsMinutesPerWeek is usual activity, including the fixed subset fixedMinutes. Set held:true only when they explicitly require keeping that time every week. Never reserve the remainder as extra time.",
   "- clear-weekly-hours: no fields, when they have no limit on the time they can train in a week or want the one they gave taken away.",
   '- build-to: date (YYYY-MM-DD) of an event in brief.training.state.events and level (minimum, recommended or none): which level of what the coach says that event asks they want to be built towards. "Build me to the minimum for the ride" is minimum.',
-  '- session-limit: modality (strength, run, hyrox, swim, mobility or bike), maxMinutes, and days (a list of Mon, Tue, Wed, Thu, Fri, Sat, Sun) when it holds only on some days: the longest a single session of that kind can be. "I can\'t spend more than 90 minutes on the bike midweek" is bike, 90, Mon to Fri.',
-  "- clear-limit: modality and days as in session-limit, when they can now do what they could not.",
+  "- session-limit: modality (strength, run, hyrox, swim, mobility or bike), maxMinutes per session, days (a list of Mon, Tue, Wed, Thu, Fri, Sat, Sun) if only on certain days. Include from and/or until (YYYY-MM-DD, inclusive) when time-limited. Omit dates for a standing limit.",
+  "- clear-limit: copy modality, days and any from and until exactly from the limit in state.sessionLimits they want removed.",
   "- avoid: label (the movement or work itself in their words, such as burpees, never a negation like no burpees), slugs and patterns, and from and until (YYYY-MM-DD) when they gave the period: a month named runs from its first day to its last, and a stretch such as three weeks runs from today. When they gave no end, leave until out, since it holds until they say otherwise. Never leave an avoid out because the period is open. A movement or kind of work they cannot or will not do. Name it with catalog entries only: a slug is a part of a catalog slug that picks the movement out (for example burpee), a pattern is a catalog pattern. Choose the narrowest set that covers what they said and nothing they did not say. When nothing in the catalog is what they mean, leave it out and say so under unclear.",
   "- clear-avoid: label, as it is in brief.training.state.avoid, when they can do that movement or work again. An injury on their list that has healed is injury-resolved, never clear-avoid.",
   "- unavailable: modality (strength, run, hyrox, swim, mobility or bike; leave it out when they can do no training at all), from and until (YYYY-MM-DD, both days included): dates on which they cannot do that kind of training, for a class that is cancelled, a pool that is closed, a trip, an illness. A class they attend is the kind of training brief.training.state.commitments says it is. What falls in those dates is dropped, not moved. For a period with no end given, put the missing end under unclear.",
@@ -175,18 +175,19 @@ export function readChange(row: Row, today?: string): Tell | string {
       const level = row["level"];
       return date && (level === "minimum" || level === "recommended" || level === "none") ? { kind, date, level } : "a level to build towards needs an event date and minimum, recommended or none";
     }
-    case "session-limit": {
-      const minutes = number(row["maxMinutes"]);
-      if (!MODALITIES.includes(row["modality"] as string) || minutes === undefined) return "a session limit needs a kind of session and the minutes";
+    case "session-limit":
+    case "clear-limit": {
+      if (!MODALITIES.includes(row["modality"] as string)) return "a session limit needs a kind of session";
       const listed = days();
       if (listed === null) return "the days of a session limit are not all weekdays (Mon to Sun)";
-      return { kind, modality: row["modality"] as Modality, maxMinutes: minutes, ...(listed && listed.length > 0 ? { days: listed } : {}) };
-    }
-    case "clear-limit": {
-      if (!MODALITIES.includes(row["modality"] as string)) return "a limit to clear needs a kind of session";
-      const listed = days();
-      if (listed === null) return "the days of a limit to clear are not all weekdays (Mon to Sun)";
-      return { kind, modality: row["modality"] as Modality, ...(listed && listed.length > 0 ? { days: listed } : {}) };
+      const from = text(row.from);
+      const until = text(row.until);
+      if ((row.from !== undefined && (!from || !isCalendarDay(from))) || (row.until !== undefined && (!until || !isCalendarDay(until))) ||
+        (from && until && from > until)) return "a session limit needs valid dates in order (YYYY-MM-DD)";
+      const scope = { modality: row["modality"] as Modality, ...(listed?.length && { days: listed }), ...(from && { from }), ...(until && { until }) };
+      if (kind === "clear-limit") return { kind, ...scope };
+      const minutes = number(row["maxMinutes"]);
+      return minutes === undefined ? "a session limit needs a kind of session and the minutes" : { kind, maxMinutes: minutes, ...scope };
     }
     case "avoid": {
       const label = text(row["label"]);

@@ -29,6 +29,15 @@ const noopAction = (async () => ({ ok: true as const })) as unknown as Parameter
 >[0]["action"];
 
 describe("CardioLogForm", () => {
+  it("prefills the full prescribed ride in minutes or clock form", () => {
+    const render = (prescriptionItemIndex?: number) => renderToStaticMarkup(
+      <CardioLogForm sessionId="ride" prescribedDurationMin={720} prescriptionItemIndex={prescriptionItemIndex}
+        movementId="outdoor" modality="bike" units="metric" action={noopAction} />,
+    );
+    expect(render()).toMatch(/<input[^>]*max="720"[^>]*value="720"/);
+    expect(render(0)).toContain('value="720:00"');
+  });
+
   it("DC-K4: queued authored cardio restores only its original prescription part", () => {
     const entry: OutboxEntry = { id: "queued-cardio", op: "cardio_session", sessionId: "session",
       seq: 1, payload: { prescriptionItemIndex: "2" }, createdAt: 1, attempts: 0 };

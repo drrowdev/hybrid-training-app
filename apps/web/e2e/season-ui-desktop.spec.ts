@@ -301,6 +301,23 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Sat"] }]);
   });
 
+  test("a session limit can be made temporary without leaving its recurring limit in place", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const form = details(page).getByRole("form", { name: "Session length" });
+    await until(() => details(page).getByRole("button", { name: /Change session length/ }).click(), () => expect(form).toBeVisible({ timeout: 1_000 }));
+    const save = form.getByRole("button", { name: "Save" });
+    await form.getByLabel("From").fill("2027-02-15");
+    await form.getByLabel("Until").fill("2027-02-01");
+    await expect(save).toBeDisabled();
+    await form.getByLabel("Until").fill("2027-02-28");
+    await save.click();
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+    expect(await sentBy(page)).toEqual([
+      { kind: "clear-limit", modality: "run", days },
+      { kind: "session-limit", modality: "run", maxMinutes: 60, days, from: "2027-02-15", until: "2027-02-28" },
+    ]);
+  });
+
   test("changing who plans running keeps the chosen days and roles without the previous provider", async ({ page }) => {
     await page.goto(PREVIEW);
     const runs = details(page).getByRole("form", { name: "Runs" });

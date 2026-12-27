@@ -2,6 +2,11 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { activeBlock, underWayOf } from "./block";
 import { optionalForWeek } from "./coach-decisions";
+import { comparableWork, requestedWork } from "./comparable-work";
+import type { AssessmentInput } from "./assessment";
+import type { CoachStore } from "./coach-store";
+import { localDate, profileTimeZone } from "./effort-facts";
+import { requestedReviews } from "./review-history";
 import type { Conversation } from "./conversation";
 import { distanceFigures, figures, liftFigures, performanceFigures, plannedFigures, swimFigures, type Figure } from "./figure";
 import { loggedWork } from "./done-detail";
@@ -12,7 +17,7 @@ import { modalityProgressFromExport, progressForBrief } from "./modality-progres
 import { programFactsFromExport } from "./program-facts";
 import { DAYS } from "./plan-eval";
 import { recentCardioForReply } from "./recent-cardio";
-import type { StoredWeekProposal } from "./reply-store";
+import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { swimPlanWeek } from "./swim-plan";
 import { scheduledTrainingOf } from "./training-summary";
 import { acceptedLayoutOf } from "./week-layout";
@@ -41,6 +46,34 @@ export type ReplyHistory = {
   conversation: Conversation | null;
 };
 
+/** Expand only the already-requested assessment, after routing. The same
+ * request can be replayed from its checkpoint without persisting the sample. */
+export async function addRequestedHistory(assessment: AssessmentInput, store: CoachStore, replies: ReplyStore,
+  roadmap: AcceptedRoadmap, raw: Row, today: string, rules: readonly WatchRule[]) {
+  const { request, context } = assessment;
+  if (!request.evidence) return;
+  const target = request.evidence;
+  // The watch's coverage date is not a cutoff for app workouts completed since.
+  context.garmin.requestedHistory = requestedWork(fusedSessionsWithSources(replyRecordAtExport(raw), rules), raw, target, today);
+  const zone = profileTimeZone(raw);
+  const reviews = await requestedReviews(store, replies, roadmap, target, (stamp) => localDate(stamp, zone), today);
+  if (!reviews.length) return;
+  const conversation = context.training.pastConversation ?? { theyWrote: [], yourEarlierNotes: [] };
+  const earlier = conversation.yourEarlierNotes.map((note) => ({ ...note }));
+  for (const note of reviews) {
+    const existing = earlier.find((row) => row.writtenOn === note.writtenOn);
+    if (!existing) earlier.push(note);
+    else {
+      const answered = new Map(note.asked.map((item) => [item.question, item]));
+      existing.asked = existing.asked.map((item) => item.theyAnswered.length ? item : answered.get(item.question) ?? item);
+      const reviews = existing.decisionReviews ?? [];
+      const additional = note.decisionReviews?.filter((row) => !reviews.some((other) => JSON.stringify(row) === JSON.stringify(other)));
+      if (additional?.length) existing.decisionReviews = [...reviews, ...additional];
+    }
+  }
+  context.training.pastConversation = { ...conversation, yourEarlierNotes: earlier.sort((a, b) => a.writtenOn.localeCompare(b.writtenOn)) };
+}
+
 /** Project the planner's evidence into chat, without sending exports or changing the planner's consent tiers. */
 export function replyContextOf(
   raw: Row, today: string, roadmap: AcceptedRoadmap,
@@ -57,6 +90,7 @@ export function replyContextOf(
     .map(({ date, time, recordedAs, modality, recordedSeconds }) => ({ date, time, recordedAs, modality, recordedSeconds }));
   const sessions = fusedSessionsWithSources(raw, rules);
   const recordEnd = workoutEvidence.garmin?.recordEndsOn;
+  const older = comparableWork(sessions, raw, workoutEvidence.training.from, recordEnd && recordEnd < today ? recordEnd : today);
   const decisions = decisionHistory(roadmap, current, addDaysToYmd(recordEnd && recordEnd < current ? recordEnd : current, -1), layouts ?? [], sessions, raw);
   const strengthAndHyrox = sessions
     .filter(({ day, session, modality }) => day >= workoutEvidence.training.from && day <= today
@@ -127,6 +161,7 @@ export function replyContextOf(
       pastConversation: history?.conversation ?? null,
     },
     garmin: {
+      ...(older.length ? { comparableLoggedSample: older } : {}),
       ...(activities.length ? { activities } : {}),
       ...workoutEvidence.garmin,
       weeklyVolume,

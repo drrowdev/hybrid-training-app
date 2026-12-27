@@ -43,7 +43,8 @@ describe("reading the coach's answer as a plan or as questions", () => {
   });
 
   it("reports an answer that is not a plan, and repairs nothing", () => {
-    for (const text of ["no plan here", "{not json}", "[1]", JSON.stringify({ ...plan, weekdays: "Tue" }), JSON.stringify({ ...plan, sessionMinutes: "45" }), JSON.stringify({ ...plan, weeks: null }), JSON.stringify({ ...plan, goal: "speed" }), JSON.stringify({ ...plan, reasons: [1] }), JSON.stringify({ ...plan, facts: { comfortableMetres: 400 } }), JSON.stringify({ ...plan, facts: { equipment: { value: "fins", from: "x" } } })]) {
+    expect(parseSwimReply(JSON.stringify({ ...plan, reasons: [1, "Keep the shorter visit."] }))).toMatchObject({ draft: { choice: { reasons: ["Keep the shorter visit."] } } });
+    for (const text of ["no plan here", "{not json}", "[1]", JSON.stringify({ ...plan, weekdays: "Tue" }), JSON.stringify({ ...plan, sessionMinutes: "45" }), JSON.stringify({ ...plan, weeks: null }), JSON.stringify({ ...plan, goal: "speed" }), JSON.stringify({ ...plan, facts: { comfortableMetres: 400 } }), JSON.stringify({ ...plan, facts: { equipment: { value: "fins", from: "x" } } })]) {
       expect(parseSwimReply(text), text).toHaveProperty("errors");
     }
   });
@@ -53,15 +54,39 @@ describe("what the plan is held to", () => {
   const checked = (over: Partial<SwimChoice> = {}, claimed: SwimDraft["claimed"] = FOUR_HUNDRED, on: Partial<SwimCheckInput> = {}) => checkSwimDraft(draft(over, claimed), input(on));
   const refusedWith = (over: Partial<SwimChoice>, on: Partial<SwimCheckInput> = {}): string[] => { const result = checked(over, FOUR_HUNDRED, on); if (result.ok) throw new Error("accepted"); return result.reasons; };
 
-  it("refuses what the swimming module cannot write: days that are not weekdays, repeated or none; a swim outside 10 to 240 minutes; weeks outside 2 to the season's weeks", () => {
+  it("DC-SW3: binds each visit duration to its date without sorting it onto another weekday", () => {
+    const read = (weekdaysByWeek: number[][], visitMinutes: number[]) => {
+      const reply = parseSwimReply(JSON.stringify({ weeks: 2, weekdaysByWeek, sessionMinutes: 45, goal: "technique",
+        allocationByWeek: [{ visitMinutes, otherSessions: [{ day: "Fri", modality: "bike", minutes: 80 }] }, { visitMinutes: [] }] }));
+      return "draft" in reply && checkSwimDraft(reply.draft, input()).ok;
+    };
+    expect(read([[1, 0], []], [25, 35])).toBe(true);
+    expect(read([[0, 1], []], [25, 35])).toBe(false);
+    expect(read([[1, 0], []], [40])).toBe(false);
+    expect(read([[1, 0], []], [25, 241])).toBe(false);
+  });
+
+  it("refuses invalid days, repeated or missing days, invalid durations and weeks outside the season", () => {
     expect(checked().ok).toBe(true);
     for (const weekdays of [[], [7], [-1], [2, 2], [1.5], [0, 1, 2, 3, 4, 5, 6, 0]]) expect(refusedWith({ weekdays }), JSON.stringify(weekdays)).toEqual(["The swim days are each a weekday once, from 0 (Sunday) to 6."]);
     for (const sessionMinutes of [9, 241, 45.5]) expect(refusedWith({ sessionMinutes })).toEqual(["A swim is a whole number of minutes from 10 to 240."]);
-    expect(refusedWith({ weeks: 1 })).toEqual(["The weeks are from 2 to 6."]);
-    expect(refusedWith({ weeks: 7 })).toEqual(["The weeks are from 2 to 6."]);
+    expect(refusedWith({ weeks: 0 })).toEqual(["The weeks are from 1 to 6."]);
+    expect(refusedWith({ weeks: 7 })).toEqual(["The weeks are from 1 to 6."]);
     // Never more than the coach writes at a time, whatever the season holds, and never more than the season has.
-    expect(refusedWith({ weeks: 5 }, { maxWeeks: 3 })).toEqual(["The weeks are from 2 to 3."]);
+    expect(refusedWith({ weeks: 5 }, { maxWeeks: 3 })).toEqual(["The weeks are from 1 to 3."]);
     expect(checked({ weeks: 6 }, FOUR_HUNDRED, { maxWeeks: 30 }).ok).toBe(true);
+  });
+
+  it("DC-SW3: counts actual visits, including a week off and changing days, not the union times weeks", () => {
+    const schedule = [[0, 1], [], [3], [2, 4], [5], [6]];
+    expect(checked({ weeks: 6, weekdaysByWeek: schedule })).toMatchObject({
+      ok: true, choice: { weekdays: [0, 1, 2, 3, 4, 5, 6], weekdaysByWeek: [[1, 0], ...schedule.slice(1)] },
+    });
+    for (const weekdaysByWeek of [[[0], [1, 1]], [[7], [3]], [[], []], [[3]], [[1], [2], [3]]]) {
+      expect(checked({ weeks: 2, weekdaysByWeek }).ok).toBe(false);
+    }
+    expect(checked({ weeks: 5, weekdaysByWeek: Array(5).fill([1, 2, 3, 4, 5]) }).ok).toBe(false);
+    expect(parseSwimReply(JSON.stringify({ ...draft().choice, weekdaysByWeek: [[1], null] }))).toHaveProperty("errors");
   });
 
   it("refuses a block of more swims than a proposal can hold, varying only the days: weeks times days is at most 24", () => {
@@ -103,9 +128,9 @@ describe("what the plan is held to", () => {
     expect(checked({ weekdays: [0] }, FOUR_HUNDRED, { sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Mon"] }] }).ok).toBe(true);
   });
 
-  it("holds a plan to the module's bounds at the bounds themselves: 10 and 240 minutes, 2 weeks and the season's weeks are held, and one outside them is not", () => {
+  it("accepts the shortest and longest supported plans and durations", () => {
     for (const sessionMinutes of [10, 240]) expect(checked({ sessionMinutes }).ok, String(sessionMinutes)).toBe(true);
-    for (const weeks of [2, 6]) expect(checked({ weeks }).ok, String(weeks)).toBe(true);
+    for (const weeks of [1, 6]) expect(checked({ weeks }).ok, String(weeks)).toBe(true);
     expect(checked({ weekdays: [0, 1, 2, 3, 4, 5, 6], weeks: 3 }).ok).toBe(true);
     expect(checked({ weekdays: [0, 6] }).ok).toBe(true);
   });

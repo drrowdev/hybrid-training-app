@@ -1,4 +1,5 @@
-import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
+import { DAYS } from "./plan-eval";
 import { headOf } from "./accepted-roadmap";
 import { noteWritable } from "./note-start";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, PROPOSAL_OUTPUT_TOKENS, reviewIsOn } from "./app-config";
@@ -32,16 +33,18 @@ import type { InjuryWriter } from "./injury-writer";
 import { swimFactsWritesOf } from "./swim-facts-tell";
 import type { SwimFactsWriter } from "./swim-facts-writer";
 import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
-import { unavailableOn } from "./limits";
-import { activeSwimsFit } from "./swim-plan";
-import { runOverlaps } from "./layout-lived";
-import type { WeekPreflight, WeekWriteConfirm, WeekWriter } from "./week-write";
+import { limitOn, unavailableOn } from "./limits";
+import { activeSwimsFit, proposedSwimWeek } from "./swim-plan";
+import { swimAvailability, swimTimeFits } from "./swim-availability";
+import { completedWeek, runOverlaps } from "./layout-lived";
+import { fusedSessionsWithSources } from "./load-fusion";
+import { preservedWeek, type WeekPreflight, type WeekWriteConfirm, type WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { conversationFor, followUps, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { AssessmentInput, AssessmentRequest } from "./assessment";
 import { reportRef, type FollowUp } from "./follow-up";
-import { replyContextOf, replyRecordAtExport } from "./reply-context";
+import { addRequestedHistory, replyContextOf, replyRecordAtExport } from "./reply-context";
 import { MIN_REVIEW_MS } from "./revision-review";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
@@ -349,7 +352,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         console.warn(JSON.stringify({ event: "coach_reply_layouts_unread" }));
         return null;
       }),
-      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state, interpreting: formChanges ? undefined : true }),
+      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state, ...(!formChanges && { interpreting: true, query: said }) }),
     ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
     const reassess = resume?.request ?? origin?.request;
     if (reassess && state.roadmap) {
@@ -442,6 +445,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       // A paused pre-split initial call has no draft to lose. Existing correction
       // checkpoints continue on the contract under which they were created.
       const stage = resume?.stage ?? (resume && !resume.repair && request.scope === "season" ? { step: "athlete" as const } : undefined);
+      if (request.evidence && state.roadmap && today) {
+        await addRequestedHistory(assessment, deps.store, deps.replies, state.roadmap.roadmap, exported.payload, today, watchRulesFromIntake(state.intake));
+      }
       const result = await proposeSeason({ raw: exported.payload, state, athleteSaid,
         ...(revision && retrySeason ? { previousProposal: retrySeason.candidate.phases } : {}),
         ...(resume ? { background: { repair: resume.repair, stage } } : {}),
@@ -833,7 +839,7 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
  * not marked, so that accepting it again tries again. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
  * still holds it (a day or kind they cannot train, a limit on a session, runs set elsewhere); otherwise it is stale.
  */
-async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter; swims?: SwimWriter; readExport?: ReplyDeps["readExport"] }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
+async function applyWeek(deps: ApplyDeps, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
@@ -841,24 +847,31 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (!state.roadmap) return stale();
   const head = headOf(state.roadmap.roadmap);
   if (weekBasisOf(head) !== proposal.basis) return stale();
-  if (deps.today && addDaysToYmd(proposal.weekStart, 6) < deps.today) return stale();
+  const read = await deps.readExport().catch(() => null);
+  if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
-  const from = deps.today ?? proposal.weekStart;
+  const from = deps.today ?? exportDay(read.payload) ?? proposal.weekStart;
+  if (addDaysToYmd(proposal.weekStart, 6) < from) return stale();
   if (deps.weeks && hasUnscheduledSwim(proposal.layout, from)) return stale();
   // The injuries on their list are stated too, and not in what they told the coach, and what is written to the plan is held to the list again. A list that cannot be read is not an empty one: nothing is written, and accepting again tries again.
-  let injuries: ReturnType<typeof avoidFromInjuries> = [];
-  let catalog = catalogFor({});
+  const injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
+  const catalog = planningCatalog(read.payload);
   const rules = watchRulesFromIntake(state.intake);
-  let completedRuns: ReturnType<typeof runOverlaps> = [];
-  if (deps.readExport) {
-    const read = await deps.readExport().catch(() => null);
-    if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
-    injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
-    catalog = planningCatalog(read.payload);
-    if (deps.weeks && deps.today) completedRuns = runOverlaps(read.payload, proposal.layout, from, rules);
-    if (!proposal.swimProposalId && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
+  const sessions = fusedSessionsWithSources(read.payload, rules);
+  const record = { ...completedWeek(sessions, proposal.weekStart, from),
+    calendar: deps.weeks ? preservedWeek(read.payload, proposal.weekStart, from) : undefined };
+  const completedRuns = deps.weeks ? runOverlaps(read.payload, proposal.layout, from, rules, sessions) : [];
+  const swim = proposal.swimProposalId ? await deps.replies.swimProposal(proposal.swimProposalId) : null;
+  if (proposal.swimProposalId && (!swim?.plan || (swim.status !== "pending" && swim.status !== "approved"))) return stale();
+  if (swim?.status === "pending" && swim.plan?.allocationByWeek) {
+    const visits = proposedSwimWeek(swim.plan, proposal.weekStart, from)?.sessions ?? [];
+    const offered = DAYS.flatMap((day, i) => addDaysToYmd(proposal.weekStart, i) < from ? [] :
+      proposal.layout.days[day].filter((session) => session.setBy === "swim_plan").map((session) => ({ day, minutes: session.minutes })));
+    if (visits.length !== offered.length || visits.some((visit, i) =>
+      visit.day !== offered[i]?.day || visit.minutes !== offered[i]?.minutes)) return stale();
   }
-  if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  if (swim?.status !== "pending" && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout, state.intake)) return stale();
+  if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries, record)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules,
     ...(completedRuns.length && { completedRuns }), ...(confirm ? { confirm } : {}) };
   let reviewed: string | undefined;
@@ -872,15 +885,13 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
     return result.status === "off" ? reply(503, "not_set_up") : reply(503, "failed", { code: "not_written" });
   };
   // Both programs share a schedule revision, but have separate commits. Resolve replacement and overlap before importing a swim, then recheck the calendar at commit.
-  if (proposal.swimProposalId) {
-    const swim = await deps.replies.swimProposal(proposal.swimProposalId);
-    if (!swim || (swim.status !== "pending" && swim.status !== "approved")) return stale();
+  if (swim) {
     if (swim.status === "pending") {
       if (!deps.weeks?.preflight || !deps.swims) return interrupted({ status: "off" });
       const ready = await deps.weeks.preflight(args);
       if (ready.status !== "ready") return interrupted(ready);
       reviewed = ready.reviewed;
-      const accepted = await applySwim(deps, swim);
+      const accepted = await applySwim(deps, swim, { raw: read.payload, sessions, weekStart: proposal.weekStart });
       if (accepted.body.kind === "stale") return stale();
       if (accepted.body.kind !== "applied") return accepted;
       await deps.replies.keepWeekWrite(proposal.id, "partial");
@@ -911,7 +922,8 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
  * while its first day has not gone (the module takes a start of today or later), the generator that wrote its preview is the module's now, and the season and what the athlete has told the coach are as they were when it was proposed (their words about how they swim are what it rests on);
  * and only if the module's preview of it is still the one they were shown. Otherwise it is stale and the plan is asked for again. A set of questions is answered by the athlete and is not applied.
  */
-async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; swims?: SwimWriter }, proposal: StoredSwimProposal): Promise<ReplyRequest> {
+async function applySwim(deps: ApplyDeps, proposal: StoredSwimProposal,
+  linked?: { raw: Record<string, unknown>; sessions: ReturnType<typeof fusedSessionsWithSources>; weekStart: string }): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   if (!proposal.plan) return reply(200, "blocked", { reason: "This is a question, not a plan." });
   const state = await deps.store.state();
@@ -919,13 +931,25 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (isExternallyProgrammed(state.intake, "swim") || !state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
-  const { unavailable } = statedFactsOf(headOf(state.roadmap.roadmap), state.intake, deps.today ?? proposal.plan.start);
-  if (proposal.plan.preview.weeks.some((week) => week.swims.some((swim) => unavailableOn(unavailable, "swim", swim.date)))) return stale();
+  const { unavailable, sessionLimits } = statedFactsOf(headOf(state.roadmap.roadmap), state.intake, deps.today ?? proposal.plan.start);
+  const { preview, sessionMinutes } = proposal.plan;
+  if (preview.weeks.some((week) => week.swims.some(({ date, minutes }) => {
+    const limit = limitOn(sessionLimits, "swim", DAYS[isoWeekdayYmd(date)]!, date);
+    return unavailableOn(unavailable, "swim", date) || (limit !== null && (minutes ?? sessionMinutes) > limit);
+  }))) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
   if (deps.today && proposal.plan.replaces && proposal.plan.replaces.poolM === undefined && proposal.plan.replaces.endedOn >= deps.today) {
     return reply(200, "blocked", { reason: "Accept the new plan after your current swim plan ends." });
   }
   if (!deps.swims) return reply(503, "not_set_up");
+  if (maxWeeklyMinutesFromIntake(state.intake) !== undefined) {
+    const read = linked ? { ok: true, payload: linked.raw } as const : await deps.readExport();
+    if (!read.ok) return reply(503, "failed", { code: "export" });
+    const today = deps.today ?? exportDay(read.payload);
+    if (!today) return reply(503, "failed", { code: "export" });
+    const sessions = linked?.sessions ?? fusedSessionsWithSources(read.payload, watchRulesFromIntake(state.intake));
+    if (!swimTimeFits(swimAvailability(state.intake, read.payload, today, sessions, linked?.weekStart), proposal.plan)) return stale();
+  }
   const written = await deps.swims.write({ proposalId: proposal.id, plan: proposal.plan });
   if (written.status === "off") return reply(503, "not_set_up");
   if (written.status === "failed") return reply(503, "failed", { code: "not_written" });

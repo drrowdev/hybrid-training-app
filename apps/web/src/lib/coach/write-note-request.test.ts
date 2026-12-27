@@ -19,7 +19,7 @@ import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { REVISION_READER_SYSTEM } from "./revision-reader";
 import { syntheticExport } from "./synthetic-athlete";
 import type { WeekLayout } from "./week-layout";
-import { describeOutcome, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
+import { conversationFor, describeOutcome, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
 const state = (over: Partial<CoachState> = {}): CoachState => ({ intake: {}, roadmap: null, shared: true, ...over });
@@ -287,6 +287,33 @@ describe("what a note is given of the conversation so far", () => {
     expect(bodies[1]).toContain("ZZ update 61");
     expect(bodies[1]).toContain("ZZ update 84");
     expect(bodies[1]).not.toContain("ZZ update 121");
+  });
+
+  it("DC-K4: recalls an older relevant response across a busy chat, but not a withdrawn message or an expired absence", async () => {
+    const { fake, replies, keep } = await twoNotes();
+    const store = coachStore(fake.client, "user-a");
+    const state = (await store.state())!;
+    const older = await keep("Higher cadence made the last interval easier.");
+    const withdrawn = await keep("Withdrawn cadence feedback.");
+    await replies.keepUndone({ proposalId: "old", statementId: withdrawn.statementId, sessionId: null });
+    for (let i = 0; i < ATHLETE_WORDS + 2; i++) await keep(`Other training ${i}`);
+    const expired = await keep("Away from the gym.");
+    fake.tables.coach_proposals!.push({ user_id: "user-a", basis: "test", id: "past", status: "approved", created_at: "2026-12-01T07:01:00Z",
+      items: [{ statementId: expired.statementId, tells: [{ kind: "unavailable", from: "2026-12-01", until: "2026-12-07" }], preview: { title: "Trip" } }] });
+    fake.tables.coach_memory!.find((row) => row.id === older.statementId)!.recorded_at = "2026-05-10T22:30:00Z";
+    const recall = (query: string) => conversationFor(store, replies, "Europe/Helsinki", { state, query });
+    const result = await recall("How was my cadence?");
+    expect(result?.historicalStatements).toEqual([{ on: "2026-05-11", text: "Higher cadence made the last interval easier." }]);
+    expect(JSON.stringify(result)).not.toMatch(/Withdrawn|Away from the gym/);
+    expect(await recall("Which exercise?")).not.toHaveProperty("historicalStatements");
+  });
+
+  it("preserves the final correction through the outbound privacy scrubber", async () => {
+    const { bodies, next, keep } = await twoNotes();
+    await keep(`coach@example.org ${"x".repeat(1900)} Correction: not available on Saturday.`);
+    await next();
+    expect(bodies[1]).toContain("Correction: not available on Saturday.");
+    expect(bodies[1]).not.toContain("coach@example.org");
   });
 
   it("is given what they wrote in the chat and not the lines a change made with a form leaves, which take no place among the words however many there are", async () => {
@@ -600,6 +627,17 @@ describe("a change the coach proposes in its note", () => {
     expect(none.tables["coach_proposals"]).toHaveLength(0);
   });
 
+  it("DC-K4: a note's proposed change is not an accepted decision while pending or after decline", async () => {
+    const { deps, store, replies } = await setup();
+    expect((await writeNoteRequest(deps)).body.proposal).toBe("made");
+    const state = (await store.state())!;
+    const status = async () => (await conversationFor(store, replies, undefined, { state }))?.yourEarlierNotes.at(-1)?.changeStatus;
+    expect(await status()).toBe("awaiting approval");
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    await replies.decide(proposal!.id, "rejected");
+    expect(await status()).toBe("declined");
+  });
+
   it("keeps the note whatever comes of the proposal, and counts what the call cost when it failed", async () => {
     const { deps, tables, onPlan } = await setup();
     onPlan(async (_call, providerDeps) => { await providerDeps.ledger.addUsd("2027-01-24", 0.06); throw new Error("the model fell over"); });
@@ -704,6 +742,30 @@ describe("a change the coach proposes in its note", () => {
       .toContainEqual(expect.objectContaining({ change: "Change 1.", answer: "declined" }));
   });
 
+  it("DC-K4: recalls an earlier accepted change with its original dates and reason only when comparing that decision", async () => {
+    const { store, replies } = await setup(null);
+    const state = (await store.state())!;
+    const head = headOf(state.roadmap!.roadmap);
+    const decision = { modality: "bike", metric: "longRide", minimum: 90, timing: "weekly",
+      why: "Check the finish.", expected: "Hold effort.", review: "Compare effort." } as const;
+    const scope = { from: "2026-10-05", until: "2026-10-11" };
+    for (let i = 0; i < 35; i++) {
+      const suggestion = `Choice ${i}`;
+      const { proposalId } = await replies.keepSeason({ noteId: `n${i}`, costUsd: 0, proposal: {
+        suggestion, basis: `r:${i}`, because: {}, candidate: { id: "c", phases: JSON.parse(candidateJson).phases },
+        preview: { title: "Change", lines: [], blocked: null, ahead: null, fact: null },
+        ...(i === 0 && { adjustment: { summary: suggestion, commitments: [{ ...decision, ...scope }],
+          followUps: [{ modality: "bike", weekStart: scope.from, criterion: "Check effort." }] } }),
+      } });
+      await replies.decide(proposalId, "approved");
+    }
+    const read = async () => (await conversationFor(store, replies, undefined, { state }))?.priorChoices;
+    expect(await read()).not.toContainEqual(expect.objectContaining({ change: "Choice 0" }));
+    head.intents[0]!.commitments = [decision];
+    expect(await read()).toContainEqual(expect.objectContaining({ change: "Choice 0", answer: "accepted",
+      coachReason: decision.why, scope: [{ modality: "bike", ...scope }] }));
+  });
+
   it("DC-K4: keeps the corrected standing preference across six months and a busy chat, independently of recent decisions", async () => {
     const { deps, store, replies, calls, tables } = await setup(null);
     const original = "Prefer lifts before breakfast.";
@@ -737,7 +799,7 @@ describe("a change the coach proposes in its note", () => {
     expect(tables["coach_proposals"]!.some((row) => row["status"] === "pending")).toBe(true);
     expect(calls[0]!.body).not.toContain("Still open.");
   });
-  it("tells the coach a change the athlete accepted and then put back as one they declined", async () => {
+  it("DC-K4: leaves a withdrawn change out of the history instead of inferring a refusal", async () => {
     const { deps, replies, calls } = await setup(null);
     const keep = async (noteId: string, suggestion: string) => (await replies.keepSeason({ noteId, proposal: { basis: `r1:${noteId}`, suggestion, because: { coachSuggested: suggestion }, candidate: { id: "c", phases: JSON.parse(candidateJson).phases }, preview: { title: "Proposed change", lines: [], blocked: null, ahead: null, fact: null } }, costUsd: 0 })).proposalId;
     const first = await keep("n1", "Ease the first phase.");
@@ -747,9 +809,9 @@ describe("a change the coach proposes in its note", () => {
     await replies.decide(kept, "approved");
     await writeNoteRequest(deps);
     expect(JSON.parse(calls[0]!.body).brief.training.weekly.answeredChanges).toEqual([
-      { proposedOn: expect.any(String), change: "Ease the first phase.", answer: "declined" },
       { proposedOn: expect.any(String), change: "Hold the week.", answer: "accepted" },
     ]);
+    expect(calls[0]!.body).not.toContain("Ease the first phase.");
   });
 });
 

@@ -18,6 +18,7 @@
 import { useId, useState, useTransition } from "react";
 import type { editCardio as editCardioAction } from "@/lib/sessions/actions";
 import {
+  MAX_CARDIO_MINUTES,
   parsePaceToSecPerKm,
   formatSecPerKmToPace,
   secondsToMinutes,
@@ -138,7 +139,7 @@ export function EditCardioForm({
           type="number"
           inputMode="numeric"
           min="1"
-          max="600"
+          max={MAX_CARDIO_MINUTES}
           required
           defaultValue={initialDurationMin}
           readOnly={readOnly}

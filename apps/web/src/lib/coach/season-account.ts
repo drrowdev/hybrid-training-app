@@ -1,10 +1,15 @@
 import type { Revision } from "./accepted-roadmap";
-import { eventLegs, racedEvents, type EventKind, type TrainingEvent } from "./events";
+import { fullyUnavailable } from "./absences";
+import { eventLegs, eventName, isOngoingGoal, plannedEvents, racedEvents, relevantFrom, type EventKind, type TrainingEvent } from "./events";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
+import type { Unavailable } from "./limits";
+import { reviewExclusion } from "./lived-vs-roadmap";
 import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { mondayOf } from "./progression-skeleton";
+import { mondayOf, weeksBetween, type SkeletonWeek } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
-import type { DoseLevel, EventDose, Reconciliation } from "./roadmap-candidate";
+import { longestSwimByWeek, weeklyOf, type DoseLevel, type EventDose, type PhaseIntent, type Reconciliation } from "./roadmap-candidate";
+import { materialWeekGap } from "./week-read";
 
 /** How far a plan has to fall short of what was asked before it is said: the same ten minutes the reconciliation itself records. */
 const SHORT_BY = 10;
@@ -40,6 +45,7 @@ const BECAUSE: Record<Cause, string> = {
   ramp: `the week was held to at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
   "weekly time": "there is not that much time in a week.",
   held: "what is fixed in the week already takes the room.",
+  "class schedule": "you reduced your class time.",
   "session limit": "it is longer than the longest ride that fits.",
   "riding share": "a long ride can only be part of the week's riding.",
   easier: "an easier week stays lighter than the one before it.",
@@ -67,7 +73,41 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
 
 export function preparationWeeks(skeleton: Revision["skeleton"], event: TrainingEvent) {
   const raceWeek = mondayOf(event.date);
-  return skeleton.weeks.filter((week) => week.weekStart < raceWeek && (!event.from || week.weekStart >= event.from));
+  return skeleton.weeks.filter((week) => (isOngoingGoal(event) || week.weekStart < raceWeek) && (!event.from || week.weekStart >= event.from));
+}
+
+/** Compare the same remaining dates before and after the weekly roll. These
+ * are opportunities, not sessions owed or estimates of race readiness. */
+export function goalOutlook(before: Revision, head: Revision, detailUntil: string, history?: LongHistory | null) {
+  const start = head.facts.start;
+  const previous = new Map(before.skeleton.weeks.map((week) => [week.weekStart, week]));
+  const end = head.skeleton.phases?.at(-1)?.endDate;
+  return plannedEvents(head.facts.events).filter((event) => relevantFrom(event, start) && (!event.from || event.from <= start)).map((event) => {
+    const builds = preparationWeeks(head.skeleton, event).filter((week) => week.weekStart >= start && week.kind === "build" && !week.race);
+    const legs = event.kind === "general" ? [] : eventLegs(event).map((modality) => {
+      const available = builds.filter(({ weekStart }) => !fullyUnavailable(head.unavailable, modality, weekStart, end)
+        && reviewExclusion(head, weekStart, modality) !== "pause");
+      const allocated = available.filter((week) => week.minutes[modality] > 0);
+      const earlier = available.map((week) => previous.get(week.weekStart)?.minutes[modality]);
+      const prior = history?.modalities[modality];
+      const estimate = !event.goal && event.date > detailUntil && !head.facts.externalPrograms?.some((p) => p.modality === modality)
+        ? head.doses?.find((dose) => dose.event === event.date && dose.modality === modality) : undefined;
+      return {
+        modality, currentConstraint: reviewExclusion(head, start, modality),
+        availableBuildWeeks: available.length, allocatedBuildWeeks: allocated.length,
+        ...(prior && history && { loggedThrough: history.to, bestFourWeekMeanMinutes: prior.bestFourWeeksInARowMinutes }),
+        ...(estimate && available.length && { priorEstimate: { basis: estimate.basis, why: estimate.why,
+          comparisons: measuresOf(estimate, { ...head.skeleton, weeks: available }) } }),
+        inDetail: allocated.filter((week) => week.weekStart <= detailUntil).length,
+        firstAllocation: allocated[0]?.weekStart ?? null,
+        ...(earlier.length && earlier.every((minutes) => minutes !== undefined) ? {
+          changeInBuildMinutes: available.reduce((sum, week, i) => sum + week.minutes[modality] - earlier[i]!, 0),
+        } : {}),
+      };
+    });
+    return { ...(isOngoingGoal(event) ? { ongoing: event.name ?? event.kind } : { event: event.date }), basis: "derived from remaining plan; provisional",
+      kind: event.kind, priority: event.priority, remainingBuildWeeks: builds.length, legs };
+  });
 }
 
 /** Compare shared build time either side of real races. A fitness block ending
@@ -99,6 +139,143 @@ export function buildBalance(skeleton: Revision["skeleton"], events: readonly Tr
   });
 }
 
+export const DISTRIBUTION_GUIDANCE = "Use buildDistribution privately. Compare investing earlier with waiting until after a race. The even split is a same-total comparison, not a prescription. Check concurrent work, limits and support alongside the longest ride. oneBuildLost tests each available build separately without catch-up. Compare surviving steps, spacing and later opportunities even when peaks match. Minutes alone do not prove readiness. Decide which goals and legs develop, hold or temporarily yield, why, and what evidence would change that choice. Explain the consequential alternative rejected, not a list of projections.";
+
+/** Each omission joins just two neighbours. A week with no key session
+ * remains an opportunity but can't create a new step between key sessions. */
+export function buildLosses(weeks: readonly SkeletonWeek[], modality: keyof ModalityMinutes,
+  swims?: ReadonlyMap<string, number | null>) {
+  const rides = modality === "bike" && weeks.some((week) => week.minutes.bike && week.longRide != null);
+  const distances = modality === "swim" && weeks.some((week) => week.minutes.swim && swims?.get(week.weekStart) != null);
+  const measure = rides ? "long ride minutes" : distances ? "longest swim metres" : "weekly minutes";
+  const points = weeks.map((week) => {
+    const minutes = week.minutes[modality];
+    const value = !minutes ? 0 : rides ? week.longRide ?? null : distances ? swims?.get(week.weekStart) ?? null : minutes;
+    return { week: week.weekStart, minutes, value, ...(rides && value !== null && { supportMinutes: minutes - value }) };
+  });
+  const total = points.reduce((sum, point) => sum + point.minutes, 0);
+  const support = points.reduce((sum, point) => sum + (point.supportMinutes ?? 0), 0);
+  const known = points.every((point) => point.value !== null);
+  // A deliberate zero leaves a gap. An unspecified key session doesn't
+  // establish a gap, so don't join sessions across it.
+  const work = points.filter((point) => point.value !== 0);
+  let seen = 0;
+  let laterAllocated = points.filter((point) => point.minutes > 0).length;
+  const losses = points.map((point, i) => {
+    if (point.minutes) laterAllocated--;
+    const previous = work[seen - 1];
+    if (point.value !== 0) seen++;
+    const next = work[seen];
+    return {
+      lostWeek: point.week, lost: point.value, remainingMinutes: total - point.minutes,
+      laterBuilds: points.length - i - 1, laterAllocated, previous, next,
+      ...(known && (rides || distances) && { laterKeySessions: work.length - seen }),
+      ...(known && point.supportMinutes !== undefined && { remainingSupportMinutes: support - point.supportMinutes }),
+      ...(point.value && previous?.value && next?.value ? {
+        weeksApart: weeksBetween(previous.week, next.week), rise: next.value - previous.value,
+      } : {}),
+    };
+  });
+  return { measure, losses };
+}
+
+/** Keep the dated examples bounded independently of the length of the season. */
+function lossExamples({ measure, losses }: ReturnType<typeof buildLosses>) {
+  type Loss = typeof losses[number];
+  let largestRise: Loss | undefined;
+  let widestGap: Loss | undefined;
+  let leastSupport: Loss | undefined;
+  for (const loss of losses) {
+    if ((loss.rise ?? 0) > (largestRise?.rise ?? 0)) largestRise = loss;
+    if ((loss.weeksApart ?? 0) > (widestGap?.weeksApart ?? 0)) widestGap = loss;
+    if ((loss.remainingSupportMinutes ?? Infinity) < (leastSupport?.remainingSupportMinutes ?? Infinity)) leastSupport = loss;
+  }
+  return { tested: losses.length, measure,
+    ...(largestRise && { largestRise }),
+    ...(widestGap && widestGap.weeksApart !== largestRise?.weeksApart && { widestGap }),
+    ...(!widestGap && { lastBuild: losses.at(-1) }),
+    ...(leastSupport && { leastSupport: { lostWeek: leastSupport.lostWeek, remainingMinutes: leastSupport.remainingSupportMinutes } }),
+  };
+}
+
+/** Counterfactuals over the same dated builds. A race separates windows;
+ * absent one, split the available builds in time order, not at a goal horizon.
+ * Losing the busiest week and losing the longest ride are distinct scenarios. */
+export function buildDistribution(skeleton: Revision["skeleton"], facts: Revision["facts"], intents: readonly PhaseIntent[],
+  unavailable: readonly Unavailable[], doses: readonly EventDose[] = []) {
+  const { start, events } = facts;
+  const end = skeleton.phases?.at(-1)?.endDate;
+  const swims = longestSwimByWeek(intents, skeleton.weeks, facts.swimming);
+  const races = racedEvents(events).map((event) => mondayOf(event.date)).filter((day) => day >= start).sort();
+  const builds = skeleton.weeks.filter((week) => week.weekStart >= start && week.kind === "build" && !week.race && !races.includes(week.weekStart));
+  const excluded = new Map(builds.map((week) => {
+    const due = decisionsFor(intents, week.weekStart);
+    const sports = discretionarySports(due);
+    for (const item of due) if (item.metric === "pause") sports.add(item.modality);
+    return [week, sports];
+  }));
+  return plannedEvents(events).flatMap((event) => {
+    if (!relevantFrom(event, start) || event.kind === "general") return [];
+    const deadline = isOngoingGoal(event) ? undefined : mondayOf(event.date);
+    const eligible = builds.filter(({ weekStart }) => (!deadline || weekStart < deadline) && (!event.from || weekStart >= event.from));
+    const boundary = races.findLast((day) => (deadline ? day < deadline : day < (eligible.at(-1)?.weekStart ?? start)) && (!event.from || day >= event.from));
+    return eventLegs(event).flatMap((modality) => {
+      if (facts.externalPrograms?.some((program) => program.modality === modality) ||
+        (!facts.externalPrograms && facts.held?.[modality])) return [];
+      const weeks = eligible.filter((week) => {
+        const until = facts.focusUntil?.[modality];
+        const focus = !until || week.weekStart <= until ? facts.focus?.[modality] : undefined;
+        return focus !== "pause" && focus !== "maintain" && !fullyUnavailable(unavailable, modality, week.weekStart, end) &&
+          !excluded.get(week)!.has(modality);
+      });
+      if (!weeks.length) return [];
+      const earlier = boundary ? weeks.filter(({ weekStart }) => weekStart < boundary) : weeks.slice(0, Math.floor(weeks.length / 2));
+      const sum = (rows: typeof weeks) => rows.reduce((total, week) => total + week.minutes[modality], 0);
+      const total = sum(weeks);
+      const early = sum(earlier);
+      const shift = Math.round(total * earlier.length / weeks.length) - early;
+      const receiving = shift > 0 ? earlier : weeks.slice(earlier.length);
+      const limit = facts.maxWeeklyMinutes;
+      const spare = limit === undefined ? null : receiving.reduce((room, week) => room + Math.max(0, limit - week.total), 0);
+      const active = weeks.filter((week) => week.minutes[modality] > 0);
+      const [peak, fallback] = active.toSorted((a, b) => b.minutes[modality] - a.minutes[modality]);
+      const rides = modality === "bike" ? active.flatMap((week) => week.longRide ? [{ ...week, longRide: week.longRide }] : [])
+        .sort((a, b) => b.longRide - a.longRide || a.minutes.bike - b.minutes.bike) : [];
+      const longest = rides[0];
+      const guide = !event.goal ? doses.find((dose) => dose.event === event.date && dose.modality === modality) : undefined;
+      const minimum = guide?.minimum.peakWeekMinutes;
+      const rideMinimum = guide?.minimum.longestSessionMinutes;
+      const dependencies = [];
+      if (active.length === 1) dependencies.push("only allocated build");
+      if (boundary && earlier.length && !early && total) dependencies.push("all preparation deferred until after the intervening race");
+      if (peak && fallback && materialWeekGap(fallback.minutes[modality], peak.minutes[modality])) dependencies.push("peak isolated from other builds");
+      if (minimum && peak && peak.minutes[modality] >= minimum && (fallback?.minutes[modality] ?? 0) < minimum) dependencies.push("only build reaching weekly estimate");
+      if (longest && rideMinimum && longest.longRide >= rideMinimum && (rides[1]?.longRide ?? 0) < rideMinimum) dependencies.push("only ride reaching duration estimate");
+      if (longest && rides.filter((week) => week.longRide === longest.longRide).every((week) => week.minutes.bike === week.longRide)) {
+        dependencies.push("no support alongside longest ride");
+      }
+      return [{
+        ...(isOngoingGoal(event) ? { ongoing: eventName(event) } : { event: event.date }), priority: event.priority, modality,
+        basis: "projected builds excluding pauses, maintenance, optional and unavailable work; isolation is a comparison convention",
+        ...(event.from && { startsOn: event.from }), ...(boundary ? { splitAtRaceWeek: boundary } : { split: "midpoint of available builds" }),
+        earlier: { weeks: earlier.length, minutes: early }, later: { weeks: weeks.length - earlier.length, minutes: total - early },
+        ...(earlier.length && earlier.length < weeks.length ? { sameTotalEvenSplit: {
+          shiftToEarlierMinutes: shift, minimumMinutesDisplacedAtStatedLimit: spare === null ? null : Math.max(0, Math.abs(shift) - spare),
+        } } : {}),
+        allocatedBuilds: active.length, peakMinutes: peak?.minutes[modality] ?? 0,
+        oneBuildLost: lossExamples(buildLosses(weeks, modality, swims)),
+        ...(peak && { withoutBusiestBuild: { lostWeek: peak.weekStart, remainingMinutes: total - peak.minutes[modality],
+          peakMinutes: fallback?.minutes[modality] ?? 0 } }),
+        ...(longest && { longestRide: { week: longest.weekStart, minutes: longest.longRide,
+          supportMinutes: longest.minutes.bike - longest.longRide, sameWeekMinutes: longest.minutes,
+          longestRemainingIfLost: rides[1]?.longRide ?? null } }),
+        ...(guide && { estimate: { basis: guide.basis, peakWeekMinutes: minimum, longestSessionMinutes: rideMinimum } }),
+        ...(dependencies.length && { dependencies }),
+      }];
+    });
+  });
+}
+
 /** Compare the weeks that will actually be offered, not just the phase objective. */
 export function eventPreparation(skeleton: Revision["skeleton"], events: readonly TrainingEvent[], doses: readonly EventDose[], history?: LongHistory | null, detailUntil?: string) {
   return events.flatMap((event) => {
@@ -110,10 +287,10 @@ export function eventPreparation(skeleton: Revision["skeleton"], events: readonl
       const rides = modality === "bike" ? builds.flatMap((week) => week.longRide == null || (detailUntil && week.weekStart > detailUntil) ? [] : [{
         weekStart: week.weekStart, longRide: week.longRide, supportMinutes: week.minutes.bike - week.longRide,
       }]) : [];
-      const dose = doses.find((item) => item.event === event.date && item.modality === modality);
+      const dose = !isOngoingGoal(event) && doses.find((item) => item.event === event.date && item.modality === modality);
       const prior = history?.modalities[modality];
       return {
-        event: event.date, modality, basis: "derived from remaining plan",
+        event: event.date, ...(isOngoingGoal(event) && { ongoing: true }), modality, basis: "derived from remaining plan",
         buildWeeks: builds.length,
         ...(rides.length ? { rides } : {}),
         firstBuildMinutes: builds[0]?.minutes[modality] ?? null,
@@ -145,7 +322,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
   const { intents, skeleton, reconciled, facts } = revision;
   const weeks: SeasonAccount["weeks"] = [];
   for (const modality of MODALITIES) {
-    const asks = intents.map((intent) => intent.targets[modality]).filter((value): value is number => value !== undefined);
+    const asks = intents.flatMap((intent) => weeklyOf(intent, modality) ?? [intent.targets[modality]]).filter((value): value is number => value != null);
     if (asks.length === 0) continue;
     const asked = Math.max(...asks);
     const peak = skeleton.weeks.reduce((best, week) => (week.minutes[modality] > best.minutes[modality] ? week : best), skeleton.weeks[0]!);
@@ -155,7 +332,8 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
     if (held) weeks.push({ modality, asked, reaches, week: peak.weekStart, because: held });
   }
   const longest = skeleton.weeks.reduce<{ minutes: number; week: string } | undefined>((best, week) => (week.longRide !== undefined && week.longRide > (best?.minutes ?? 0) ? { minutes: week.longRide, week: week.weekStart } : best), undefined);
-  const asks = intents.map((intent) => intent.longRide).filter((value): value is number => value !== undefined);
+  const asks = intents.flatMap((intent) =>
+    intent.keySessions?.longRide ?? [intent.longRide ?? null]).filter((value): value is number => value != null);
   const reaches = longest?.minutes ?? 0;
   const asked = asks.length > 0 ? Math.max(...asks) : 0;
   const held = asked - reaches >= SHORT_BY ? holdBack(reconciled, (entry) => entry.of === "long ride", reaches) : undefined;

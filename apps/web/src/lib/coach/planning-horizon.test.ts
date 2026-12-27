@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { planningChecks, strengthFit } from "./planning-checks";
 import { planningWindow } from "./planning-horizon";
-import { buildBalance } from "./season-account";
+import { buildBalance, buildDistribution, buildLosses, seasonAccount } from "./season-account";
+import { reconcileCandidate } from "./roadmap-candidate";
 import { losesPreparation, needsCorrection, prescriptionReview } from "./prescription-review";
 import { raw, roadmap } from "./reply-fixtures";
 import { swimPlanRows } from "./swim-plan-fixtures";
@@ -19,6 +20,230 @@ const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
+  const cycling = (rides: number[], minutes: number[]) => {
+    const revision = structuredClone(head);
+    revision.facts.events = [{ kind: "ride", priority: "A", date: weeks[rides.length]!.weekStart }];
+    revision.skeleton.weeks = rides.map((longRide, index) => ({
+      ...weeks[index]!, kind: "build", race: false, longRide,
+      minutes: { ...weeks[index]!.minutes, bike: minutes[index]! },
+      total: weeks[index]!.total - weeks[index]!.minutes.bike + minutes[index]!,
+    }));
+    return revision;
+  };
+
+  it("DC-R3/DC-K4: losing an intermediate ride exposes a larger step with the same totals, peaks and final ride", () => {
+    const minutes = [150, 150, 150, 150, 200];
+    const before = cycling([60, 90, 120, 140, 160], minutes);
+    const after = cycling([60, 75, 145, 130, 160], minutes);
+    const frozen = structuredClone(after);
+    const review = prescriptionReview(before, after);
+    expect(needsCorrection(review)).toBe(true);
+    expect(review?.brittle).toMatchObject([{ modality: "bike", accepted: {
+      oneBuildLost: { tested: 5, largestRise: { rise: 60 } },
+    } }]);
+    const expected = { tested: 5, measure: "long ride minutes", largestRise: {
+      lostWeek: weeks[1]!.weekStart, lost: 75, rise: 85, weeksApart: 2, remainingMinutes: 650, laterBuilds: 3,
+      previous: { week: weeks[0]!.weekStart, value: 60, supportMinutes: 90 },
+      next: { week: weeks[2]!.weekStart, value: 145, supportMinutes: 5 },
+      remainingSupportMinutes: 155,
+    } };
+    expect(review?.buildDistribution[0]).toMatchObject({ peakMinutes: 200, longestRide: { minutes: 160, supportMinutes: 40 },
+      oneBuildLost: expected });
+    const brief = weeklyNoteBrief({ before, head: after, lived: { asOf: addDaysToYmd(after.facts.start, -1), weeks: [], plannedTotal: 0, livedTotal: 0 } });
+    expect(brief.training).toMatchObject({ weekly: { season: { buildDistribution: [{ oneBuildLost: expected }] } } });
+    expect(needsCorrection(prescriptionReview(after, after))).toBe(false);
+    expect(needsCorrection(prescriptionReview(after, before))).toBe(false);
+    expect(needsCorrection(prescriptionReview(before, after, { strategy: false }))).toBe(false);
+    expect(after).toEqual(frozen);
+  });
+
+  it("DC-R3: notice a wider gap or dependence on supporting rides without requiring a higher peak", () => {
+    const minutes = [90, 90, 90, 90, 90];
+    const compare = (a: number[], b: number[]) => prescriptionReview(cycling(a, minutes), cycling(b, minutes));
+    const spacing = compare([0, 90, 90, 90, 90], [90, 90, 0, 90, 90]);
+    expect(spacing?.brittle?.[0]?.accepted?.oneBuildLost.widestGap?.weeksApart).toBe(2);
+    expect(spacing?.buildDistribution[0]?.oneBuildLost.widestGap).toMatchObject({
+      weeksApart: 3, rise: 0, laterBuilds: 3, laterAllocated: 3, laterKeySessions: 2,
+    });
+    const support = compare([60, 60, 60, 60, 90], [80, 20, 80, 60, 90]);
+    expect(support?.brittle?.[0]?.accepted?.oneBuildLost.leastSupport?.remainingMinutes).toBe(90);
+    expect(support?.buildDistribution[0]?.oneBuildLost.leastSupport).toEqual({ lostWeek: weeks[1]!.weekStart, remainingMinutes: 50 });
+  });
+
+  it("DC-R3: each loss removes only that build, including the ends, a support-only week and an unallocated opportunity", () => {
+    const builds = [45, 0, 80, 0, 110, 90].map((longRide, i) => ({
+      ...weeks[i]!, longRide, minutes: { ...weeks[i]!.minutes, bike: [75, 40, 120, 0, 135, 150][i]! },
+    }));
+    const { losses } = buildLosses(builds, "bike");
+    expect(losses.map((loss) => loss.lostWeek)).toEqual(builds.map((week) => week.weekStart));
+    for (const [i, loss] of losses.entries()) {
+      const kept = builds.filter((_, index) => index !== i);
+      const later = kept.filter((week) => week.weekStart > loss.lostWeek);
+      const previous = kept.findLast((week) => week.weekStart < loss.lostWeek && week.longRide);
+      const next = later.find((week) => week.longRide);
+      expect(loss).toMatchObject({
+        remainingMinutes: kept.reduce((sum, week) => sum + week.minutes.bike, 0),
+        remainingSupportMinutes: kept.reduce((sum, week) => sum + week.minutes.bike - week.longRide, 0),
+        laterBuilds: later.length, laterAllocated: later.filter((week) => week.minutes.bike).length,
+        laterKeySessions: later.filter((week) => week.longRide).length,
+      });
+      expect(loss.previous?.week).toBe(previous?.weekStart);
+      expect(loss.next?.week).toBe(next?.weekStart);
+    }
+    expect(losses.map((loss) => loss.rise)).toEqual([undefined, undefined, 65, undefined, 10, undefined]);
+    expect(losses[2]?.weeksApart).toBe(4);
+    const unknown = buildLosses(builds.map((week, i) => i === 1 ? { ...week, longRide: undefined } : week), "bike");
+    expect(unknown.losses[2]?.rise).toBeUndefined();
+    expect(unknown.losses[2]?.remainingSupportMinutes).toBeUndefined();
+  });
+
+  it("held out (DC-R3): compare swim steps across a race using the prior phase, actual available Mondays and each leg's own window", () => {
+    const date = (i: number) => weeks[i]!.weekStart;
+    const tri = { kind: "triathlon", date: date(10), priority: "A", from: date(1) } as const;
+    const race = { kind: "ride", date: date(3), priority: "B" } as const;
+    const facts = { start: date(0), recent: [{ swim: 45, run: 60, bike: 100 }], events: [tri, race],
+      swimming: { poolMetres: 25 }, focus: { bike: "maintain" as const }, focusUntil: { bike: date(1) } };
+    const phase = { id: "base", role: "build" as const, objective: "Develop endurance.", basis: "assumed" as const,
+      from: date(0), until: addDaysToYmd(date(1), -1), longestSwimMetres: 400, targets: facts.recent[0]! };
+    const choice = { modality: "swim" as const, timing: "weekly" as const, minimum: 0,
+      why: "Limited access.", expected: "Hold.", review: "Recheck access." };
+    const phases = [phase, { ...phase, id: "later", from: date(1), until: addDaysToYmd(date(10), -1),
+      longestSwimMetres: 1300, commitments: [
+        { ...choice, metric: "pause" as const, from: date(1), until: addDaysToYmd(date(1), 6) },
+        { ...choice, metric: "optional" as const, from: date(6), until: addDaysToYmd(date(6), 6) },
+      ] }];
+    const { skeleton } = reconcileCandidate({ id: "mixed", phases }, facts);
+    skeleton.weeks[8]!.kind = "recovery";
+    const closed = [{ modality: "swim" as const, from: date(5), until: addDaysToYmd(date(5), 6) },
+      { modality: "swim" as const, from: date(7), until: addDaysToYmd(date(7), 5) }];
+    const legs = buildDistribution(skeleton, facts, phases, closed);
+    expect(legs.filter((leg) => "event" in leg && leg.event === tri.date)).toMatchObject([
+      { modality: "swim", oneBuildLost: { tested: 4, measure: "longest swim metres",
+        largestRise: { lostWeek: date(4), lost: 800, previous: { week: date(2), value: 600 },
+          next: { week: date(7), value: 1100 }, rise: 500, weeksApart: 5, laterBuilds: 2, laterAllocated: 2 } } },
+      { modality: "bike", oneBuildLost: { tested: 6 } },
+      { modality: "run", oneBuildLost: { tested: 7, measure: "weekly minutes", widestGap: { weeksApart: 3 } } },
+    ]);
+    expect(buildDistribution(skeleton, { ...facts, events: [race, tri] }, phases, closed)
+      .find((leg) => leg.modality === "swim")).toEqual(legs.find((leg) => leg.modality === "swim"));
+    expect(buildDistribution(skeleton, { ...facts, events: [{ ...tri, date: date(3) }, { ...race, date: date(10) }] }, phases, closed)
+      .find((leg) => leg.modality === "swim")).toMatchObject({ oneBuildLost: { tested: 1,
+        lastBuild: { lostWeek: date(2), remainingMinutes: 0, laterBuilds: 0 } } });
+  });
+
+  it("DC-K4: compare a capped ride with the highest explicit weekly ask, not the lower phase endpoint", () => {
+    const phase = { ...head.intents[0]!, from: weeks[0]!.weekStart, until: addDaysToYmd(weeks[3]!.weekStart, -1),
+      longRide: 90, keySessions: { longRide: [null, 150, 90] } };
+    const revision = { ...head, intents: [phase], skeleton: { ...head.skeleton, weeks: [80, 120, 90].map((longRide, i) =>
+      ({ ...weeks[i]!, longRide, minutes: { ...weeks[i]!.minutes, bike: 180 } })) } };
+    const account = seasonAccount({ ...revision, reconciled: [{ weekStart: weeks[1]!.weekStart,
+      modality: "bike", of: "long ride", proposed: 150, used: 120, because: "session limit" }] });
+    expect(account.longRide).toEqual({ week: weeks[1]!.weekStart, asked: 150, reaches: 120, because: "session limit" });
+  });
+
+  it("DC-K4: same peak and total, but losing one build now removes the only week at the estimate", () => {
+    const plan = (bike: number[]) => {
+      const revision = structuredClone(head);
+      const race = weeks[2]!.weekStart;
+      const ride = weeks[6]!.weekStart;
+      revision.facts.maxWeeklyMinutes = 355;
+      revision.facts.events = [{ kind: "run", priority: "A", date: race },
+        { kind: "ride", priority: "B", date: ride }, { kind: "triathlon", name: "All three", priority: "B",
+          goal: true, horizon: true, date: "2026-12-01" }];
+      revision.doses = [{ event: ride, modality: "bike", minimum: { peakWeekMinutes: 140 }, recommended: {},
+        basis: "assumed", why: "Allow time for supporting rides." }];
+      revision.skeleton.weeks = bike.map((minutes, i) => ({
+        ...weeks[i]!, kind: i === 3 ? "recovery" : "build", race: i === 2,
+        minutes: { strength: 0, mobility: 0, hyrox: 0, bike: minutes, run: 300 - minutes, swim: 40 }, total: 340,
+        longRide: i === 5 ? 150 : Math.min(minutes, 80),
+      }));
+      return revision;
+    };
+    const accepted = plan([150, 50, 250, 220, 40, 160]);
+    const brittle = plan([50, 80, 250, 220, 110, 160]);
+    const before = structuredClone(accepted);
+    expect(needsCorrection(prescriptionReview(accepted, accepted))).toBe(false);
+    const review = prescriptionReview(accepted, brittle);
+    expect(needsCorrection(review)).toBe(true);
+    expect(review?.initialGaps).toBeUndefined();
+    expect(review?.newGaps).toEqual([]);
+    const leg = review?.buildDistribution.find((row) => "event" in row && row.event === weeks[6]!.weekStart);
+    expect(leg).toMatchObject({
+      earlier: { weeks: 2, minutes: 130 }, later: { weeks: 2, minutes: 270 },
+      sameTotalEvenSplit: { shiftToEarlierMinutes: 70, minimumMinutesDisplacedAtStatedLimit: 40 }, peakMinutes: 160,
+      withoutBusiestBuild: { lostWeek: weeks[5]!.weekStart, remainingMinutes: 240, peakMinutes: 110 },
+      longestRide: { minutes: 150, supportMinutes: 10, longestRemainingIfLost: 80, sameWeekMinutes: { run: 140, swim: 40 } },
+      estimate: { basis: "assumed", peakWeekMinutes: 140 },
+    });
+    expect(review?.brittle).toContainEqual(expect.objectContaining({
+      modality: "bike", accepted: expect.objectContaining({ peakMinutes: 160, earlier: { weeks: 2, minutes: 200 },
+        withoutBusiestBuild: { lostWeek: weeks[5]!.weekStart, remainingMinutes: 240, peakMinutes: 150 } }),
+    }));
+    expect(review?.buildDistribution.filter((row) => "ongoing" in row).map((row) => row.modality)).toEqual(["swim", "bike", "run"]);
+    const simultaneous = review?.buildDistribution.find((row) => "ongoing" in row && row.modality === "run");
+    expect(simultaneous).toMatchObject({ earlier: { minutes: 470 }, later: { minutes: 330 } });
+    expect(accepted).toEqual(before);
+  });
+
+  it("held out: an isolated swim before a later race is visible without a dose; a stated pause, closure or outside plan is not a lost opportunity", () => {
+    const plan = structuredClone(head);
+    const from = weeks[1]!.weekStart;
+    const until = weeks[4]!.weekStart;
+    plan.facts.events = [{ kind: "swim", goal: true, from, priority: "A", date: until }];
+    plan.skeleton.weeks = [400, 55, 50, 55, 300].map((swim, i) => ({ ...weeks[i]!, kind: "build", race: false,
+      minutes: { ...weeks[i]!.minutes, swim } }));
+    const next = structuredClone(plan);
+    next.skeleton.weeks[1]!.minutes.swim = next.skeleton.weeks[2]!.minutes.swim = 0;
+    const project = () => buildDistribution(next.skeleton, next.facts, next.intents, next.unavailable);
+    expect(project()).toMatchObject([{ allocatedBuilds: 1, peakMinutes: 55, withoutBusiestBuild: { remainingMinutes: 0 } }]);
+    expect(prescriptionReview(plan, next)?.brittle).toHaveLength(1);
+    next.facts.focus = { swim: "pause" };
+    next.facts.focusUntil = { swim: weeks[1]!.weekStart };
+    next.unavailable = [{ modality: "swim", from: weeks[2]!.weekStart, until: addDaysToYmd(weeks[2]!.weekStart, 6) }];
+    expect(project()).toMatchObject([{ earlier: { weeks: 0 }, later: { weeks: 1 } }]);
+    expect(prescriptionReview(plan, next)?.brittle).toBeUndefined();
+    next.facts.externalPrograms = [{ modality: "swim", basis: "stated" }];
+    expect(project()).toEqual([]);
+  });
+
+  it("DC-K4: a ride loses its supporting work even though both peaks and total riding time stay unchanged", () => {
+    const first = structuredClone(head);
+    first.facts.events = [{ kind: "ride", priority: "A", date: weeks[3]!.weekStart }];
+    first.skeleton.weeks = [190, 150, 120].map((bike, index) => ({ ...weeks[index]!, kind: "build", race: false,
+      minutes: { ...weeks[index]!.minutes, bike }, longRide: [100, 120, 90][index] }));
+    const changed = structuredClone(first);
+    changed.skeleton.weeks[1]!.minutes.bike = 120;
+    changed.skeleton.weeks[2]!.minutes.bike = 150;
+    const review = prescriptionReview(first, changed);
+    expect(needsCorrection(review)).toBe(true);
+    expect(review?.buildDistribution[0]).toMatchObject({ peakMinutes: 190,
+      longestRide: { minutes: 120, supportMinutes: 0, longestRemainingIfLost: 100 },
+      withoutBusiestBuild: { lostWeek: weeks[0]!.weekStart, peakMinutes: 150 } });
+    expect(review?.brittle?.[0]?.accepted?.longestRide?.supportMinutes).toBe(30);
+    expect(needsCorrection(prescriptionReview(changed, changed))).toBe(false);
+    expect(needsCorrection(prescriptionReview(first, changed, { strategy: false }))).toBe(false);
+  });
+
+  it("held out: deferring all practice beyond another race is a choice to review, not a requirement to train before a stated start", () => {
+    const first = structuredClone(head);
+    const race = weeks[5]!.weekStart;
+    first.facts.events = [{ kind: "ride", date: race, priority: "A" }, { kind: "swim", date: weeks[9]!.weekStart, priority: "B" }];
+    first.skeleton.weeks = weeks.slice(0, 10).map((week, index) => ({
+      ...week, kind: index < 4 ? "deload" : "build", race: index === 5,
+      minutes: { ...week.minutes, swim: index === 4 ? 40 : index === 6 ? 0 : 60 },
+    }));
+    const next = structuredClone(first);
+    next.skeleton.weeks[4]!.minutes.swim = 0;
+    next.skeleton.weeks[6]!.minutes.swim = 40;
+    const compare = () => prescriptionReview(first, next);
+    expect(compare()?.brittle).toMatchObject([{ modality: "swim", accepted: { earlier: { minutes: 40 }, peakMinutes: 60 } }]);
+    expect(compare()?.buildDistribution.find((leg) => leg.modality === "swim")).toMatchObject({
+      earlier: { minutes: 0 }, peakMinutes: 60, withoutBusiestBuild: { peakMinutes: 60 },
+    });
+    next.facts.events = [next.facts.events[0]!, { ...next.facts.events[1]!, goal: true, from: weeks[6]!.weekStart }];
+    expect(compare()?.brittle).toBeUndefined();
+  });
+
   it("held out: a better cycling peak cannot erase an ongoing triathlon leg after an earlier race", () => {
     const first = structuredClone(head);
     const race = weeks[3]!.weekStart;

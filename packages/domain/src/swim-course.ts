@@ -24,6 +24,8 @@ export interface SwimCourseSection {
 
 export interface SwimCourseWorkout {
   readonly title: string;
+  /** Reviewed calendar estimate, not a calibrated prescription time or a measured result. */
+  readonly elapsed?: { readonly minutes: number; readonly basis: "pace" | "coach" };
   readonly sourcePage?: number;
   readonly reportedDistanceMetres?: number;
   readonly sections: readonly SwimCourseSection[];
@@ -35,6 +37,10 @@ export interface SwimCourse {
   readonly title: string;
   readonly source: { readonly reference: string; readonly edition: string };
   readonly weeks: readonly { readonly workouts: readonly SwimCourseWorkout[] }[];
+  /** When specified, each week's workouts follow its own calendar days, including weeks off. */
+  readonly weekdaysByWeek?: readonly (readonly number[])[];
+  /** For a partial first week, the source week still runs Monday to Sunday. */
+  readonly calendarWeeks?: true;
 }
 
 export interface SwimCourseWorkoutChoice {

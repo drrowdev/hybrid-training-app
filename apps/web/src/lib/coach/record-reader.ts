@@ -5,6 +5,22 @@ import { watchSessionIdOf } from "./watch-match-run";
 
 type Row = Record<string, unknown>;
 
+/** The activity history only includes completed links. A pending rewrite
+ * must also account for moved, started and otherwise protected slots. */
+export async function readCoachCalendar(own: SupabaseClient, userId: string, timezone: string) {
+  const blocks = await own.from("training_blocks").select("id,program_id,program_kind,started_on,status")
+    .eq("user_id", userId).eq("status", "active").is("deleted_at", null);
+  if (blocks.error) throw new Error("Cannot read active programs.", { cause: blocks.error });
+  if (!blocks.data.length) return;
+  const planned = await own.from("planned_sessions").select("id,block_id,week_index,day_index,slot,role,prescription,completed_session_id,skipped_at,planned_at,notes")
+    .eq("user_id", userId).in("block_id", blocks.data.map((block) => block.id));
+  if (planned.error) throw new Error("Cannot read the Coach calendar.", { cause: planned.error });
+  const started = planned.data.some((row) => row.completed_session_id) ? await own.from("sessions").select("id,completed_at").eq("user_id", userId)
+    .is("deleted_at", null).is("completed_at", null) : { data: [], error: null };
+  if (started.error) throw new Error("Cannot read the current workouts.", { cause: started.error });
+  return { profile: { timezone }, training_blocks: blocks.data, planned_sessions: planned.data, sessions: started.data };
+}
+
 /** At most this many rows of a kind are read of the days in question: a limit on what one read holds, and no limit on what an athlete may have. */
 const READ_LIMIT = 400;
 

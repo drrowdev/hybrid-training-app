@@ -9,7 +9,7 @@ import { swimPlanRows } from "./swim-plan-fixtures";
 import type { SwimProfile } from "../settings/swim-profile";
 import { blocksOf, buildingOf, seasonPageOf, type SeasonPageInput } from "./season-page";
 import { applyTell } from "./tell";
-import type { WeekLayout } from "./week-layout";
+import { weekBasisOf, type WeekLayout } from "./week-layout";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 
@@ -93,7 +93,7 @@ describe("the season page", () => {
     weekStart, reasons: [],
     days: { Mon: [], Tue: [{ modality: "swim", title: "Swim", minutes: 45, intensity: "easy", setBy: "swim_plan", held: true }], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "easy", held: true }], Thu: [], Fri: [], Sat: [], Sun: [] },
   });
-  const proposal = (status: StoredWeekProposal["status"], weekStart: string, id = "w1"): StoredWeekProposal => ({ id, createdAt: "2027-01-17T19:10:00Z", status, basis: "b", weekStart, layout: layout(weekStart), warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true });
+  const proposal = (status: StoredWeekProposal["status"], weekStart: string, id = "w1"): StoredWeekProposal => ({ id, createdAt: "2027-01-17T19:10:00Z", status, basis: weekBasisOf(headOf(roadmap.roadmap)), weekStart, layout: layout(weekStart), warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true });
 
   it("is nothing while there is no season", () => {
     expect(seasonPageOf(input({ roadmap: null }))).toBeNull();
@@ -201,6 +201,7 @@ describe("the season page", () => {
     it("is the layout the athlete accepted, else the newest still open, and none that was declined or replaced: varying only the status", () => {
       expect(page({ weekProposals: [] }).thisWeek).toBeNull();
       expect(page({ weekProposals: [proposal("pending", week())] }).thisWeek).not.toBeNull();
+      expect(page({ weekProposals: [{ ...proposal("pending", week()), basis: "old" }] }).thisWeek).toBeNull();
       expect(page({ weekProposals: [proposal("approved", week(), "a"), proposal("pending", week(), "b")] }).thisWeek!.days[1]!.sessions[0]!.title).toBe("Swim");
       for (const status of ["rejected", "superseded", "stale"] as const) expect(page({ weekProposals: [proposal(status, week())] }).thisWeek, status).toBeNull();
     });
@@ -292,6 +293,16 @@ describe("the season page", () => {
       expect(away.map((entry) => entry.remove!.tells)).toEqual([[{ kind: "clear-unavailable", from: "2027-01-24", until: "2027-01-31" }], [{ kind: "clear-unavailable", from: "2027-02-02", until: "2027-02-02", modality: "swim" }]]);
       expect(row(model, "Time", "limit-swim")).toMatchObject({ edit: { kind: "limit", modality: "swim", maxMinutes: 45, days: [] }, remove: { tells: [{ kind: "clear-limit", modality: "swim" }] } });
       expect(row(model, "Time", "limit-bike-SatSun")).toMatchObject({ value: "Cycling up to 90 min on Sat, Sun", remove: { tells: [{ kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }] } });
+    });
+
+    it("distinguishes temporary limits from standing ones in the label and edit and remove actions", () => {
+      const base = { modality: "swim", provenance: "reported", maxMinutes: 60 };
+      const dates = { from: "2027-01-19", until: "2027-01-22" };
+      const model = page({ intake: { ...baseIntake, sessionLimits: [base, { ...base, maxMinutes: 30, ...dates }] } });
+      const limits = rows(model, "Time").filter((entry) => entry.edit?.kind === "limit");
+      expect(new Set(limits.map((limit) => limit.id)).size).toBe(2);
+      expect(limits[1]).toMatchObject({ value: expect.stringMatching(/30.*01-19.*01-22/), edit: dates,
+        remove: { tells: [{ kind: "clear-limit", modality: "swim", ...dates }] } });
     });
 
     it("has the session limits and the days away they told it that have not ended, and none that have", () => {

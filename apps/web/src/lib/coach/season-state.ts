@@ -2,7 +2,7 @@ import { addDaysToYmd } from "../dates";
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { weekChanges } from "./revision-reader";
-import type { PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
+import { validKeySessions, weeklyAllocations, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { isCalendarDay } from "./tell";
 import { seasonOver, weekAheadStart } from "./note-start";
 import { relevantFrom } from "./events";
@@ -69,8 +69,10 @@ export function riseWarnings(now: Revision, options: { before?: Revision; until:
 export function seasonContext(head: Revision, today: string) {
   const fresh = seasonOver(head, today);
   const start = fresh ? weekAheadStart(today) : head.facts.start;
-  const events = (rows: RoadmapFacts["events"]) => fresh ? rows.filter((event) => relevantFrom(event, today) && relevantFrom(event, start)) : rows;
-  return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => fresh ? { ...now, start, events: events(now.events) } : redrawFacts(now, head.facts) };
+  const events = (rows: RoadmapFacts["events"]) => rows.filter((event) => relevantFrom(event, start) && (!fresh || relevantFrom(event, today)));
+  return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => ({
+    ...(fresh ? now : redrawFacts(now, head.facts)), start, events: events(now.events),
+  }) };
 }
 
 export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts => ({
@@ -107,10 +109,11 @@ export function phasesOf(value: unknown): PhaseIntent[] | null {
   for (const phase of value) {
     if (!isRow(phase) || typeof phase["id"] !== "string" || typeof phase["role"] !== "string" || typeof phase["objective"] !== "string") return null;
     if (typeof phase["from"] !== "string" || !isCalendarDay(phase["from"]) || typeof phase["until"] !== "string" || !isCalendarDay(phase["until"])) return null;
+    if (!validKeySessions({ ...phase, from: phase.from, until: phase.until })) return null;
     if (!isRow(phase["targets"]) || !Object.values(phase["targets"]).every((minutes) => typeof minutes === "number" && Number.isFinite(minutes))) return null;
     const checks = commitments.optional().safeParse(phase.commitments);
     const reviews = followUps.optional().safeParse(phase.followUps);
-    if (!checks.success || !reviews.success) return null;
+    if (!checks.success || !reviews.success || !weeklyAllocations.optional().safeParse(phase.weekly).success) return null;
     phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), ...(reviews.data ? { followUps: reviews.data } : {}),
       id: phase["id"].slice(0, MAX_ID_CHARS) } as unknown as PhaseIntent);
   }

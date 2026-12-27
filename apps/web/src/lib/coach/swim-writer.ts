@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { scheduleRequestId } from "../schedule/storage";
+import { parseSwimCourseFile } from "../swim/course-file";
+import { SwimInputError } from "../swim/input-error";
+import { scheduleInputHash, scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf, previewDigestOf, storedPreviewOf, type SwimForm } from "./swim-choice";
 import { swimFactsOfPlan } from "./swim-facts-tell";
@@ -53,13 +55,27 @@ export function courseSwimActions(actions: CourseActions): SwimActions {
 }
 
 /** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
-export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown } } };
+export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown; weekdaysByWeek?: unknown; activeWeeks?: unknown; courseHash?: unknown; calendarWeeks?: unknown } } };
 
-/** Whether an active plan is the one an accepted proposal wrote: the same start, weeks, weekdays (in any order) and the same writer, which is the coach's. */
+/** A weekday union cannot identify a dated plan: the same days can belong to different weeks. */
 export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
   const schedule = row.definition?.schedule;
-  return schedule?.startDate === plan.start && schedule?.weeks === plan.weeks && JSON.stringify([...(Array.isArray(schedule?.weekdays) ? (schedule!.weekdays as number[]) : [])].sort()) === JSON.stringify([...plan.weekdays].sort())
-    && row.definition?.generatorVersion === plan.generator;
+  if (schedule?.startDate !== plan.start || (schedule.activeWeeks ?? schedule.weeks) !== plan.weeks ||
+    row.definition?.generatorVersion !== plan.generator || !Array.isArray(schedule.weekdays) ||
+    [...schedule.weekdays].sort().join() !== [...plan.weekdays].sort().join()) return false;
+  const source = plan.form.courseFile;
+  if (schedule.courseHash !== undefined && (typeof source !== "string" || schedule.courseHash !== scheduleInputHash(source))) return false;
+  try {
+    const course = typeof source === "string" ? parseSwimCourseFile(source) : undefined;
+    if (course?.weeks.some((week) => week.workouts.some((workout) => workout.elapsed)) && !schedule.courseHash) return false;
+    if (schedule.calendarWeeks !== course?.calendarWeeks) return false;
+    const days = course?.weekdaysByWeek;
+    if (!days) return schedule.weekdaysByWeek === undefined;
+    return JSON.stringify(schedule.weekdaysByWeek) === JSON.stringify(plan.weeks === 1 ? [...days, []] : days);
+  } catch (error) {
+    if (error instanceof SwimInputError) return false;
+    throw error;
+  }
 }
 
 const NOT_AVAILABLE = /not available|unavailable/i;
@@ -83,6 +99,26 @@ export function swimPreviewer(actions: Pick<SwimActions, "preview">): (form: Swi
 
 const swimsOf = (plan: StoredSwimPlan): number => plan.preview.weeks.reduce((sum, week) => sum + week.swims.length, 0);
 
+/** Recording a past swim advances the plan revision. Only reuse a preview
+ * if the source plan and every visit being replaced are still identical. */
+export function replacementScope(definition: unknown, workouts: unknown, planId: string, start: string, futureOnly = false) {
+  if (!definition || !Array.isArray(workouts)) return;
+  const visits: [string, string, string, number][] = [];
+  for (const row of workouts) {
+    if (row?.plan_id !== planId) continue;
+    if (typeof row.scheduled_date !== "string") return;
+    if (row.scheduled_date < start) continue;
+    if (futureOnly && row.scheduled_date === start) {
+      if (row.status === "completed" || row.status === "skipped") continue;
+      return;
+    }
+    if (typeof row.id !== "string" || typeof row.slot !== "string" || !Number.isInteger(row.revision) ||
+      row.status !== "scheduled" || row.session_id) return;
+    visits.push([row.id, row.scheduled_date, row.slot, row.revision]);
+  }
+  return scheduleInputHash([definition, visits.sort((a, b) => a[0].localeCompare(b[0]))]);
+}
+
 /**
  * Writes an accepted swimming plan with the swimming module's own actions, so that its generator, its checks and its schedule commit are the ones that write every swimming plan, and row-level security scopes the write. A plan already
  * active from this proposal is found first and is not written again. The module's preview is taken again, and the plan is written only if it is the plan they were shown; one request id belongs to a proposal, so a request made twice is made once.
@@ -91,7 +127,7 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
   return {
     async write({ proposalId, plan }) {
       try {
-        const active = await own.from("swim_plans").select("id, status, ends_on, definition").eq("user_id", userId).eq("status", "active");
+        const active = await own.from("swim_plans").select("id, status, revision, ends_on, definition").eq("user_id", userId).eq("status", "active");
         if (active.error) throw new Error("plans", { cause: active.error });
         const replacing = typeof plan.form["replacePlanId"] === "string" ? plan.form["replacePlanId"] : undefined;
         for (const row of active.data ?? []) {
@@ -100,18 +136,34 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
           return isPlanOf(row as ActiveSwimPlan, plan) ? { status: "exists", swims: swimsOf(plan) } : { status: "changed" };
         }
         // The plan to replace is the one they were shown: still active, and ended on the day it was said to have. One they have paused, finished or taken up again since is theirs, and is not replaced.
+        const form = { ...plan.form };
         if (replacing !== undefined) {
-          const old = (active.data ?? []).find((row) => (row as { id?: unknown }).id === replacing) as { ends_on?: unknown } | undefined;
+          const old = (active.data ?? []).find((row) => row.id === replacing);
           if (!old || old.ends_on !== plan.replaces?.endedOn) return { status: "changed" };
+          const partial = typeof form.courseFile === "string" && parseSwimCourseFile(form.courseFile).calendarWeeks === true;
+          const changed = form.replacePlanRevision !== undefined && String(old.revision) !== form.replacePlanRevision;
+          if (partial || changed) {
+            if (typeof form.replaceScope !== "string" || !Number.isInteger(old.revision) ||
+              (changed && old.revision <= Number(form.replacePlanRevision))) return { status: "changed" };
+            // Finishing the old plan also removes any bookings before the new
+            // course starts. Never absorb a new booking in that gap.
+            const from = today();
+            if (partial && from !== plan.start) return { status: "changed" };
+            const visits = await own.from("swim_workouts").select("id,plan_id,scheduled_date,slot,revision,status,session_id")
+              .eq("user_id", userId).eq("plan_id", replacing).gte("scheduled_date", from);
+            if (visits.error) throw new Error("visits", { cause: visits.error });
+            if (replacementScope(old.definition, visits.data, replacing, from, partial) !== form.replaceScope) return { status: "changed" };
+            form.replacePlanRevision = String(old.revision);
+          }
         }
-        const previewed = await actions.preview(formDataOf(plan.form));
+        const previewed = await actions.preview(formDataOf(form));
         if (!previewed.preview) {
           if (previewed.error && NOT_AVAILABLE.test(previewed.error)) return { status: "off" };
           if (previewed.error && NOT_REPLACEABLE.test(previewed.error)) return { status: "changed" };
           return previewed.guidance || previewed.errorCode === "validation" ? { status: "changed" } : { status: "failed" };
         }
         if (previewDigestOf(storedPreviewOf({ ...previewed.preview, overlaps: previewed.preview.overlaps as never })) !== previewDigestOf(plan.preview)) return { status: "changed" };
-        const created = await actions.create(formDataOf(plan.form, {
+        const created = await actions.create(formDataOf(form, {
           requestId: scheduleRequestId({ kind: "coach-swim", proposalId }), previewId: previewed.preview.id,
           ...(previewed.preview.overlaps.length > 0 ? { acceptOverlap: "on" } : {}),
           ...(plan.form["replacePlanId"] !== undefined ? { acceptReplacement: "on" } : {}),

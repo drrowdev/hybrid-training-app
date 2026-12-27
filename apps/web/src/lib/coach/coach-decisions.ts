@@ -6,6 +6,7 @@ import type { DoneSession } from "./done-before";
 import { sportLabel } from "./focus";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { loadKg } from "./layout-detail";
+import { MAX_SWIM_MINUTES, MINUTES, sessionMax } from "./log-bounds";
 import type { PhaseIntent } from "./roadmap-candidate";
 import type { LayoutSession } from "./week-layout";
 import type { CatalogMovement, PartMovement } from "./session-parts";
@@ -89,6 +90,12 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
 
+/** Check new prescriptions, not historical records, event demands or weekly totals. */
+export function exceedsWorkoutTime(item: Commitment) {
+  const minutes = item.metric === "longRide" ? item.minimum : item.slotMinutes;
+  return minutes !== undefined && minutes > sessionMax(item.modality);
+}
+
 /** A weekly recommendation is a dated proposal, not an accepted workout. */
 export const weeklyAdjustment = z.object({
   summary: words,
@@ -132,8 +139,12 @@ const observation = z.object({
   evidence: response.array().optional(),
 });
 const nextCheck = z.object({ weekStart: date, criterion: words });
-export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional() }).array();
+export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional(), unreviewed: z.literal(true).optional() }).array();
 export type DecisionReview = z.infer<typeof decisionReviews>[number];
+
+/** Changes in dose replace an earlier week's review, not another movement or slot. */
+export const decisionFamily = ({ modality, metric, timing, day, slug, then, trainingDay }: Commitment) =>
+  JSON.stringify([modality, metric, timing, day, slug, then, trainingDay]);
 
 /** Resolve advice against the latest due week, never against a model-supplied
  * result. A missing review must not erase the check from the weekly record. */
@@ -144,8 +155,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   for (const item of history) {
     const row = shared.safeParse(item);
     if (!row.success) continue;
-    const { modality, metric, timing, day, slug, then, trainingDay } = row.data.decision;
-    const key = JSON.stringify([modality, metric, timing, day, slug, then, trainingDay]);
+    const key = decisionFamily(row.data.decision);
     // A new dose replaces the previous week's, but two doses can coexist.
     const current = latest.get(key);
     if (current && current.week > row.data.weekStart) continue;
@@ -179,11 +189,11 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
           ...(next.success && upcoming.includes(next.data.weekStart) && next.data.weekStart > source.weekStart ? { nextCheck: next.data } : {}) }];
       }
     }
-    return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review }] : [];
+    return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review, unreviewed: true }] : [];
   });
 }
 
-export const MEASURE_GUIDANCE = `Full-body work requires lower body, press and pull in each qualifying session; sets is the promised minimum working sets per session, null if unspecified. Day counts are at most seven, one with a fixed day. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const MEASURE_GUIDANCE = `Full-body work requires lower body, press and pull in each qualifying session; sets is the promised minimum working sets per session, null if unspecified. Day counts are at most seven, one with a fixed day. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. A single workout (longRide or slotMinutes) fits up to ${MINUTES.max} minutes, ${MAX_SWIM_MINUTES} for swimming. This is not a weekly limit. Other metrics may specify day (Mon..Sun). Only movement and sequence use slug (required), reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence); their sets apply to that movement. Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. For full-body strength use fullBodyDays for distinct days or fullBodySessions for sessions. Otherwise use trainingDays or sessions. ${MEASURE_GUIDANCE}`;
 export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. ${CHECK_GUIDANCE}`;
 
@@ -236,25 +246,27 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
     const from = item.from && item.from > phase.from ? item.from : phase.from;
     const until = item.until && item.until < phase.until ? item.until : phase.until;
     if (until < from) return false;
-    const overlaps = next.filter((other) => other.from <= until && other.until >= from &&
-      (item.timing === "weekly" || other.until >= until));
-    return !overlaps.length || overlaps.some((candidate) => !candidate.commitments?.some((other) =>
-      other.modality === item.modality && other.metric === item.metric &&
-      (!other.from || other.from <= (candidate.from > from ? candidate.from : from)) &&
-      (!other.until || other.until >= (candidate.until < until ? candidate.until : until)) &&
+    const covers = (other: Commitment) => other.modality === item.modality && other.metric === item.metric &&
       (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0) &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
       other.trainingDay === item.trainingDay && (item.loadKg === undefined || other.loadKg === item.loadKg) &&
       (!item.setPlan || JSON.stringify(item.setPlan) === JSON.stringify(other.setPlan)) &&
       (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
-      (item.restSeconds === undefined || other.restSeconds === item.restSeconds) &&
-      (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until))));
+      (item.restSeconds === undefined || other.restSeconds === item.restSeconds);
+    // Several dated checks can cover one weekly promise, even within a single phase.
+    for (let week = from; week <= until; week = addDaysToYmd(week, 7)) {
+      if (!dueInWeek(item, week, phase.until)) continue;
+      const candidate = next.find((entry) => entry.from <= week && entry.until >= week);
+      if (!candidate?.commitments?.some((other) => dueInWeek(other, week, candidate.until) && covers(other) &&
+        (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until)))) return true;
+    }
+    return false;
   }));
 }
 
 export type DecisionStatus = "fulfilled" | "partial" | "compromised" | "deferred" | "unknown";
 export type DecisionCheck = { decision: Commitment; weekStart: string; status: DecisionStatus; value: number | null; basis: "calculated" | "scheduled" | "logged" | "mixed" };
-export type DecisionSession = { day: Day; modality: Modality; minutes: number; metres?: number;
+export type DecisionSession = { day: Day; modality: Modality; minutes: number; metres?: number; swimTimeUnknown?: true;
   parts?: LayoutSession["parts"]; exercises?: NonNullable<DoneSession["detail"]>["exercises"]; unverifiedStations?: string[]; logged?: boolean };
 
 function result(decision: Commitment, weekStart: string, value: number | null, basis: DecisionCheck["basis"]): DecisionCheck {
@@ -405,7 +417,11 @@ export function decisionSessions<T extends DecisionSession>(decision: Commitment
 }
 
 export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed", catalog: readonly CatalogMovement[] = []) {
-  const mine = decisionSessions(decision, sessions).filter((session) =>
+  const matching = decisionSessions(decision, sessions);
+  if ((decision.metric === "minutes" || decision.slotMinutes) && matching.some((session) => session.swimTimeUnknown)) {
+    return result(decision, weekStart, null, basis);
+  }
+  const mine = matching.filter((session) =>
     !decision.slotMinutes || session.logged || session.minutes >= decision.slotMinutes);
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
@@ -456,6 +472,7 @@ export function scheduledSessions(days: Record<Day, LayoutSession[]>, swims: rea
     const pool = swims.filter((swim) => swim.day === day);
     return days[day].map((session) => ({
       day, modality: session.modality, minutes: session.minutes, parts: session.parts,
+      ...(session.swimTimeUnknown && { swimTimeUnknown: true as const }),
       metres: session.setBy === "swim_plan" ? pool.shift()?.metres ?? session.metres : undefined,
     }));
   });

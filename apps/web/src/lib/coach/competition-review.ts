@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
 import { resultEvidence, resultsOf, type ActivityResult } from "./activity-result";
-import { eventBrief, eventLegs, type TrainingEvent } from "./events";
+import { eventBrief, eventLegs, isOngoingGoal, relevantFrom, type TrainingEvent } from "./events";
 import type { Figure } from "./figure";
 import type { PhaseIntent } from "./roadmap-candidate";
-import { stableId } from "./roadmap-candidate";
+import { stableId, validRaceFocus } from "./roadmap-candidate";
 import { EVENT_SOON_DAYS } from "./week-read";
 import { performanceDecision, RACE_FORMAT, type PerformanceContext } from "./performance";
 
@@ -51,7 +51,7 @@ function splitComparisons(splits: ReturnType<typeof resultEvidence>["splits"]) {
 }
 
 export const sourceOf = (result: ActivityResult) => stableId([result.startedAt, resultEvidence(result)]);
-const goalKey = (event: TrainingEvent) => stableId([event.date, event.kind, event.name, event.target, event.distanceKm, event.goal,
+const goalKey = (event: TrainingEvent) => stableId([isOngoingGoal(event) ? "ongoing" : event.date, event.kind, event.name, event.target, event.distanceKm, event.goal,
   ...(event.triathlon ? [event.triathlon.swimM, event.triathlon.bikeKm, event.triathlon.runKm] : [])]);
 
 const strategy = z.object({ expectation: sentence, premise: sentence, pacing: sentence, nutrition: sentence, taper: sentence });
@@ -111,9 +111,11 @@ export function racesToReview(intake: Record<string, unknown>, events: readonly 
       const evidence = resultEvidence(result);
       const related = events.filter((event) => event.kind !== "general" && event.priority !== "C"
         && eventLegs(event).some((leg) => leg === result.modality));
-      const next = related.find((event) => event.date > today && !event.goal) ?? related.find((event) => event.date > today);
+      const next = related.find((event) => event.date > today && !event.goal)
+        ?? related.find((event) => !isOngoingGoal(event) && event.date > today)
+        ?? related.find((event) => isOngoingGoal(event) && (!event.from || event.from <= today));
       const ref = `race${i}`;
-      const sameDay = related.filter((event) => event.date === result.date);
+      const sameDay = related.filter((event) => !isOngoingGoal(event) && event.date === result.date);
       const prior = sameDay.length === 1 ? plans.find((plan) => plan.key === goalKey(sameDay[0]!)) : undefined;
       const figures: Figure[] = evidence.splits.map((split, n) => ({
         metric: `${ref}Split${n}`, value: split.seconds, unit: "seconds", period: result.date, basis: "stated",
@@ -129,7 +131,8 @@ export function racesToReview(intake: Record<string, unknown>, events: readonly 
       }
       return { ref, recordingId: result.activityId, source: sourceOf(result), ...evidence, comparisons, figures,
         statedTarget: sameDay.length === 1 ? sameDay[0]!.target : undefined, prior,
-        nextEvent: next && { date: next.date, key: goalKey(next), name: next.name, kind: next.kind, target: next.target, distanceKm: next.distanceKm } };
+        nextEvent: next && { ...(isOngoingGoal(next) ? { blockThrough: next.date } : { date: next.date }),
+          key: goalKey(next), name: next.name, kind: next.kind, target: next.target, distanceKm: next.distanceKm } };
     });
 }
 
@@ -142,7 +145,9 @@ const assessment = raceReview.pick({ strength: true, development: true, next: tr
   .extend({ ref: z.string(), decision: performanceDecision });
 const sharedRace = z.object({ ref: z.string(), source: z.string(), title: sentence, date: z.string().date(),
   disposition: performanceDecision.optional(),
-  nextEvent: z.object({ date: z.string().date(), key: z.string() }).optional(), splits: z.array(z.unknown()), prior: racePlan.optional() });
+  nextEvent: z.union([z.object({ date: z.string().date(), key: z.string() }),
+    z.object({ blockThrough: z.string().date(), key: z.string() }).transform(({ blockThrough, key }) => ({ date: blockThrough, key }))]).optional(),
+  splits: z.array(z.unknown()), prior: racePlan.optional() });
 
 export function readRaceReviews(value: unknown, races: unknown, render: (text: string, field: string, limit?: number) => string) {
   const shared = z.array(sharedRace).safeParse(races);
@@ -169,15 +174,22 @@ export function readRaceReviews(value: unknown, races: unknown, render: (text: s
   return reviews;
 }
 
-/** Advice expires with the event or its source. Never use an undone or superseded result. */
+/** Never use an undone or superseded result. */
 export function sourcedReviews(reviews: readonly RaceReview[] | undefined, intake: Record<string, unknown>, today: string) {
   const sources = new Set(resultsOf(intake).filter((result) => result.competition && result.date <= today).map(sourceOf));
   return (reviews ?? []).filter((review) => sources.has(review.source));
 }
 
 export function applicableReviews(reviews: readonly RaceReview[] | undefined, intake: Record<string, unknown>, events: readonly TrainingEvent[], today: string) {
+  // An ongoing goal has no expiry of its own. Bound its advice by the usual
+  // review window, not by a movable block date. Older keys included that date.
   return sourcedReviews(reviews, intake, today).filter((review) => review.goal
-    ? events.some((event) => event.date === review.goal && event.date >= today && event.priority !== "C" && goalKey(event) === review.goalKey)
+    ? events.some((event) => {
+      if (!relevantFrom(event, today) || event.priority === "C") return false;
+      if (!isOngoingGoal(event)) return event.date === review.goal && goalKey(event) === review.goalKey;
+      if ((event.from && event.from > today) || today > addDaysToYmd(review.date, EVENT_SOON_DAYS)) return false;
+      return goalKey(event) === review.goalKey || (event.date === review.goal && goalKey({ ...event, horizon: undefined }) === review.goalKey);
+    })
     : today <= addDaysToYmd(review.date, EVENT_SOON_DAYS));
 }
 
@@ -217,7 +229,7 @@ export function bindRaceFocus(phases: PhaseIntent[], reviews: RacePlanning): boo
   for (const phase of phases) {
     const focus = phase.raceFocus;
     if (focus === undefined) continue;
-    if (!focus || typeof focus.why !== "string" || !focus.why.trim() || focus.why.length > 300) return false;
+    if (!validRaceFocus(focus)) return false;
     const race = reviews.find((entry) => "source" in entry && entry.source === focus.source);
     if (!race || !("decision" in race) || (race.decision !== "act" && !(race.decision === "monitor" && race.answer))) return false;
     phase.raceFocus = { source: focus.source, why: focus.why, ...(race.answer ? { quote: race.answer.quote } : {}) };

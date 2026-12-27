@@ -1,7 +1,7 @@
 import { isISODate } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd } from "../dates";
-import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, fullBodyMetrics, isFrequency, isFullBody, redundantFrequency, redundantMinutes, type Commitment, type DecisionCheck } from "./coach-decisions";
+import { commitment, decisionFields, decisionModalities, decisionsFor, decisionTarget, dueInWeek, exceedsWorkoutTime, fullBodyMetrics, isFrequency, isFullBody, redundantFrequency, redundantMinutes, type Commitment, type DecisionCheck } from "./coach-decisions";
 import { sportLabel } from "./focus";
 import { wireCommitment } from "./commitment-repair";
 import type { PhaseIntent } from "./roadmap-candidate";
@@ -314,6 +314,7 @@ export function strategyErrors(items: readonly Commitment[], weeks: readonly str
   const errors = new Set(missingCoverage(items, end, external, returns).map((gap) => gap.issue));
   for (const item of items) {
     if (!validRange(item, weeks, end)) errors.add("dates");
+    if (exceedsWorkoutTime(item)) errors.add("sessionMinutes");
     if (external.includes(item.modality)) errors.add("external");
     if (JSON.stringify(item).includes("{{")) errors.add("reference");
     if (item.metric === "longestMetres" && item.modality !== "swim") errors.add("distance");

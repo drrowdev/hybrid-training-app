@@ -6,6 +6,10 @@ import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skel
 import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
+import { parseRoadmapState } from "./coach-state";
+import { weekLayoutBrief } from "./week-layout";
+import { weeklyNoteBrief } from "./weekly-note";
+import { scheduleKey, weeklyDifferences } from "./prescription-review";
 import type { Unavailable } from "./limits";
 import { weekChanges } from "./revision-reader";
 import { RECOVERY_MAX_SHARE } from "./plan-audit";
@@ -17,7 +21,7 @@ import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, describeRevision, seasonAccount } from "./season-account";
 import { CONVENTIONAL_RISE, RAIL_RISE, RISE_EVIDENCE, RISE_WARNS_ONLY } from "./rise";
 import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
-import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, writerPhase, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
@@ -153,6 +157,211 @@ describe("a roadmap the coach proposes and code accepts", () => {
   });
 });
 
+describe("Coach-authored key sessions", () => {
+  const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-17", priority: "B", kind: "ride" }],
+    recent: Array.from({ length: 12 }, () => ({ bike: 500, swim: 95 })), swimming: { recentLongestSessionMetres: 1500, poolMetres: 25 } };
+  const first = { ...phase("build", facts.start, "2027-01-24", { bike: 500, swim: 95 }, 135), longestSwimMetres: 1500 };
+  const block = phase("build", "2027-01-25", "2027-02-17", { bike: 500, swim: 95 });
+  const parse = (longRide: unknown, longestSwimMetres: unknown) => parseCandidateReply(JSON.stringify({
+    id: "keys", phases: [first, { ...block, longRide, longestSwimMetres }],
+  }));
+  const plan = (longRide: unknown, longestSwimMetres: unknown) => {
+    const parsed = parse(longRide, longestSwimMetres);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    return parsed.candidate;
+  };
+  const accept = (written: RoadmapCandidate, data = facts) => accepted(acceptCandidate(written, context({}, data))).roadmap;
+  const rides = (roadmap: AcceptedRoadmap) => headOf(roadmap).skeleton.weeks.map((week) => week.longRide);
+  const swims = (roadmap: AcceptedRoadmap) => {
+    const head = headOf(roadmap);
+    return [...longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming).values()];
+  };
+  const carry = (roadmap: AcceptedRoadmap, start: string) => {
+    const restored = parseRoadmapState(JSON.parse(JSON.stringify({ roadmap, tradeoffs: [], assumptions: [] })))!;
+    const next = patchRoadmap(restored.roadmap, { id: start, base: headOf(roadmap).id, at: start, unavailable: [],
+      facts: { ...facts, start, swimming: { ...facts.swimming, recentLongestSessionMetres: 800 }, recent: [...facts.recent, { bike: 0 }] } });
+    if (!next.committed) throw new Error(next.detail.join());
+    return next.roadmap;
+  };
+
+  const revise = (roadmap: AcceptedRoadmap, edit: Partial<PhaseIntent>) => {
+    const head = headOf(roadmap);
+    const candidate = { id: "edit", phases: head.intents.map((phase) => phase.until === block.until ? { ...phase, ...edit } : phase) };
+    const next = reviseRoadmap(roadmap, { id: `edit-${head.id}`, base: head.id, at: head.facts.start,
+      facts: head.facts, unavailable: head.unavailable, candidate });
+    if (!next.committed) throw new Error(next.detail.join());
+    return next.roadmap;
+  };
+
+  it.each([150, 0])("DC-K4: restoring bike time after a %i-minute allocation reapplies the chosen ride, not its clipped result", (cut) => {
+    const chosen = plan([205, 280, 250, 420], 2300);
+    const allocation = (minutes: number) => [{ modality: "bike" as const, minutes: [500, 500, minutes, 500] }];
+    const original = accept(chosen);
+    const limited = revise(original, { weekly: allocation(cut) });
+    expect(rides(limited)).toEqual([135, 205, 280, cut || undefined, 420]);
+    const unrelated = revise(limited, { targets: { ...block.targets, swim: 100 } });
+    expect(rides(unrelated)).toEqual(rides(limited));
+    if (cut > 0) expect(headOf(unrelated).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-08", of: "long ride", proposed: 250, used: cut,
+    }));
+    const restored = revise(unrelated, { weekly: allocation(480) });
+    expect(rides(restored)).toEqual([135, 205, 280, 250, 420]);
+    expect(rides(limited)).toEqual([135, 205, 280, cut || undefined, 420]);
+    const partial = revise(limited, { weekly: allocation(210) });
+    expect(headOf(partial).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-08", of: "long ride", proposed: 250, used: 210,
+    }));
+    const zero = revise(limited, { keySessions: { longRide: [205, 280, 0, 420] } });
+    expect(rides(revise(zero, { weekly: allocation(480) }))).toEqual([135, 205, 280, 0, 420]);
+    const afterRoll = carry(limited, block.from);
+    expect(rides(afterRoll)).toEqual([205, 280, cut || undefined, 420]);
+    expect(rides(revise(afterRoll, { weekly: allocation(480) }))).toEqual([205, 280, 250, 420]);
+  });
+
+  it("DC-K4: the scalar endpoint is a choice, but an unrelated ride projection stays as accepted", () => {
+    const original = accept(plan(420, 2300));
+    const limited = revise(original, { targets: { ...block.targets, bike: 280 } });
+    expect(rides(limited).at(-1)).toBe(280);
+    const restored = revise(limited, { targets: { ...block.targets, bike: 500 } });
+    expect(rides(restored).at(-1)).toBe(420);
+    expect(rides(restored)[1]).toBe(rides(original)[1]);
+  });
+
+  it.each([0, 150])("DC-K4: a deliberate allocation edit restores a projected ride after a %i-minute week", (cut) => {
+    const allocation = (minutes: number) => [{ modality: "bike" as const, minutes: [500, 500, minutes, 500] }];
+    const original = accept(plan(420, 2300));
+    const limited = revise(original, { weekly: allocation(cut) });
+    const afterRoll = carry(limited, block.from);
+    expect(rides(afterRoll)).toEqual([205, 280, cut || undefined, 420]);
+    const restored = revise(afterRoll, { weekly: allocation(480) });
+    expect(rides(restored)).toEqual([205, 280, 350, 420]);
+    expect(headOf(restored).reconciled.filter((entry) => entry.of === "long ride")).toEqual([]);
+  });
+
+  it("DC-K4: editing the ride endpoint before or after a roll uses the same dated origin, not the remaining bike time", () => {
+    const initial = plan(420, 2300);
+    initial.phases[0]!.targets.bike = 530;
+    initial.phases[1]!.targets.bike = 530;
+    const original = accept(initial);
+    const expected = [190, 250, 305, 360];
+    const early = revise(original, { longRide: 360 });
+    expect(rides(early)).toEqual([135, ...expected]);
+    const atBoundary = carry(original, block.from);
+    expect(rides(revise(atBoundary, { longRide: 360 }))).toEqual(expected);
+    const middle = carry(atBoundary, "2027-02-01");
+    expect(rides(revise(middle, { longRide: 360 }))).toEqual(expected.slice(1));
+    expect(rides(revise(carry(original, "2027-02-08"), { longRide: 360 }))).toEqual(expected.slice(2));
+    expect(rides(revise(carry(early, "2027-02-01"), { longRide: 420 }))).toEqual([280, 350, 420]);
+    expect(rides(original)).toEqual([135, 205, 280, 350, 420]);
+  });
+
+  it("held out: an untrusted origin cannot replace the accepted anchor or enter the writer's phase", () => {
+    const spoof = { from: "2026-12-07", minutes: 695 };
+    const initial = plan(420, 2300);
+    initial.phases[1]!.rideOrigin = spoof;
+    const parsed = parseCandidateReply(JSON.stringify(initial));
+    if (!("candidate" in parsed)) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.phases[1]).not.toHaveProperty("rideOrigin");
+    const original = accept(initial);
+    expect(headOf(original).intents[1]).not.toHaveProperty("rideOrigin");
+    const middle = carry(original, "2027-02-01");
+    const edit = revise(middle, { longRide: 360, rideOrigin: spoof, keySessions: { longRide: [null, 0, 360] } });
+    expect(rides(edit)).toEqual([250, 0, 360]);
+    expect(writerPhase(headOf(edit).intents[0]!)).not.toHaveProperty("rideOrigin");
+    expect(rides(revise(edit, { longRide: 300, keySessions: undefined }))).toEqual([220, 260, 300]);
+  });
+
+  it("held out: when no prior phase sets a ride, the original room still anchors later edits", () => {
+    const initial = plan(420, 2300);
+    delete initial.phases[0]!.longRide;
+    initial.phases[1]!.weekly = [{ modality: "bike", minutes: [200, 480, 480, 500] }];
+    const original = accept(initial);
+    const editedBefore = revise(original, { longRide: 300 });
+    expect(rides(editedBefore)).toEqual([undefined, 180, 220, 260, 300]);
+    expect(rides(revise(carry(original, "2027-02-01"), { longRide: 300 }))).toEqual([220, 260, 300]);
+  });
+
+  it("DC-K4: a 135 to 420 minute endpoint uses one fixed origin; legacy accepted rides are not recalculated", () => {
+    const original = accept(plan(420, 2300));
+    expect(rides(original)).toEqual([135, 205, 280, 350, 420]);
+    const legacy = structuredClone(original);
+    const previous = [135, 205, 315, 395, 420];
+    for (const skeleton of [headOf(legacy).skeleton, headOf(legacy).plain]) {
+      skeleton.weeks.forEach((week, i) => { week.longRide = previous[i]!; });
+    }
+    const carried = carry(legacy, "2027-02-01");
+    expect(rides(carried)).toEqual([315, 395, 420]);
+    const head = headOf(carried);
+    const edited = reviseRoadmap(carried, { id: "wording", base: head.id, at: head.facts.start, facts: head.facts, unavailable: [],
+      candidate: { id: "wording", phases: head.intents.map((intent) => ({ ...intent, objective: "Keep riding." })) } });
+    if (!edited.committed) throw new Error(edited.detail.join());
+    expect(rides(edited.roadmap)).toEqual([315, 395, 420]);
+    expect(rides(legacy)).toEqual(previous);
+  });
+
+  it("DC-K4: matched totals and endpoints can carry distinct rides and swims through review, reload and a partial phase", () => {
+    const scalar = accept(plan(420, 2300));
+    const wave = accept(plan([260, 0, null, 420], [1800, 0, null, 2300]));
+    const [before, after] = [headOf(scalar), headOf(wave)];
+    expect(before.skeleton.weeks.map((week) => week.minutes)).toEqual(after.skeleton.weeks.map((week) => week.minutes));
+    expect(rides(wave)).toEqual([135, 260, 0, 350, 420]);
+    expect(swims(wave)).toEqual([1500, 1800, 0, 2100, 2300]);
+    expect(scheduleKey(before)).not.toBe(scheduleKey(after));
+    const differences = weeklyDifferences(before, after, weekChanges(before.skeleton, after.skeleton, facts.start));
+    expect(differences.map((row) => row.weekStart)).toEqual(["2027-01-25", "2027-02-01"]);
+    const next = carry(carry(wave, "2027-01-25"), "2027-02-01");
+    expect(rides(next)).toEqual([0, 350, 420]);
+    expect(swims(next)).toEqual([0, 2100, 2300]);
+    const head = headOf(next);
+    const weekStart = head.facts.start;
+    const weekly = weekLayoutBrief({ head, weekStart, today: weekStart, sessionLimits: [], unavailable: [] });
+    const explicit = { longRideMinutes: 0, longRideBasis: "coach", longestSwimMetres: 0, longestSwimBasis: "coach" };
+    const projected = { longRideMinutes: 350, longRideBasis: "projection", longestSwimMetres: 2100, longestSwimBasis: "projection" };
+    expect(weekly.training).toMatchObject({ week: { plan: explicit, ahead: [projected, { longRideMinutes: 420, longestSwimMetres: 2300 }] } });
+    const note = weeklyNoteBrief({ before: after, head, lived: { weeks: [], plannedTotal: 0, livedTotal: 0, asOf: weekStart } });
+    expect(note.training).toMatchObject({ weekly: { ahead: [explicit, projected, { longRideMinutes: 420 }] } });
+    const brief = roadmapBrief({ today: weekStart, facts: head.facts, weeklyTime: { minutes: 600, stated: false },
+      sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, acceptedWeeks: head.skeleton,
+      revising: { current: head.intents, lived: null } });
+    expect(brief.training).toMatchObject({ roadmap: { revising: { current: [
+      { longRide: [0, null, 420], longestSwimMetres: [0, null, 2300] },
+    ], acceptedWeeks: [{ longRide: 0, longestSwimMetres: 0 }, { longRide: 350, longestSwimMetres: 2100 }, {}] } } });
+  });
+
+  it("held out: exact odd durations, pool rounding and a stated ride limit affect only the relevant dates", () => {
+    const written = plan([223, 650, 98, 280], [1641, 1050, 1700, 2300]);
+    const limited = accept(written, { ...facts, maxLongRideMinutes: 310 });
+    expect(rides(limited)).toEqual([135, 223, 310, 98, 280]);
+    expect(swims(limited)).toEqual([1500, 1650, 1050, 1700, 2300]);
+    expect(headOf(limited).reconciled).toContainEqual(expect.objectContaining({
+      weekStart: "2027-02-01", of: "long ride", proposed: 650, used: 310, because: "session limit",
+    }));
+    expect(rides(accept(written))).toEqual([135, 223, 500, 98, 280]);
+    const layout = weekLayoutBrief({ head: headOf(limited), weekStart: block.from, today: block.from, sessionLimits: [], unavailable: [] });
+    expect(layout.training).toMatchObject({ week: { plan: { longRideBasis: "coach", longestSwimBasis: "adjusted" },
+      ahead: expect.arrayContaining([expect.objectContaining({ longRideMinutes: 310, longRideBasis: "adjusted" })]) } });
+  });
+
+  it("DC-K4: rejects malformed weeks and assignments to outside programmes without losing legacy scalar endpoints", () => {
+    for (const invalid of [[], [120, 140, 160, null], [null, -1, 90, 120], [15.5, 2, 3, 4], [10, "20", 30, 40]]) {
+      expect(parse(invalid, 2000)).toHaveProperty("errors");
+      expect(parse(420, invalid)).toHaveProperty("errors");
+    }
+    expect(parse([721, 120, 140, 200], 2000)).toHaveProperty("errors");
+    expect(parse(420, [50001, 1200, 1400, 2000])).toHaveProperty("errors");
+    expect(checkCandidate(plan([120, 140, 200], 2000), facts)).not.toEqual([]);
+    expect(checkCandidate(plan(420, [1200, 1400, 2000]), facts)).not.toEqual([]);
+    const assigned = plan([720, 0, null, 420], [1200, 0, null, 2000]);
+    expect(checkCandidate(assigned, facts)).toEqual([]);
+    for (const modality of ["swim", "bike"] as const) {
+      const protectedPlan = structuredClone(assigned);
+      for (const phase of protectedPlan.phases) delete phase.targets[modality];
+      expect(checkCandidate(protectedPlan, { ...facts, externalPrograms: [{ modality, basis: "stated" }] })).toContainEqual(
+        expect.stringMatching(/^Phase 2 gives .*assigned elsewhere/));
+    }
+  });
+});
+
 describe("season swim workout-distance progression", () => {
   const phases = [
     { ...phase("build", "2027-01-18", "2027-02-07", { swim: 80 }), longestSwimMetres: 2000 },
@@ -255,6 +464,63 @@ describe("what the season reaches against what the coach asked and what the even
     const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }]);
     for (const week of half.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
   });
+  it("DC-K4/R3: checks individual workout length without capping weekly totals or event duration", () => {
+    const first = candidate();
+    const phase = first.phases[0]!;
+    phase.targets.bike = 900;
+    phase.longRide = 720;
+    const facts = { ...FACTS, maxWeeklyMinutes: 1500, maxLongRideMinutes: 720 };
+    expect(checkCandidate(first, facts)).toEqual([]);
+    expect(reconcileCandidate(first, facts).skeleton.weeks[1]).toMatchObject({ minutes: { bike: 900 }, longRide: 720 });
+    expect(checkCandidate({ ...first, phases: [{ ...phase, longRide: 721 }, ...first.phases.slice(1)] }, facts)).not.toEqual([]);
+    phase.commitments = [{ modality: "run", metric: "sessions", minimum: 1, timing: "weekly", slotMinutes: 721,
+      why: "Trail event.", expected: "Practice pacing.", review: "Check effort." }];
+    expect(checkCandidate(first, facts)).not.toEqual([]);
+    phase.commitments[0]!.slotMinutes = 643;
+    expect(checkCandidate(first, facts)).toEqual([]);
+  });
+
+  it("DC-R3: explicit weekly mobility can prescribe exercises without inventing an existing class", () => {
+    const plan = candidate();
+    const facts = { ...FACTS, classes: 0, held: {} };
+    plan.phases[0]!.targets.mobility = 25;
+    expect(reconcileCandidate(plan, facts).skeleton.weeks[1]!.minutes.mobility).toBe(0);
+    plan.phases[0]!.weekly = [{ modality: "mobility", minutes: [15, 25] }];
+    expect(checkCandidate(plan, facts)).toEqual([]);
+    for (const target of [undefined, 25]) {
+      if (target !== undefined) plan.phases[1]!.targets.mobility = target;
+      const result = reconcileCandidate(plan, facts);
+      expect(result.skeleton.weeks.slice(0, 4).map((week) => week.minutes.mobility)).toEqual([15, 25, 25, 25]);
+    }
+  });
+
+  it.each([0, 20])("DC-K4: cancelling a class releases only the booking, retaining %i minutes of prescribed mobility", (extra) => {
+    const start = "2027-01-18";
+    const facts: RoadmapFacts = { start, recent: RECENT, classes: 75, held: { mobility: 75 }, maxWeeklyMinutes: 330,
+      events: [{ kind: "ride", priority: "A", date: "2027-02-14" }] };
+    const targets = { strength: 80, bike: 150, run: 50, swim: 0, hyrox: 0, mobility: 75 + extra };
+    const plan = phase("build", start, "2027-02-14", targets);
+    plan.protect = ["mobility"];
+    if (extra) plan.weekly = [{ modality: "mobility", minutes: Array(4).fill(75 + extra) }];
+    const first = accepted(acceptCandidate({ id: "classes", phases: [plan] }, context({ statedWeeklyMinutes: 330 }, facts))).roadmap;
+    const before = headOf(first).skeleton.weeks;
+    expect(before.map((week) => week.minutes.mobility)).toEqual(Array(4).fill(75 + extra));
+    const change = { id: "cancel", base: "r1", at: start, facts: { ...facts, classes: 0, held: {} }, unavailable: [], statedWeeklyMinutes: 330 };
+    for (const offset of [0, 1]) {
+      const result = patchRoadmap(first, { ...change, facts: { ...change.facts, start: before[offset]!.weekStart } });
+      if (!result.committed) throw new Error(result.detail.join());
+      const next = headOf(result.roadmap);
+      expect(next.skeleton.weeks.map((week) => week.minutes)).toEqual(before.slice(offset).map((week) =>
+        ({ ...week.minutes, mobility: week.minutes.mobility - 75 })));
+      expect(next.reconciled.some((row) => row.because === "class schedule")).toBe(true);
+      const later = next.intents.map((entry) => ({ ...entry, targets: { ...entry.targets, bike: 170 } }));
+      const revised = reviseRoadmap(result.roadmap, { ...change, id: "more-bike", base: next.id, facts: next.facts,
+        candidate: { id: "new", phases: later } });
+      if (!revised.committed) throw new Error(revised.detail.join());
+      expect(headOf(revised.roadmap).skeleton.weeks.at(-1)?.minutes).toMatchObject({ bike: 170, mobility: extra });
+    }
+  });
+
   it("DC-K4: a concentrated ride warns without cutting the target; an explicit limit still applies", () => {
     const start = "2027-01-18";
     const facts: RoadmapFacts = { start, recent: RECENT, events: [{ kind: "ride", priority: "A", date: "2027-02-14" }] };
@@ -268,8 +534,14 @@ describe("what the season reaches against what the coach asked and what the even
     expect(limited.reconciled.at(-1)).toMatchObject({ proposed: 90, used: 85, because: "session limit" });
     const heldOut = plan(175, 160, { longRideShare: 0.8 }).skeleton;
     expect(heldOut.weeks.at(-1)?.longRide).toBe(160);
-    const reduced = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-08" }]);
-    expect(reduced.weeks.at(-1)?.longRide).toBe(150);
+    const partial = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-08" }]);
+    expect(partial).toEqual(heldOut);
+    const closed = withAbsences(heldOut, [{ modality: "bike", from: "2027-02-08", until: "2027-02-14" }]);
+    expect(closed.weeks.at(-1)?.longRide).toBeUndefined();
+    expect(closed.weeks.at(-1)?.minutes.bike).toBe(0);
+    const midweek = structuredClone(heldOut);
+    midweek.phases.at(-1)!.endDate = "2027-02-10";
+    expect(withAbsences(midweek, [{ from: "2027-02-08", until: "2027-02-10" }]).weeks.at(-1)?.total).toBe(0);
   });
   it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
     const own = seasonAccount(headOf(startFromCandidateOrBaseline(undefined, context()).roadmap));
@@ -619,6 +891,21 @@ describe("a change the athlete tells the coach is the next revision, and the ear
     expect(tiny.committed).toBe(false);
     if (!tiny.committed) { expect(tiny.reason).toBe("failed"); expect(tiny.detail.join(" ")).toMatch(/audit\/over_stated_time: Week 2026-11-30 is 75 min, the athlete said they have 30/); }
     expect(first.revisions).toHaveLength(1);
+  });
+
+  it("DC-K4: freeing time does not silently raise a reduced plan, but an explicit new proposal can", () => {
+    const first = start();
+    const limited = committed(patchRoadmap(first, change("less", "r1", {
+      facts: { ...FACTS, maxWeeklyMinutes: 340 }, statedWeeklyMinutes: 340,
+    })));
+    const moreTime = committed(patchRoadmap(limited, change("more", "r2")));
+    expect(peak(moreTime, (week) => week.total)).toBeLessThanOrEqual(340);
+    const proposed = candidate();
+    proposed.phases = proposed.phases.map((phase) => phase.role === "build"
+      ? { ...phase, targets: { ...phase.targets, bike: (phase.targets.bike ?? 0) + 30 } } : phase);
+    const approved = committed(reviseRoadmap(moreTime, { ...change("approved", "r3"), candidate: proposed }));
+    expect(peak(approved, (week) => week.total)).toBeGreaterThan(340);
+    expect(peak(moreTime, (week) => week.total)).toBeLessThanOrEqual(340);
   });
 
   it("does not patch a change of what the plan is for: an event added, moved or removed, or a start before the plan began, needs the coach to propose the season again, and says what changed", () => {
@@ -990,16 +1277,21 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(under.until).toBe(before.revisions[0]!.intents.find((entry) => entry.from <= weekStartOf(6) && weekStartOf(6) <= entry.until)!.until);
   });
 
-  it("gives the weeks back as they were when the athlete lived the plan, at any point of the season", () => {
+  it("DC-K4: preserves every accepted date, including long rides, when carried from anywhere in the season", () => {
     const original = first();
     for (const count of [1, 2, 3, 5, 8, 12, 16, 22, 28]) {
       const head = headOf(taken(rebase(original, after(original, count))));
       const was = headOf(original).skeleton.weeks.slice(count);
       expect(head.skeleton.weeks.map((week) => week.weekStart), `after ${count} weeks`).toEqual(was.map((week) => week.weekStart));
-      for (const [index, week] of head.skeleton.weeks.entries()) {
-        for (const key of MODALITIES) expect(Math.abs(week.minutes[key] - was[index]!.minutes[key]), `${key} in ${week.weekStart} after ${count} weeks`).toBeLessThanOrEqual(15);
-      }
+      expect(weekChanges(headOf(original).skeleton, head.skeleton, head.facts.start)).toEqual([]);
     }
+  });
+
+  it("DC-K4: a missing accepted week cannot be filled from the last observation", () => {
+    const original = first();
+    const facts = after(original, 3);
+    headOf(original).skeleton.weeks.splice(4, 1);
+    expect(rebase(original, facts)).toMatchObject({ committed: false, reason: "needs-candidate" });
   });
 
   it("is what a revision that changes nothing gives too: the same weeks, whether the athlete lived the plan or fell short of it, and a change to one phase moves only the weeks it touches", () => {
@@ -1023,7 +1315,7 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     }
   });
 
-  it("works the weeks ahead of a revision from the week the athlete last lived, and not from their typical week", () => {
+  it("DC-K4: a revision that changes nothing keeps the accepted weeks rather than interpolating from actuals", () => {
     const original = first();
     const facts = after(original, 7, (index) => (index === 6 ? 0.2 : 1));
     const phases = phasesFrom(headOf(original).intents, facts.start);
@@ -1032,7 +1324,10 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(totals(true)).not.toEqual(totals(false));
     const revised = reviseRoadmap(original, { id: "level", base: "r1", at: facts.start, facts, unavailable: [], candidate: { id: "level", phases } });
     if (!revised.committed) throw new Error(revised.detail.join("; "));
-    expect(headOf(revised.roadmap).skeleton.weeks.map((week) => week.total)).toEqual(totals(true));
+    const now = headOf(revised.roadmap);
+    expect(now.facts.level).toEqual(facts.recent.at(-1));
+    expect(now.skeleton.weeks.map((week) => week.total)).not.toEqual(totals(true));
+    expect(weekChanges(headOf(original).skeleton, now.skeleton, facts.start)).toEqual([]);
   });
 
   it("keeps the week a roadmap that was carried on works from when a change is patched in, so that a change that moves no week moves none", () => {
@@ -1055,7 +1350,7 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     const head = headOf(taken(rebase(original, after(original, 7, more))));
     const was = new Map(headOf(original).plain.weeks.map((week) => [week.weekStart, week]));
     for (const week of head.plain.weeks) for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(was.get(week.weekStart)!.minutes[key]);
-    expect(head.reconciled.some((entry) => entry.because === "accepted plan")).toBe(true);
+    expect(weekChanges(headOf(original).skeleton, head.skeleton, head.facts.start)).toEqual([]);
     // What is accepted afterwards, by a proposal that raises them, is the plan to be kept.
     const phases = phasesFrom(headOf(original).intents, after(original, 7, more).start).map((phase) => ({ ...phase, targets: Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, Math.round(value! * 1.3)])) }));
     const raised = reviseRoadmap(original, { id: "more", base: "r1", at: after(original, 7, more).start, facts: after(original, 7, more), unavailable: [], candidate: { id: "more", phases } });
@@ -1063,17 +1358,15 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(headOf(raised.roadmap).skeleton.weeks.some((week) => week.total > was.get(week.weekStart)!.total)).toBe(true);
   });
 
-  it("climbs back from where the athlete was after weeks lived light, and never above what the plan was going to ask", () => {
+  it("DC-K4: carries light weeks as evidence without altering the remaining prescription", () => {
     const original = first();
     const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);
     const head = headOf(taken(rebase(original, after(original, 7, light))));
     const was = headOf(original).skeleton.weeks.slice(7);
-    expect(head.skeleton.weeks[0]!.total).toBeLessThan(was[0]!.total);
-    for (const [index, week] of head.skeleton.weeks.entries()) {
-      for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(was[index]!.minutes[key] + 5);
-    }
+    expect(head.skeleton.weeks.map((week) => week.minutes)).toEqual(was.map((week) => week.minutes));
+    expect(head.facts.recent).toEqual(after(original, 7, light).recent);
     expect(head.skeleton.weeks.at(-1)!.race).toBe(true);
-    expect(head.drift.bike).toBeLessThanOrEqual(0);
+    expect(head.drift).toEqual(zeroDrift);
   });
 
   it("is committed once however often it arrives, refused against an older revision, and plain data", () => {
@@ -1237,25 +1530,19 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(rebase(original, { ...facts, start: "2026-12-23" })).toMatchObject({ committed: false, reason: "needs-candidate" });
   });
 
-  it("returns from weeks the athlete did not train and does not cut the season to nothing, however long they were off", () => {
+  it("DC-K4: even long interruptions cannot trigger a cut or automatic catch-up", () => {
     const original = first();
-    const typical = (head: ReturnType<typeof headOf>) => head.skeleton.weeks[0]!.total;
-    const firstWeeks: number[] = [];
     // The two weeks lived as planned stand for the weeks the athlete trained; every week after them is a week of nothing.
     for (const off of [2, 3, 4, 8, 12]) {
       const facts = after(original, 2 + off, (index) => (index < 2 ? 1 : 0));
       const head = headOf(taken(rebase(original, facts)));
       expect(head.skeleton.weeks.every((week) => week.total > 0), `${off} weeks off`).toBe(true);
-      expect(head.skeleton.weeks[1]!.total, `${off} weeks off`).toBeGreaterThanOrEqual(typical(head));
+      expect(weekChanges(headOf(original).skeleton, head.skeleton, facts.start), `${off} weeks off`).toEqual([]);
       expect(head.facts.recent.slice(-off).every((week) => MODALITIES.every((key) => week[key] === 0)), `${off} weeks off`).toBe(true);
-      firstWeeks.push(typical(head));
     }
-    // The longer they were off, the lower the week they return from; and a week of the plan is never above what the plan asked.
-    expect(firstWeeks[0]!).toBeGreaterThan(firstWeeks[2]!);
-    expect(firstWeeks[2]!).toBeGreaterThan(firstWeeks[4]!);
   });
 
-  it("is the weeks the athlete lived that the roadmap and the coach read as they were, and the weeks ahead start from the week they return from", () => {
+  it("retains actuals and an assumed return reference for warnings, not as the prescription", () => {
     const original = first();
     const facts = after(original, 7, (index) => (index < 4 ? 1 : 0));
     const head = headOf(taken(rebase(original, facts)));
@@ -1311,6 +1598,152 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
   });
 });
 
+describe("within-phase allocations", () => {
+  const start = "2027-01-18";
+  const end = "2027-02-10";
+  const facts: RoadmapFacts = { start, events: [{ date: end, kind: "ride", priority: "B" }],
+    recent: Array.from({ length: 12 }, () => ({ bike: 170, run: 80, swim: 35 })),
+    swimming: { recentLongestSessionMetres: 1517, poolMetres: 25 } };
+  const block = { ...phase("build", start, end, { bike: 325, run: 100, swim: 45 }, 180), longestSwimMetres: 2100 };
+  const reply = (bike: unknown, run: unknown = 100) => parseCandidateReply(JSON.stringify({
+    phases: [{ ...block, targets: { ...block.targets, bike, run } }],
+  }));
+  const proposal = (bike: unknown, run?: unknown) => {
+    const parsed = reply(bike, run);
+    if (!("candidate" in parsed)) throw new Error(parsed.errors.join("; "));
+    return parsed.candidate;
+  };
+  const weeks = (plan: RoadmapCandidate) => headOf(accepted(acceptCandidate(plan, context({}, facts))).roadmap).skeleton.weeks;
+
+  it("DC-K4: earlier results need no phase or dose, but a race on the first day still counts", () => {
+    const past = { date: "2027-01-17", priority: "A" as const, kind: "run" as const };
+    const today = { ...past, date: start };
+    const mixed = { ...facts, events: [past, today, ...facts.events] };
+    const plan = proposal(250);
+    expect(checkCandidate(plan, mixed)).toEqual([]);
+    expect(reconcileCandidate(plan, mixed).skeleton.weeks[0]?.race).toBe(true);
+    const doses = [past, today].map(({ date }) => ({ event: date, modality: "run", basis: "assumed", minimum: {}, recommended: {}, why: "Race practice." }));
+    expect(readDoses(doses, mixed).doses.map((dose) => dose.event)).toEqual([start]);
+    expect(checkCandidate(plan, { ...facts, events: [past] })).not.toEqual([]);
+  });
+
+  it("DC-K4: a nonlinear shape with a mid-phase rest and an exact duration changes only the specified weeks", () => {
+    const ordinary = weeks(proposal(325));
+    const varied = weeks(proposal([237, null, 0, 325]));
+    expect(varied.map((week) => week.minutes.bike)).toEqual([237, ordinary[1]!.minutes.bike, 0, 325]);
+    expect(varied[2]!.longRide).toBeUndefined();
+    expect(varied.map((week) => week.minutes.run)).toEqual(ordinary.map((week) => week.minutes.run));
+    expect(varied.map((week) => week.total)).toEqual(varied.map((week) => Object.values(week.minutes).reduce((a, b) => a + b)));
+  });
+
+  it("held out: a swim wave can omit a week without leaving a positive swim distance or changing another sport", () => {
+    const written = parseCandidateReply(JSON.stringify({ phases: [{ ...block, targets: {
+      ...block.targets, swim: [45, 0, 60, 45],
+    } }] }));
+    if (!("candidate" in written)) throw new Error(written.errors.join());
+    const varied = weeks(written.candidate);
+    expect(varied.map((week) => week.minutes.swim)).toEqual([45, 0, 60, 45]);
+    expect(longestSwimByWeek(written.candidate.phases, varied, facts.swimming).get("2027-01-25")).toBe(0);
+    expect(varied.map((week) => week.minutes.bike)).toEqual(weeks(proposal(325)).map((week) => week.minutes.bike));
+  });
+
+  it("DC-K4: a saved wave keeps its dates, rides and pool distances over repeated rolls despite changed observations", () => {
+    const wave = proposal([255, 290, 215, 325], [90, 0, 105, 100]);
+    let roadmap = accepted(acceptCandidate(wave, context({}, facts))).roadmap;
+    const original = headOf(roadmap);
+    const swims = (head: typeof original) => [...longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming).values()];
+    const intended = swims(original);
+    for (const count of [1, 2, 3]) {
+      const restored = parseRoadmapState(JSON.parse(JSON.stringify({ roadmap, tradeoffs: [], assumptions: [] })))!;
+      const day = addDaysISO(start, count * 7);
+      const next = patchRoadmap(restored.roadmap, { id: `roll-${count}`, base: headOf(roadmap).id, at: day,
+        facts: { ...facts, start: day, recent: [...facts.recent, { run: 150, bike: 0, swim: 0 }],
+          swimming: { ...facts.swimming, recentLongestSessionMetres: 750 } }, unavailable: [] });
+      if (!next.committed) throw new Error(next.detail.join("; "));
+      roadmap = next.roadmap;
+      const now = headOf(roadmap);
+      expect(weekChanges(original.skeleton, now.skeleton, day)).toEqual([]);
+      expect(now.intents[0]?.weekly?.[0]?.minutes).toEqual([255, 290, 215, 325].slice(count));
+      expect(swims(now)).toEqual(intended.slice(count));
+      const brief = roadmapBrief({ today: day, facts: now.facts, weeklyTime: { minutes: 480, stated: false },
+        sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, revising: { current: now.intents, lived: null } });
+      expect(brief.training).toMatchObject({ roadmap: { revising: { current: [{ targets: { bike: [255, 290, 215, 325].slice(count) } }] } } });
+    }
+    expect(original.intents[0]?.weekly?.[0]?.minutes).toEqual([255, 290, 215, 325]);
+  });
+
+  it("held out: explicit minutes do not override a pause, a stated time limit, a closure or external ownership", () => {
+    const wave = proposal([233, 190, 295, 325], [50, 75, 120, 100]);
+    const constrained: RoadmapFacts = { ...facts, maxWeeklyMinutes: 280, maxLongRideMinutes: 105, focus: { run: "pause" }, focusUntil: { run: start } };
+    const unavailable = [{ modality: "bike" as const, from: "2027-02-01", until: "2027-02-07" }];
+    const head = headOf(accepted(acceptCandidate(wave, context({ unavailable, statedWeeklyMinutes: 280 }, constrained))).roadmap);
+    expect(head.skeleton.weeks.every((week) => week.total <= 280 && (week.longRide ?? 0) <= 105)).toBe(true);
+    expect(head.skeleton.weeks[0]!.minutes.run).toBe(0);
+    expect(head.skeleton.weeks[2]!.minutes.bike).toBe(0);
+    expect(head.plain.weeks[2]!.minutes.bike).toBeGreaterThan(0);
+    expect(checkCandidate(wave, { ...facts, externalPrograms: [{ modality: "bike", basis: "stated" }] }).join()).toContain("allocates weekly bike");
+  });
+
+  it.each([["run", 87, 90], ["swim", 43, 40]] as const)("DC-K4: preserve each accepted %s slot, not a rounded estimate, on patch and roll", (modality, estimate, booked) => {
+    const external = (minutes: number, basis: "measured" | "stated"): RoadmapFacts => ({
+      ...facts, held: { [modality]: minutes }, externalPrograms: [{ modality, basis, minutesPerWeek: minutes }],
+    });
+    const planned = { ...block, targets: { bike: 250 }, longestSwimMetres: modality === "swim" ? undefined : 1600 };
+    const initial = accepted(acceptCandidate({ id: "reserved", phases: [planned] }, context({}, external(booked, "measured")))).roadmap;
+    const before = headOf(initial);
+    // An older season can hold an estimate different from its accepted slots.
+    before.facts = external(estimate, "measured");
+    const revised = reviseRoadmap(initial, { id: "bike-change", base: before.id, at: start, unavailable: [],
+      facts: external(estimate + 6, "measured"), candidate: { id: "more", phases: [{ ...planned, targets: { bike: 300 } }] } });
+    if (!revised.committed) throw new Error(revised.detail.join());
+    expect(headOf(revised.roadmap).skeleton.weeks.every((week) => week.minutes[modality] === booked)).toBe(true);
+    expect(headOf(revised.roadmap).skeleton.weeks.at(-1)?.minutes.bike).toBe(300);
+    for (const date of [start, "2027-01-25"]) {
+      const change = (minutes: number, basis: "measured" | "stated") => {
+        const next = patchRoadmap(initial, { id: "refresh", base: before.id, at: date, unavailable: [],
+          facts: { ...external(minutes, basis), start: date } });
+        if (!next.committed) throw new Error(next.detail.join());
+        return headOf(next.roadmap);
+      };
+      const carried = change(estimate + 6, "measured");
+      expect(weekChanges(before.skeleton, carried.skeleton, date)).toEqual([]);
+      expect(carried.facts.externalPrograms?.[0]?.minutesPerWeek).toBe(estimate + 6);
+      expect(change(estimate, "stated").skeleton.weeks.every((week) => week.minutes[modality] === estimate)).toBe(true);
+      expect(change(estimate - 1, "stated").skeleton.weeks.every((week) => week.minutes[modality] === estimate - 1)).toBe(true);
+    }
+  });
+
+  it("held out: updated measurements of outside training inform review but only a stated change takes time from other sports", () => {
+    const external = (minutes: number, basis: "measured" | "stated"): RoadmapFacts => ({
+      ...facts, held: { run: minutes }, maxWeeklyMinutes: 410, externalPrograms: [{ modality: "run", basis, minutesPerWeek: minutes }],
+    });
+    const planned = { ...block, targets: { bike: 325, swim: 45 } };
+    const initial = accepted(acceptCandidate({ id: "outside", phases: [planned] }, context({}, external(80, "measured")))).roadmap;
+    const roll = (minutes: number, basis: "measured" | "stated") => {
+      const updated = patchRoadmap(initial, { id: "estimate", base: "r1", at: "2027-01-25", unavailable: [],
+        facts: { ...external(minutes, basis), start: "2027-01-25" } });
+      if (!updated.committed) throw new Error(updated.detail.join());
+      return headOf(updated.roadmap);
+    };
+    for (const minutes of [20, 145]) {
+      const next = roll(minutes, "measured");
+      expect(next.facts.externalPrograms?.[0]?.minutesPerWeek).toBe(minutes);
+      expect(weekChanges(headOf(initial).skeleton, next.skeleton, next.facts.start)).toEqual([]);
+    }
+    const stated = roll(145, "stated");
+    expect(stated.skeleton.weeks.every((week) => week.minutes.run === 145 && week.total <= 410)).toBe(true);
+  });
+
+  it("rejects malformed or misaligned weekly arrays rather than falling back to a scalar", () => {
+    for (const bad of [[], [0, 1, 2, null], [15, -1, 2, 3], [10.5, 2, 3, 4], [1, 2, 3, 3001], [10, "20", 30, 40]]) {
+      expect(reply(bad)).toHaveProperty("errors");
+    }
+    for (const bad of [[1, 2, 3], [1, 2, 3, 4, 5]]) {
+      expect(acceptCandidate(proposal(bad), context({}, facts))).toMatchObject({ accepted: false });
+    }
+  });
+});
+
 describe("a stop in the middle of a roadmap", () => {
   it("DC-K4: an unrelated absence neither hides a rise nor changes any running week", () => {
     const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-07", kind: "run", priority: "B" }], recent: Array.from({ length: 12 }, () => ({ run: 100 })) };
@@ -1331,14 +1764,23 @@ describe("a stop in the middle of a roadmap", () => {
     expect(headOf(next.roadmap).skeleton.weeks[0]!.minutes.run).toBe(110);
   });
 
-  it("keeps the accepted deload after a missed week and deducts partial stops only once", () => {
+  it("DC-K4: a partial stop neither cuts a future build nor silently restores a legacy reduction", () => {
     const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-14", kind: "run", priority: "B" }], recent: Array.from({ length: 12 }, () => ({ run: 150 })) };
     const plan = { id: "ease", phases: [phase("build", facts.start, "2027-01-24", { run: 150 }), phase("deload", "2027-01-25", "2027-01-31", { run: 110 }), phase("build", "2027-02-01", "2027-02-14", { run: 160 })] };
     for (const unavailable of [[], [{ from: "2027-02-01", until: "2027-02-02" }]]) {
       const original = accepted(acceptCandidate(plan, context({ unavailable }, facts))).roadmap;
       const next = patchRoadmap(original, { base: "r1", id: "return", at: "2027-01-25", facts: { ...facts, start: "2027-01-25", recent: [...facts.recent, { run: 0 }] }, unavailable });
       if (!next.committed) throw new Error(next.reason);
-      expect(headOf(next.roadmap).skeleton.weeks.map((week) => week.minutes.run)).toEqual([110, unavailable.length ? 95 : 135, 160]);
+      expect(headOf(next.roadmap).skeleton.weeks.map((week) => week.minutes.run)).toEqual([110, 135, 160]);
+      expect(headOf(next.roadmap).unavailable).toEqual(unavailable);
+      const prior = headOf(original);
+      prior.skeleton = structuredClone(prior.skeleton);
+      const reduced = prior.skeleton.weeks[2]!;
+      reduced.minutes.run = reduced.total = reduced.effort = 95;
+      const legacy = patchRoadmap(original, { base: "r1", id: "carry", at: "2027-01-25", facts: headOf(next.roadmap).facts, unavailable });
+      if (!legacy.committed) throw new Error(legacy.reason);
+      expect(headOf(legacy.roadmap).skeleton.weeks[1]!.minutes.run).toBe(95);
+      expect(prior.plain.weeks[2]!.minutes.run).toBe(135);
     }
   });
   type Written = { candidate: RoadmapCandidate; facts: RoadmapFacts };

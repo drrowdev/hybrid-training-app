@@ -1,5 +1,6 @@
 import { addDaysToYmd, mondayOfYmd, ymdInTimezone } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { decisionFamily, decisionsFor, type Commitment } from "./coach-decisions";
 import { reviewForWeek } from "./block-review";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
@@ -8,13 +9,16 @@ import { billingReplies, storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
-import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
+import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type ChangeStatus, type Conversation } from "./conversation";
+import { basisOf } from "./reply";
 import { openReportsOf, performanceOf, reportRef } from "./follow-up";
+import { noteKey, notesFromIntake } from "./intake";
 import type { CoachState, StoredNote } from "./coach-state";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askUntil, CoachProviderError, type AzureConfig, type ProviderDeps } from "./provider";
 import { MIN_REVIEW_MS } from "./revision-review";
+import { missingFamilies, reviewHistory } from "./review-history";
 import type { ReplyStore, StoredEffort, StoredReply } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
 import type { KeptLayout } from "./week-layout";
@@ -52,34 +56,56 @@ const ANSWERED_LIMIT = 6;
 const DECLINED_LIMIT = 12;
 const ANSWERED_READ = 30;
 const ANSWERED_DAYS = 120;
+const EVER = "1970-01-01T00:00:00Z";
+const NOTES_READ = 26;
 
 // Read each outcome independently: a run of approvals must not evict a refusal.
-async function priorChoices(replies: ReplyStore): Promise<NonNullable<Conversation["priorChoices"]>> {
-  const since = "1970-01-01T00:00:00Z";
+async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
+  decisions: readonly Commitment[], basis?: string): Promise<{
+    choices: NonNullable<Conversation["priorChoices"]>; changeStatus?: ReadonlyMap<string, ChangeStatus>;
+  }> {
   try {
-    const [approved, declined, undone] = await Promise.all([
-      replies.seasonProposals(since, ANSWERED_READ, ["approved"]),
-      replies.seasonProposals(since, ANSWERED_READ, ["rejected"]),
-      replies.undone(since, 200),
+    const [approved, declined, pending] = await Promise.all([
+      replies.seasonProposals(EVER, ANSWERED_READ, ["approved"]),
+      replies.seasonProposals(EVER, ANSWERED_READ, ["rejected"]),
+      basis ? replies.seasonProposals(EVER, ANSWERED_READ, ["pending"]) : [],
     ]);
-    const back = new Set(undone.map((entry) => entry.proposalId));
-    const choices = [...approved, ...declined].filter((entry) => entry.preview.blocked === null)
+    const missing = approved.length === ANSWERED_READ
+      ? missingFamilies(decisions, approved.flatMap((row) => row.adjustment?.commitments ?? [])) : [];
+    const matches = await Promise.all(missing.map((filter) => replies.seasonProposals(EVER, 3, ["approved"], filter)));
+    const all = [...new Map([...approved, ...matches.flat(), ...declined].map((row) => [row.id, row])).values()];
+    const ids = all.filter((row) => row.status === "approved").map((row) => row.id);
+    const back = new Set((await replies.undone(EVER, ids.length, ids)).map((entry) => entry.proposalId));
+    const changeStatus = new Map<string, ChangeStatus>();
+    for (const row of [...all, ...pending].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      changeStatus.set(row.noteId, row.preview.blocked || back.has(row.id) ? "not applied" :
+        row.status === "approved" ? "accepted" : row.status === "rejected" ? "declined" :
+        row.basis === basis && !row.needsRefresh ? "awaiting approval" : "not applied");
+    }
+    const active = new Set(decisions.map(decisionFamily));
+    const choices = all.filter((entry) => entry.preview.blocked === null && !back.has(entry.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((entry) => ({
-        proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion,
-        answer: entry.status === "approved" && !back.has(entry.id) ? "accepted" as const : "declined" as const,
-        ...(entry.adjustment?.commitments[0]?.why && { coachReason: entry.adjustment.commitments[0].why }),
-      }));
-    const retained = new Set(choices.filter((entry) => entry.answer === "declined").slice(-DECLINED_LIMIT));
-    return choices.filter((entry, index) => retained.has(entry) || index >= choices.length - ANSWERED_LIMIT);
+      .map((entry) => {
+        const commitments = entry.adjustment?.commitments ?? [];
+        const scope = commitments.flatMap(({ modality, from, until }) => from && until ? [{ modality, from, until }] : []);
+        const related = commitments.find((item) => active.has(decisionFamily(item)));
+        const reason = (related ?? commitments[0])?.why;
+        return { related, choice: { proposedOn: day(entry.createdAt), change: entry.suggestion,
+          answer: entry.status === "approved" ? "accepted" as const : "declined" as const,
+          ...(reason && { coachReason: reason }), ...(scope.length && { scope }) } };
+      });
+    const retained = new Set(choices.filter(({ choice }) => choice.answer === "declined").slice(-DECLINED_LIMIT));
+    const relevant = new Set(choices.filter(({ related, choice }) => related && choice.answer === "accepted").slice(-3));
+    return { changeStatus, choices: choices.filter((entry, index) => retained.has(entry) || relevant.has(entry) || index >= choices.length - ANSWERED_LIMIT)
+      .map(({ choice }) => choice) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_prior_choices_unread" }));
-    return [];
+    return { choices: [] };
   }
 }
 
-/** How many of the layouts the athlete accepted are read for a note, newest first: the note reads the one for the week gone by. */
-const LAYOUT_READ = 8;
+/** Look back for comparable sessions without sending the archive. */
+const LAYOUT_READ = 26;
 
 /** The marks of the runs and rides the athlete rated are read as far back as the weeks the note reads their efforts over, and a day more: a mark is dated by the day of the session, and is made after it. */
 const EFFORT_READ = 200;
@@ -98,12 +124,15 @@ async function ratedEfforts(replies: ReplyStore, today: string | null): Promise<
 
 /** The layouts of a week the athlete accepted, which are the coach's record of those weeks. One that cannot be read is left out, and the note is written without it. */
 async function acceptedLayouts(replies: ReplyStore): Promise<KeptLayout[]> {
-  return replies.weekProposals("1970-01-01T00:00:00Z", LAYOUT_READ, ["approved"]).catch(() => []);
+  return replies.weekProposals(EVER, LAYOUT_READ, ["approved"]).catch(() => {
+    console.warn(JSON.stringify({ event: "coach_layouts_unread" }));
+    return [];
+  });
 }
 
-/** Retain the dated context for as long as the answered changes it explains.
- * Read twice the display count to leave room for answers to questions. */
+/** Page follow-ups separately from the bounded search for historical statements. */
 const WORDS_READ = ATHLETE_WORDS * 2;
+const HISTORY_READ = ATHLETE_WORDS * 4;
 
 /** Page only statements that open or update a question, independently of the recent chat window. */
 export async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
@@ -116,7 +145,7 @@ export async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
   }
 }
 
-export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting?: true; planningWeek?: string; state?: CoachState; now?: Date }): Promise<Conversation | null> {
+export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting?: true; planningWeek?: string; state?: CoachState; now?: Date; query?: string }): Promise<Conversation | null> {
   const day = timezone ? localDay(timezone) : (stamp: string) => stamp.slice(0, 10);
   let open: ReturnType<typeof openReportsOf> = [];
   try {
@@ -124,39 +153,75 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const now = options?.now?.getTime() ?? Date.now();
     const recent = day(new Date(now - 30 * 86_400_000).toISOString());
     open = openReportsOf(reports, day).filter((report) => report.symptom || (options?.interpreting && report.on >= recent));
-    const notes = await store.notes(EARLIER_NOTES);
+    const roadmap = options?.state?.roadmap?.roadmap;
+    const head = roadmap && headOf(roadmap);
+    const weekStart = options?.planningWeek ?? head?.facts.start;
+    const decisions = head && weekStart ? decisionsFor(head.intents, weekStart) : [];
+    const phase = weekStart && head?.intents.find(({ from, until }) => from <= weekStart && weekStart <= until);
+    const query = options?.query ?? [phase && phase.objective, ...decisions.flatMap(({ modality, slug, then, review }) =>
+      [modality, slug, then, review])].join(" ").trim();
+    const notes = (await store.notes(NOTES_READ)).map((run) => {
+      if (!roadmap || roadmap.revisions.some(({ id }) => id === run.note.roadmap?.to)) return run;
+      // Keep the question with the athlete's answer even if the plan it reviewed was undone.
+      return { ...run, note: { ...run.note, decisionReviews: undefined, blockReview: undefined, suggestion: null, change: null } };
+    });
     // A weekly question can outlive the athlete's answer if both are cut at
     // the oldest visible note. Keep the chat window independent of note cadence.
     const anchor = notes[0] ? Date.parse(notes[0].createdAt) : now;
     const windowStart = new Date(anchor - ANSWERED_DAYS * 86_400_000).toISOString();
-    const oldest = conversationSince(notes);
+    const oldest = conversationSince(notes.slice(0, EARLIER_NOTES));
     const since = oldest && oldest < windowStart ? oldest : windowStart;
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
-    const [said, putBack, proposed, logged, choices] = await Promise.all([
-      replies.replies(since, WORDS_READ, { chatOnly: true }),
-      replies.undone(since, WORDS_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return []; }),
-      replies.proposals(since, WORDS_READ).catch(() => []),
-      replies.logProposals(since, WORDS_READ).catch(() => []),
-      options?.state?.roadmap ? priorChoices(replies) : [],
+    const from = query ? EVER : since;
+    const [said, putBack, proposed, logged, { choices, changeStatus }, history] = await Promise.all([
+      replies.replies(from, HISTORY_READ, { chatOnly: true }),
+      replies.undone(EVER, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return null; }),
+      replies.proposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_proposals_unread" })); return null; }),
+      replies.logProposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_logs_unread" })); return null; }),
+      roadmap ? priorChoices(replies, day, decisions, head && options?.state && notes.slice(0, EARLIER_NOTES).some((run) => run.note.change)
+        ? basisOf(head.id, options.state.intake) : undefined) : { choices: [], changeStatus: undefined },
+      roadmap && weekStart ? reviewHistory(store, replies, roadmap, notes, weekStart, decisions, notes.length === NOTES_READ) : { notes, feedback: [] },
     ]);
-    const back = new Set(putBack.map((entry) => entry.proposalId));
+    const back = new Set(putBack?.map((entry) => entry.proposalId));
+    const changes = [...(proposed ?? []), ...(logged ?? [])];
     const applied = new Map<string, { all: number; back: number }>();
-    for (const entry of [...proposed, ...logged]) {
+    for (const entry of changes) {
       if (entry.status !== "approved" || !entry.statementId) continue;
       const tally = applied.get(entry.statementId) ?? { all: 0, back: 0 };
       applied.set(entry.statementId, { all: tally.all + 1, back: tally.back + (back.has(entry.id) ? 1 : 0) });
     }
     const taken = new Set([...applied].flatMap(([statementId, tally]) => (tally.back === tally.all ? [statementId] : [])));
-    const rejected = new Set([...proposed, ...logged].filter((entry) => entry.status === "rejected").map((entry) => entry.statementId));
-    const rejectedProposals = said.filter((row) => rejected.has(row.id)).map((row) => ({ on: day(row.recordedAt), request: row.text }));
+    for (const { statementId } of putBack ?? []) if (statementId && !applied.has(statementId)) taken.add(statementId);
+    const rejected = new Set(changes.filter((entry) => entry.status === "rejected").map((entry) => entry.statementId));
+    const rejectedProposals = said.filter((row) => row.recordedAt >= since && rejected.has(row.id) && !taken.has(row.id))
+      .slice(-ANSWERED_LIMIT).map((row) => ({ on: day(row.recordedAt), request: row.text }));
     const ignored = new Set([...taken, ...[...rejected].filter((id): id is string => !!id && !applied.has(id))]);
+    const standing = new Set(notesFromIntake(options?.state?.intake ?? {}).map(({ text }) => noteKey(text)));
+    for (const entry of changes) {
+      if (!entry.statementId) continue;
+      if (entry.status === "superseded" && !applied.has(entry.statementId)) ignored.add(entry.statementId);
+      if (!weekStart || entry.status !== "approved" || !("tells" in entry) || back.has(entry.id)) continue;
+      if (entry.tells.every((tell) => ("until" in tell && !!tell.until && tell.until < weekStart) ||
+        ((tell.kind === "note" || tell.kind === "replace-note") && !standing.has(noteKey(tell.text))))) ignored.add(entry.statementId);
+    }
     const ignoredRefs = new Set([...ignored].map(reportRef));
     const openReports = open.filter((report) => !ignoredRefs.has(report.ref) || report.symptom);
-    const conversation = conversationOf(notes, said.filter((row) => !ignored.has(row.id)), day);
+    // If an archive read filled its page, only recall words newer than its
+    // oldest row. A truncated undo history must not revive a withdrawn change.
+    const coveredFrom = [
+      putBack?.length === HISTORY_READ && putBack.at(-1)?.recordedAt,
+      proposed?.length === HISTORY_READ && proposed[0]?.createdAt,
+      logged?.length === HISTORY_READ && logged[0]?.createdAt,
+    ].filter((stamp): stamp is string => !!stamp).sort().at(-1);
+    const excludeOlder = new Set(changes.flatMap(({ statementId }) => statementId ? [statementId] : []));
+    if (coveredFrom) for (const row of said) if (row.recordedAt <= coveredFrom) excludeOlder.add(row.id);
+    const conversation = conversationOf(history.notes, said.filter((row) => !ignored.has(row.id)), day, {
+      since, weekStart, decisions, changeStatus, feedback: history.feedback, query: putBack && proposed && logged ? query : "", excludeOlder,
+    });
     const performance = performanceOf(reports.filter((row) => !ignored.has(row.id)), day, options?.state)
       .filter((item) => options?.interpreting || item.answer || item.question);
-    const blockReview = options?.planningWeek && reviewForWeek(notes[0]?.note.blockReview, options.planningWeek);
+    const blockReview = weekStart && reviewForWeek(notes[0]?.note.blockReview, weekStart);
     if (!performance.length && !openReports.length && !rejectedProposals.length && !blockReview && !choices.length) return conversation;
     return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(performance.length ? { performance } : {}),
       ...(choices.length ? { priorChoices: choices } : {}),
@@ -244,7 +309,7 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const blockReview = outcome.note.blockReview;
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, adjustment: outcome.note.adjustment, deadline,
-      conversation: blockReview ? { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), blockReview } : conversation });
+      conversation: conversation || blockReview ? { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), blockReview } : null });
     return { status: 200, body: { ...body, proposal } };
   }
   // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.

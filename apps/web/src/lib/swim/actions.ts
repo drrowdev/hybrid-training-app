@@ -22,7 +22,7 @@ import { checkSwimWorkouts as checkWorkouts } from "./workout-safety";
 import { parseActualForm, parseSetupForm, parseBenchmarkForm, parseSwimDate, parseSwimObservation } from "./forms";
 import { swimContext, ownedSwimPlan, ownedSwimWorkout, swimActionFailure, SwimActionError } from "./server-context";
 import {
-  standaloneWeekRequests, swimPlanDefinition, swimWorkoutDefinition, swimWorkoutDateRange, swimWorkoutWeekRange, SWIM_SCHEDULE_VERSION,
+  courseWeekRequests, standaloneWeekRequests, swimPlanDefinition, swimWorkoutDefinition, swimWorkoutDateRange, swimWorkoutWeekRange, SWIM_SCHEDULE_VERSION,
   type StandalonePlanDefinition, type StandaloneWorkoutDefinition, type SwimBenchmarkPreview,
   requireGeneratedSwimPlan,
 } from "./model";
@@ -745,7 +745,8 @@ export async function previewSwimResume(planId: string, revision: number, startD
     if (!remaining.length) throw new SwimActionError("No swims remain. Finish this plan and set up another.", "validation");
     const weekIndexes = remaining.map((row) => swimWorkoutDefinition(row).weekIndex);
     const firstWeek = Math.min(...weekIndexes);
-    const weeks = standaloneWeekRequests(startDate, Math.max(...weekIndexes) - firstWeek + 1, swimPlanDefinition(plan).schedule.weekdays);
+    const { weekdays, weekdaysByWeek } = swimPlanDefinition(plan).schedule;
+    const weeks = courseWeekRequests(startDate, Math.max(...weekIndexes) - firstWeek + 1, weekdays, weekdaysByWeek?.slice(firstWeek));
     const used = new Map<number, number>();
     // Keep partial weeks and gaps; never pack two issued weeks into one new week.
     const dates = remaining.map((row) => {

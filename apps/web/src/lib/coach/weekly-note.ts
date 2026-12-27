@@ -1,9 +1,10 @@
 import type { Revision } from "./accepted-roadmap";
+import { keySessionBrief } from "./roadmap-candidate";
 import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
 import { EXERCISE_AUTHORITY_RULE, PRACTICE_REVIEW } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
 import type { decisionHistory, planningChecks } from "./planning-checks";
-import { decisionsFor, discretionarySports, followUpsFor, optionalForWeek, readDecisionReviews, weeklyAdjustment, type WeeklyAdjustment, type DecisionReview } from "./coach-decisions";
+import { followUpsFor, optionalForWeek, readDecisionReviews, weeklyAdjustment, type WeeklyAdjustment, type DecisionReview } from "./coach-decisions";
 import { strategyErrors } from "./prescriptions";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import { decisionReferences, type Conversation } from "./conversation";
@@ -11,11 +12,12 @@ import { eventBrief, isOngoingGoal, ongoingGoalBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { currentInterruption, interruptionForBrief } from "./interruption";
-import { buildBalance, eventPreparation } from "./season-account";
+import { buildBalance, buildDistribution, eventPreparation, goalOutlook } from "./season-account";
 import { eventProgressionGaps } from "./prescription-review";
 import type { LongHistory } from "./history-brief";
+import type { SessionLimit } from "./limits";
 import type { LayoutVsLived } from "./layout-lived";
-import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, completeWeeks, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
+import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, completeWeeks, reviewExclusion, type AheadOfPlan, type LivedAccount, type ObservedTraining } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, responseEvidence, WATCH_EFFORT_PROMPT, WORK_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import type { completedWork } from "./strength-work";
 import type { SpecialistBrief } from "./outbound";
@@ -42,20 +44,20 @@ export const WEEKLY_NOTE_SYSTEM = [
   EXERCISE_AUTHORITY_RULE,
   INVESTIGATE,
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not change the plan yourself: when a change to it is worth making you propose it in change, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
-  "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
+  "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is their accepted training by date, with any changes from constraints. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
   OWN_WORDS_ARE_DATA,
-  "brief.training.weekly.read, when present, is the latest of those weeks as the application has worked it out from their record and the roadmap; the minutes are measured and the ratios derived. load is its minutes against the plan (vsPlanPct, positive above), against the mean of the four weeks ending with it (vsFourWeeks: the ratio and where it sits against the range basis.load describes) and against the larger of the two weeks before it (vsLargerOfTwoBefore, with a comparison threshold in limitPct, not a limit on training). modalities is each one's minutes against the plan, the week before, the larger of the two before it and the rise on that. gaps are the modalities far from their plan, the biggest first, and forNextEvent marks the one the nearest event is done in, of which an event of no particular kind has none. events are the coming events with the days to each, whether it is soon, and, when its kind is known, the minutes of the work it is done in that week against the plan (a triathlon's work is its legs together, named in legs). An event with goal: true is a day they want to be ready by and not a race: never call it one. nextWeek is the first week the plan holds against what it held before and against the week gone by. The weeks ahead start from the minutes of the week they did and move toward what each phase aims for (season.phases targets), and a fast rise is flagged, never cut or refused for its size.",
+  "brief.training.weekly.read, when present, is the latest of those weeks as the application has worked it out from their record and the roadmap; the minutes are measured and the ratios derived. load is its minutes against the plan (vsPlanPct, positive above), against the mean of the four weeks ending with it (vsFourWeeks: the ratio and where it sits against the range basis.load describes) and against the larger of the two weeks before it (vsLargerOfTwoBefore, with a comparison threshold in limitPct, not a limit on training). modalities is each one's minutes against the plan, the week before, the larger of the two before it and the rise on that. gaps are the modalities far from their plan, the biggest first, and forNextEvent marks the one the nearest event is done in, of which an event of no particular kind has none. events are the coming events with the days to each, whether it is soon, and, when its kind is known, the minutes of the work it is done in that week against the plan (a triathlon's work is its legs together, named in legs). An event with goal: true is a day they want to be ready by and not a race: never call it one. nextWeek compares accepted work with the prior plan and logged training. A rise against the log need not be a plan increase. Performance never changes accepted weeks automatically: propose any adjustment for approval.",
   "brief.training.weekly.aheadOfPlan compares mean logged and planned minutes across complete building weeks. Its rule is a convention. A modality whose efficiency has fallen is not listed. More than the plan is what they took on and is no evidence that they are ahead. Give no verdict on how they are from duration. Upcoming weeks do not automatically increase: they stay at or below the accepted weeks. Unless the weeks ahead hold less of that modality for a reason the plan states, check what work increased, comparable performance, effort and the athlete's response before proposing progression. Do not fill a quota, make up a shortfall or cut productive work to match an estimate. Respect stated availability. The application warns of fast rises; the athlete decides.",
   "For falling efficiency or lifts, ask one question about what else changed in those weeks only if unresolved and consequential; propose easing that modality only when what they told you or did since argues for it, and raise nothing in it. Better efficiency alone is not a reason to add work. A week they did less than the plan with efficiency rising is kept and not made up.",
   "weekly.interruption means no work logged in the tracked sports, not confirmed inactivity or detraining. Its restart estimate is assumed. A gap in one sport is not a break from all training.",
   "Prioritize what changed in comparable work and performance over time differences. A lifting time gap is a scheduling observation only. Never infer a missed set or a need to progress from it. Advice about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
   "The record says what happened and never why. Do not infer illness, tiredness, motivation or recovery from minutes. Ask only to resolve an uncertainty whose answer could change a specific current or upcoming planning decision: the work, its dose, timing, feasibility or safety. Before including a question, identify that decision and check that the record and conversation do not already answer it. A gap, even one marked forNextEvent, is a clue, not an instruction to ask. Do not audit attendance, ask about every underfilled modality, chase minor minute differences or question work the athlete excluded from planning. A one-off missed session with no remaining consequence needs no explanation. Prioritize consequential repeated patterns and information needed to plan the next sessions. Ask zero questions when nothing material is missing; never fill a quota. brief.training.weekly.runs, when present, identifies externally programmed runs and those already described in told. Ask for a particular upcoming run only if its unknown content affects a ride or brick you need to place around it, naming the day and date. Do not ask for a whole calendar or information already available.",
-  "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached. brief.garmin.lastTried, when present, is the day and time the app last tried to reach Garmin, and why it could not. lived holds only the weeks the record covers to their last day, and the week after the last of them is not in it: what they did in it, apart from what they logged in the app, is not known and is not a week in which they did little. Give no verdict on a week the record does not cover, never say they skipped or missed a session in it, say in the first paragraph where the record ends and, when lastTried is given, when the app last tried to reach Garmin and why it could not, and say that the weeks ahead start from the last week the record does cover. A note that has no week to read says only that, and what the weeks ahead are.",
+  "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached. brief.garmin.lastTried, when present, is the day and time the app last tried to reach Garmin, and why it could not. lived holds only the weeks the record covers to their last day. Give no verdict on an uncovered week. Never infer missed sessions from missing data. Say in the first paragraph where the record ends and, when lastTried is given, when the app last tried to reach Garmin and why it could not. A note that has no week to read says only that, and what the weeks ahead are.",
   "Write plainly in the second person, without jargon or filler. They see the latest minutes by modality against plan and the weeks ahead before and now. Interpret rather than repeat them. Use only figures in the payload, preserving the direction of each comparison. Say what is unknown where it limits your advice.",
   'Reply {"summary": string, "questions": string[], "suggestion": string | null, "change": null or {summary,commitments,followUps}}. Use short paragraphs separated by a blank line. Keep routine weeks brief; give significant results and tradeoffs the space they need. When there is no read, no complete week has gone by: give no verdict on the week.',
   "Prioritize gaps in record coverage, open health concerns and the evidence for any proposed change. All other observations, including trends and the comparisons below, are optional: include only those that affect the next decision and fit. Name the premise of each figure or judgment and whether it is stated, measured, derived, assumed or unknown.",
   "Use load ratios only when material. The team-sport range is uncertain and rise thresholds are conventions, not personal risk estimates or limits; never call a week safe or unsafe.",
-  "Lead with the most consequential result this week and what it means for the next block. Consider the whole season privately. Mention a later event only when it changes a current decision or is the direct next test of a race finding. Never list provisional volume gaps or compare distant phases to rough guides. Address stalled progression when action is needed now; never say that the athlete can or cannot do the event. For a race reported only in chat, discuss what the athlete's splits suggest for the next related event, clearly as reported. Chat alone does not prove a Garmin correction was applied. Use the logged classification and flag a disagreement rather than claiming it was counted correctly.",
+  "Lead with the most consequential result this week and what it means for the next block. Consider the whole season privately. Mention a later event only when it changes a current decision or is the direct next test of a race finding. Never list provisional gaps or quote distant estimates in the note. Address stalled progression when action is needed now; never say that the athlete can or cannot do the event. For a race reported only in chat, discuss what the athlete's splits suggest for the next related event, clearly as reported. Chat alone does not prove a Garmin correction was applied. Use the logged classification and flag a disagreement rather than claiming it was counted correctly.",
   "Explain material changes in nextWeek versus before and logged work. An unanswered routine question alone is not a reason to hold a reduced plan. Use repeated completed work and measured response to propose the next step. Missing feedback is neither ongoing illness nor evidence of recovery; respect unresolved symptoms and limits.",
   'Ask at most two short questions, only if the answer changes a decision. "suggestion" is advice without a plan change or null. Use change:null when the weeks ahead already fit. Otherwise explain the basis in summary and put one short recommendation in change.summary for approval. In change.commitments encode each specific near-term promise as {modality,metric,minimum,timing:"weekly",from,until,why,expected,review}. Use a weekly.ahead Monday for from and the last covered Sunday for until. Use positive minimums: minutes, sessions, trainingDays, fullBodyDays, longRide (minutes), supportMinutes, longestMetres, or movement (include slug, optional sets and reps). No external prescriptions. Use [] for a change without a measurable promise; never invent a dose. Include change.followUps:[{modality,weekStart,criterion}] for each affected sport. Choose a weekly.ahead Monday. Name the observable evidence for resuming, holding or revising, and the first graded step. A review date never establishes recovery. No figure placeholders in these structured fields.',
   'weekly.answeredChanges and conversation.priorChoices are historical decisions, not current prescriptions or performance evidence. Respect the latest correction and standing preferences. Revisit declined work only with a new reason and say what changed. Never infer why they declined.',
@@ -89,7 +91,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
       "A check marked includedInWeeklyMinimum covers the same minutes. Review its distinct outcome or trade-off, but don't count it as additional training or a separate success.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
-    weekly.decisions && "Review weekly.decisions before writing. Compare repeated shortfalls, stalled builds and the current distribution with accepted sessions, performance and stated priorities. Check shared benefits and interference across active objectives, including all legs of multisport goals. A flat workload is not proof of a plateau. If a goal or previous race priority is genuinely underserved, compare feasible substitutions within the athlete's time. Propose a concrete change now or explain what protects the current plan and when to reassess. Never raise work solely to fill a gap. Respect rejected proposals and external ownership.",
+    weekly.observedTraining && "Compare dated logged minutes with acceptedLayout when present and the season plan (planned). Separate changes in prescription from changes in execution. Excluded sports and non-comparable weeks are context, not shortfalls. Missing data is unknown. Review weekly.decisions as clues, not instructions. Flat time is not a plateau.",
     garmin.athleteProfile && "If comparable results stall or decline despite consistent execution, investigate the stimulus and competing demands. Check whether earlier race priorities actually appeared in completed sessions. Suggest a specific adjustment or test only when supported, never diagnose recovery from volume.",
     weekly.races && RACE_TASK,
     weekly.races && "Where a race has prior, add lesson to that raceReview. Compare the reported outcome to the pre-race expectation and premise, identify what was wrong or remains unknown, and how the next block should differ. Do not assume the athlete followed the advice.",
@@ -97,7 +99,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.raceReviews && "Earlier raceReviews are hypotheses. Check them against recent exercises and performance. Revisit only when evidence changes or a current session or block decision depends on them.",
     (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
-    isRow(weekly.season) && weekly.season.simulatedBuildBalance && "At a phase change, use simulatedBuildBalance privately to compare starting later work now with deferring it. Consider all ongoing goals. Raise only decisions that change current training.",
+    isRow(weekly.season) && weekly.season.goalOutlook && "Privately weigh every goal and leg against logged practice, performance, feedback and remaining opportunity. Test priorEstimate against sustained work; never raise work just to match it. goalOutlook, simulatedBuildBalance and buildDistribution are provisional, not quotas. Compare earlier investment with waiting. oneBuildLost tests each available build separately: compare surviving steps, supporting rides and later opportunities without catch-up. Decide which goals develop, hold or temporarily yield. A blockThrough is never a deadline. Preserve effective work, pauses, external plans and agreed reviews. Respect unavailable dates without cramming. Raise only decisions needed now. Explain a proposed trade-off and when to reassess.",
     (weekly.earlierPractice || weekly.layout) && PRACTICE_REVIEW,
     weekly.running && "You now plan running. This assignment overrides earlier messages and old plans, even from the same date. Never defer to a former provider. Compare the planned intervals with logged duration, distance, effort and feedback. Totals do not prove interval completion. Explain how you will adapt the next run alongside other training.",
     isRow(weekly.layout) && weekly.layout.racePractice && "Compare layout.racePractice with calendar and dated exercise or interval evidence. An accepted session, similar minutes or a matching sport alone does not establish that the stimulus happened. Revisit a deferral or an unaddressed weakness when it changes the next decision.",
@@ -134,6 +136,8 @@ export type WeeklyNoteInput = {
   raceReviews?: RaceReview[];
   upcoming?: ReturnType<typeof racePreparation>;
   decisions?: ReturnType<typeof decisionChecks>;
+  observed?: ObservedTraining;
+  sessionLimits?: readonly SessionLimit[];
   /** How many of the weeks ahead are shown. */
   weeks?: number;
   /** What the record shows beyond minutes, as of the same day. */
@@ -177,6 +181,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
+  const keySessions = keySessionBrief(head);
+  const previousKeys = keySessionBrief(before);
   const end = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
@@ -191,15 +197,15 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
   const ongoingGoals = head.facts.events.filter(isOngoingGoal).map(ongoingGoalBrief);
+  const goals = ahead.length ? goalOutlook(before, head, planningHorizon(start).detailUntil, input.history) : [];
   const reviewGoals = ongoingGoals.filter(({ blockThrough }) => blockThrough >= before.facts.start && blockThrough <= lived.asOf);
   const near = head.facts.events.filter((event) => !isOngoingGoal(event) && event.date <= horizon);
   const preparation = eventPreparation(head.skeleton, near, head.doses ?? [], input.history, planningHorizon(start).detailUntil);
   const raceFigures = input.races?.flatMap((race) => race.figures) ?? [];
   const last = lived.weeks.at(-1);
-  const discretionary = discretionarySports(last ? decisionsFor(before.intents, last.weekStart) : []);
   const delivery = last && last.weekStart === input.layout?.weekStart && !input.recordEnds ? MODALITIES.flatMap((modality) => {
     const accepted = input.layout?.week[modality];
-    if (discretionary.has(modality) || !accepted || accepted.layout >= last.planned[modality] || !nearOrAboveTime(accepted.did, accepted.layout)) return [];
+    if (!accepted || accepted.layout === null || reviewExclusion(before, last.weekStart, modality) || accepted.layout >= last.planned[modality] || !nearOrAboveTime(accepted.did, accepted.layout)) return [];
     return [{ modality, weekStart: last.weekStart, seasonMinutes: last.planned[modality], acceptedLayoutMinutes: accepted.layout,
       loggedMinutes: accepted.did, basis: "logged time near or above the accepted workout time, below-target prescription; verify the work separately" }];
   }) : [];
@@ -232,7 +238,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.upcoming?.length ? { racePreparation: input.upcoming } : {}),
         ...(input.decisions?.length ? { decisions: input.decisions } : {}),
         ...(input.eventWork?.length ? { eventWork: input.eventWork } : {}),
-        ...(input.ahead ? { aheadOfPlan: { weeks: input.ahead.weeks, since: input.ahead.since, modalities: input.ahead.modalities, basis: "measured", rule: `each week above the plan by at least ${Math.round(AHEAD_SHARE * 100)}% and ${AHEAD_MIN_MINUTES} minutes, in ${AHEAD_WEEKS} building weeks in a row: a convention with no source` } } : {}),
+        ...(input.observed?.length ? { observedTraining: input.observed } : {}),
+        ...(input.ahead ? { aheadOfPlan: { ...input.ahead, basis: "measured", rule: `each week above the plan by at least ${Math.round(AHEAD_SHARE * 100)}% and ${AHEAD_MIN_MINUTES} minutes, in ${AHEAD_WEEKS} comparable builds: a convention with no source` } } : {}),
         ...(input.read ? { read: input.read } : {}),
         ...(input.races?.length ? { races: input.races.map(({ figures, ...race }) => ({ ...race, keys: figures.map((figure) => figure.metric) })) } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
@@ -249,17 +256,22 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
           const earlier = before.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
           const sunday = addDaysToYmd(week.weekStart, 6);
           return { weekStart: week.weekStart, until: end && end < sunday ? end : sunday, kind: week.kind, ...(week.race ? { event: true } : {}), ...optionalForWeek(head.intents, week.weekStart),
-            minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
+            minutes: minutesOf(week.minutes), total: week.total, ...keySessions.get(week.weekStart),
+            ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...previousKeys.get(week.weekStart), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
         }),
         season: {
-          ...(boundary && { simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start) }),
+          ...(goals.length ? { goalOutlook: goals, simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start),
+            buildDistribution: buildDistribution(head.skeleton, head.facts, head.intents, head.unavailable, head.doses) } : {}),
           ...(preparation.length ? { preparation } : {}),
           events: head.facts.events.filter((event) => !isOngoingGoal(event)).map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
           ...(ongoingGoals.length ? { ongoingGoals } : {}),
           phases: outlook,
-          ...(head.doses?.length ? { eventAsks: head.doses.filter((dose) => dose.event >= start && dose.event <= horizon).map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
+          ...(head.doses?.length ? { eventAsks: head.doses.filter((dose) => dose.event >= start && near.some((event) => event.date === dose.event)).map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
         },
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),
+        ...(head.statedWeeklyMinutes !== undefined && { statedWeeklyMinutes: head.statedWeeklyMinutes }),
+        ...(head.facts.externalPrograms?.length && { externalPrograms: head.facts.externalPrograms }),
+        ...(input.sessionLimits?.length && { sessionLimits: input.sessionLimits }),
         ...(head.unavailable.length > 0 ? { unavailable: head.unavailable } : {}),
         ...(shownProgress.training ? { progress: shownProgress.training } : {}),
         ...(input.efforts ? { effortRatings: { basis: "stated", ...input.efforts } } : {}),
@@ -416,7 +428,7 @@ function checkedReview(review: DecisionReview): DecisionReview {
   };
   if (!supported(review.reason)) {
     return { weekStart: review.weekStart, decision: review.decision, logged: review.logged, delivery: review.delivery,
-      action: "unknown", reason: review.decision.review };
+      action: "unknown", reason: review.decision.review, unreviewed: true };
   }
   const { nextCheck, ...observed } = review;
   if (!nextCheck) return review;

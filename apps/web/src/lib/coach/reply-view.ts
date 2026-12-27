@@ -8,6 +8,7 @@ import { isCalendarDay, isNoteTell, type Tell } from "./tell";
 import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 import { activityLabels, resultEvidence } from "./activity-result";
 import { withDays } from "./labels";
+import { describeWindow } from "./limits";
 import { routineLoadComparison } from "./season-state";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
@@ -59,8 +60,8 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "weekly-hours": return `At most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "No limit on hours a week";
     case "build-to": return tell.level === "none" ? `No level to build towards for the event on ${day(tell.date)}` : `Build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${day(tell.date)}`;
-    case "session-limit": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} sessions at most ${tell.maxMinutes} min${onDays(tell.days)}`;
-    case "clear-limit": return `No limit on ${kind(tell.modality)} sessions${onDays(tell.days)}`;
+    case "session-limit": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} sessions at most ${tell.maxMinutes} min${onDays(tell.days)}${describeWindow(tell, day)}`;
+    case "clear-limit": return `Remove the limit on ${kind(tell.modality)} sessions${onDays(tell.days)}${describeWindow(tell, day)}`;
     case "unavailable": return `No ${kind(tell.modality)} ${span(tell.from, tell.until)}`;
     case "clear-unavailable": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} again ${span(tell.from, tell.until)}`;
     case "avoid": return `No ${tell.label}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.until ? ` until ${day(tell.until)}` : ""}`;

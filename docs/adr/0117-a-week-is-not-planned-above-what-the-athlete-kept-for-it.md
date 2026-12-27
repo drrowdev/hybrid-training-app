@@ -23,3 +23,17 @@ The five-athlete season suite (ADR 0116) shows it: on `main`, in every one of th
 
 - The ceiling is per modality and per week, from the plan the athlete kept. It is not a statement that the athlete cannot do more, and the weekly note still tells the coach what they did above the plan so that it can propose raising it.
 - An athlete who is held below what they now do for weeks gets the proposal only if the coach makes it; the real model is not yet shown to do so.
+
+## Amendment 2026-12-26 — Availability and comparable weeks
+
+A closed date is not a proportional deduction from a week. Retain the allocation for rescheduling unless the entire remaining week is unavailable for that sport. Respect earlier accepted reductions when carrying a plan forward. Newly available time alone does not increase an accepted prescription. Compare both higher and lower logged work with the accepted layout where known, keeping lighter weeks in context without using them as missed builds. The Coach may propose a different allocation; approval still precedes an increase.
+
+## Amendment 2026-12-27 — Advance the calendar, not the prescription
+
+This supersedes the one-sided ceiling above. On ordinary review, keep the accepted minutes and long ride **by date**, drop elapsed weeks and refresh observations. Do not fit another curve from the last logged week. Neither missing nor extra training is permission to change a future week. Keep the original swim distance progression when the beginning of a phase elapses. Report missing coverage separately. Performance-based increases, reductions and redistributions all require a proposal.
+
+The Coach may give a phase endpoint or a series of minutes per sport, one entry per Monday with a numeric endpoint. An earlier null uses interpolation; zero is deliberate. Keep the endpoint numeric for older readers. Preserve the series through corrections, approval and calendar advancement, and keep unchanged sports when revising one. An explicit mobility series can prescribe exercises beyond classes; the following phase can continue them. Cancelling fixed class time releases that reservation, not the exercise work or a new allocation to another sport. Actual absences, fixed commitments, external ownership and stated time limits still apply.
+
+An outside programme's measured volume, its historical estimate and its accepted time on a particular date can differ. Preserve the accepted slot on that date through review, a change of availability or a proposal for another sport. A new measurement is evidence for review, not a replacement booking. A newly stated duration takes effect exactly, even when it matches the old estimate. Transferring ownership to the Coach releases the reservation.
+
+The same Monday-indexed choice applies to `longRide` (minutes) and `longestSwimMetres` (whole workout). A numeric endpoint remains readable by existing clients. An explicit value, including zero, takes precedence over the projection. Project unspecified weeks from a fixed phase origin rather than repeatedly stepping from the previous projected week. Preserve the origin when earlier dates roll out of the window. Only the application may supply an origin from an accepted phase. Do not rewrite a saved curve merely because the projection rule changed. When the Coach deliberately changes cycling minutes, fit the requested session to the new allocation on the affected dates. A previous constraint is not the Coach's new choice. Weekly writers receive the effective value and its basis.

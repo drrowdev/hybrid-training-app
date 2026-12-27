@@ -288,14 +288,19 @@ export function LimitForm({ current = null, submit, onCancel }: FormProps & { cu
   const [modality, setModality] = useState<SeasonModality | "">(current?.modality ?? "");
   const [minutes, setMinutes] = useState(current ? String(current.maxMinutes) : "");
   const [days, setDays] = useState<Day[]>(current?.days ?? []);
+  const [from, setFrom] = useState(current?.from ?? "");
+  const [until, setUntil] = useState(current?.until ?? "");
   const [busy, setBusy] = useState(false);
   const value = Number(minutes);
-  const changed = current === null || value !== current.maxMinutes || !sameList(days, current.days);
-  const valid = modality !== "" && minutes.trim() !== "" && Number.isInteger(value) && value >= SESSION_MINUTES_RANGE.min && value <= SESSION_MINUTES_RANGE.max && changed;
+  const scopeChanged = current !== null && (!sameList(days, current.days) || from !== (current.from ?? "") || until !== (current.until ?? ""));
+  const changed = current === null || value !== current.maxMinutes || scopeChanged;
+  const valid = modality !== "" && Number.isInteger(value) && value >= SESSION_MINUTES_RANGE.min && value <= SESSION_MINUTES_RANGE.max &&
+    (!from || !until || from <= until) && changed;
   const named = days.length > 0 && days.length < 7 ? { days: DAYS.filter((day) => days.includes(day)) } : {};
   const tells = (): Tell[] => modality === "" ? [] : [
-    ...(current && !sameList(days, current.days) ? [{ kind: "clear-limit" as const, modality: current.modality, ...(current.days.length > 0 ? { days: current.days } : {}) }] : []),
-    { kind: "session-limit", modality, maxMinutes: value, ...named },
+    ...(current && scopeChanged ? [{ kind: "clear-limit" as const, modality: current.modality, ...(current.days.length > 0 && { days: current.days }),
+      ...(current.from && { from: current.from }), ...(current.until && { until: current.until }) }] : []),
+    { kind: "session-limit", modality, maxMinutes: value, ...named, ...(from && { from }), ...(until && { until }) },
   ];
   return (
     <Frame label="Session length" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit(tells()); if (!sent) setBusy(false); }}>
@@ -310,9 +315,17 @@ export function LimitForm({ current = null, submit, onCancel }: FormProps & { cu
       )}
       <label className={styles.field}>
         <span>Up to, in minutes</span>
-        <input type="number" inputMode="numeric" min={SESSION_MINUTES_RANGE.min} max={SESSION_MINUTES_RANGE.max} step={5} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+        <input type="number" inputMode="numeric" min={SESSION_MINUTES_RANGE.min} max={SESSION_MINUTES_RANGE.max} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
       </label>
       <MultiChips label="Days, if not every day" options={DAYS.map((day) => ({ value: day, label: day }))} value={days} onPick={(day) => setDays(days.includes(day) ? days.filter((entry) => entry !== day) : [...days, day])} />
+      <label className={styles.field}>
+        <span>From (optional)</span>
+        <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+      </label>
+      <label className={styles.field}>
+        <span>Until (optional)</span>
+        <input type="date" value={until} min={from || undefined} onChange={(event) => setUntil(event.target.value)} />
+      </label>
     </Frame>
   );
 }

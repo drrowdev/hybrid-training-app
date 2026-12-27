@@ -7612,3 +7612,96 @@ minutes. The build included sled work and timed exit runs. Swim sets were
 already issued. The weekly samples used the earlier season, not a live
 rollout of the new one. These checks cover decisions and delivery, not race
 readiness or the athlete's actual response.
+
+## [2026-12-26] evidence | Coach, calendar and swimming handoff
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117. Replayed
+the same 29-week synthetic season with normal, interrupted, higher and
+partially synced training. All 116 weekly reviews round-tripped through
+the stored note and roadmap readers. With cycling removed throughout,
+the repeated-shortfall signal reached 15 of 15 eligible build windows,
+previously two. The signal is not a prescription. Changing only an
+ongoing triathlon's initial block date no longer changes whether the
+May review identifies missing run and swim work.
+
+In 30 matched generation and approval cases across five sports, the
+previous code passed 21 and the integrated code passed 30. A completed
+hour plus 90 new minutes was refused at 120 and allowed at 150, including
+when the log changed between proposal and approval. The store and weekly
+writer used synthetic records. Separately, a disposable PostgreSQL instance
+with the 181 repository migrations accepted and replayed recurring, variable,
+paused and single-week pool schedules with exact dates and no duplicate
+rows. These checks used no live athlete record or paid model.
+
+## [2026-12-27] evidence | Coach decisions survive calendar advancement
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117. Nine
+synthetic 29-week seasons retained every future sport allocation and long
+ride when the simulated reviewer proposed no change. Missing cycling no
+longer changed 290 minutes to 165 before the 325-minute week. An approved
+revision could change two weeks in opposite directions at the same endpoint.
+The integration critique also exposed class time surviving cancellation
+and prescribed mobility disappearing at phase boundaries. Both have
+regressions distinguishing fixed bookings from Coach-written exercise work.
+
+A three-week pool proposal estimated at 27, 70 and 81 minutes failed at
+60 minutes available per week and passed at 120. A changed final-week
+booking could invalidate approval before either write. A disposable
+PostgreSQL database with 181 migrations replayed six schedules and a
+midweek replacement without duplicating visits or losing the earlier
+skip. Fixture browsers rejected 720:01 and saved 720:00 as 43,200 seconds.
+These are application checks with synthetic inputs, not live model or
+athlete outcomes.
+
+## [2026-12-27] evidence | Season handover and pool time
+
+DC-K4, DC-R3, DC-SW3/SW5/SW7/SW9; ADRs 0083, 0096 and 0117.
+An elapsed race no longer needs future phase coverage, and the same
+race-review evidence checks apply to the season and pool allocation.
+Carrying a week keeps accepted outside training distinct from its latest
+measured estimate. Build comparisons now include the loss of one week
+and the supporting work alongside a peak session.
+
+In a synthetic 600-minute week the Coach reconsidered two 35-minute
+swims before the specialist wrote sets, restoring 130 rather than 60
+minutes of supporting rides. A deliberate trade-off can still stand.
+An 825 m visit with 130 seconds of accounted rest kept its 25-minute
+estimate through preview and calendar readback. Disposable PostgreSQL
+replayed eight course schedules, including recurring and variable timed
+visits, without changing their definitions. These are application
+checks, not evidence that a projected training load is sustainable.
+
+## [2026-12-27] evidence | Decisions across season, week and calendar
+
+DC-K4, DC-R3, DC-SW3/SW5; ADRs 0096 and 0117. The acceptance contract
+was recorded before implementation. Against `0f8b03aa`, accepting a
+week first left a run scheduled without warning after the season removed
+it; the reverse order invalidated the draft. The same cases now expose
+the mismatch and offer replanning or prevent the obsolete write. A change
+to another week or to wording alone does not reopen an accepted week.
+
+Six of eight scripted seven-week runs passed initially. In two, later
+unanswered observations hid a dated review and its check-in. All eight
+now pass, including the answer corrected outside the recent chat window.
+A separate cycling case follows a lighter middle ride through approval,
+calendar compilation and the next review: 120 minutes prescribed, 97
+recorded. Independent critique exposed a lost projection origin, a
+constrained ride that stayed clipped after an allocation edit, and missing
+sport comparisons outside pool planning. Matched tests cover each.
+
+These are offline checks of application behaviour. A scripted response
+cannot establish that the model makes the right coaching decision. The
+longitudinal model assessment in ADR 0096 remains outstanding.
+
+## [2026-12-27] evidence | Staged season review through first-week delivery
+
+DC-K4, ADR 0096. An isolated, metered run exercised the weekly note,
+running handover, staged season reassessment and weekly layout. The
+corrected proposal was rejected because an unchanged phase still required
+practice for a finding the Coach explicitly chose to observe. The same
+answers now pass through proposal and approval without removing explicit
+new conflicts. A weekly commitment split into shorter dated checks no
+longer appears lost when the checks cover every due week. The first layout
+compiled into calendar entries alongside a retained pool booking. This
+exercised application handlers with local storage, not production writes
+or consecutive live weeks.

@@ -14,7 +14,7 @@ import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived, earlierPractice } from "./layout-lived";
-import { aheadOfPlan, completeWeeks, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
+import { aheadOfPlan, completeWeeks, describeLived, livedAgainstRoadmap, observedTraining, reviewExclusion, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
@@ -67,7 +67,7 @@ function withoutWeeksAfter(account: LivedAccount, through: string): LivedAccount
  * Pure but for the model call, which is `ask`. The training data goes to the model only when the athlete has chosen to share it, which is one choice for the lot.
  *
  * `record` is given when the watch's record could not be brought up to date, and says the day it ends. A week the watch's record does not cover to its last day is not a week the athlete did, only one the record does not show:
- * it is left out of what they did, the coach gives no verdict on it and says where the record ends, and the weeks ahead are carried forward from the last week the record does cover, with the week after it left out of what they start from.
+ * it is left out of what they did, the coach gives no verdict on it and says where the record ends. The accepted weeks stay in place.
  */
 export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord; /** The runs and rides the athlete rated or put aside in the app: those put aside have no rating. The ratings on their watch are read from `raw`. */ efforts?: readonly StoredEffort[] }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
@@ -91,10 +91,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
-  // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them. A modality whose response has fallen is not offered: more is not ahead.
-  const falling = fallingModalities(athlete.progress);
-  const aboveThePlan = !closing && aheadOfPlan(roadmap, athlete.history, covered ?? today, falling);
-  // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
+  // Only covered weeks can inform warnings or a proposed change.
   const basis = covered === null || closing ? athlete : athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
   const patched = closing
     ? { committed: true as const, roadmap: { ...roadmap, reviewedFinalHead: head.id } }
@@ -128,7 +125,14 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const raceReviews = applicableReviews(informed, state.intake, athlete.events, today);
   const plans = currentRacePlans(state.roadmap.racePlans, athlete.events, today);
   const upcoming = closing ? [] : racePreparation(athlete.events, plans, today, state.intake, informed);
-  const decisions = covered || closing ? [] : decisionChecks(roadmap, now, athlete.history, today, athlete.progress);
+  const observed = covered || closing ? [] : observedTraining(roadmap, athlete.history, today, start, (date) => {
+    const accepted = date === reviewed?.weekStart ? layout : acceptedVsLived(input.layouts ?? [], date, sessions, today);
+    return accepted ? Object.fromEntries(Object.entries(accepted.week).map(([sport, row]) => [sport, row.layout])) : undefined;
+  });
+  const except = new Set<typeof MODALITIES[number]>(fallingModalities(athlete.progress));
+  for (const sport of MODALITIES) if (reviewExclusion(now, start, sport)) except.add(sport);
+  const aboveThePlan = aheadOfPlan(roadmap, athlete.history, today, except, observed);
+  const decisions = decisionChecks(roadmap, now, athlete.history, today, athlete.progress, observed);
   const from = [elapsed[0]!.weekStart, addDaysToYmd(today, -EVENT_SOON_DAYS)].sort()[0]!;
   const marks = input.efforts?.length ? input.efforts : marksFromExport(raw);
   const priorWork = decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks);
@@ -156,8 +160,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
-      rebuildReview: covered || closing ? undefined : rebuildReview(patched.roadmap, athlete.history, today, input.conversation),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions, observed, sessionLimits: athlete.sessionLimits,
+      rebuildReview: covered || closing ? undefined : rebuildReview(patched.roadmap, athlete.history, today, input.conversation, observed),
       postRace: closing ? undefined : postRaceContext(state.intake, athlete.history, roadmap, today, start, raw),
       completedWork: completedWork(raw, sessions, account.weeks.map(({ weekStart }) => weekStart)),
       decisionHistory: priorWork, eventWork,

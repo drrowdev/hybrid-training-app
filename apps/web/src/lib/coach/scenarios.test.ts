@@ -197,15 +197,16 @@ describe("a season for an athlete the coach was not built around, Sunday after S
     }
   });
 
-  it.each(Object.keys(SCENARIOS))("%s: no week is planned above what the Sunday before had for it, since doing more than the plan is no approval to plan more", async (name) => {
+  it.each(Object.keys(SCENARIOS))("%s: without a proposal every future week retains its original allocation", async (name) => {
     const reviews = planned(await seasonOf(name));
-    reviews.forEach((review, index) => {
-      if (index === 0) return;
+    const scenario = SCENARIOS[name]!;
+    const initial = headOf(acceptedOn(scenario, scenario.first).roadmap);
+    for (const review of reviews) {
       for (const kind of ["plain", "weeks"] as const) {
-        const before = new Map(reviews[index - 1]![kind].map((week) => [week.weekStart, week.total]));
-        for (const week of review[kind]) if (before.has(week.weekStart)) expect(week.total, `${name} ${review.day} ${kind} ${week.weekStart}`).toBeLessThanOrEqual(before.get(week.weekStart)! + 5);
+        const before = planWeeks(kind === "plain" ? initial.plain.weeks : initial.skeleton.weeks);
+        expect(review[kind], `${name} ${review.day} ${kind}`).toEqual(before.slice(-review[kind].length));
       }
-    });
+    }
   });
 
   it("plans a taper before each event of a cyclist who has two, a recovery after the first, and keeps both of their sports in every week", async () => {
@@ -225,7 +226,7 @@ describe("a season for an athlete the coach was not built around, Sunday after S
     }
   });
 
-  it("plans a return, and not nothing, for a runner who has been off for two weeks and for three, warns of the rise on the weeks off, and plans a week below what they used to do once they are back at half", async () => {
+  it("warns about returning from weeks off while leaving the accepted lighter week in place", async () => {
     const typical = minutesOf(RUNNER_WEEK);
     const reviews = await seasonOf("runner");
     for (const day of ["2027-02-07", "2027-02-14"]) {
@@ -275,6 +276,23 @@ describe("a season for an athlete the coach was not built around, Sunday after S
 
   it("never plans a run for an athlete whose runs someone else sets, however their running days change", async () => {
     for (const review of planned(await seasonOf("external"))) for (const week of review.weeks) expect(week.minutes["run"], `${review.day} ${week.weekStart}`).toBe(OTHERS_RUN);
+  });
+
+  it("DC-K4: a missed cycling block stays visible without cutting or rebounding any future week", async () => {
+    const reviews = planned(await season({ ...CYCLIST, behaviour: (week) =>
+      week <= weekIndex(CYCLIST.first) ? CYCLIST_WEEK : without(CYCLIST_WEEK, "cycling") }));
+    const builds = reviews.filter((review) => review.weeks[0]?.kind === "build");
+    const flagged = builds.filter((review) => found(review.body, (row) =>
+      row.modality === "bike" && row.reason === "repeated shortfall").length > 0);
+    expect(reviews.at(-1)?.day).toBe(seasonOverOn(CYCLIST));
+    expect(builds.length).toBeGreaterThan(3);
+    expect(flagged.map((review) => review.day)).toEqual(builds.slice(2).map((review) => review.day));
+    const accepted = headOf(acceptedOn(CYCLIST, CYCLIST.first).roadmap);
+    const prior = new Map(accepted.skeleton.weeks.map((week) => [week.weekStart, week.minutes.bike]));
+    for (const review of reviews) {
+      for (const week of review.weeks) expect(week.minutes.bike, week.weekStart).toBe(prior.get(week.weekStart));
+      if (flagged.includes(review)) expect(found(review.body, (row) => Array.isArray(row.goalOutlook)).length).toBe(1);
+    }
   });
 
   it("tells the coach, once, what an athlete who has done more than the plan for weeks has taken on, as measured", async () => {

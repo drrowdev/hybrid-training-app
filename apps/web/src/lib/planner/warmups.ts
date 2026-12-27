@@ -17,6 +17,8 @@ import {
   type WarmupRamp,
 } from "@hta/program-core";
 
+export const MAX_WARMUP_SETS = 5;
+
 /**
  * What `percentLadder` is a percentage OF.
  *
@@ -174,7 +176,7 @@ export function isWellFormedScheme(scheme: unknown): scheme is WarmupScheme {
   if (!scheme || typeof scheme !== "object") return false;
   const s = scheme as Partial<WarmupScheme>;
   if (typeof s.setCount !== "number" || !Number.isFinite(s.setCount)) return false;
-  if (!Number.isInteger(s.setCount) || s.setCount < 0 || s.setCount > 5) return false;
+  if (!Number.isInteger(s.setCount) || s.setCount < 0 || s.setCount > MAX_WARMUP_SETS) return false;
   if (!Array.isArray(s.percentLadder) || !Array.isArray(s.repLadder)) return false;
   if (s.percentLadder.length !== s.setCount) return false;
   if (s.repLadder.length !== s.setCount) return false;

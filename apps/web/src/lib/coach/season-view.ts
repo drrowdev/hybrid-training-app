@@ -42,7 +42,7 @@ export type SeasonRaceView = {
   /** What a goal carries over when the athlete sets its race day: the kind of event and a triathlon's course. Null for a race. */
   becomes: { eventKind: EventKind; triathlon?: TriathlonTell } | null;
 };
-export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
+export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number | null; held: string | null };
 export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
 /** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */
 export type DetailEdit =
@@ -52,7 +52,7 @@ export type DetailEdit =
   | { kind: "weekly"; hours: number | null }
   | { kind: "away"; modality: SeasonModality | null; from: string; until: string }
   /** The longest a session of a kind is, on the days named (every day when none). */
-  | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[] }
+  | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[]; from?: string; until?: string }
   | { kind: "injury"; id: string; name: string; severity: Severity }
   /** The days their runs are on, what each is when they said, and who sets them when someone does. */
   | { kind: "runs"; external: boolean; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }

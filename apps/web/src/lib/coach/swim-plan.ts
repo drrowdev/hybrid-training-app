@@ -1,41 +1,58 @@
 import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWorkout } from "@hta/domain";
 import { SWIM_EQUIPMENT_LABEL, SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
+import { elapsedSchema } from "@/lib/swim/course-file";
 import { swimLimitationConflicts, swimWorkoutSafetyExposure } from "@/lib/swim/safety";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
-import { COACH_SWIM_WRITER, intensityOfEfforts, metresPerMinuteOf, poolMinutes, swimLimitations } from "./swim-block";
-import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
+import { COACH_SWIM_WRITER, intensityOfEfforts, poolMinutes, swimLimitations, swimPurpose } from "./swim-block";
+import { elapsedPoolPace } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
-import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession, type WeekLayout } from "./week-layout";
+import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, statedFactsOf, type DraftLayout, type DraftSession, type LayoutFacts, type WeekLayout } from "./week-layout";
 import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { longestSwimByWeek } from "./roadmap-candidate";
-import { decisionsFor, sessionCheck, shortfall } from "./coach-decisions";
+import { decisionsFor, loggedSessions, sessionCheck, shortfall } from "./coach-decisions";
+import { completedWeek } from "./layout-lived";
+import { fusedSessionsWithSources } from "./load-fusion";
 import { DETAIL_WEEKS, planningHorizon } from "./planning-horizon";
-import { limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn } from "./limits";
+import { limitOn, sessionLimitsFromIntake, unavailableOn } from "./limits";
 import { watchRulesFromIntake } from "./intake";
+import { maxWeeklyMinutesFromIntake } from "./events";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
-export type PlanSwim = { day: Day; date: string; title: string; minutes: number; metres?: number; intensity: Intensity; lines: string[] };
+export type PlanSwim = { day: Day; date: string; title: string; minutes: number | null; metres?: number; intensity: Intensity; lines: string[]; retainedSwim?: DraftSession["retainedSwim"] };
 /** The swims of a week that a swimming plan covers. Null when no plan covers the week. */
 export type SwimPlanWeek = { sessions: PlanSwim[] } | null;
+
+/** Shared numeric layouts sum known minutes only. Keep unknowns explicit for every time check. */
+export function swimReservation(minutes: number | null) {
+  return minutes === null ? { minutes: 0, swimTimeUnknown: true as const } : { minutes };
+}
 
 /** An unchanged distance preference does not invalidate an accepted workout. */
 export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unknown>, start: string, today: string, intake: Row = {}) {
   const head = headOf(roadmap);
-  if (start < today || head.facts.externalPrograms?.some((program) => program.modality === "swim")) return null;
+  if (addDaysToYmd(start, 6) < today || head.facts.externalPrograms?.some((program) => program.modality === "swim")) return null;
   // Rolling the calendar forward must neither create nor erase an accepted change.
   const index = roadmap.revisions.findLastIndex((revision) => revision.cause.kind === "candidate");
   const accepted = roadmap.revisions[index];
   const previous = roadmap.revisions[index - 1];
   const comparable = accepted && previous && previous.skeleton.weeks.some((week) => week.weekStart === start);
-  const limits = sessionLimitsFromIntake(intake, today);
-  const unavailable = unavailableFromIntake(intake, today);
+  const { sessionLimits: limits, unavailable } = statedFactsOf(head, intake, today);
+  const weeklyLimit = maxWeeklyMinutesFromIntake(intake);
   const active = rowsOf(raw.swim_plans).filter((plan) => plan.status === "active");
   if (active.length !== 1 || !active[0]?.id) return null;
+  const midweek = start < today;
   const remaining = rowsOf(raw.swim_workouts).filter((row) => row.plan_id === active[0]!.id &&
-    typeof row.scheduled_date === "string" && row.scheduled_date >= today);
-  if (remaining.some((row) => row.status !== "scheduled" || row.session_id || String(row.scheduled_date) < start)) return null;
+    typeof row.scheduled_date === "string" && row.scheduled_date >= today &&
+    !(midweek && row.scheduled_date === today && (row.status === "completed" || row.status === "skipped")));
+  // Replacement finishes the old plan as a whole. A live or unstarted visit
+  // today cannot be discarded while moving a later one.
+  if (remaining.some((row) => row.status !== "scheduled" || row.session_id || String(row.scheduled_date) < start ||
+    (midweek && row.scheduled_date === today))) return null;
+  const done = midweek ? loggedSessions(completedWeek(fusedSessionsWithSources(raw, watchRulesFromIntake(intake)), start, today, raw).doneSoFar)
+    .filter((session) => session.modality === "swim")
+    .map(({ day, minutes, metres }) => ({ day, minutes, metres, modality: "swim" as const, logged: true })) : [];
   const targets = (revision: typeof head) => longestSwimByWeek(revision.intents, revision.skeleton.weeks, revision.facts.swimming);
   const current = targets(head);
   const revised = comparable ? targets(accepted) : null;
@@ -43,37 +60,45 @@ export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unk
   const { detailUntil } = planningHorizon(head.facts.start);
   const changed = [];
   let accounted = 0;
-  for (const { weekStart, minutes } of head.skeleton.weeks) {
-    if (weekStart < start || !remaining.some((row) => String(row.scheduled_date) >= weekStart &&
-      String(row.scheduled_date) <= addDaysToYmd(weekStart, 6))) continue;
+  for (const { weekStart } of head.skeleton.weeks) {
+    if (weekStart < start) continue;
     const issued = swimPlanWeek(raw, weekStart, today, intake)?.sessions;
-    if (!issued?.length || issued.some((swim) => !swim.metres)) return null;
+    if (!issued) continue;
+    if (issued.some((swim) => !swim.metres)) return null;
     accounted += issued.length;
-    if (!minutes.swim || weekStart > detailUntil) continue;
-    const target = current.get(weekStart);
+    const swimming = (revision: typeof head) => decisionsFor(revision.intents, weekStart).filter((item) => item.modality === "swim");
+    const paused = swimming(head).some((item) => item.metric === "pause");
+    const target = paused || weekStart > detailUntil ? null : current.get(weekStart);
     const conflicts = issued.filter(({ day, date, minutes }) => {
-      const limit = limitOn(limits, "swim", day);
-      return unavailableOn(unavailable, "swim", date) || (limit !== null && minutes > limit);
+      const limit = limitOn(limits, "swim", day, date);
+      return unavailableOn(unavailable, "swim", date) || (minutes === null ? limit !== null || weeklyLimit !== undefined : limit !== null && minutes > limit);
     }).map(({ date }) => date);
     const before = prior?.get(weekStart) ?? 0;
+    const logged = weekStart === start ? done : [];
+    const sessions = [...logged, ...issued.map((swim) => ({ ...swim, ...swimReservation(swim.minutes), modality: "swim" as const }))];
     const distance = target && target > before && (revised?.get(weekStart) ?? 0) > before &&
-      issued.every((swim) => swim.metres! < target);
-    const sessions = issued.map((swim) => ({ ...swim, modality: "swim" as const }));
-    const gaps = (revision: typeof head) => decisionsFor(revision.intents, weekStart)
-      .filter((item) => item.modality === "swim" && item.minimum > 0 &&
-        shortfall(sessionCheck(item, weekStart, sessions, "scheduled")));
+      sessions.every((swim) => (swim.metres ?? 0) < target);
+    const gaps = (revision: typeof head) => swimming(revision).filter((item) => shortfall(sessionCheck(item, weekStart, sessions, logged.length ? "mixed" : "scheduled")));
     const old = comparable ? gaps(previous) : [];
     const acceptedGaps = comparable ? gaps(accepted) : [];
     const unmet = gaps(head).filter((item) => {
-      const same = (other: typeof item) => other.metric === item.metric && other.day === item.day && other.minimum >= item.minimum;
+      if (item.metric === "pause") return true;
+      const same = (other: typeof item) => other.metric === item.metric && other.day === item.day && other.minimum >= item.minimum &&
+        (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0);
       return acceptedGaps.some(same) && !old.some(same);
     });
-    if (distance || unmet.length || conflicts.length) changed.push({ weekStart, targetMetres: target ?? null, issued, unmet,
+    // A lower accepted frequency invites a new proposal, not a cap on visits.
+    const frequency = (revision: typeof head) => Math.max(0, ...swimming(revision)
+      .filter((item) => !item.day && (item.metric === "sessions" || item.metric === "trainingDays")).map((item) => item.minimum));
+    const visits = frequency(head);
+    const reduced = comparable && visits > 0 && frequency(accepted) === visits && frequency(previous) > visits && issued.length > 0 && sessions.length > visits;
+    if (distance || unmet.length || conflicts.length || reduced) changed.push({ weekStart, targetMetres: target ?? null, issued, unmet,
+      ...(reduced ? { reducedVisits: Math.max(0, visits - logged.length) } : {}),
       ...(conflicts.length ? { conflicts } : {}) });
   }
   if (accounted !== remaining.length || !changed.length) return null;
-  const lastDate = remaining.map((row) => String(row.scheduled_date)).sort().at(-1)!;
-  return { ...changed[0]!, changes: changed.slice(1), lastDate };
+  const lastDate = [changed.at(-1)!.weekStart, ...remaining.map((row) => String(row.scheduled_date))].sort().at(-1)!;
+  return { ...changed[0]!, changes: changed.slice(1), lastDate, ...(midweek && { after: today, completed: done }) };
 }
 
 /** An unaccepted plan cannot be saved after its first day or with an obsolete preview generator. */
@@ -101,10 +126,11 @@ const isIssued = (value: unknown): value is SwimWorkout =>
   isRow(value) && value["kind"] === "swim_workout" && Array.isArray(value["sections"]) && isRow(value["snapshot"]) && isRow(value["snapshot"]["course"]) && isRow(value["budget"]);
 
 /** DC-SW9: the course preview checks new swims; an already active plan needs the same check against today's limitations. */
-export function activeSwimsFit(raw: Row, weekStart: string, today: string, layout?: WeekLayout): boolean {
+export function activeSwimsFit(raw: Row, weekStart: string, today: string, layout?: WeekLayout, intake: Row = {}): boolean {
   const active = new Set(rowsOf(raw["swim_plans"]).filter((plan) => plan["status"] === "active").map((plan) => plan["id"]));
   const limits = swimLimitations(raw);
   const dates: string[] = [];
+  const visits = new Map<unknown, Row>();
   for (const row of rowsOf(raw["swim_workouts"])) {
     const date = row["scheduled_date"];
     if (!active.has(row["plan_id"]) || typeof date !== "string" || date < today || date < weekStart || date > addDaysToYmd(weekStart, 6)) continue;
@@ -113,21 +139,48 @@ export function activeSwimsFit(raw: Row, weekStart: string, today: string, layou
     if (!isRow(definition) || !isIssued(definition["issued"])) return false;
     if (swimLimitationConflicts(limits, swimWorkoutSafetyExposure(definition["issued"])).regions.length) return false;
     dates.push(date);
+    visits.set(row.id, row);
   }
   if (!layout) return true;
-  const held = DAYS.flatMap((day, index) => layout.days[day].filter((session) => session.setBy === "swim_plan").map(() => addDaysToYmd(weekStart, index))).filter((date) => date >= today);
+  const current = dates.length ? swimPlanWeek(raw, weekStart, today, intake)?.sessions ?? [] : [];
+  const weeklyLimit = maxWeeklyMinutesFromIntake(intake);
+  const caps = sessionLimitsFromIntake(intake, today);
+  const held: string[] = [];
+  for (const [index, day] of DAYS.entries()) {
+    const date = addDaysToYmd(weekStart, index);
+    if (date < today) continue;
+    for (const { setBy, retainedSwim, minutes, swimTimeUnknown } of layout.days[day]) {
+      if (setBy !== "swim_plan") continue;
+      const capped = weeklyLimit !== undefined || limitOn(caps, "swim", day, date) !== null;
+      const match = current.findIndex((session) => session.date === date && (session.minutes === null
+        ? swimTimeUnknown && !capped : !swimTimeUnknown && (!capped || session.minutes === minutes)));
+      if (match < 0) return false;
+      current.splice(match, 1);
+      if (retainedSwim) {
+        const row = visits.get(retainedSwim.id);
+        if (row?.scheduled_date !== date || row.revision !== retainedSwim.revision) return false;
+      }
+      held.push(date);
+    }
+  }
   return dates.sort().join() === held.join();
 }
 
-/** Reserve realistic elapsed time including rests. An issued budget is not a statement of availability. */
-function minutesOf(workout: SwimWorkout, metresPerMinute: number | null): number {
-  const { accountedMs } = workout.budget;
+/** An uncalibrated course accounts only for rests and send-offs, not elapsed time. */
+function minutesOf(workout: SwimWorkout, metresPerMinute: number | null, definition: Row): number | null {
   const imported = workout.snapshot.versions.generator === SWIM_COURSE_VERSION;
   const pool = workout.snapshot.course;
   const metres = pool.unit === "m" ? (workout.totalLengths * pool.numerator) / pool.denominator : null;
   const paced = metres !== null ? poolMinutes(metres, metresPerMinute) : null;
-  const raw = Math.max(imported ? 0 : workout.budget.minutes ?? 0, paced ?? (workout.estimatedMs !== null ? Math.ceil(workout.estimatedMs / 60_000) : Math.ceil(accountedMs / 60_000)));
-  return Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, Number.isFinite(raw) ? raw : MIN_SESSION_MINUTES));
+  const source = definition.courseSource;
+  // An explicit set edit keeps the original source, not its suitability as a timing estimate.
+  const unchanged = Array.isArray(definition.modifications) && definition.modifications.length === 0;
+  const saved = imported && unchanged && isRow(source) ? elapsedSchema.safeParse(source.elapsed).data : undefined;
+  const calibrated = workout.estimatedMs !== null && workout.estimatedMs > 0 ? Math.ceil(workout.estimatedMs / 60_000) : null;
+  const estimate = paced ?? calibrated ?? saved?.minutes;
+  if (imported && estimate !== undefined && estimate * 60_000 <= workout.budget.accountedMs) return null;
+  const raw = Math.max(imported ? 0 : workout.budget.minutes ?? 0, estimate ?? 0);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(MIN_SESSION_MINUTES, raw) : null;
 }
 
 /** What the swim is, one line to a section of it, in the swimming plan's own words for the sections and in its own distances: each item with its stroke and what it is swum with, and a drill the coach named. */
@@ -162,9 +215,9 @@ function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): Pl
   const total = formatSwimDistance(workout.totalLengths, workout.snapshot.course);
   const pool = workout.snapshot.course;
   return {
-    day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout, metresPerMinute),
+    day, date, title: `${swimPurpose(source || swimFocusTitle(workout.focus))} · ${total}`, minutes: minutesOf(workout, metresPerMinute, definition),
     ...(pool.unit === "m" ? { metres: Math.round(workout.totalLengths * pool.numerator / pool.denominator) } : {}),
-    intensity: INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
+    intensity: workout.snapshot.versions.generator === SWIM_COURSE_VERSION ? intensityOfSwim(workout) : INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
   };
 }
 
@@ -173,7 +226,8 @@ function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): Pl
  * and progresses them, so what they are is its to say and the coach reads them. A row that is damaged is left out. With no active plan covering the week the result is null, and the coach lays out the swims it would
  * have laid out.
  */
-export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, today: string, intake: Row = {}): SwimPlanWeek {
+export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, today: string, intake: Row = {},
+  retain?: Pick<LayoutFacts, "unavailable" | "sessionLimits">): SwimPlanWeek {
   const end = addDaysToYmd(weekStart, 6);
   const plans = rowsOf(raw["swim_plans"]).filter((plan) => plan["status"] === "active" && typeof plan["id"] === "string"
     && typeof plan["started_on"] === "string" && typeof plan["ends_on"] === "string" && plan["started_on"] <= end && plan["ends_on"] >= weekStart);
@@ -181,13 +235,20 @@ export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, to
   const ids = new Set(plans.map((plan) => plan["id"]));
   const from = today > weekStart ? today : weekStart;
   const rules = watchRulesFromIntake(intake);
-  const metresPerMinute = metresPerMinuteOf(recentSwimsFromExport(raw, rules), swimFromExport(raw, rules)?.weeks ?? []);
+  const metresPerMinute = elapsedPoolPace(raw, rules);
   const sessions = rowsOf(raw["swim_workouts"]).flatMap((row) => {
     const date = row["scheduled_date"];
     if (!ids.has(row["plan_id"]) || typeof date !== "string" || date < from || date > end) return [];
     if (row["status"] !== "scheduled" && row["status"] !== "started") return [];
     try {
       const swim = swimOf(row, weekStart, metresPerMinute);
+      if (swim && retain && typeof row.id === "string" && typeof row.revision === "number") {
+        const unavailable = unavailableOn(retain.unavailable, "swim", date);
+        const limit = limitOn(retain.sessionLimits, "swim", swim.day, date);
+        if (unavailable || (limit !== null && (swim.minutes === null || swim.minutes > limit))) {
+          swim.retainedSwim = { id: row.id, revision: row.revision, unavailable, limit };
+        }
+      }
       return swim ? [swim] : [];
     } catch {
       return [];
@@ -211,14 +272,14 @@ export function scheduledSwims(raw: Row, start: string, today: string, intake: R
 export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "sessionMinutes" | "start">, weekStart: string, today: string): SwimPlanWeek {
   const end = addDaysToYmd(weekStart, 6);
   const swims = plan.preview.weeks.flatMap((week) => week.swims);
-  if (plan.start > end || !swims.some((swim) => swim.date >= weekStart)) return null;
+  if (plan.start > end || !plan.preview.weeks.some((week) => week.startDate <= end && addDaysToYmd(week.startDate, 6) >= weekStart)) return null;
   const from = today > weekStart ? today : weekStart;
   const sessions = swims.flatMap((swim): PlanSwim[] => {
     if (swim.date < from || swim.date > end) return [];
     const day = DAYS[daysBetweenYmd(weekStart, swim.date)];
     const read = readSteps(swim.lines.slice(0, MAX_STEPS));
     if (!day || !("steps" in read) || !read.steps || read.steps.length === 0) return [];
-    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: swim.intensity ?? "moderate", lines: read.steps }];
+    return [{ day, date: swim.date, title: `${swimPurpose(swim.title)} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: swim.intensity ?? "moderate", lines: read.steps, ...(swim.metres ? { metres: swim.metres } : {}) }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
 }
@@ -232,7 +293,8 @@ export function withSwimPlan(draft: DraftLayout, plan: SwimPlanWeek): DraftLayou
   const days: Record<string, DraftSession[]> = {};
   for (const [name, sessions] of Object.entries(draft.days)) days[name] = sessions.filter((session) => session.modality !== "swim");
   for (const swim of plan.sessions) {
-    days[swim.day] = [...(days[swim.day] ?? []), { modality: "swim", title: swim.title, minutes: swim.minutes, intensity: swim.intensity, held: true, setBy: "swim_plan", steps: swim.lines,
+    days[swim.day] = [...(days[swim.day] ?? []), { modality: "swim", title: swim.title, ...swimReservation(swim.minutes), intensity: swim.intensity, held: true, setBy: "swim_plan", steps: swim.lines,
+      ...(swim.retainedSwim && { retainedSwim: swim.retainedSwim }),
       ...(swim.metres ? { metres: swim.metres } : {}) }];
   }
   const evidence = draft.evidence?.flatMap((entry) => {

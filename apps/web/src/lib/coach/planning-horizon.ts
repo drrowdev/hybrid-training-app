@@ -1,6 +1,6 @@
 import { addDaysToYmd } from "../dates";
 import type { SkeletonWeek } from "./progression-skeleton";
-import type { PhaseIntent } from "./roadmap-candidate";
+import { KEY_SESSIONS, weeklyOf, writerPhase, type PhaseIntent } from "./roadmap-candidate";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { SPORT } from "./focus";
 import { commitments, type Commitment } from "./coach-decisions";
@@ -8,7 +8,7 @@ import { commitments, type Commitment } from "./coach-decisions";
 // Planning conventions, not physiological limits. Roll with the first week
 // still being planned, never with the first week a proposed edit happens to touch.
 export const DETAIL_WEEKS = 4;
-const OUTLOOK_WEEKS = 12;
+export const OUTLOOK_WEEKS = 12;
 const RANGE_STEP_MINUTES = 30;
 
 export function planningHorizon(start: string) {
@@ -50,6 +50,7 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
   const changes: string[] = [];
   if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
   if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
+  if (old?.raceFocus && !phase.raceFocus) changes.push("Drop the practice requirement tied to this race result.");
   if (JSON.stringify(commitments.parse(old?.commitments ?? [])) !== JSON.stringify(commitments.parse(phase.commitments ?? []))) {
     if (phase.commitments?.length && !changes.length) changes.push(phase.objective.trim());
     if (!phase.commitments?.length) changes.push("Previous training commitments removed.");
@@ -63,8 +64,18 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
     else changes.push(`${label}: ${next === 0 ? "pause" : before === undefined ? "new target" : next > before ? "increase" : "reduce"}.`);
   }
   target("Longest swim", old?.longestSwimMetres, phase.longestSwimMetres, "m");
-  for (const key of MODALITIES) target(SPORT[key], old?.targets[key], phase.targets[key], "min");
+  for (const key of MODALITIES) {
+    target(SPORT[key], old?.targets[key], phase.targets[key], "min");
+    if (old && old.targets[key] === phase.targets[key] && JSON.stringify(weeklyOf(old, key)) !== JSON.stringify(weeklyOf(phase, key))) {
+      changes.push(`${SPORT[key]}: weekly distribution changes.`);
+    }
+  }
   target("Long ride", old?.longRide, phase.longRide, "min");
+  for (const key of KEY_SESSIONS) {
+    if (old && old[key] === phase[key] && JSON.stringify(old.keySessions?.[key]) !== JSON.stringify(phase.keySessions?.[key])) {
+      changes.push(key === "longRide" ? "Long ride durations change." : "Longest swim distances change.");
+    }
+  }
   return changes.join(" ");
 }
 
@@ -106,7 +117,7 @@ export function detailPhases(phases: readonly PhaseIntent[], start: string): Pha
 
 export function phaseOutlook(phases: readonly PhaseIntent[], start: string) {
   const { detailUntil } = planningHorizon(start);
-  return detailPhases(phases, start).map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
+  return detailPhases(phases, start).map(writerPhase).map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
     role, from, until, objective, protect,
     ...(commitments?.length && from <= detailUntil ? { commitments } : {}),
     ...(until <= detailUntil ? { targets, longRide, longestSwimMetres } : {}),

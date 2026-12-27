@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { swimScheduleAdvice, trainingScheduleAdvice } from "@hta/domain";
-import { loadTrainingSchedule } from "@/lib/schedule/storage";
+import { loadTrainingSchedule, scheduleInputHash } from "@/lib/schedule/storage";
 import { privateSwimCourseAvailable } from "./course-capability";
 import { parseSwimCourseFile } from "./course-file";
 import { planPrivateSwimCourse } from "./course-planning";
@@ -26,8 +26,12 @@ const choicesSchema = z.array(z.object({
 export async function preparePrivateSwimCourse(form: FormData, { client, user }: { client: SupabaseClient; user: { id: string } }) {
   const schedule = await loadTrainingSchedule(client);
   const replaces = await loadSwimReplacement(client, user.id, replacementPlanId(form));
+  if (form.has("replacePlanRevision") && String(replaces?.revision) !== form.get("replacePlanRevision")) {
+    throw new SwimActionError("Your swimming plan changed. Review the dates again.", "validation");
+  }
   if (!await privateSwimCourseAvailable(client)) throw new SwimActionError("Plan imports are unavailable.", "validation");
-  const source = parseSwimCourseFile(z.string().parse(form.get("courseFile")));
+  const file = z.string().parse(form.get("courseFile"));
+  const source = parseSwimCourseFile(file);
   const fields = new FormData();
   form.forEach((value, key) => fields.append(key, value));
   fields.set("weeks", String(source.weeks.length));
@@ -37,8 +41,13 @@ export async function preparePrivateSwimCourse(form: FormData, { client, user }:
   if (input.startDate < today) throw new SwimActionError("Choose today or a future start date.", "validation");
   const poolChoices = choicesSchema.parse(JSON.parse(z.string().parse(form.get("poolChoices") ?? "[]")));
   const planned = planPrivateSwimCourse({ source, ...input, poolChoices });
+  if (source.weekdaysByWeek || source.weeks.some((week) => week.workouts.some((workout) => workout.elapsed))) {
+    planned.definition.schedule.courseHash = scheduleInputHash(file);
+  }
   const strengthContext = await loadSwimStrengthContext(client, user.id);
-  const advice = swimScheduleAdvice(strengthContext, input.startDate, source.weeks.length, input.weekdays);
+  const dates = new Set(planned.workouts.map((workout) => workout.scheduled_date));
+  const advice = swimScheduleAdvice({ ...strengthContext, sessions: strengthContext.sessions.filter((session) => dates.has(session.date)) },
+    input.startDate, source.weeks.length, input.weekdays);
   const sharedAdvice = trainingScheduleAdvice(schedule.entries, planned.workouts.map((workout) => workout.scheduled_date),
     replaces ? { source: "swim", programId: replaces.id } : undefined);
   await checkSwimWorkouts(client, user.id, planned.workouts.map((row) => row.definition.issued));

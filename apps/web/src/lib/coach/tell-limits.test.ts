@@ -68,6 +68,28 @@ describe("what the athlete cannot do or cannot fit in", () => {
     expect(() => tell(INTAKE, { kind: "clear-limit", modality: "swim" })).toThrow(TellError);
   });
 
+  it("DC-K4: overlapping limits keep their own dates, including when replaced or removed", () => {
+    const standing = { kind: "session-limit", modality: "bike", maxMinutes: 120 } as const;
+    const first = { ...standing, maxMinutes: 60, until: "2026-12-03" };
+    const second = { ...standing, maxMinutes: 40, from: "2026-12-02", until: "2026-12-04" };
+    const told = tell(INTAKE, standing, first, second, { ...second, maxMinutes: 45 });
+    const limits = sessionLimitsFromIntake(told, TODAY);
+    expect(longRideCap(limits)).toBe(120);
+    expect(longRideCap(sessionLimitsFromIntake(tell(INTAKE, first), TODAY))).toBeNull();
+    expect(limitOn(limits, "bike", "Tue", "2026-12-01")).toBe(60);
+    expect(limitOn(limits, "bike", "Wed", second.from)).toBe(45);
+    expect(limitOn(limits, "bike", "Fri", second.until)).toBe(45);
+    expect(limitOn(limits, "bike", "Sat", "2026-12-05")).toBe(120);
+    const cleared = tell(told, { kind: "clear-limit", modality: "bike", from: second.from, until: second.until });
+    expect(limitOn(sessionLimitsFromIntake(cleared, TODAY), "bike", "Thu", first.until)).toBe(60);
+    expect(sessionLimitsFromIntake(cleared, "2026-12-04")).toEqual([{ modality: "bike", maxMinutes: 120 }]);
+    expect(intakeToLedger(told, TODAY).some(({ data }) => JSON.stringify(data).includes(`${second.from} until ${second.until}`))).toBe(true);
+    expect(() => tell(INTAKE, { ...first, until: "2026-11-23" })).toThrow(TellError);
+    for (const dates of [{ from: "2026-12-09", until: "2026-12-03" }, { until: "2026-11-31" }, { from: 12 }, { until: "" }]) {
+      expect(parseTells(JSON.stringify({ changes: [{ ...first, ...dates }] }))).toMatchObject({ tells: [], unclear: [expect.any(String)] });
+    }
+  });
+
   it("is read into the record the coach reads as plain statements, with the limit in words", () => {
     const told = tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Tue", "Thu"] }, { kind: "avoid", label: "burpees", slugs: ["burpee"] });
     const texts = intakeToLedger(told, TODAY).filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
@@ -87,6 +109,7 @@ describe("a plan that holds to what the athlete cannot fit in", () => {
     expect(found(week({ Tue: [ride(75)], Sat: [ride(240)] }), limits)).toEqual(["fail 2026-11-30 Tue: a bike session of 75 min, the athlete can fit in 60."]);
     expect(found(week({ Tue: [ride(60)], Sat: [ride(240)] }), limits)).toEqual([]);
     expect(found(week({ Sat: [ride(240)] }), [])).toEqual([]);
+    expect(found(week({ Tue: [ride(75)], Sat: [ride(240)] }), [{ modality: "bike", maxMinutes: 60, from: "2026-12-01", until: "2026-12-01" }])).toHaveLength(1);
   });
 });
 
@@ -100,7 +123,7 @@ describe("what the athlete cannot do on certain dates", () => {
     expect(unavailableFromIntake(moved, TODAY).filter((entry) => entry.modality === "swim")).toEqual([{ modality: "swim", from: "2026-12-14", until: "2026-12-27" }]);
     expect(unavailableFromIntake(tell(told, { kind: "clear-unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" }), TODAY)).toEqual([{ from: "2027-01-04", until: "2027-01-10" }]);
     const texts = intakeToLedger(told, TODAY).filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
-    expect(texts).toContain("the athlete cannot do swim from 2026-12-07 until 2026-12-20; the training that falls in it is dropped and not made up");
+    expect(texts).toContain("the athlete cannot do swim from 2026-12-07 until 2026-12-20");
     expect(describeTell(away("swim"))).toBe("cannot do swim from 2026-12-07 until 2026-12-20");
   });
 

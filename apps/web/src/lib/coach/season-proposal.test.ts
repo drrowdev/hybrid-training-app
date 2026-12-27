@@ -16,6 +16,8 @@ import { CHECK_REASON, DOSES_STAY, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusa
 import { syntheticExport } from "./synthetic-athlete";
 import { undoRequest } from "./undo-request";
 import { writeWeekNote, type Ask } from "./week-run";
+import { weekLayoutBrief } from "./week-layout";
+import { keySessionBrief } from "./roadmap-candidate";
 import { riseWarnings } from "./season-state";
 import { raceDateConflict } from "./post-race";
 
@@ -44,6 +46,31 @@ const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
 
 describe("weekly adjustment recovery", () => {
+  it("DC-K4: a saved proposal can raise and lower individual weeks without moving the endpoint or unrelated sport", async () => {
+    const state = await carried();
+    const original = structuredClone(state);
+    const head = headOf(state.roadmap!.roadmap);
+    const phase = head.intents.find((entry) => entry.role === "build" && addDaysToYmd(entry.from, 14) <= entry.until)!;
+    const weeks = head.skeleton.weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
+    const minutes = weeks.map((week) => week.minutes.run);
+    minutes[0] = minutes[0]! + 25;
+    minutes[1] = minutes[1]! - 15;
+    expect(minutes.at(-1)).toBe(phase.targets.run);
+    const ask = askWith(JSON.stringify({ id: "shape", phases: [{ ...phase, targets: { ...phase.targets, run: minutes } }] }));
+    const result = await proposeSeason({ raw, state, suggestion: "Move some of the running earlier.", ask, day: dayLabel });
+    if (result.status !== "proposed") throw new Error(JSON.stringify(result));
+    expect(state).toEqual(original);
+    const saved = parseSeasonProposal(JSON.parse(JSON.stringify({ id: "saved", created_at: SUNDAY, status: "pending",
+      basis: result.proposal.basis, items: [{ kind: "season", noteId: "note", ...result.proposal }] })))!;
+    const applied = reviseFromProposal(state.roadmap!, saved, SUNDAY);
+    if (!applied.committed) throw new Error(applied.detail.join("; "));
+    const changed = headOf(applied.roadmap);
+    const diff = weekChanges(head.skeleton, changed.skeleton, head.facts.start);
+    expect(diff.map((week) => week.weekStart)).toEqual(weeks.slice(0, 2).map((week) => week.weekStart));
+    expect(diff.map((week) => week.minutes)).toEqual(weeks.slice(0, 2).map((week, i) => ({ run: [week.minutes.run, minutes[i]] })));
+    expect(state).toEqual(original);
+  });
+
   const adjustment = { summary: CHANGE, commitments: [], followUps: [
     { modality: "strength" as const, weekStart: "2027-01-25", criterion: "Compare matched work before adding sets." },
   ] };
@@ -98,6 +125,37 @@ describe("assessment advice", () => {
       request: { scope: "season" as const, propose: true }, context: replyContextOf(raw, SUNDAY, state.roadmap!.roadmap, []),
     } };
   };
+
+  it("DC-K4: season strategy sees the accepted distribution, then can revise a newly isolated build without raising its peak", async () => {
+    const request = await input();
+    const head = headOf(request.state.roadmap!.roadmap);
+    const phase = head.intents[0]!;
+    const dates = head.skeleton.weeks.filter((week) => week.weekStart <= phase.until);
+    expect(dates).toHaveLength(2);
+    const event = addDaysToYmd(phase.until, 7);
+    head.facts.events = [{ kind: "run", date: event, priority: "B" }, ...head.facts.events];
+    const peak = dates[1]!.minutes.run;
+    const check = { modality: "run", metric: "minutes", timing: "weekly", minimum: 30,
+      why: "Keep both runs.", expected: "Hold consistency.", review: "Check effort." };
+    const draft = (first: number) => answer(reply(request.state, { assessment: {
+      ...findings, ...advice, decision: "revise", recommendation: "Redistribute running.",
+      rationale: "Protect an earlier run in case the final build is lost.",
+    } }, (prior) => ({ ...prior, commitments: [check], targets: { ...prior.targets, run: [first, peak] } })));
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(draft(30)).mockResolvedValueOnce(draft(80));
+    const made = await proposeSeason({ ...request, ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+    const briefs = ask.mock.calls.map(([call]) => JSON.parse(call.prepared.body).brief.training);
+    expect(briefs[0].roadmap.buildDistribution).toContainEqual(expect.objectContaining({ event, modality: "run", peakMinutes: peak }));
+    expect(briefs[1].prescription.brittle).toContainEqual(expect.objectContaining({ event, modality: "run" }));
+    expect(briefs[1].prescription.buildDistribution).toContainEqual(expect.objectContaining({
+      event, peakMinutes: peak, withoutBusiestBuild: expect.objectContaining({ peakMinutes: 30 }),
+    }));
+    if (made.status !== "proposed") throw new Error(made.status);
+    const applied = reviseFromProposal(request.state.roadmap!, made.proposal, SUNDAY);
+    if (!applied.committed) throw new Error(applied.reason);
+    expect(headOf(applied.roadmap).skeleton.weeks.slice(0, 2).map((week) => week.minutes.run)).toEqual([80, peak]);
+    expect(dates[0]!.minutes.run).not.toBe(80);
+  });
 
   it("DC-K4: an unexplained post-race cut gets one reconsideration, not an automatic increase", async () => {
     const request = await input();
@@ -708,6 +766,64 @@ async function kept() {
 }
 
 describe("keeping a change the coach proposed", () => {
+  it("DC-K4: a corrected key-session-only change survives preview, approval, reload and the weekly writer", async () => {
+    const { keep, store, replies, deps } = await kept();
+    const initial = (await store.state())!.roadmap!;
+    const [phase, ...rest] = headOf(initial.roadmap).intents;
+    const build = { ...phase!, targets: { ...phase!.targets, bike: 120 }, weekly: [{ modality: "bike" as const, minutes: [120, 120] }],
+      longRide: 75, longestSwimMetres: 1500 };
+    const seeded = reviseFromProposal(initial, { candidate: { id: "base", phases: [build, ...rest] }, because: {} }, SUNDAY);
+    if (!seeded.committed) throw new Error(seeded.detail.join());
+    await store.saveState({ roadmap: { ...initial, roadmap: seeded.roadmap } });
+    const state = (await store.state())!;
+    const before = headOf(state.roadmap!.roadmap);
+    const write = (ride: number) => JSON.stringify({ id: "sessions", phases: [
+      { ...build, weekly: undefined, targets: { ...build.targets, bike: [120, 120] }, longRide: [ride, 75], longestSwimMetres: [1250, 1500] },
+    ] });
+    const ask = askWith(write(0)).mockResolvedValueOnce(answer(write(150)));
+    const result = await proposeSeason({ raw, state, suggestion: "Ease the first ride and swim.", ask, day: dayLabel });
+    if (result.status !== "proposed") throw new Error(result.status);
+    expect(ask).toHaveBeenCalledTimes(2);
+    const correction = JSON.parse(ask.mock.calls[1]![0].prepared.body).brief.training;
+    expect(correction.firstDraft.phases[0]).toMatchObject({ longRide: [150, 75], longestSwimMetres: [1250, 1500] });
+    expect(correction.prescription.cuts).toContainEqual(expect.objectContaining({ proposed: 150, used: 120, of: "long ride" }));
+    expect(result.proposal.preview.differences).toMatchObject([{ weekStart: build.from, lines: [
+      expect.stringContaining("→ 0 min"), expect.stringContaining("→ 1250 m"),
+    ] }]);
+    const { proposalId } = await keep("keys", result.proposal);
+    expect((await replies.seasonProposal(proposalId))?.candidate.phases[0]?.keySessions)
+      .toEqual({ longRide: [0, 75], longestSwimMetres: [1250, 1500] });
+    expect((await store.state())!.roadmap).toEqual(state.roadmap);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    const after = headOf((await store.state())!.roadmap!.roadmap);
+    expect(after.skeleton.weeks.map((week) => week.minutes)).toEqual(before.skeleton.weeks.map((week) => week.minutes));
+    const keys = { longRideMinutes: 0, longRideBasis: "coach", longestSwimMetres: 1250, longestSwimBasis: "coach" };
+    expect(keySessionBrief(after).get(build.from)).toEqual(keys);
+    expect(weekLayoutBrief({ head: after, today: SUNDAY, weekStart: build.from, unavailable: [], sessionLimits: [] }).training)
+      .toMatchObject({ week: { plan: keys } });
+  });
+
+  it("held out: a swim-only change to the middle of a phase is offered independently and a failed revision cannot replace it", async () => {
+    const { keep, store, deps } = await kept();
+    await store.saveState({ roadmap: structuredClone(roadmap) });
+    const state = (await store.state())!;
+    const head = headOf(state.roadmap!.roadmap);
+    const phase = head.intents[0]!;
+    const write = (metres: number[]) => JSON.stringify({ phases: [{ ...phase, longestSwimMetres: metres }] });
+    const request = { raw: syntheticExport({ asOf: "2027-01-17" }), state, suggestion: "Shorten the middle swim.", day: dayLabel };
+    const result = await proposeSeason({ ...request, ask: askWith(write([1500, 1100, 1500])) });
+    if (result.status !== "proposed") throw new Error(result.status);
+    expect(result.proposal.preview.differences).toEqual([{ weekStart: "2027-01-25", lines: ["Longest swim: 1500 → 1100 m"] }]);
+    const { proposalId } = await keep("pool", result.proposal);
+    const malformed = await proposeSeason({ ...request, ask: askWith(write([1500, 1100])) });
+    expect(malformed.status).not.toBe("proposed");
+    expect((await store.state())!.roadmap).toEqual(state.roadmap);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    const applied = headOf((await store.state())!.roadmap!.roadmap);
+    expect(applied.skeleton.weeks).toEqual(head.skeleton.weeks);
+    expect(keySessionBrief(applied).get("2027-01-25")).toMatchObject({ longestSwimMetres: 1100, longestSwimBasis: "coach" });
+  });
+
   it("requires a fresh preview if an old draft does not identify the weeks it displayed", async () => {
     const { deps, keep, tables } = await kept();
     const { proposalId } = await keep();

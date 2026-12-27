@@ -1,5 +1,8 @@
 import { addDaysISO } from "@hta/domain";
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
+import { decisionsFor, discretionarySports } from "./coach-decisions";
+import { unavailableShare } from "./limits";
+import { weekAheadStart } from "./note-start";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonWeek } from "./progression-skeleton";
@@ -22,56 +25,85 @@ export function completeWeeks(revision: Pick<Revision, "skeleton" | "facts">, as
 
 export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts">, load: readonly LoadWeek[], asOf: string): LivedAccount {
   const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
-  const first = lived.keys().next().value;
-  const unavailable = new Set(load.filter((week) => week.unavailable).map((week) => week.weekStart));
-  const weeks: LivedWeek[] = completeWeeks(revision, asOf)
-    .filter((week) => first !== undefined && week.weekStart >= first && !unavailable.has(week.weekStart))
-    .map((week) => {
-      const did = lived.get(week.weekStart) ?? (Object.fromEntries(MODALITIES.map((key) => [key, 0])) as ModalityMinutes);
-      return { weekStart: week.weekStart, kind: week.kind, planned: week.minutes, lived: did, plannedTotal: total(week.minutes), livedTotal: total(did) };
-    });
+  // An observed empty week has its own row. Missing rows have no measured total.
+  const weeks = completeWeeks(revision, asOf).flatMap((week) => {
+    const did = lived.get(week.weekStart);
+    return did ? [{ weekStart: week.weekStart, kind: week.kind, planned: week.minutes, lived: did, plannedTotal: total(week.minutes), livedTotal: total(did) }] : [];
+  });
   return { asOf, weeks, plannedTotal: weeks.reduce((sum, week) => sum + week.plannedTotal, 0), livedTotal: weeks.reduce((sum, week) => sum + week.livedTotal, 0) };
 }
 
 const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "classes", bike: "cycling" };
 
-/**
- * How many complete weeks in a row, how far above the plan and by how many minutes a modality has to be before it is said to be ahead of the plan. Heuristic, no source: a convention, which
- * the coach is told is one, and which a week of rest, a taper or an easy week breaks, since an athlete who does what they like in an easy week is not ahead of the plan.
- */
+/** Review conventions, not training targets. */
 export const AHEAD_WEEKS = 3;
 export const AHEAD_SHARE = 0.15;
 export const AHEAD_MIN_MINUTES = 20;
 
-/** The modalities the athlete has done more of than the plan had in each of the last `weeks` complete weeks, with the plan's minutes a week and theirs, as means. */
-export type AheadOfPlan = { weeks: number; since: string; modalities: { modality: keyof ModalityMinutes; planned: number; did: number }[] };
+/** A calendar comparison ends at the first missing date, not the last row returned. */
+export function continuousHistory(load: readonly LoadWeek[], asOf: string, nextWeek: string) {
+  const rows = datedWeeksByModality(load, asOf).filter((row) => row.weekStart < nextWeek);
+  return rows.slice(rows.findLastIndex((row, index) =>
+    addDaysISO(row.weekStart, 7) !== (rows[index + 1]?.weekStart ?? nextWeek)) + 1);
+}
 
-/**
- * What the athlete has been doing above the plan, week after week: the last `AHEAD_WEEKS` complete weeks, all of them building weeks following one another, in which a modality the plan held was
- * above it by `AHEAD_SHARE` and by `AHEAD_MIN_MINUTES` in every one. Each week is read against what the roadmap held for it when it was lived (`prescribedFor`), and not against the revision it is at now: a
- * weekly review carries the roadmap forward from the week just gone, so the revision at the head holds one complete week and never three. Measured from their record. Null when there is none, and when the weeks
- * are not enough, are not all building weeks or were not in the plan.
- * The weeks ahead are never raised by the application for it, which only lets them fall to what the athlete can do. A modality in `except`, one whose response has fallen, is left out: more than the plan
- * with a response that has fallen is not an athlete who is ahead.
- */
-export function aheadOfPlan(roadmap: Pick<AcceptedRoadmap, "revisions">, load: readonly LoadWeek[], asOf: string, except: ReadonlySet<keyof ModalityMinutes> = new Set()): AheadOfPlan | null {
-  const lastSunday = addDaysISO(asOf, -new Date(`${asOf}T00:00:00Z`).getUTCDay());
-  const starts = Array.from({ length: AHEAD_WEEKS }, (_, index) => addDaysISO(lastSunday, -6 - (AHEAD_WEEKS - 1 - index) * 7));
-  const recent = starts.map((weekStart) => prescribedFor(roadmap, weekStart));
-  if (recent.some((week) => week === undefined)) return null;
-  const weeks = recent as SkeletonWeek[];
-  if (weeks.some((week) => week.kind !== "build" && week.kind !== "return")) return null;
-  const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
-  const did = weeks.map((week) => lived.get(week.weekStart));
-  if (did.some((minutes) => minutes === undefined)) return null;
+export function reviewExclusion(revision: Revision, weekStart: string, modality: keyof ModalityMinutes) {
+  const { facts } = revision;
+  if (facts.externalPrograms?.some((p) => p.modality === modality)) return "external";
+  if (facts.externalPrograms === undefined && facts.held?.[modality]) return "held";
+  const until = facts.focusUntil?.[modality];
+  const focus = !until || until >= weekStart ? facts.focus?.[modality] : undefined;
+  if (focus === "pause" || focus === "maintain") return focus;
+  const due = decisionsFor(revision.intents, weekStart);
+  if (due.some((d) => d.modality === modality && d.metric === "pause")) return "pause";
+  if (discretionarySports(due).has(modality)) return "optional";
+  if (revision.unavailable.length && unavailableShare(revision.unavailable, modality, weekStart)) return "stated absence";
+}
+
+/** Look back at most two comparison windows. Easy weeks are context, not
+ * missed builds; never reach through a gap in observation or plan coverage. */
+export function observedTraining(roadmap: Pick<AcceptedRoadmap, "revisions">, load: readonly LoadWeek[], asOf: string, start: string,
+  layout?: (weekStart: string) => Partial<ModalityMinutes> | undefined) {
+  const history = continuousHistory(load, asOf, start);
+  const rows = [];
+  let builds = 0;
+  for (const { weekStart, minutes: logged } of history.slice(-2 * AHEAD_WEEKS).reverse()) {
+    const revision = revisionForWeek(roadmap, weekStart);
+    const week = revision?.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
+    if (!revision || !week) break;
+    const comparable = !week.race && (week.kind === "build" || week.kind === "return");
+    if (comparable) builds++;
+    const excluded: Partial<Record<keyof ModalityMinutes, ReturnType<typeof reviewExclusion>>> = {};
+    for (const sport of MODALITIES) {
+      const why = reviewExclusion(revision, weekStart, sport);
+      if (why) excluded[sport] = why;
+    }
+    rows.push({ weekStart, kind: week.kind, comparable, planned: week.minutes, acceptedLayout: layout?.(weekStart), logged, excluded });
+    if (builds === AHEAD_WEEKS) break;
+  }
+  return rows.reverse();
+}
+
+export type ObservedTraining = ReturnType<typeof observedTraining>;
+export type AheadOfPlan = { weeks: number; since: string; weekStarts?: string[]; modalities: { modality: keyof ModalityMinutes; planned: number; did: number }[] };
+
+export const acceptedMinutes = (week: ObservedTraining[number], modality: keyof ModalityMinutes) =>
+  week.acceptedLayout ? week.acceptedLayout[modality] ?? 0 : week.planned[modality];
+
+/** More than planned is a comparison, not permission to raise the plan. */
+export function aheadOfPlan(roadmap: Pick<AcceptedRoadmap, "revisions">, load: readonly LoadWeek[], asOf: string, except: ReadonlySet<keyof ModalityMinutes> = new Set(),
+  observed = observedTraining(roadmap, load, asOf, weekAheadStart(asOf))): AheadOfPlan | null {
+  const weeks = observed.filter((week) => week.comparable);
+  if (weeks.length !== AHEAD_WEEKS) return null;
   const mean = (values: readonly number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
   const modalities = MODALITIES.filter((modality) => modality !== "strength" && !except.has(modality)).flatMap((modality) => {
-    const planned = weeks.map((week) => week.minutes[modality]);
-    const done = did.map((minutes) => minutes![modality]);
+    if (observed.some((row) => row.excluded[modality])) return [];
+    const planned = weeks.map((week) => acceptedMinutes(week, modality));
+    const done = weeks.map((week) => week.logged[modality]);
     const ahead = planned.every((minutes, index) => minutes > 0 && done[index]! >= minutes * (1 + AHEAD_SHARE) && done[index]! - minutes >= AHEAD_MIN_MINUTES);
     return ahead ? [{ modality, planned: mean(planned), did: mean(done) }] : [];
   });
-  return modalities.length > 0 ? { weeks: AHEAD_WEEKS, since: weeks[0]!.weekStart, modalities } : null;
+  return modalities.length > 0 ? { weeks: AHEAD_WEEKS, since: weeks[0]!.weekStart, weekStarts: weeks.map((week) => week.weekStart), modalities } : null;
 }
 
 /**

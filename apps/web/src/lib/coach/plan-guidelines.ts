@@ -17,7 +17,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity" | "run-plan";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets" | "event-practice" | "strength-continuity" | "run-plan" | "sport-balance";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -108,6 +108,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "run-plan", basis: "convention",
     rule: "For Coach runs, explain departures from preferred days or roles. Prepare and finish easily around hard work and recover between hard repeats.",
     source: "Athlete-stated preferences and running session structure from ADR 0093, not a required dose.",
+  },
+  {
+    id: "sport-balance", basis: "convention",
+    rule: "Compare each sport with the season, including shorter rides and dated pool visits. Explain material changes, what takes priority and when to review. Sport estimates are not quotas.",
+    source: "Weekly allocation review, not an athlete limit.",
   },
 ];
 
@@ -290,9 +295,8 @@ function practiceFindings(layout: WeekLayout, input: GuidelineInput): Finding[] 
   const { practice } = input;
   if (!practice) return [];
   const out: Finding[] = [];
-  const from = startOf(layout.weekStart, input.today);
   const sessions = DAYS.flatMap((day) => layout.days[day]);
-  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day < from).length;
+  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day <= input.today).length;
   const short = (Object.entries(practice.sessions) as [Modality, number][])
     .map(([modality, least]) => ({ modality, least, have: sessions.filter((session) => session.modality === modality).length + recorded(modality) }))
     .filter((entry) => entry.have < entry.least);
@@ -313,8 +317,8 @@ function restDayFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   const from = startOf(layout.weekStart, input.today);
   const days = DAYS.map((day, index) => ({ day, date: addDaysToYmd(layout.weekStart, index) }));
   const recorded = (date: string): boolean => input.history.some((entry) => entry.day === date && LOADED.has(entry.modality) && entry.minutes > 0);
-  if (!days.every(({ day, date }) => (date < from ? recorded(date) : layout.days[day].length > 0))) return [];
-  const held = days.every(({ day, date }) => (date < from ? true : layout.days[day].some((session) => session.held === true)));
+  if (!days.every(({ day, date }) => (date <= input.today && recorded(date)) || (date >= from && layout.days[day].length > 0))) return [];
+  const held = days.every(({ day, date }) => (date <= input.today && recorded(date)) || layout.days[day].some((session) => session.held === true));
   return [{ id: "rest-day", held, text: "Every day this week has a session, so there's no day off. I usually leave at least one." }];
 }
 
@@ -352,9 +356,8 @@ function fallingLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding
 
 export function weekComparison(layout: WeekLayout, history: readonly HistorySession[], today: string) {
   if (!history.length) return null;
-  const from = startOf(layout.weekStart, today);
   const laid = Object.values(layout.days).flat().reduce((sum, session) => session.modality === "mobility" ? sum : sum + session.minutes, 0);
-  const total = minutesIn(history, layout.weekStart, from) + laid;
+  const total = minutesIn(history, layout.weekStart, addDaysToYmd(today, 1)) + laid;
   const before = priorWeeks(history, layout.weekStart, WEEK_RISE_WEEKS);
   const biggest = Math.max(...before);
   const first = history.reduce((earliest, entry) => (entry.day < earliest ? entry.day : earliest), history[0]!.day);

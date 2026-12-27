@@ -22,6 +22,7 @@ import { reviewJobs, reviewStatus } from "./review-jobs";
 import { groupedPrescriptions } from "./prescriptions";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
+import { swimPlanRows } from "./swim-plan-fixtures";
 import { offlinePreview } from "./swim-offline";
 import { undoRequest } from "./undo-request";
 import { swimWriter, type SwimWriter, type SwimWritten } from "./swim-writer";
@@ -493,7 +494,7 @@ describe("requested assessments without changing goals", () => {
       .mockResolvedValueOnce(page([{ ...time, check: { ...time.check, minimum: 37, why: "Changed answer." } }]))
       .mockResolvedValueOnce(answer(JSON.stringify({ omit: [{ ref: 0, from: "W1", until: "W3" }] })))
       .mockResolvedValueOnce(answer(JSON.stringify({ id: "mixed", phases: [{ ...change,
-        targets: { ...change.targets, strength: 125, hyrox: 65, swim: 80 } }], doses: [], assumptions: [], tradeoffs: [] })));
+        targets: { ...change.targets, strength: 125, hyrox: 65, swim: [80, 80, 80] } }], doses: [], assumptions: [], tradeoffs: [] })));
     await start({ text });
     for (let i = 0; i < 8 && deliveries[i]; i++) { await deliver(deliveries[i]!); await deliver(deliveries[i]!); }
     expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([
@@ -518,6 +519,7 @@ describe("requested assessments without changing goals", () => {
     expect(overlap.body).not.toContain(valid.check.why);
     expect(overlap.payload.brief).not.toHaveProperty("garmin");
     const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.weekly).toEqual([{ modality: "swim", minutes: [80, 80, 80] }]);
     expect(saved?.candidate.phases[0]?.commitments?.map(({ modality, minimum }) => [modality, minimum])).toEqual([
       ["run", 2], ["run", 20], ["strength", 60],
     ]);
@@ -1286,6 +1288,39 @@ describe("requested assessments without changing goals", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it.each(["observe", "practice"] as const)("DC-K4: applies a season-wide %s decision to inherited race practice only on approval", async (choice) => {
+    const { deps, replies, ask, store } = await setup();
+    const race = { kind: "activity-result", activityId: "8521", date: "2027-01-15", startedAt: "2027-01-15T10:00:00.000Z",
+      time: "10:00", originalSport: "running", recordedAs: "run", recordedSeconds: 3100, modality: "run", title: "Trail race", competition: true };
+    const told = { ...intake, activityResults: [race] };
+    const source = sourceOf(resultsOf(told)[0]!);
+    const quote = "I slowed on the descents.";
+    const held = structuredClone(roadmap);
+    const later = headOf(held.roadmap).intents[1]!;
+    later.raceFocus = { source, quote, why: "Check downhill rhythm." };
+    await store.saveState({ intake: told, roadmap: held });
+    await replies.keep({ reading: "words", text: quote, costUsd: 0, quote: null, noteId: null, questionId: null,
+      followUp: { performance: { decision: "monitor", ref: source, quote } } });
+    const raceActions = [{ source, choice }];
+    const corrected = review("revise", [change], { raceActions });
+    ask.mockResolvedValueOnce(route());
+    if (choice === "observe") {
+      ask.mockResolvedValueOnce(review("revise", [{ ...change, raceFocus: later.raceFocus }], { raceActions }));
+    }
+    ask.mockResolvedValue(corrected);
+    const result = await tellRequest(deps, { text });
+    expect(result.body.kind).toBe("previewed");
+    if (choice === "observe") expect(ask.mock.calls[2]?.[1].correction).toBe("race");
+    const id = idOf(result);
+    const proposed = (await replies.seasonProposal(id))!.candidate.phases[1]!;
+    expect(proposed.raceFocus).toEqual(choice === "observe" ? undefined : later.raceFocus);
+    expect(proposed.targets).toEqual(later.targets);
+    const current = async () => headOf((await store.state())!.roadmap!.roadmap).intents[1]!;
+    expect((await current()).raceFocus).toEqual(later.raceFocus);
+    expect((await applyRequest(deps, { proposalId: id })).body.kind).toBe("applied");
+    expect((await current()).raceFocus).toEqual(proposed.raceFocus);
+  });
+
   it("recovers a legacy clarification's original request and resolves a conflicting race decision before showing it", async () => {
     const { deps, replies, ask, store, tables } = await setup();
     const race = { kind: "activity-result", activityId: "5781", date: "2027-01-16", startedAt: "2027-01-16T10:00:00.000Z",
@@ -1422,6 +1457,33 @@ describe("requested assessments without changing goals", () => {
     const result = await tellRequest(deps, { text: "Evaluate my last pool session in detail." });
     expect(result.body).toMatchObject({ kind: "failed", code: "not_read" });
     expect(ask.mock.calls[1]![0].deployment).toBe(ask.mock.calls[0]![0].deployment);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("DC-K4: an assessment can request a dated sample for a returning sport without another model call", async () => {
+    const { deps, ask, readExport, tables } = await setup();
+    const ride = (day: number) => ({ started_at: `2026-03-${String(day).padStart(2, "0")}T10:00:00Z`,
+      sport: "cycling", duration_s: 3600, distance_m: 20000 + day, garmin_activity_id: `private-${day}`,
+      summary: { averageHR: 142, directWorkoutRpe: 70, notes: "PRIVATE TEXT" } });
+    const activities = Array.from({ length: 10 }, (_, i) => ride(i + 1));
+    readExport.mockResolvedValue({ ok: true, payload: { ...raw, garmin_activities: [...activities,
+      { ...ride(4), sport: "running", distance_m: 31234 }], sessions: [] } });
+    const evidence = { modality: "bike", from: "2026-03-02", until: "2026-03-09" };
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], assessment: { scope: "sport", propose: false, evidence } })))
+      .mockResolvedValueOnce(review("keep", []));
+    const result = await tellRequest(deps, { text: "Assess my early March time in the saddle before I return to it." });
+    expect(result.body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0]![1].prepared.body).not.toContain("requestedHistory");
+    const { brief } = JSON.parse(ask.mock.calls[1]![1].prepared.body);
+    const sample = brief.garmin.requestedHistory;
+    expect(sample.logged).toHaveLength(4);
+    expect(sample.logged[0]).toMatchObject({ date: evidence.from, modality: "bike", source: "watch", cardio: { distanceM: 20002 },
+      effort: { basis: "stated", source: "watch", rpe: 7 } });
+    expect(sample.logged.at(-1)).toMatchObject({ date: evidence.until, cardio: { distanceM: 20009 } });
+    expect(JSON.stringify(sample)).not.toMatch(/31234|20001|20010|avgHr|PRIVATE|private-/);
+    expect(JSON.stringify(sample.logged).length).toBeLessThanOrEqual(5000);
+    expect(brief.training).not.toHaveProperty("requestedHistory");
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
@@ -1820,11 +1882,11 @@ describe("a reply to the coach", () => {
     expect(tables["coach_memory"]!.map((row) => [row["kind"], row["topic"]])).toEqual([["statement", "reply"], ["action", "model-call"]]);
     expect(tables["coach_memory"]![0]!["data"]).toEqual({ text: SAID });
     expect(tables["coach_memory"]![1]!["data"]).toEqual({ costUsd: 0.02, for: "reply" });
-    const item = (tables["coach_proposals"]![0]!["items"] as { statementId: string; tells: Tell[]; preview: { title: string; lines: { text: string }[]; ahead: unknown[] } }[])[0]!;
+    const item = (tables["coach_proposals"]![0]!["items"] as { statementId: string; tells: Tell[]; preview: { title: string; lines: { text: string }[]; ahead: unknown[] | null } }[])[0]!;
     expect(item.statementId).toBe(tables["coach_memory"]![0]!["id"]);
     expect(item.tells).toEqual([trip]);
     expect(item.preview).toMatchObject({ title: "Plan change", lines: [{ tone: "ok", text: `No strength d:${trip.from.slice(5)}` }] });
-    expect(item.preview.ahead.length).toBeGreaterThan(0);
+    expect(item.preview.ahead).toBeNull();
 
     // It asks for the routine tier with the lighter setting, against the spend the store keeps, which has the reply's own cost in it once it is kept.
     const [config, call, providerDeps] = ask.mock.calls[0]!;
@@ -1864,6 +1926,17 @@ describe("a reply to the coach", () => {
     const ANSWER = "I'd give it 16 weeks: your record shows about 6 hours a week, and that is what a standard plan builds from. That depends on the hours staying as they are.";
     const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
     const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
+
+    it("retrieves older context for the current question rather than the current phase alone", async () => {
+      const { deps, tables, ask, replies } = await setup();
+      const old = await replies.keep({ text: "My saddle adjustment helped on longer rides.", reading: "words",
+        noteId: null, questionId: null, quote: null, costUsd: 0 });
+      tables.coach_memory!.find((row) => row.id === old.statementId)!.recorded_at = "2026-04-11T12:00:00Z";
+      ask.mockResolvedValue(asked());
+      await tellRequest(deps, { text: "What did I say about my saddle adjustment?" });
+      const { pastConversation } = JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training;
+      expect(pastConversation.historicalStatements).toMatchObject([{ text: "My saddle adjustment helped on longer rides." }]);
+    });
 
     it("distinguishes the same sport's logged and planned minutes by date and basis", async () => {
       const { deps, tables, ask } = await setup();
@@ -2367,6 +2440,24 @@ describe("applying a change the athlete was shown", () => {
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
   });
 
+  it("DC-K4: a chat limit retains its expiry through preview, approval and targeted removal", async () => {
+    const { deps, ask, store, replies } = await setup();
+    const limit = { kind: "session-limit", modality: "bike", maxMinutes: 35, until: "2027-01-20" } as const;
+    ask.mockResolvedValueOnce(answer(reading([limit])));
+    const proposalId = idOf(await tellRequest(deps, { text: "Keep rides to 35 minutes through Wednesday." }));
+    const proposal = await replies.proposal(proposalId);
+    expect(proposal?.tells).toEqual([limit]);
+    expect(proposal?.preview.lines[0]?.text).toContain("d:01-20");
+    expect((await store.state())!.intake.sessionLimits).toBeUndefined();
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    const state = (await store.state())!;
+    expect(state.intake.sessionLimits).toMatchObject([{ until: limit.until, maxMinutes: 35 }]);
+    expect(state.roadmap).toEqual(roadmap);
+    const cleared = await changeRequest(deps, { tells: [{ kind: "clear-limit", modality: "bike", until: limit.until }] });
+    expect(cleared.body.kind).toBe("applied");
+    expect((await store.state())!.intake.sessionLimits).toEqual([]);
+  });
+
   it("keeps the runs they told with what they told the coach and changes no week of the season, asking no model", async () => {
     const context = await setup();
     const told = [{ date: "2027-01-20", text: "2 km conversational, 6 \u00d7 400 m repeats" }, { date: "2027-01-23", text: "9 km conversational" }];
@@ -2531,13 +2622,14 @@ describe("a change made with a form on the season page", () => {
   });
 
   describe("applied where it is made", () => {
-    it("is checked, applied and kept in one request with no model asked: the athlete is told what moved beside what they set, and the conversation shows nothing of it", async () => {
+    it("applies a single day away without cutting the week's minutes or adding the form to chat", async () => {
       const { deps, tables, ask, store, replies } = await setup();
       const result = await changeRequest(deps, { tells: [trip] });
       expect(ask).not.toHaveBeenCalled();
       expect(result.status).toBe(200);
       const body = result.body as { kind: string; proposalId: string; undoable: boolean; lines: { tone: string; text: string }[]; fact: { label: string; value: string } | null };
-      expect(body).toMatchObject({ kind: "applied", undoable: true, fact: { label: expect.stringMatching(/^Week of /), value: expect.stringContaining("\u2192") } });
+      expect(body).toMatchObject({ kind: "applied", undoable: true, fact: null });
+      expect(headOf((await store.state())!.roadmap!.roadmap).skeleton.weeks[1]!.minutes).toEqual(weeks[1]!.minutes);
       // What they set is what they see: it is not said back.
       expect(body.lines.map((line) => line.text)).not.toContain(`No strength d:${trip.from.slice(5)}`);
       expect((await store.state())!.intake["unavailable"]).toEqual([expect.objectContaining({ modality: "strength", from: trip.from })]);
@@ -2545,6 +2637,19 @@ describe("a change made with a form on the season page", () => {
       expect(tables["coach_proposals"]![0]!["id"]).toBe(body.proposalId);
       expect(tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["data"]).toEqual({ text: `No strength d:${trip.from.slice(5)}`, form: true });
       expect((await replies.replies("1970-01-01T00:00:00Z", 10)).map((entry) => entry.form)).toEqual([true]);
+    });
+
+    it("DC-K4: a full week away from lifting previews and applies the actual reduction", async () => {
+      const { deps, replies, store } = await setup();
+      const closed = { ...trip, until: addDaysToYmd(trip.from, 6) };
+      const result = await changeRequest(deps, { tells: [closed] });
+      const week = headOf((await store.state())!.roadmap!.roadmap).skeleton.weeks[1]!;
+      expect(week.minutes.strength).toBe(0);
+      expect(week.total).toBe(weeks[1]!.total - weeks[1]!.minutes.strength);
+      expect(result.body).toMatchObject({ kind: "applied", fact: { value: `${weeks[1]!.total} \u2192 ${week.total} min` } });
+      expect((await replies.proposal(idOf(result)))?.preview.ahead).toContainEqual(expect.objectContaining({
+        weekStart: week.weekStart, total: week.total, was: weeks[1]!.total,
+      }));
     });
 
     it("can be put back with the id it gives, while nothing has changed since, and not after", async () => {
@@ -3078,14 +3183,22 @@ describe("accepting the coach's layout of a week", () => {
       expect(await statusOf(proposalId)).toBe("approved");
     });
 
-    it("recovers a partial write without importing the swimming plan twice", async () => {
-      const { deps, proposalId, swimId, writeSwim, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
+    it.each(["unchanged", "moved", "completed"])("rechecks an %s linked swim after a partial write without importing it twice", async (condition) => {
+      const { deps, proposalId, swimId, writeSwim, writeWeek, readExport, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
       expect((await applyRequest(deps, { proposalId })).body.kind).toBe("failed");
       expect(await statusOf(swimId)).toBe("approved");
       expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "pending", scheduling: "partial" });
-      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      const active = swimPlanRows({ start: WEEK, weekdays: [2] });
+      const visit = active.swim_workouts[0]!;
+      if (condition === "moved") visit.scheduled_date = "2027-01-20";
+      if (condition === "completed") visit.status = "completed";
+      readExport.mockResolvedValue({ ok: true, payload: { ...raw, ...active } });
+      const unchanged = condition === "unchanged";
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe(unchanged ? "applied" : "stale");
       expect(writeSwim).toHaveBeenCalledTimes(1);
-      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "approved", scheduling: "scheduled" });
+      expect(writeWeek).toHaveBeenCalledTimes(unchanged ? 2 : 1);
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject(unchanged
+        ? { status: "approved", scheduling: "scheduled" } : { status: "stale", scheduling: "partial" });
     });
 
     it("writes nothing of the week, and accepts neither, when the plan could not be written: it says swimming is not set up or that it could not be written", async () => {

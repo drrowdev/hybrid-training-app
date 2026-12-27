@@ -1,13 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient } from "./fake-client";
-import { scheduleRequestId } from "../schedule/storage";
+import { scheduleInputHash, scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
-import { formDataOf } from "./swim-choice";
+import { formDataOf, previewDigestOf, storedPreviewOf } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { fixtureCourse, jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
-import { courseSwimActions, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
+import { courseSwimActions, replacementScope, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -33,6 +33,30 @@ function actions(over: { sameDay?: readonly { date: string; title: string }[]; p
 const fieldsOf = (call: FormData) => Object.fromEntries([...call.entries()].map(([key, value]) => [key, String(value)]));
 
 describe("writing an accepted swimming plan with the swimming module", () => {
+  it("DC-SW5/SW7: replay requires the same reviewed elapsed times even on a recurring course", async () => {
+    const plan = await storedSwimPlan();
+    const source = fixtureCourse();
+    const timed = (minutes: number) => JSON.stringify({ ...source, weeks: source.weeks.map((week) => ({
+      workouts: week.workouts.map((workout) => ({ ...workout, elapsed: { minutes, basis: "coach" } })),
+    })) });
+    plan.form.courseFile = timed(35);
+    const preview = await offlinePreview()(plan.form);
+    if (!preview.ok) throw new Error("Course not previewed");
+    plan.preview = storedPreviewOf(preview.preview);
+    plan.digest = previewDigestOf(plan.preview);
+    const swimModule = actions();
+    const replay = (courseHash?: string) => {
+      const row = activePlan();
+      const active = { ...row, definition: { ...row.definition, schedule: { ...row.definition.schedule, courseHash } } };
+      return swimWriter(own([active]), "user-a", swimModule.actions).write({ proposalId: "p", plan });
+    };
+    expect(await replay(scheduleInputHash(timed(35)))).toMatchObject({ status: "exists" });
+    expect(await replay(scheduleInputHash(timed(30)))).toEqual({ status: "changed" });
+    expect(await replay()).toEqual({ status: "changed" });
+    plan.form.courseFile = timed(30);
+    expect(await swimWriter(own(), "user-a", swimModule.actions).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
+    expect(swimModule.create).not.toHaveBeenCalled();
+  });
   it("accepts an unchanged preview after JSONB reordered its object keys", async () => {
     const plan = await storedSwimPlan({}, { sameDay: [{ date: "2027-01-19", title: "Strength" }] });
     const reordered = { ...plan, preview: jsonbReordered(plan.preview) as StoredSwimPlan["preview"] };
@@ -123,6 +147,42 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     const other = actions();
     expect(await swimWriter(own([{ ...activePlan({ startDate: "2027-01-25" }), id: "someone-elses-plan" }]), "user-a", other.actions).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
     expect(other.create).not.toHaveBeenCalled();
+  });
+
+  it("DC-SW5: an edit since the replacement preview protects the current workouts even when the end date is unchanged", async () => {
+    const replaces = { id: "old-plan", endedOn: "2027-01-31", poolM: 25 };
+    const plan = await storedSwimPlan({}, { replaces });
+    plan.form.replacePlanRevision = "4";
+    const swimModule = actions();
+    const writer = swimWriter(own([{ ...activePlan(), id: replaces.id, revision: 5, ends_on: replaces.endedOn }]), "user-a", swimModule.actions);
+    expect(await writer.write({ proposalId: "p", plan })).toEqual({ status: "changed" });
+    expect(swimModule.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["past result", "future move", "future edit", "started", "new booking before the replacement"])("DC-SW5: rechecks the remaining visits after a %s", async (change) => {
+    const replaces = { id: "old-plan", endedOn: "2027-01-31", poolM: 25 };
+    const plan = await storedSwimPlan({}, { replaces });
+    const old = { ...activePlan({ startDate: "2027-01-04" }), user_id: "user-a", id: replaces.id, revision: 6, ends_on: replaces.endedOn };
+    const future = { user_id: "user-a", id: "next", plan_id: replaces.id, scheduled_date: "2027-01-19",
+      revision: 1, status: "scheduled", slot: "single", session_id: null };
+    const past = { ...future, id: "prior", scheduled_date: "2027-01-15" };
+    plan.form.replacePlanRevision = "4";
+    plan.form.replaceScope = replacementScope(old.definition, [past, future], old.id, plan.start)!;
+    const { client } = fakeClient({ swim_plans: [old], swim_workouts: [
+      { ...past, status: "completed", revision: 3, session_id: "done" },
+      ...(change === "new booking before the replacement" ? [{ ...future, id: "extra", scheduled_date: "2027-01-17" }] : []),
+      { ...future, ...(change === "future move" && { scheduled_date: "2027-01-20" }),
+        ...(change === "future edit" && { revision: 2 }), ...(change === "started" && { status: "started", session_id: "open" }) },
+    ] });
+    const swimModule = actions();
+    const outcome = await swimWriter(client, "user-a", swimModule.actions, () => "2027-01-17").write({ proposalId: "p", plan });
+    const ok = change === "past result";
+    expect(outcome.status).toBe(ok ? "written" : "changed");
+    expect(swimModule.create).toHaveBeenCalledTimes(ok ? 1 : 0);
+    if (ok) for (const action of [swimModule.preview, swimModule.create]) {
+      expect(action.mock.calls[0]![0].get("replacePlanRevision")).toBe("6");
+    }
+    expect(plan.form.replacePlanRevision).toBe("4");
   });
 
   it("is a change when the module says the plan it was to replace is not there to replace any more, even when it was there when the plan was read, and is no failure", async () => {

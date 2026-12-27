@@ -55,6 +55,56 @@ describe("the figures a note states that the record did not give", () => {
 });
 
 describe("the conversation a note carries on from", () => {
+  const recall = { since: "2026-10-01", weekStart: "2027-02-01", query: "cadence", decisions: [], excludeOlder: new Set<string>() };
+  it("DC-K4: preserves the end of a full reply and a check-in, with bounded ordinary chat even during a burst", () => {
+    const full = "a".repeat(1984) + " not this month.";
+    expect(full).toHaveLength(2000);
+    const rows = Array.from({ length: 65 }, (_, i) => reply(`r${i}`, "2027-01-31T15:00:00Z", `${String(i).padStart(2, "0")}${full.slice(2)}`));
+    const checked = reply("answer", "2027-01-31T16:00:00Z", full, { noteId: "n", questionId: "q0" });
+    const result = conversationOf([run("n", "2027-01-30", { questions: ["What changed?"] })], [...rows, checked])!;
+    expect(result.theyWrote.at(-1)?.text).toEqual(rows.at(-1)?.text);
+    expect(result.yourEarlierNotes[0]?.asked[0]?.theyAnswered[0]?.text).toBe(full);
+    expect(JSON.stringify(result.theyWrote).length).toBeLessThanOrEqual(16_001);
+  });
+
+  it("selects a sparse dated match beyond both recent windows, never a form, linked change or resolved question", () => {
+    const old = (id: string, fields?: Partial<StoredReply>) => reply(id, "2026-08-05T10:00:00Z", `My cadence ${id}`, fields);
+    const rows = [old("rose"), old("answer", { questionId: "q0" }), old("form", { form: true }), old("changed"), old("issue", { followUp: { symptom: true } }),
+      ...Array.from({ length: 68 }, (_, i) => reply(`${i}`, "2027-01-31T09:00:00Z", `Unrelated ${i}`))];
+    const get = (query: string) => conversationOf([], rows, undefined, { ...recall, query, excludeOlder: new Set(["changed"]) })!;
+    expect(get("How was my cadence?").historicalStatements).toEqual([{ on: "2026-08-05", text: "My cadence rose" }]);
+    expect(get("Other topic")).not.toHaveProperty("historicalStatements");
+    expect(get("cadence").theyWrote).toHaveLength(ATHLETE_WORDS);
+  });
+
+  it("held out: carries the previous dose and response to a due check without reviving a superseded or expired check", () => {
+    const decision = { modality: "swim", metric: "longestMetres", timing: "weekly", minimum: 1500,
+      why: "Longer sets.", expected: "Repeat the effort.", review: "Compare the last set." } as const;
+    const review = { weekStart: "2027-01-04", decision, logged: { status: "partial", value: 1300 },
+      action: "adjust", reason: "Coach hypothesis", nextCheck: { weekStart: "2027-02-01", criterion: "Compare effort again." } } as const;
+    const before = run("old", "2027-01-10", { decisionReviews: [review], suggestion: "Unrelated suggestion" });
+    const notes = [before, run("a", "2027-01-17"), run("b", "2027-01-24"), run("c", "2027-01-31")];
+    const current = conversationOf(notes, [], undefined, recall)!;
+    expect(current.yourEarlierNotes).toMatchObject([{ writtenOn: "2027-01-10", decisionReviews: [review], suggested: null }]);
+    expect(conversationOf(notes, [], undefined, { ...recall, weekStart: "2027-02-08" })).toBeNull();
+    const repeated = run("c", "2027-01-31", { decisionReviews: [{ ...review, action: "unknown", reason: decision.review, nextCheck: undefined }] });
+    const due = conversationOf([...notes.slice(0, -1), repeated], [], undefined, recall)!;
+    expect(due.yourEarlierNotes[0]).toMatchObject({ writtenOn: before.note.asOf, decisionReviews: [review] });
+    const replacement = run("c", "2027-01-31", { decisionReviews: [{ ...review, reason: "New review", nextCheck: undefined }] });
+    expect(JSON.stringify(conversationOf([...notes.slice(0, -1), replacement], [], undefined, recall))).not.toContain("Coach hypothesis");
+  });
+
+  it("keeps older check-in answers with the matching question, never as evidence of the coach's suggested figures", () => {
+    const notes = [run("old", "2026-06-01", { questions: ["Did cadence reach 187?", "How was swimming?"] })];
+    const row = reply("statement", "2026-06-02T20:00:00Z", "Both answers", { noteId: "old",
+      answers: [{ questionId: "q0", text: "Only 166." }, { questionId: "q1", text: "Unrelated." }] });
+    const conversation = conversationOf(notes, [row], undefined, recall)!;
+    expect(conversation.historicalStatements).toEqual([{ on: "2026-06-02", coachAsked: "Did cadence reach 187?", text: "Only 166." }]);
+    const evidence = withoutCoachsWords(JSON.stringify({ brief: { training: { pastConversation: conversation } } }));
+    expect(evidence).toContain("166");
+    expect(evidence).not.toMatch(/187|Unrelated/);
+  });
+
   it("keeps a grouped check-in's individual answers with their questions without duplicating them as unrelated messages", () => {
     const notes = [run("n1", "2027-01-24", { questions: ["What limited training?", "What is available next week?"] })];
     const replies = [reply("a", "2027-01-25T09:00:00Z", "Both answers", { noteId: "n1", answers: [{ questionId: "q0", text: "A one-off appointment." }, { questionId: "q1", text: "Normal hours again." }] })];

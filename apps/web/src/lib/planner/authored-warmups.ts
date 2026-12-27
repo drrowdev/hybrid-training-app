@@ -2,6 +2,8 @@ import type { Prescription, PrescriptionItem } from "@hta/db";
 import { isSystemLoadMovementSlug, resolveTargetLoadKg } from "@hta/domain";
 import { generateWarmupItems, resolveWarmupScheme, roundWarmupLoadKg, type WarmupLoadOptions } from "./warmups";
 
+export const MAX_WORKOUT_ITEMS = 500;
+
 export type AuthoredWarmupMovement = {
   id: string;
   slug: string;
@@ -68,6 +70,6 @@ export function prepareAuthoredWarmups(
     });
     return [...warmups, item];
   });
-  if (items.length > 500) throw new Error("This workout exceeds 500 sets and cardio parts with warm-ups. Reduce its sets before starting.");
+  if (items.length > MAX_WORKOUT_ITEMS) throw new Error(`This workout exceeds ${MAX_WORKOUT_ITEMS} sets and cardio parts with warm-ups. Reduce its sets before starting.`);
   return { ...prescription, items, meta: { ...prescription.meta, authoredWarmupsIssued: true } };
 }

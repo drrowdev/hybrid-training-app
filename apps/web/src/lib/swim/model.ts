@@ -1,15 +1,15 @@
 import type { SwimActualResult, SwimPlanDefinition, SwimWorkoutDefinition } from "@hta/db";
 import { swimWeeksFromWeekdays, type SwimDose, type SwimPlan, type SwimProposal, type SwimSlotIntent, type SwimWeekRequest } from "@hta/engine";
-import { SWIM_COURSE_VERSION, type SwimObservation, type SwimSettledResult, type SwimSetup } from "@hta/domain";
+import { SWIM_COURSE_VERSION, weekdayOfISO, type SwimObservation, type SwimSettledResult, type SwimSetup } from "@hta/domain";
 import type { SwimPlanRow, SwimWorkoutRow } from "./storage";
 import { SwimInputError } from "./input-error";
 import { z } from "zod";
-import { addDaysToYmd } from "@/lib/dates";
+import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 
 export const SWIM_SCHEDULE_VERSION = "swim-standalone-schedule-1";
 
 export type StandalonePlanDefinition = SwimPlanDefinition & {
-  schedule: { startDate: string; weeks: number; weekdays: number[] };
+  schedule: { startDate: string; weeks: number; weekdays: number[]; weekdaysByWeek?: readonly (readonly number[])[]; activeWeeks?: number; courseHash?: string; calendarWeeks?: true };
 } & (
   | { privateCourse?: never; initialDose: SwimDose }
   | { privateCourse: NonNullable<SwimPlanDefinition["privateCourse"]>; initialDose?: never }
@@ -73,9 +73,23 @@ export function standaloneWeekRequests(startDate: string, weeks: number, weekday
   return [...result.value];
 }
 
+export function swimScheduleWeeks(schedule: StandalonePlanDefinition["schedule"]): number {
+  return schedule.activeWeeks ?? schedule.weeks;
+}
+
+/** Keep each source week's own days across a pause, even when the resumed window starts midweek. */
+export function courseWeekRequests(startDate: string, weeks: number, weekdays: readonly number[], weekdaysByWeek?: readonly (readonly number[])[]) {
+  const requested = standaloneWeekRequests(startDate, weeks, weekdays);
+  if (!weekdaysByWeek) return requested;
+  return requested.map((week, index) => ({
+    ...week, slots: week.slots.filter((slot) => weekdaysByWeek[index]?.includes(weekdayOfISO(slot.dateISO))),
+  }));
+}
+
 export function swimWorkoutWeekRange(plan: SwimPlanRow, workouts: SwimWorkoutRow[], workout: SwimWorkoutRow) {
   const weekIndex = swimWorkoutDefinition(workout).weekIndex;
-  let startDate = swimPlanDefinition(plan).schedule.startDate;
+  const schedule = swimPlanDefinition(plan).schedule;
+  let startDate = schedule.calendarWeeks ? mondayOfYmd(schedule.startDate) : schedule.startDate;
   let firstWeek = 0;
   const resume = [...plan.state.decisions].reverse().find((entry) => entry.kind === "schedule" && entry.decision === "accepted");
   if (resume) {
