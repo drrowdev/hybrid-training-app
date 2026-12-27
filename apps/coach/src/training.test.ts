@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from "vitest";
+import { consult, context } from "./head-coach";
+import { example, walkthrough } from "./sample";
+import { responsesModel } from "./responses";
+import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, start, total, type Evidence, type Session } from "./training";
+
+const plan = walkthrough().accepted!;
+const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
+const ride: Session = { day: "Sat", sport: "bike", title: "Ride", minutes: 85, purpose: "Endurance", steps: ["Easy for 85 min"] };
+const withSessions = (...sessions: Session[]) => ({ ...plan, sessions });
+const answer = (sessions: Session[], available: readonly string[] = days) => ({
+  message: "Proposed changes",
+  proposal: {
+    milestones: {
+      "2027-04-18": { focus: "Run", rationale: "First race", buildUp: [plan.phases[0]] },
+      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", buildUp: [] },
+    },
+    progression: plan.block, reassess: plan.reassess,
+    week: Object.fromEntries(available.map(d => [d, sessions.flatMap(({ day, title, ...s }) => day === d ? [s] : [])])),
+  },
+});
+
+describe("review, train and adjust", () => {
+  it("imports only an unaccepted proposal, rechecking the week, deadlines and training commitments", () => {
+    const athlete = { ...example, external: [{ sport: "run", days: [], minutes: 70 }] };
+    const file = { format: "head-coach-trial/v1", athlete, week: "2027-02-08", delegated: ["run"], message: "First week", proposal: plan };
+    const { state } = openTrainingFile(file);
+    expect(state.pending).toEqual(plan);
+    expect(state.accepted).toBeNull();
+    expect(state.results).toEqual([]);
+    expect(state.messages.map(m => m.role)).toEqual(["coach"]);
+    expect(() => openTrainingFile({ ...file, accepted: plan })).toThrow();
+    expect(() => openTrainingFile({ ...file, week: "2027-02-15" })).toThrow();
+    expect(() => openTrainingFile({ ...file, delegated: [] })).toThrow();
+    expect(() => openTrainingFile({ ...file, proposal: { ...plan, phases: plan.phases.slice(-1) } })).toThrow();
+    expect(openTrainingFile(athlete).state).toEqual(start(athlete));
+  });
+
+  it("uses only completed metered replies, never partial text alongside a refusal", async () => {
+    const response = {
+      status: "completed", usage: { input_tokens: 88, output_tokens: 26 },
+      output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: '{"message":"Discuss"}' }] }],
+    };
+    const run = (value: unknown) => consult({ athlete: example, state: walkthrough(), action: "discuss", question: "Why?" },
+      responsesModel(async () => value));
+    expect(await run(response)).toEqual({ message: "Discuss", proposal: null });
+    await expect(run({ ...response, status: "incomplete" })).rejects.toThrow();
+    await expect(run({ ...response, usage: null })).rejects.toThrow();
+    await expect(run({ ...response, output: [...response.output, { type: "message", content: [{ type: "refusal" }] }] })).rejects.toThrow();
+  });
+
+  it("keeps accepted work separate from proposals and sends actual results after reload", async () => {
+    const state = { ...start(example), reminders: ["Prefer early starts"] };
+    const call = { athlete: example, state, action: "plan" as const, question: "Plan my season" };
+    const proposal = await consult(call, async () => answer([run, ride]));
+    const proposed = respond(example, state, call.question, proposal);
+    expect(proposed.accepted).toBeNull();
+    expect(proposed.pending?.phases.map(p => p.through)).toEqual(["2027-03-07", "2027-04-18", "2027-06-20"]);
+    const accepted = decide(proposed, true);
+    const entry = { session: run, minutes: 23, effort: 8, feedback: "Stopped early", sets: [] };
+    const logged = recordResult(accepted, entry);
+    const reloaded = journal.parse(JSON.parse(JSON.stringify(logged)));
+    const shorter = { ...ride, minutes: 55, steps: ["Easy ride · 55 min"] };
+    const revise = vi.fn(async (_prompt: string, data: string) => {
+      expect(JSON.parse(data)).toMatchObject({
+        accepted: { sessions: [ride] }, recorded: [entry], remainingMinutes: 337,
+        standingInstructions: ["Prefer early starts"],
+      });
+      return answer([shorter]);
+    });
+    const change = await consult({ ...call, action: "adjust", state: reloaded, question: "Shorten the ride" }, revise);
+    const review = respond(example, reloaded, "Shorten the ride", change);
+    expect(decide(review, false).accepted).toEqual(accepted.accepted);
+    const next = decide(review, true);
+    expect(next.accepted?.sessions).toEqual([run, shorter]);
+    expect(total(example, next, next.accepted!).minutes).toBe(78);
+    expect(() => recordResult(next, entry)).toThrow();
+    expect(() => checkProposal(example, next, withSessions({ ...run, title: "Rename" }))).toThrow();
+  });
+
+  it("invalidates a draft when a workout is skipped and counts no effort or time", () => {
+    const state = respond(example, walkthrough(), "Adjust", { message: "Draft", proposal: plan });
+    const entry = { session: plan.sessions[0]!, minutes: 0, effort: null, feedback: "Away", sets: [] };
+    const next = recordResult(state, entry);
+    expect(next.pending).toBeNull();
+    expect(context(example, next).remainingMinutes).toBe(example.weeklyLimit);
+    expect(() => recordResult(state, { ...entry, effort: 5 })).toThrow();
+  });
+
+  it("retains recent sets and standing instructions beyond the chat window", () => {
+    const state = { ...walkthrough(), reminders: ["Use the small pool"] };
+    const history = [...example.history, ...Array(16).fill(ride).map(() => ({ date: example.asOf, sport: "bike", minutes: 15 }))];
+    const data = context({ ...example, history }, state);
+    expect(data.last.some(s => s.sets?.some(set => set.kg === 45))).toBe(true);
+    expect(data.standingInstructions).toEqual(state.reminders);
+  });
+
+  it("cannot propose changes from a discussion", async () => {
+    await expect(consult({ athlete: example, state: walkthrough(), action: "discuss", question: "Why?" },
+      async () => answer([run]))).rejects.toThrow();
+  });
+});
+
+describe("athlete constraints", () => {
+  it("retries an unavailable day once, then refuses an invalid replacement", async () => {
+    const model = vi.fn(async () => answer([{ ...ride, day: "Fri" }], ["Tue", "Fri"]));
+    const request = { athlete: example, state: { ...walkthrough(), available: ["Tue" as const] }, action: "plan" as const, question: "Plan" };
+    await expect(consult(request, model)).rejects.toThrow();
+    expect(model).toHaveBeenCalledTimes(2);
+    const allowed = await consult({ ...request, state: { ...request.state, available: ["Tue", "Fri"] } }, model);
+    expect(allowed.proposal?.sessions[0]?.day).toBe("Fri");
+  });
+
+  it("honours dated absences and sport-specific limits independently of weekly time", () => {
+    const athlete: Evidence = { ...example, absences: [{ modality: "bike", from: "2027-02-12", until: "2027-02-13" }],
+      limits: [{ modality: "run", maxMinutes: 25, days: ["Sat"] }] };
+    const check = (s: Session) => checkProposal(athlete, walkthrough(), withSessions(s));
+    expect(() => check(ride)).toThrow();
+    expect(() => check({ ...run, day: "Sat" })).toThrow();
+    expect(check({ ...run, day: "Sat", minutes: 25, steps: ["Easy run · 25 min"], stepMinutes: [25] }).sessions).toHaveLength(1);
+    expect(check({ ...ride, day: "Tue" }).sessions).toHaveLength(1);
+  });
+
+  it("reserves outside work and booked time once and only delegates by explicit choice", () => {
+    const athlete: Evidence = { ...example, weeklyLimit: 120, external: [{ sport: "run", days: ["Mon"], minutes: 30 }],
+      bookings: [{ date: "2027-02-09", sport: "swim", minutes: 30, title: "Pool" }], allowsDoubles: false };
+    const state = start(athlete);
+    expect(() => checkProposal(athlete, state, withSessions(run))).toThrow();
+    expect(() => checkProposal(athlete, state, withSessions(ride))).toThrow();
+    expect(() => checkProposal(athlete, state, withSessions({ ...run, day: "Tue", sport: "strength" }))).toThrow();
+    expect(context(athlete, state).remainingMinutes).toBe(60);
+    const delegated = { ...state, delegated: ["run"] };
+    expect(context(athlete, delegated).remainingMinutes).toBe(90);
+    expect(checkProposal(athlete, delegated, withSessions(run)).sessions).toEqual([run]);
+    expect(() => checkProposal({ ...athlete, allowsDoubles: true }, state, withSessions({ ...run, day: "Tue", sport: "swim" }))).toThrow();
+  });
+
+  it("DC-D5: does not generate a prescription with an unresolved restriction or unknown reserved time", async () => {
+    const model = vi.fn();
+    for (const athlete of [{ ...example, limitations: ["Avoid impact"] },
+      { ...example, bookings: [{ date: "2027-02-11", sport: "bike", minutes: null, title: "Club ride" }] }]) {
+      await expect(consult({ athlete, state: walkthrough(), action: "plan", question: "Plan" }, model)).rejects.toThrow();
+    }
+    expect(model).not.toHaveBeenCalled();
+  });
+});

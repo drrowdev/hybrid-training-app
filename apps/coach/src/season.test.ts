@@ -1,0 +1,344 @@
+import { describe, expect, it } from "vitest";
+import { consult, context, type Model } from "./head-coach";
+import { example, walkthrough } from "./sample";
+import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
+  rememberMessage, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+
+const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
+const nextReply = (minutes: number) => ({
+  message: "Review of the previous week",
+  proposal: {
+    progression: "Continue the current block", reassess: "Compare effort and actual time",
+    week: { Mon: [{ sport: "run", minutes, purpose: "Easy", steps: ["Talk comfortably"] }], Tue: [], Thu: [], Sat: [] },
+  },
+});
+
+describe("confirmed training", () => {
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  const work = { date: "2027-02-08", sport: "run", minutes: 26, refs: ["log-ref", "watch-ref"] };
+  const record: Evidence = { ...example, live: true, asOf: "2027-02-09", history: [work, { ...work, refs: ["other"], minutes: 11 }] };
+  function setup() {
+    const state = walkthrough();
+    const [one, , two] = state.accepted!.sessions;
+    one!.id = first;
+    two!.id = second;
+    return { state, one: one!, two: two! };
+  }
+
+  it("never guesses from proximity, matches only once and resolves a later correction by source", () => {
+    const { state, one, two } = setup();
+    expect(matchChoices(record, state, state.week, one)).toHaveLength(2);
+    expect(linkedWorkout(record, state, state.week, one)).toBeUndefined();
+    const confirmed = reload(matchWorkout(record, state, second, "log-ref"));
+    expect(() => matchWorkout(record, confirmed, first, "watch-ref")).toThrow();
+    expect(linkedWorkout(record, confirmed, state.week, two)).toEqual(work);
+    const edited = { ...record, history: [{ ...work, refs: ["watch-ref"], minutes: 29, effort: 7 }] };
+    const ctx = context(edited, planningState(confirmed, "next"));
+    expect(ctx.previousWeek?.sessions[2]).toMatchObject({ status: "completed", actualMinutes: 29, actualDate: work.date, effort: 7 });
+    expect(ctx.previousWeek?.sessions[0]?.status).toBe("unknown");
+    expect(ctx.previousWeek?.recordedMinutes).toBe(29);
+    expect(ctx.previousWeek?.sessions[2]?.plannedMinutes).toBe(30);
+    expect(matchChoices(edited, matchWorkout(edited, confirmed, second, null), state.week, one)).toHaveLength(1);
+  });
+
+  it("reopens uncertainty if a fused source splits, changes sport or disappears", () => {
+    const { state, one } = setup();
+    const result = matchWorkout(record, state, first, "log-ref");
+    const split = [{ ...work, refs: ["watch-ref"] }, { ...work, refs: ["log-ref"] }];
+    for (const history of [split, [], [{ ...work, sport: "bike" }]]) {
+      expect(linkedWorkout({ ...record, history }, result, state.week, one)).toBeUndefined();
+    }
+    expect(() => matchWorkout(record, state, first, "foreign")).toThrow();
+  });
+});
+
+describe("evidence-backed revisions", () => {
+  const milestones = {
+    "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", buildUp: [] },
+    "2027-06-20": { focus: "Cycling", rationale: "Shift priority", buildUp: [] },
+  };
+  const basis = { reason: "Rising effort for the same duration", weeks: ["2027-01-25", "2027-02-01"], blockThrough: "2027-03-01" };
+  async function propose(revision: unknown) {
+    const state = walkthrough();
+    const output = nextReply(20);
+    const reply = await consult({ athlete: example, state, action: "next", question: "Reassess" },
+      async () => ({ ...output, proposal: { ...output.proposal, revision } }));
+    return respond(example, state, "Reassess", reply, "next");
+  }
+  it("DC-K4: revises only the requested horizon, keeping the prior decision until approved", async () => {
+    const original = walkthrough().accepted!;
+    const block = await propose({ ...basis, scope: "block" });
+    expect(block.pending?.phases).toEqual(original.phases);
+    expect(block.pending?.revision?.blockThrough).toBe(basis.blockThrough);
+    const season = reload(await propose({ ...basis, scope: "season", milestones }));
+    expect(season.accepted).toEqual(original);
+    expect(decide(season, false).accepted).toEqual(original);
+    const accepted = decide(season, true);
+    expect(accepted.accepted?.phases.map(p => p.focus)).toEqual(["Rebuild", "Cycling"]);
+    expect(accepted.archive[0]!.plan).toEqual(original);
+    expect(accepted.decisions[0]?.proposal.revision?.weeks).toEqual(basis.weeks);
+  });
+  it("rejects invented evidence weeks, a missing event, or a block beyond the season", async () => {
+    await expect(propose({ ...basis, scope: "block", weeks: ["2026-12-21"] })).rejects.toThrow();
+    await expect(propose({ ...basis, scope: "season", milestones: { "2027-06-20": milestones["2027-06-20"] } })).rejects.toThrow();
+    await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
+  });
+});
+
+describe("season continuity", () => {
+  it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {
+    const state = walkthrough();
+    const first = state.accepted!.sessions[0]!;
+    const result = { session: first, minutes: 24, effort: 9, feedback: "Stopped early", sets: [] };
+    const proposed = await consult({ athlete: example, state, action: "next", question: "Review" }, async () => nextReply(35));
+    const open = reload(respond(example, state, "Review", proposed, "next"));
+    expect(open.week).toBe("2027-02-08");
+    expect(open.archive).toEqual([]);
+    expect(open.accepted).toEqual(state.accepted);
+    const revised = await consult({ athlete: example, state: open, action: "adjust", question: "Shorter" }, async (_, input) => {
+      expect(JSON.parse(input)).toMatchObject({ weekStartingMonday: "2027-02-15", proposedNotAccepted: { sessions: [{ minutes: 35 }] } });
+      return nextReply(20);
+    });
+    const review = respond(example, open, "Shorter", revised, "adjust");
+    expect(review.draft?.week).toBe("2027-02-15");
+    const declined = reload(decide(review, false));
+    expect(declined.accepted).toEqual(state.accepted);
+    expect(declined.decisions.map(d => d.outcome)).toEqual(["superseded", "declined"]);
+    expect(context(example, declined).decisions[0]?.outcome).toBe("declined");
+    const late = recordResult(review, result);
+    expect(() => decide(late, true)).toThrow();
+    expect(late.results).toEqual([result]);
+    expect(late.archive).toHaveLength(0);
+    const accepted = reload(decide(review, true));
+    expect(accepted.week).toBe("2027-02-15");
+    expect(accepted.accepted?.sessions[0]?.minutes).toBe(20);
+    expect(accepted.archive[0]?.plan).toEqual(state.accepted);
+    expect(() => decide(accepted, true)).toThrow();
+  });
+
+  it("distinguishes missing, skipped and short workouts and never debits them to next week", async () => {
+    let state = walkthrough();
+    const [first, strength] = state.accepted!.sessions;
+    state = recordResult(state, { session: first!, minutes: 0, effort: null, feedback: "Travel", sets: [] });
+    state = recordResult(state, { session: strength!, minutes: 17, effort: 8, feedback: "Cut it short",
+      sets: [{ exercise: "Goblet squat", reps: 4, kg: 16 }] });
+    const athlete = { ...example, bookings: [
+      { date: "2027-02-10", minutes: 55, sport: "swim", title: "Pool" },
+      { date: "2027-02-16", minutes: 30, sport: "swim", title: "Pool" },
+    ] };
+    const preview = planningState(state, "next");
+    const ctx = context(athlete, preview);
+    expect(ctx.previousWeek?.sessions.map(s => [s.status, s.actualMinutes])).toEqual([
+      ["skipped", 0], ["completed", 17], ["unknown", null], ["unknown", null],
+    ]);
+    expect(ctx.previousWeek?.unreportedBookings).toEqual([athlete.bookings[0]]);
+    expect(ctx.recent.at(-1)?.minutes).toEqual({ strength: 17 });
+    expect(ctx.last.at(-1)).toMatchObject({ date: "2027-02-09", sets: state.results[1]?.sets });
+    expect(ctx.remainingMinutes).toBe(330);
+    const proposal = await consult({ athlete, state, action: "next", question: "Review" }, async () => nextReply(40));
+    const next = decide(respond(athlete, state, "Review", proposal, "next"), true);
+    expect(completed(next, next.accepted!.sessions[0]!)).toBeUndefined();
+    expect(context(athlete, next).previousWeek).toEqual(ctx.previousWeek);
+  });
+
+  it("keeps one-off travel out of the usual schedule and excludes an unavailable day at generation", async () => {
+    const state = walkthrough();
+    const available = state.available.filter(d => d !== "Sat");
+    const proposal = await consult({ athlete: example, state, action: "next", available, question: "Away" }, async (_, data, schema) => {
+      expect(JSON.parse(data).availableDays).toEqual(["Mon", "Tue", "Thu"]);
+      expect(JSON.stringify(schema)).not.toContain('"Sat"');
+      const output = nextReply(30);
+      return { ...output, proposal: { ...output.proposal, week: { Mon: output.proposal.week.Mon, Tue: [], Thu: [] } } };
+    });
+    const open = respond(example, state, "Away", proposal, "next", available);
+    expect(decide(open, false).available).toEqual(state.available);
+    const accepted = decide(open, true);
+    expect(accepted.available).toEqual(available);
+    expect(planningState(accepted, "next").available).toEqual(state.available);
+    const updated = changePreferences(accepted, { available: state.available, delegated: [], reminders: ["Prefer morning sessions"] });
+    expect(updated.available).toEqual(available);
+    expect(planningState(updated, "next").available).toEqual(state.available);
+  });
+
+  it("replays 29 weeks through two events, a plateau, a skipped week, travel and a held-out schedule change", async () => {
+    const athlete: Evidence = { ...example, asOf: "2026-12-27", history: [],
+      goals: [{ sport: "run", title: "First race", date: "2027-04-16" }, { sport: "bike", title: "Second race", date: "2027-07-09" }],
+      weeklyLimit: 220, allowsDoubles: false,
+      absences: [{ from: "2027-03-01", until: "2027-03-07" }],
+      bookings: [{ date: "2027-06-03", title: "Reserved swim", sport: "swim", minutes: 35 }] };
+    let state = walkthrough();
+    state.week = "2026-12-28";
+    state.available = [...days];
+    const phases = ["2027-02-07", "2027-04-16", "2027-04-25", "2027-06-27", "2027-07-09"]
+      .map((through, i) => ({ through, focus: `Phase ${i}`, rationale: `Goal ${i}` }));
+    const after = { through: "2027-07-18", focus: "Recovery", rationale: "Check the outcome before rebuilding" };
+    state.accepted = { ...state.accepted!, phases };
+    const seenWeeks = new Set<string>();
+    let previousTotal = 0;
+    for (let i = 0; i < 29; i++) {
+      const expected = new Date(Date.UTC(2026, 11, 28 + 7 * i)).toISOString().slice(0, 10);
+      expect(state.week).toBe(expected);
+      expect(state.accepted?.phases).toEqual(i === 28 ? [after] : phases.filter(p => p.through >= expected));
+      expect(state.results).toEqual([]);
+      expect(state.archive).toHaveLength(i);
+      seenWeeks.add(state.week);
+      if (expected === "2027-03-01") expect(state.accepted?.sessions).toEqual([]);
+      if (expected === "2027-05-31") expect(state.accepted?.sessions.some(s => s.day === "Thu")).toBe(false);
+      previousTotal = 0;
+      for (const s of state.accepted!.sessions) {
+        const skipped = i === 5 || (i === 18 && s.sport === "bike");
+        const minutes = skipped ? 0 : i === 8 ? 12 : s.minutes;
+        const effort = skipped ? null : i >= 10 && i <= 12 ? 8 : 4;
+        state = recordResult(state, { session: s, minutes, effort, feedback: skipped ? "Away" : "", sets: [] });
+        previousTotal += minutes;
+      }
+      if (i === 28) break;
+      const model: Model = async (_, body) => {
+        const data = JSON.parse(body);
+        expect(data.problem, `unexpected repair in week ${i + 1}`).toBeUndefined();
+        expect(data.previousWeek.recordedMinutes).toBe(previousTotal);
+        expect(data.previousWeek.week).toBe(expected);
+        expect(data.recorded).toEqual([]);
+        expect(data.remainingMinutes).toBe(i === 21 ? 185 : 220);
+        if (i === 15) expect(data.goals.map((g: { sport: string }) => g.sport)).toEqual(["bike"]);
+        if (i === 27) {
+          expect(data.goals).toEqual([]);
+          expect(data.previousWeek.events).toEqual([athlete.goals[1]]);
+          expect(data.approvedPhases).toBeUndefined();
+        }
+        if (i === 12) expect(data.last.filter((s: { effort: number }) => s.effort === 8)).toHaveLength(9);
+        if (i === 12) expect(data.trends.slice(-3).map((t: { outcomes: { effort: number }[] }) =>
+          t.outcomes.map(row => row.effort))).toEqual([[8, 8, 8], [8, 8, 8], [8, 8, 8]]);
+        // Independent fixture response, not a production coaching rule or an assessment of model quality.
+        const travel = i === 8;
+        const week: Record<string, unknown[]> = travel ? {} : { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] };
+        if (!travel) {
+          if (i === 21) delete week.Thu;
+          const work = (sport: Session["sport"], minutes: number) => [{ sport, minutes, purpose: "Test", steps: ["Easy"] }];
+          week.Mon = work("run", 25);
+          week.Tue = work("strength", 35);
+          week.Sat = work("bike", i >= 10 && i <= 12 ? 40 : 65);
+        }
+        return { message: `Week ${i + 2}`, proposal: { ...(i === 27 && { milestones: [after] }),
+          week, progression: `Block ${i}`, reassess: "Compare next effort" } };
+      };
+      const proposal = await consult({ athlete, state, action: "next", question: "Next" }, model);
+      const draft = reload(respond(athlete, state, "Next", proposal, "next"));
+      expect(draft.week).toBe(expected);
+      state = reload(decide(draft, true));
+    }
+    expect(seenWeeks.size).toBe(29);
+    expect(state.week).toBe("2027-07-12");
+  });
+});
+
+describe("durable recall", () => {
+  it("recalls a relevant older discussion and exercise but not a withdrawn instruction or a discarded proposal", () => {
+    const old = "I use the red hills route for gravel climbs.";
+    const corrected = "Use the canal path instead.";
+    const chat = (state: Journal, line: string) => respond(example, state, line, { message: `Discussed ${line}`, proposal: null });
+    let state = chat(walkthrough(), old);
+    state = rememberMessage(state, 0, true);
+    state = chat(state, "My gravel bike has a small chainring.");
+    state = decide(respond(example, state, "Gravel tempo request", { message: "Trial", proposal: state.accepted }), false);
+    for (let i = 0; i < 10; i++) state = chat(state, `Unrelated ${i}`);
+    const changed = changePreferences(state, { available: state.available, reminders: [corrected], delegated: [] });
+    const athlete = { ...example, history: [
+      { date: "2026-03-04", sport: "strength", minutes: 36, sets: [{ exercise: "Zercher squat", reps: 3, kg: 40 }] },
+      ...Array.from({ length: 20 }, () => example.history[0]!), ...example.history,
+    ] };
+    const data = context(athlete, reload(changed), "Gravel climbs and Zercher history");
+    expect(data.historicalStatements.map(m => m.text)).toEqual(["My gravel bike has a small chainring."]);
+    expect(data.standingInstructions).toEqual([corrected]);
+    expect(JSON.stringify(data)).not.toContain(old);
+    expect(data.earlier[0]?.sets?.[0]?.exercise).toBe("Zercher squat");
+    expect(data.decisions[0]?.outcome).toBe("declined");
+  });
+
+  describe("automatic review and follow-up", () => {
+    it("stops sending a remembered answer when it is corrected in preferences or forgotten in chat", () => {
+      const line = "Keep Wednesdays free for travel.";
+      const asked = respond(example, walkthrough(), "Review", {
+        message: "Check availability", followUp: "When are you away?", proposal: null,
+      }, "discuss");
+      const answered = respond(example, asked, line, { message: "Understood", proposal: null }, "adjust", undefined, "answer");
+      const index = answered.messages.findIndex(m => m.text === line);
+      const saved = rememberMessage(answered, index, true);
+      expect(context(example, saved).recentAnswers[0]?.answer).toBe(line);
+      const corrected = changePreferences(saved, {
+        available: saved.available, delegated: saved.delegated, reminders: ["Keep Fridays free instead."],
+      });
+      for (const next of [corrected, rememberMessage(saved, index, false)]) {
+        expect(JSON.stringify(context(example, reload(next), "Travel on Wednesdays"))).not.toContain(line);
+      }
+    });
+
+    it("persists an open decision through reload and uses an explicit answer to propose, not approve, a change", async () => {
+      const base = walkthrough();
+      let state = recordResult(base, { session: base.accepted!.sessions[0]!, minutes: 18, effort: 9, feedback: "Stopped", sets: [] });
+      const question = "How did the next easy effort feel?";
+      const request = { athlete: example, state, action: reviewAction(state), mode: "automatic" as const, question: "Review" };
+      const output = await consult(request, async (_, raw) => {
+        expect(JSON.parse(raw).recorded[0]).toMatchObject({ minutes: 18, effort: 9 });
+        return { decision: "ask", message: "Hold for now", followUp: question, proposal: null };
+      });
+      state = reload(respond(example, state, "Review", output, request.action, undefined, "automatic"));
+      expect(state.question?.text).toBe(question);
+      expect(state.messages.map(m => m.role)).toEqual(["coach"]);
+      expect(state.accepted).toEqual(base.accepted);
+      expect(() => respond(example, state, "Review", output, request.action, undefined, "automatic")).toThrow();
+      const line = "Still unusually hard";
+      const action = answerAction(state);
+      const revision = await consult({ athlete: example, state, question: line, action, mode: "answer" }, async (_, raw) => {
+        expect(JSON.parse(raw)).toMatchObject({ openQuestion: { text: question }, answerToOpenQuestion: line });
+        return { decision: "revise", message: "Shorten the second run", followUp: null, proposal: {
+          progression: "Hold", reassess: "Compare next effort",
+          week: { Mon: [], Tue: [], Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Walk as needed"] }], Sat: [] },
+        } };
+      });
+      state = reload(respond(example, state, line, revision, action, undefined, "answer"));
+      expect(state.question).toBeUndefined();
+      expect(context(example, state).recentAnswers).toMatchObject([{ text: question, answer: line }]);
+      expect(state.pending?.sessions.map(s => s.minutes)).toEqual([40, 15]);
+      expect(state.pending?.phases).toEqual(base.accepted?.phases);
+      expect(state.accepted).toEqual(base.accepted);
+      expect(decide(state, false).results[0]?.minutes).toBe(18);
+    });
+
+    it("reviews the next week only when every planned result is known and keeps the log on failure", async () => {
+      let state = walkthrough();
+      for (const session of state.accepted!.sessions) {
+        expect(reviewAction(state)).toBe("adjust");
+        state = recordResult(state, { session, minutes: 0, effort: null, feedback: "Away", sets: [] });
+      }
+      expect(reviewAction(state)).toBe("next");
+      await expect(consult({ athlete: example, state, action: "next", mode: "automatic", question: "Review" },
+        async () => { throw Error("offline"); })).rejects.toThrow("offline");
+      expect(reload(state).results).toHaveLength(4);
+      expect(state.reviewDue).toBe(true);
+      expect(state.pending).toBeNull();
+    });
+
+    it.each(["ask", "revise"])("refuses a %s verdict without the matching action", async decision => {
+      const state = { ...walkthrough(), reviewDue: true };
+      await expect(consult({ athlete: example, state, action: "adjust", mode: "automatic", question: "Review" },
+        async () => ({ decision, message: "Incomplete", followUp: null, proposal: null }))).rejects.toThrow();
+    });
+
+    it("reserves newly observed training once, invalidates stale proposals and does not assume a completion link", () => {
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-08",
+        history: [...example.history, { date: "2027-02-08", sport: "run", minutes: 23 }] };
+      const initial = walkthrough();
+      const draft = respond(example, initial, "Plan", { message: "Draft", proposal: initial.accepted });
+      const changed = refreshRecord(draft, true);
+      expect(changed.pending).toBeNull();
+      expect(changed.reviewDue).toBe(true);
+      expect(changed.results).toEqual([]);
+      expect(context(athlete, changed).remainingMinutes).toBe(337);
+      expect(total(athlete, changed, changed.accepted!).minutes).toBe(178);
+      expect(context(athlete, planningState(changed, "next")).previousWeek?.recordedMinutes).toBe(23);
+      expect(reviewAction(changed, { ...athlete, asOf: "2027-02-15" })).toBe("next");
+    });
+  });
+});
