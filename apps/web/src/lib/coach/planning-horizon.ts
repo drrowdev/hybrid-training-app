@@ -1,6 +1,6 @@
 import { addDaysToYmd } from "../dates";
 import type { SkeletonWeek } from "./progression-skeleton";
-import type { PhaseIntent } from "./roadmap-candidate";
+import { weeklyOf, type PhaseIntent } from "./roadmap-candidate";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { SPORT } from "./focus";
 import { commitments, type Commitment } from "./coach-decisions";
@@ -63,7 +63,12 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
     else changes.push(`${label}: ${next === 0 ? "pause" : before === undefined ? "new target" : next > before ? "increase" : "reduce"}.`);
   }
   target("Longest swim", old?.longestSwimMetres, phase.longestSwimMetres, "m");
-  for (const key of MODALITIES) target(SPORT[key], old?.targets[key], phase.targets[key], "min");
+  for (const key of MODALITIES) {
+    target(SPORT[key], old?.targets[key], phase.targets[key], "min");
+    if (old && old.targets[key] === phase.targets[key] && JSON.stringify(weeklyOf(old, key)) !== JSON.stringify(weeklyOf(phase, key))) {
+      changes.push(`${SPORT[key]}: weekly distribution changes.`);
+    }
+  }
   target("Long ride", old?.longRide, phase.longRide, "min");
   return changes.join(" ");
 }

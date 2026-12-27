@@ -102,7 +102,7 @@ function invalidPhases(reasons: string[], candidate: RoadmapCandidate, facts: Ro
     const phase = candidate.phases[index];
     if (!phase) return [];
     const external = facts.externalPrograms?.map(({ modality }) => modality).filter((modality) =>
-      phase.targets[modality] !== undefined || (Array.isArray(phase.protect) && phase.protect.includes(modality)) ||
+      phase.targets[modality] !== undefined || phase.weekly?.some((row) => row.modality === modality) || (Array.isArray(phase.protect) && phase.protect.includes(modality)) ||
       (modality === "bike" && phase.longRide !== undefined) || (modality === "swim" && phase.longestSwimMetres !== undefined)) ?? [];
     return [{ from: phase.from, until: phase.until, external,
       ...(hasSwimProgression(facts) && phase.longestSwimMetres === undefined
@@ -648,8 +648,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     // The draft has passed the ordinary phase, race and prescription checks.
     // Never publish it with a missing decision, even on the final attempt.
     if (partial) {
-      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, protect, raceFocus, longRide, longestSwimMetres, commitments }) =>
-        ({ id, role, from, until, objective, basis, targets, protect, raceFocus, longRide, longestSwimMetres, commitments }));
+      const phases = replacement.map(({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, commitments }) =>
+        ({ id, role, from, until, objective, basis, targets, weekly, protect, raceFocus, longRide, longestSwimMetres, commitments }));
       const failure = reject("commitments", { draft: { ...partial, candidate: { ...partial.candidate, phases, doses: guides } } });
       if (failure) return failure;
       continue;

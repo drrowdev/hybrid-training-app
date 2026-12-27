@@ -1,5 +1,6 @@
 import { addDaysISO, isISODate } from "@hta/domain";
-import { commitments, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
+import { z } from "zod";
+import { commitments, decisionModalities, pausedIn, type Commitment, type FollowUp } from "./coach-decisions";
 import { eventIdOf, isOngoingGoal, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
@@ -16,7 +17,7 @@ export const ROLES: readonly SkeletonKind[] = ["build", "deload", "taper", "reco
 
 /**
  * One stretch of the plan as the coach proposes it: what it is for, and where the athlete's typical week is to be by its end. The numbers are a
- * proposal. How a week gets there, and what the athlete's own limits allow of it, is for code to work out and say.
+ * proposal. The coach can shape individual weeks; code applies the athlete's limits.
  */
 export type PhaseIntent = {
   followUps?: FollowUp[];
@@ -32,6 +33,10 @@ export type PhaseIntent = {
   objective: string;
   /** The typical week at the end of the phase, in minutes by modality. A modality left out stays where it was. */
   targets: Partial<ModalityMinutes>;
+  /** Minutes from the phase's first Monday. Null uses the normal interpolation. */
+  weekly?: z.infer<typeof weeklyAllocations>;
+  /** Original distance curve when the first part of a swim phase has elapsed. Never supplied by the writer. */
+  swimOrigin?: { from: string; metres: number };
   /** The longest ride at the end of the phase, in minutes. */
   longRide?: number;
   /** Total distance of the longest complete swim workout at the end of the phase, in metres. */
@@ -117,9 +122,33 @@ const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fr
 /** The athlete's own weeks as a rise is taken from them: rounded down to five, so that a week held to a rise from them is never more than the checks' rise from the minutes they really did. */
 const settled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, Math.floor(Math.max(0, minutes[key] ?? 0) / 5) * 5])) as ModalityMinutes;
 const MAX_TARGET_MINUTES = 3000;
+export const weeklyAllocations = z.array(z.object({
+  modality: z.enum(decisionModalities),
+  minutes: z.array(z.number().int().min(0).max(MAX_TARGET_MINUTES).nullable()).min(1),
+}).strict()).max(decisionModalities.length).refine((rows) => new Set(rows.map((row) => row.modality)).size === rows.length);
+
+export function weeklyOf(phase: PhaseIntent, key: keyof ModalityMinutes) {
+  return phase.weekly?.find((row) => row.modality === key)?.minutes;
+}
+
+/** Keep endpoint consumers numeric while the writer sees one value or series per sport. */
+export function writerPhase(phase: PhaseIntent) {
+  const { weekly, ...rest } = phase;
+  delete rest.swimOrigin;
+  return { ...rest, targets: { ...phase.targets, ...Object.fromEntries((weekly ?? []).map(({ modality, minutes }) => [modality, minutes])) } };
+}
+
+export function phaseFrom(phase: PhaseIntent, start: string): PhaseIntent {
+  if (phase.from >= start) return phase;
+  const { weekly, ...rest } = phase;
+  const elapsed = weeksBetween(phase.from, start);
+  const remaining = weekly?.flatMap(({ modality, minutes }) =>
+    minutes.length > elapsed ? [{ modality, minutes: minutes.slice(elapsed) }] : []);
+  return { ...rest, from: start, ...(remaining?.length && { weekly: remaining }) };
+}
 const MAX_SWIM_SESSION_METRES = 50_000;
-const pauses = (phase: PhaseIntent) => JSON.stringify((phase.commitments ?? [])
-  .filter((item) => item.metric === "pause").map((item) => [item.modality, item.from, item.until]));
+const pauses = (phase: PhaseIntent, key: keyof ModalityMinutes) => JSON.stringify((phase.commitments ?? [])
+  .filter((item) => item.metric === "pause" && item.modality === key).map((item) => [item.from, item.until]));
 
 /** Whether the Coach owns swim planning for this season and has enough signal to plan workout-distance progression. */
 export function hasSwimProgression(facts: RoadmapFacts): boolean {
@@ -130,6 +159,15 @@ export function hasSwimProgression(facts: RoadmapFacts): boolean {
     || facts.focus?.swim !== undefined;
 }
 
+function toLength(metres: number, pool?: number) {
+  if (!pool || !Number.isFinite(pool) || pool <= 0 || metres <= 0) return Math.max(0, Math.round(metres));
+  return Math.max(0, Math.round((Math.round(metres / pool) * pool) * 10) / 10);
+}
+
+export function swimBaseline(swimming: RoadmapFacts["swimming"]) {
+  return swimming?.recentLongestSessionMetres === undefined ? undefined : toLength(swimming.recentLongestSessionMetres, swimming.poolMetres);
+}
+
 /** Interpolates each phase's end-of-phase longest workout total from the recent measurement or previous phase. */
 export function longestSwimByWeek(
   phases: readonly PhaseIntent[],
@@ -137,21 +175,18 @@ export function longestSwimByWeek(
   swimming: RoadmapFacts["swimming"] = {},
 ): Map<string, number | null> {
   const targets = new Map<string, number | null>(weeks.map((week) => [week.weekStart, null]));
-  const pool = swimming.poolMetres;
-  const toLength = (metres: number): number => {
-    if (!pool || !Number.isFinite(pool) || pool <= 0 || metres <= 0) return Math.max(0, Math.round(metres));
-    return Math.max(0, Math.round((Math.round(metres / pool) * pool) * 10) / 10);
-  };
-  let previous = swimming.recentLongestSessionMetres === undefined ? null : toLength(swimming.recentLongestSessionMetres);
+  let previous = swimBaseline(swimming);
   for (const phase of phases) {
     if (phase.longestSwimMetres === undefined) continue;
     const phaseWeeks = weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
     if (phaseWeeks.length === 0) continue;
     const end = phase.longestSwimMetres;
-    const start = previous ?? end;
+    const start = phase.swimOrigin?.metres ?? previous ?? end;
+    const offset = phase.swimOrigin ? weeksBetween(phase.swimOrigin.from, phase.from) : 0;
+    const weekly = weeklyOf(phase, "swim");
     phaseWeeks.forEach((week, index) => {
-      const interpolated = start + ((end - start) * (index + 1)) / phaseWeeks.length;
-      targets.set(week.weekStart, pausedIn(phase, "swim", week.weekStart) ? 0 : toLength(interpolated));
+      const interpolated = start + ((end - start) * (offset + index + 1)) / (offset + phaseWeeks.length);
+      targets.set(week.weekStart, weekly?.[index] === 0 || pausedIn(phase, "swim", week.weekStart) ? 0 : toLength(interpolated, swimming.poolMetres));
     });
     previous = end;
   }
@@ -181,7 +216,9 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
       (entry.protect ?? []).filter((key) => !external.has(key)).sort(),
       external.has("bike") ? null : entry.longRide ?? null, external.has("swim") ? null : entry.longestSwimMetres ?? null,
     ]);
-    return shape(phase) === shape(before);
+    const prior = phaseFrom(before, phase.from);
+    return shape(phase) === shape(before) && MODALITIES.every((key) =>
+      JSON.stringify(weeklyOf(phase, key)) === JSON.stringify(weeklyOf(prior, key)));
   };
   const had = (phase: PhaseIntent, fault: (before: PhaseIntent) => boolean): boolean => {
     const before = earlier.get(phase.id);
@@ -204,6 +241,15 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
     if (phase.until < phase.from) errors.push(`${at} ends before it starts.`);
     if (weekday(phase.from) !== 1) errors.push(`${at} does not start on a Monday.`);
     if (index < phases.length - 1 && weekday(phase.until) !== 0) errors.push(`${at} does not end on a Sunday.`);
+    if (phase.weekly !== undefined) {
+      const parsed = weeklyAllocations.safeParse(phase.weekly);
+      if (!parsed.success) { errors.push(`${at} has invalid or repeated weekly allocations.`); return; }
+      const count = weeksBetween(phase.from, mondayOf(phase.until)) + 1;
+      for (const { modality, minutes } of parsed.data) {
+        if (minutes.length !== count || minutes.at(-1) !== phase.targets?.[modality]) errors.push(`${at} needs one value per week ending at its ${modality} target.`);
+        if (external.has(modality)) errors.push(`${at} allocates weekly ${modality}, which the athlete has assigned elsewhere.`);
+      }
+    }
     for (const [key, value] of Object.entries(phase.targets ?? {})) {
       if (!MODALITIES.includes(key as never) || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_TARGET_MINUTES) errors.push(`${at} has a target for ${key} that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
       else if (external.has(key as keyof ModalityMinutes) && !had(phase, (before) => before.targets?.[key as keyof ModalityMinutes] !== undefined)) errors.push(`${at} targets ${key}, which the athlete has assigned elsewhere.`);
@@ -269,10 +315,9 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
   return { doses: kept, dropped };
 }
 /**
- * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never over the time they have, never under what is held, never past their longest ride, and never faster than
- * `rise` allows when a policy is given (the application gives none: a rise is warned of and not held, see `RISE_WARNS_ONLY`). What the proposal asked
- * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes. `accepted` is the weeks the athlete was shown and kept for the
- * same dates: a week is never put above what it was, whatever they have done since, since doing more than the plan is no approval to plan more.
+ * A carry (`accepted`) starts from each accepted date, never a new interpolation
+ * from performance. A proposal (`revision`) can change the allocation in either
+ * direction. Both respect stated limits. `rise` is for simulations only.
  */
 export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise?: RisePolicy, accepted?: ReadonlyMap<string, SkeletonWeek>,
   revision?: { weeks: ReadonlyMap<string, SkeletonWeek>; phases: readonly PhaseIntent[]; reconciled: readonly Reconciliation[] }): { skeleton: Skeleton; reconciled: Reconciliation[] } {
@@ -304,16 +349,17 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   for (const phase of candidate.phases) {
     const previous = revision?.phases.find((entry) => entry.from === phase.from && entry.until === phase.until && entry.role === phase.role);
     // Wording and swim distance edits do not change the accepted minutes.
-    const keep = previous && previous.longRide === phase.longRide &&
-      pauses(previous) === pauses(phase) &&
-      MODALITIES.every((key) => external.has(key) || (previous.targets[key] === phase.targets[key]
-        && !!previous.protect?.includes(key) === !!phase.protect?.includes(key)));
+    const unchanged = new Set(MODALITIES.filter((key) => external.has(key) || (previous &&
+      previous.targets[key] === phase.targets[key] && JSON.stringify(weeklyOf(previous, key)) === JSON.stringify(weeklyOf(phase, key)) &&
+      pauses(previous, key) === pauses(phase, key) && !!previous.protect?.includes(key) === !!phase.protect?.includes(key))));
+    const keep = previous && previous.longRide === phase.longRide && unchanged.size === MODALITIES.length;
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     target.mobility = Math.min(target.mobility, classRoom);
     inPhase.forEach((weekStart, step) => {
       const original = revision?.weeks.get(weekStart);
+      const carried = accepted?.get(weekStart);
       const race = raced.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
       if (revision && keep && original) {
         weeks.push({ ...original, race, minutes: { ...original.minutes } });
@@ -324,15 +370,18 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         return;
       }
       const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10 || (wanted > 0 && used === 0 && because === "weekly time")) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
-      // Each week of a phase is a step of the way from where the athlete was to where the phase ends, up or down.
       const proposed = zero();
       for (const key of MODALITIES) {
-        const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
-        proposed[key] = external.has(key) ? original?.minutes[key] ?? stepped : pausedIn(phase, key, weekStart) ? 0 : stepped;
-        const ceiling = ceilingOf(key, weekStart);
-        if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
-        const kept = accepted?.get(weekStart)?.minutes[key];
-        if (kept !== undefined && proposed[key] > kept) { note(key, proposed[key], kept, "accepted plan"); proposed[key] = kept; }
+        // Carry dates, not a new curve starting at the latest observation.
+        if (carried) proposed[key] = external.has(key) ? held[key] : carried.minutes[key];
+        else if (original && unchanged.has(key)) proposed[key] = original.minutes[key];
+        else {
+          const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
+          const written = external.has(key) ? stepped : weeklyOf(phase, key)?.[step] ?? stepped;
+          proposed[key] = pausedIn(phase, key, weekStart) ? 0 : key === "mobility" ? Math.min(written, classRoom) : written;
+          const ceiling = ceilingOf(key, weekStart);
+          if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
+        }
         if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
       // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first. A week is held to a rise only when a policy is given: the application's roadmap is not, and a rise is warned of.
@@ -342,19 +391,19 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
       // The week is no bigger than the time they have; what is not held gives way, what the phase protects last.
       const floors = { ...held };
-      if (original) for (const key of external) floors[key] = minutes[key];
+      if (original || carried) for (const key of external) floors[key] = minutes[key];
       const fitted = fitTo(minutes, floors, phase.protect ?? [], Math.min(cap, total(ramped)));
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
-      if (phase.longRide !== undefined && minutes.bike > 0 && !external.has("bike")) {
+      const preserveRide = carried ?? (unchanged.has("bike") && previous?.longRide === phase.longRide ? original : undefined);
+      const ride = preserveRide ? preserveRide.longRide : phase.longRide;
+      if (ride !== undefined && minutes.bike > 0 && !external.has("bike")) {
         const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
-        const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
-        const keptRide = accepted?.get(weekStart)?.longRide;
-        longRide = Math.max(0, Math.min(wanted, limit, minutes.bike, keptRide ?? Infinity));
+        const wanted = preserveRide ? ride : round5(start + ((ride - start) * (step + 1)) / inPhase.length);
+        longRide = Math.max(0, Math.min(wanted, limit, minutes.bike));
         if (longRide < wanted) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride",
-          because: keptRide !== undefined && keptRide < Math.min(limit, minutes.bike) ? "accepted plan" :
-            limit <= minutes.bike ? "session limit" : "riding share" });
+          because: limit <= minutes.bike ? "session limit" : "riding share" });
         previousLong = longRide;
       }
       weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes), ...(longRide !== undefined ? { longRide } : {}) });
@@ -386,12 +435,12 @@ export function fitTo(minutes: ModalityMinutes, floors: ModalityMinutes, protect
     if (over <= 0) break;
     if (available <= 0) continue;
     const share = Math.max(0, available - over) / available;
-    for (const key of keys) out[key] = floors[key] + round5(free(key) * share);
+    for (const key of keys) out[key] = floors[key] + Math.min(free(key), round5(free(key) * share));
     // Rounding can leave the week a few minutes over: take them five at a time from the biggest still above its floor.
     while (total(out) > room) {
       const giver = keys.reduce((a, b) => (free(b) > free(a) ? b : a));
-      if (free(giver) < 5) break;
-      out[giver] -= 5;
+      if (!free(giver)) break;
+      out[giver] -= Math.min(free(giver), PLAN_STEP_MINUTES);
     }
   }
   return out;

@@ -2,7 +2,7 @@ import { addDaysToYmd } from "../dates";
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { weekChanges } from "./revision-reader";
-import type { PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
+import { weeklyAllocations, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { isCalendarDay } from "./tell";
 import { seasonOver, weekAheadStart } from "./note-start";
 import { relevantFrom } from "./events";
@@ -110,7 +110,7 @@ export function phasesOf(value: unknown): PhaseIntent[] | null {
     if (!isRow(phase["targets"]) || !Object.values(phase["targets"]).every((minutes) => typeof minutes === "number" && Number.isFinite(minutes))) return null;
     const checks = commitments.optional().safeParse(phase.commitments);
     const reviews = followUps.optional().safeParse(phase.followUps);
-    if (!checks.success || !reviews.success) return null;
+    if (!checks.success || !reviews.success || !weeklyAllocations.optional().safeParse(phase.weekly).success) return null;
     phases.push({ ...phase, ...(checks.data ? { commitments: checks.data } : {}), ...(reviews.data ? { followUps: reviews.data } : {}),
       id: phase["id"].slice(0, MAX_ID_CHARS) } as unknown as PhaseIntent);
   }

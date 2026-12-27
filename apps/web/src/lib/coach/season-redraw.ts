@@ -84,11 +84,14 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     // A legacy target for a reserved run is not a prescription from the new owner.
     const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) =>
       !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality)));
-    const { longRide, protect: priorProtection, ...retained } = phase;
+    const { longRide, weekly: priorWeeks, protect: priorProtection, ...retained } = phase;
+    const weekly = priorWeeks?.filter(({ modality }) =>
+      !(handoff && modality === "run") && !facts.externalPrograms?.some((program) => program.modality === modality));
     const protect = priorProtection?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
     return {
       ...retained,
       targets,
+      ...(weekly?.length && { weekly }),
       ...(protect && protect.length > 0 ? { protect } : {}),
       ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && longRide !== undefined ? { longRide } : {}),
     };

@@ -256,7 +256,7 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, lastTried: tried })).not.toHaveProperty("garmin");
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.lastTried/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.endsOn/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Give no verdict on a week the record does not cover, never say they skipped or missed a session in it/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Never infer missed sessions from missing data/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
@@ -269,7 +269,7 @@ describe("the weekly note", () => {
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/A gap, even one marked forNextEvent, is a clue, not an instruction to ask/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask zero questions when nothing material is missing/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/start from the minutes of the week they did and move toward what each phase aims for/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Performance never changes accepted weeks automatically/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/When there is no read, no complete week has gone by: give no verdict/);
     // DC-P4: how they are is theirs to say, so what they wrote of an injury, pain or illness is asked about until a later statement ends it, and an ended one is left out.
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/injury, pain or illness is still open until a later statement ends it/);

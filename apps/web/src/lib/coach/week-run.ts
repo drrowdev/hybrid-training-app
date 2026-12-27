@@ -67,7 +67,7 @@ function withoutWeeksAfter(account: LivedAccount, through: string): LivedAccount
  * Pure but for the model call, which is `ask`. The training data goes to the model only when the athlete has chosen to share it, which is one choice for the lot.
  *
  * `record` is given when the watch's record could not be brought up to date, and says the day it ends. A week the watch's record does not cover to its last day is not a week the athlete did, only one the record does not show:
- * it is left out of what they did, the coach gives no verdict on it and says where the record ends, and the weeks ahead are carried forward from the last week the record does cover, with the week after it left out of what they start from.
+ * it is left out of what they did, the coach gives no verdict on it and says where the record ends. The accepted weeks stay in place.
  */
 export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord; /** The runs and rides the athlete rated or put aside in the app: those put aside have no rating. The ratings on their watch are read from `raw`. */ efforts?: readonly StoredEffort[] }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
@@ -91,7 +91,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
-  // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
+  // Only covered weeks can inform warnings or a proposed change.
   const basis = covered === null || closing ? athlete : athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
   const patched = closing
     ? { committed: true as const, roadmap: { ...roadmap, reviewedFinalHead: head.id } }
