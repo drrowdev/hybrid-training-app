@@ -627,6 +627,17 @@ describe("a change the coach proposes in its note", () => {
     expect(none.tables["coach_proposals"]).toHaveLength(0);
   });
 
+  it("DC-K4: a note's proposed change is not an accepted decision while pending or after decline", async () => {
+    const { deps, store, replies } = await setup();
+    expect((await writeNoteRequest(deps)).body.proposal).toBe("made");
+    const state = (await store.state())!;
+    const status = async () => (await conversationFor(store, replies, undefined, { state }))?.yourEarlierNotes.at(-1)?.changeStatus;
+    expect(await status()).toBe("awaiting approval");
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    await replies.decide(proposal!.id, "rejected");
+    expect(await status()).toBe("declined");
+  });
+
   it("keeps the note whatever comes of the proposal, and counts what the call cost when it failed", async () => {
     const { deps, tables, onPlan } = await setup();
     onPlan(async (_call, providerDeps) => { await providerDeps.ledger.addUsd("2027-01-24", 0.06); throw new Error("the model fell over"); });

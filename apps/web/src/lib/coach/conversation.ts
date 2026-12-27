@@ -7,6 +7,8 @@ import { MAX_REPLY_CHARS } from "./reply-limits";
 import type { EvidenceRequest } from "./assessment";
 import { addDaysToYmd } from "../dates";
 
+export type ChangeStatus = "awaiting approval" | "accepted" | "declined" | "not applied" | "unknown";
+
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
   priorChoices?: { proposedOn: string; change: string; answer: "declined" | "accepted"; coachReason?: string;
@@ -22,6 +24,7 @@ export type Conversation = {
     asked: { question: string; theyAnswered: { on: string; text: string }[] }[];
     suggested: string | null;
     proposed: string | null;
+    changeStatus?: ChangeStatus;
   }[];
   /** What they wrote that answers none of the questions asked, in the order it was written. */
   theyWrote: { on: string; text: string }[];
@@ -61,6 +64,7 @@ const utcDay: DayOf = (stamp) => stamp.slice(0, 10);
 
 export type NoteRun = CoachRunView & { note: StoredNote };
 type Recall = {
+  changeStatus?: ReadonlyMap<string, ChangeStatus>;
   since: string;
   query: string;
   excludeOlder: ReadonlySet<string>;
@@ -123,15 +127,20 @@ export function matchingReviews(notes: readonly NoteRun[], recall: Pick<Recall, 
   const seen = new Set<string>();
   const matches = notes.toSorted((a, b) => b.note.asOf.localeCompare(a.note.asOf)).flatMap((run, index) => {
     const { note } = run;
-    const reviews = (note.decisionReviews ?? []).filter((review) => !seen.has(decisionFamily(review.decision)));
+    // Recording the exposure again is not a decision to cancel its check.
+    // Older notes kept the review criterion verbatim for an unanswered row.
+    const reviews = (note.decisionReviews ?? []).filter((review) => {
+      if (review.unreviewed || (review.action === "unknown" && !review.nextCheck && !review.evidence?.length &&
+        review.reason === review.decision.review)) return false;
+      if (target && (review.decision.modality !== target.modality || (target.slug && target.slug !== review.decision.slug) ||
+        (target.from && addDaysToYmd(review.weekStart, 6) < target.from) || (target.until && review.weekStart > target.until))) return false;
+      return !seen.has(decisionFamily(review.decision));
+    });
     for (const review of reviews) seen.add(decisionFamily(review.decision));
     if (!target && index < EARLIER_NOTES) return [];
     return reviews.flatMap((review) => {
       const due = review.nextCheck?.weekStart === recall.weekStart && !!recall.weekStart;
-      if (target) {
-        if (review.decision.modality !== target.modality || (target.slug && target.slug !== review.decision.slug) ||
-          (target.from && addDaysToYmd(review.weekStart, 6) < target.from) || (target.until && review.weekStart > target.until)) return [];
-      } else if (!due && !active.has(decisionFamily(review.decision))) return [];
+      if (!target && !due && !active.has(decisionFamily(review.decision))) return [];
       return [{ due, run, review }];
     });
   }).sort((a, b) => Number(b.due) - Number(a.due));
@@ -181,6 +190,7 @@ export function conversationOf(notes: readonly NoteRun[], replies: readonly Stor
       return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.answers?.find((answer) => answer.questionId === `q${index}`)?.text ?? reply.text) })) };
     });
     return { writtenOn: run.note.asOf, asked, suggested: run.note.suggestion, proposed: run.note.change ?? null,
+      ...(run.note.change && { changeStatus: recall?.changeStatus?.get(run.id) ?? "unknown" as const }),
       ...(run.note.decisionReviews?.length ? { decisionReviews: run.note.decisionReviews } : {}) };
   }).filter((entry) => entry.asked.length > 0 || entry.suggested !== null || entry.proposed !== null || entry.decisionReviews?.length);
   const ordinary = recent.filter((reply) => !answering.has(reply.id)).slice(-ATHLETE_WORDS);

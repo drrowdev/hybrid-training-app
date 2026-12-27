@@ -29,6 +29,7 @@ import type { SwimProgressionFacts } from "./swim-progression";
 import type { EffortAsk } from "./effort-ask";
 import type { ToldRun } from "./told-runs";
 import { acceptedLayoutOf, hasUnscheduledSwim, weekBasisOf, type WeekLayout } from "./week-layout";
+import { weekAlignment, type WeekDelivery } from "./week-alignment";
 import { noRecordOf } from "./week-words";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -108,7 +109,8 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text: withDays(text, labels.day), answered: answered.has(`q${i}`) })),
-    suggestion: advice ? { text: withDays(advice, labels.day), dismissed: dismissed === run.id } : null,
+    suggestion: advice ? { text: withDays(advice, labels.day), dismissed: dismissed === run.id,
+      ...(!proposed && note.change && { unapplied: true as const }) } : null,
     unmatched: note.numbersNotGiven ?? [],
   };
 }
@@ -138,6 +140,7 @@ export type CoachPageInput = {
   basis?: string | null;
   /** Whether a layout of a week still holds what the athlete has told the coach since it was made (`layoutFits`); every layout holds when this is not given. */
   weekFits?: (layout: WeekLayout, status: StoredWeekProposal["status"]) => boolean;
+  weekDelivery?: WeekDelivery;
   swimFits?: (plan: NonNullable<StoredSwimProposal["plan"]>) => boolean;
   /** Where a swim the swimming plan sets in a layout meets what they have told the coach since it was made (`layoutConflicts`): said beside the layout's own warnings; none when this is not given. */
   weekConflicts?: (layout: WeekLayout) => string[];
@@ -487,7 +490,15 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const linkedSwim = laid ? swimFor(laid) : undefined;
   const swimInWeek = linkedSwim?.plan && usableLinkedSwim(linkedSwim, input.basis ?? null, input.today) ? swimPlanView(linkedSwim.plan, linkedSwim.status === "approved" ? "accepted" : "open", labels.day) : undefined;
   const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []), ...(input.weekUndoable ? { undoable: input.weekUndoable } : {}), ...(swimInWeek ? { swim: swimInWeek } : {}), needsSwimReplan: needsSwimReplan(laid) }) : null;
-  if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
+  if (laid && laidItem) {
+    if (laidItem.kind === "week" && laidItem.week.status === "open" && seasonProposals.some((proposal) =>
+      proposal.status === "pending" && !proposal.needsRefresh && proposal.basis === input.basis && !proposal.preview.blocked &&
+      (proposal.preview.differences?.some((row) => row.weekStart === laid.weekStart) ||
+        proposal.adjustment?.commitments.some((item) => item.from && item.until && item.from <= laid.weekStart && item.until >= laid.weekStart)))) {
+      laidItem.week.warnings.unshift("These workouts follow your current plan. Review the proposed season change before accepting this week.");
+    }
+    groups.push({ at: laid.createdAt, items: [laidItem] });
+  }
   // The newest swimming proposal that was not replaced: a plan to look at, the questions asked in place of one, what was accepted, or in a line that it no longer holds. One the athlete declined is gone.
   // A swimming plan is the week's, shown with it: one still to be accepted, or accepted with a week, is no card of its own. What is left is the questions asked in place of one, and a plan accepted before plans came with the week.
   const inWeeks = new Set((input.conversation?.weekProposals ?? []).flatMap((entry) => (entry.swimProposalId ? [entry.swimProposalId] : [])));
@@ -532,7 +543,12 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const roadmap = input.state.roadmap?.roadmap;
   const planWeekLabel = canPlan && roadmap && roadmapForNote(roadmap, input.today) === roadmap ? labels.day(head.facts.start) : undefined;
   const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
-  if (missedWeek && !needsNote && canPlan && !ofHead.some((entry) => Date.parse(entry.createdAt) >= Date.parse(missedWeek.at))) {
+  const active = head && acceptedLayoutOf(ofHead, head.facts.start);
+  const changed = active && roadmap && planAgain ? weekAlignment(roadmap, active, input.today, input.weekDelivery) : [];
+  if (changed.length) {
+    groups.push({ at: NOW, items: [{ kind: "notice", id: "updated-week", tone: "warn", retryJob: "week",
+      text: `Your season changed after you accepted this week. ${changed.join(". ")}. Review the remaining workouts.` }] });
+  } else if (missedWeek && !needsNote && canPlan && !ofHead.some((entry) => Date.parse(entry.createdAt) >= Date.parse(missedWeek.at))) {
     const text = missedWeek.code === "over_budget" ? `Monthly limit reached. Planning resumes ${resumes}.`
       : missedWeek.code === "note_due" ? "The week still needs a plan." : "The weekly workouts couldn’t be planned.";
     groups.push({ at: NOW, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text, retryJob: "week" }] });

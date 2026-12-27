@@ -424,7 +424,7 @@ function checkedReview(review: DecisionReview): DecisionReview {
   };
   if (!supported(review.reason)) {
     return { weekStart: review.weekStart, decision: review.decision, logged: review.logged, delivery: review.delivery,
-      action: "unknown", reason: review.decision.review };
+      action: "unknown", reason: review.decision.review, unreviewed: true };
   }
   const { nextCheck, ...observed } = review;
   if (!nextCheck) return review;

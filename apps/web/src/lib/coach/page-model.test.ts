@@ -617,6 +617,8 @@ describe("a change the coach proposed in its note", () => {
   it("shows a change that was not offered, because it was refused or moved no week, as the note's advice, so that it is not lost", () => {
     const advice = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "note") as { note: { suggestion: { text: string } | null } }).note.suggestion?.text;
     const withChange = { notes: [done("n1", "2027-01-26", { change: "Hold the week." })] };
+    expect(page([], withChange).thread).toContainEqual(expect.objectContaining({ kind: "note",
+      note: expect.objectContaining({ suggestion: expect.objectContaining({ unapplied: true }) }) }));
     expect(advice(page([], withChange))).toBe("Hold the week.");
     expect(advice(page([], { notes: [done("n1", "2027-01-26", { change: null, suggestion: null })] }))).toBeUndefined();
     // One that has a card is the card's; a card a newer note replaced is not shown, and the change is not lost either.
@@ -640,6 +642,40 @@ describe("the coach's layout of the week", () => {
   const page = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) =>
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals }, ...over }));
   const week = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { id: string; week: WeekLayoutView } | undefined);
+
+  it("DC-K4: only a changed prescription for the accepted week prompts a replacement, not wording or a later build", () => {
+    const season = roadmap();
+    const first = headOf(season.roadmap);
+    const start = first.facts.start;
+    const original = first.skeleton.weeks[0]!;
+    original.minutes.bike = 180;
+    original.longRide = 120;
+    const next = structuredClone(first);
+    next.id = "r2";
+    next.parent = first.id;
+    next.intents[0]!.objective = "Same work in different words.";
+    next.skeleton.weeks[1]!.minutes.run = 0;
+    const revised = { ...season, roadmap: { revisions: [first, next] } };
+    const cycling = laid({ status: "approved", layout: { ...layout, days: { ...layout.days,
+      Tue: [{ modality: "bike", title: "Ride", minutes: 60, intensity: "easy" }],
+      Sat: [{ modality: "bike", title: "Long ride", minutes: 120, intensity: "easy" }] } } });
+    const review = (over: Partial<CoachPageInput> = {}) => page([cycling], { state: { shared: true, roadmap: revised }, ...over })
+      .thread.some((item) => item.kind === "notice" && item.retryJob === "week");
+    expect(review()).toBe(false);
+    next.skeleton.weeks[0]!.longRide = 90;
+    expect(review()).toBe(true);
+    expect(week(page([cycling], { state: { shared: true, roadmap: revised } }))?.week.status).toBe("accepted");
+    next.skeleton.weeks[0]!.longRide = 120;
+    next.intents[0]!.commitments = [{ modality: "bike", metric: "sessions", timing: "weekly", minimum: 3,
+      why: "Divide the riding.", expected: "Shorter sessions.", review: "Check comfort." }];
+    expect(review()).toBe(true);
+    next.intents[0]!.commitments[0]!.minimum = 2;
+    expect(review()).toBe(false);
+    delete next.intents[0]!.commitments;
+    next.skeleton.weeks[0]!.minutes.bike = 0;
+    expect(review({ today: start })).toBe(true);
+    expect(review({ today: "2027-01-24" })).toBe(false);
+  });
 
   it("carries no minutes against the plan and no place for a session: nothing of how the plan counts the week or where a session is found reaches the card", () => {
     const lifting: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ ...layout.days.Mon[0]!, parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "RIR 2" }] }] } };

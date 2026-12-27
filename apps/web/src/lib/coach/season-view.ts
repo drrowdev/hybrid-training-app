@@ -42,7 +42,7 @@ export type SeasonRaceView = {
   /** What a goal carries over when the athlete sets its race day: the kind of event and a triathlon's course. Null for a race. */
   becomes: { eventKind: EventKind; triathlon?: TriathlonTell } | null;
 };
-export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
+export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number | null; held: string | null };
 export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
 /** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */
 export type DetailEdit =

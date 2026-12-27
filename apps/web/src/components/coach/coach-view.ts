@@ -292,7 +292,7 @@ export type NoteView = {
   last: LastWeekView | null;
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
-  suggestion: { text: string; dismissed: boolean } | null;
+  suggestion: { text: string; dismissed: boolean; unapplied?: true } | null;
   /** Figures the note states that are not in what the coach was given. */
   unmatched: string[];
 };

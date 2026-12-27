@@ -73,7 +73,7 @@ export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>
 type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
 export type WeekScheduling = "accepted" | "scheduled" | "partial" | "off" | "not_scheduled" | "replayed";
-export type KeptLayout = { id?: string; status: string; weekStart: string; layout: WeekLayout; scheduling?: WeekScheduling; block?: Block };
+export type KeptLayout = { id?: string; basis?: string; status: string; weekStart: string; layout: WeekLayout; scheduling?: WeekScheduling; block?: Block };
 
 /** Only the swim plan retains its original range. Program workouts use the logger's full range. */
 export { MIN_SESSION_MINUTES };
@@ -156,6 +156,7 @@ export function retryTask(reasons: readonly string[]): string {
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
+  changedSinceApproval?: string[];
   coachRunning?: import("./athlete-skeleton").CoachRunning;
   completedToday?: readonly CoachSession[];
   alreadyScheduled?: NonNullable<ReturnType<typeof preservedWeek>>["kept"];
@@ -298,6 +299,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         today, weekStart, firstDay, days,
         ...(input.completedToday?.length && { completedToday: input.completedToday }),
         ...(input.alreadyScheduled?.length && { alreadyScheduled: input.alreadyScheduled }),
+        ...(input.changedSinceApproval && { changedSinceApproval: input.changedSinceApproval }),
         ...(input.postRace ? { postRace: input.postRace } : {}),
         ...(input.rebuildReview ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
@@ -511,6 +513,13 @@ export function layoutOf(value: unknown): WeekLayout | null {
 
 /** A layout is made for the plan as it stands and the week it starts with: it holds only while the plan's first week is still this one, on this revision. */
 export const weekBasisOf = (head: { id: string; facts: { start: string } }): string => `${head.id}:${head.facts.start}`;
+
+/** A draft belongs only to the revision it was written for. Approval is history. */
+export function currentLayouts<T extends KeptLayout>(layouts: readonly T[], head: Revision) {
+  const basis = weekBasisOf(head);
+  return layouts.filter((entry) => entry.status === "approved" ||
+    (entry.status === "pending" && entry.weekStart === head.facts.start && entry.basis === basis));
+}
 
 /** What the athlete stated, and the plan's week for the conventions to read the layout against. */
 export type LayoutFacts = {

@@ -87,6 +87,9 @@ describe("the conversation a note carries on from", () => {
     const current = conversationOf(notes, [], undefined, recall)!;
     expect(current.yourEarlierNotes).toMatchObject([{ writtenOn: "2027-01-10", decisionReviews: [review], suggested: null }]);
     expect(conversationOf(notes, [], undefined, { ...recall, weekStart: "2027-02-08" })).toBeNull();
+    const repeated = run("c", "2027-01-31", { decisionReviews: [{ ...review, action: "unknown", reason: decision.review, nextCheck: undefined }] });
+    const due = conversationOf([...notes.slice(0, -1), repeated], [], undefined, recall)!;
+    expect(due.yourEarlierNotes[0]).toMatchObject({ writtenOn: before.note.asOf, decisionReviews: [review] });
     const replacement = run("c", "2027-01-31", { decisionReviews: [{ ...review, reason: "New review", nextCheck: undefined }] });
     expect(JSON.stringify(conversationOf([...notes.slice(0, -1), replacement], [], undefined, recall))).not.toContain("Coach hypothesis");
   });

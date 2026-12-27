@@ -9,7 +9,9 @@ import { resultsOf } from "./activity-result";
 import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
 import { readCoachCalendar } from "./record-reader";
-import { preservedWeek } from "./week-write";
+import { planWeekWrite, preservedWeek } from "./week-write";
+import { coachPageOf } from "./page-model";
+import { proposeSeason } from "./season-proposal";
 import { completedWeek } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { basisOf } from "./reply";
@@ -1692,6 +1694,79 @@ describe("laying out the coming week on request", () => {
 });
 
 describe("a layout already made for the week", () => {
+  it.each(["week first", "season first"] as const)("DC-K4: reconcile a removed run across approval, reload and scheduled planning (%s)", async (order) => {
+    const calendar = { ...raw, training_blocks: [{ id: "block", started_on: WEEK, program_id: COACH_PROGRAM_ID, status: "active" }],
+      planned_sessions: [] as Record<string, unknown>[] };
+    const context = await setup({ export: calendar, reply: async () => result(answer({ Wed: [], Fri: [], Tue: [], Sat: [] })) });
+    const { store, replies, deps } = context;
+    const state = (await store.state())!;
+    const head = headOf(state.roadmap!.roadmap);
+    const first = head.intents[0]!;
+    const run = head.skeleton.weeks.filter((week) => week.weekStart <= first.until).map((week) => week.minutes.run);
+    const minutes = run[0]!;
+    run[0] = 0;
+    const day = (date: string) => date;
+    const made = await proposeSeason({ state, raw, day, suggestion: "Take this week off running.", ask: async () => result(JSON.stringify({
+      id: "recovery", phases: [{ ...first, targets: { ...first.targets, run } }], tradeoffs: ["Resume running next week."],
+    })) });
+    if (made.status !== "proposed") throw new Error(made.status);
+    const season = (await replies.keepSeason({ noteId: "review", proposal: made.proposal, costUsd: 0 })).proposalId;
+    const layout = validLayout();
+    layout.days.Wed = [{ modality: "run", minutes, intensity: "easy", title: "Easy run",
+      parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Easy", effort: "easy", seconds: minutes * 60 }] }] }];
+    const week = (await replies.keepWeek({ layout, basis: `${head.id}:${WEEK}`, warnings: [], detail: true, costUsd: 0 })).proposalId;
+    const today = "2027-01-17";
+    const rows: number[] = [];
+    const apply = (proposalId: string) => applyRequest({ ...deps, today, weeks: {
+      preflight: async () => ({ status: "ready" }),
+      write: async (args) => {
+        const decision = planWeekWrite({ ...args, block: null, existing: [], catalog: seedCatalog() });
+        if (decision.status !== "plan") throw new Error(decision.status);
+        const added = decision.plan.insertions;
+        calendar.planned_sessions.push(...added.map((row, i) => ({ ...row, block_id: "block", id: `87a10ee0-c7f9-44c6-af48-42d604bdd34${i}`,
+          completed_session_id: null, skipped_at: null, planned_at: null, notes: null })));
+        for (const row of added) if (row.prescription.meta?.coachSession?.modality === "run") rows.push(row.prescription.meta.coachSession.minutes);
+        return { status: "written", added: added.map(({ date, title }) => ({ date, title })), notAdded: [] };
+      },
+    } }, { proposalId });
+    const reload = async () => {
+      const current = (await store.state())!;
+      return coachPageOf({ state: current, notes: [], latest: null, today, spentUsd: 0, capUsd: 5, seen: null, dismissed: null,
+        weekDelivery: { calendar, done: [] },
+        now: new Date(`${today}T19:30:00Z`), labels: { day, weekday: day }, basis: basisOf(headOf(current.roadmap!.roadmap).id, current.intake),
+        conversation: { replies: [], proposals: [], nothings: [], weekProposals: await replies.weekProposals("1970-01-01", 10),
+          seasonProposals: await replies.seasonProposals("1970-01-01", 10) } });
+    };
+    const preview = (await reload()).thread.find((item) => item.kind === "week");
+    expect(preview?.kind === "week" && preview.week.warnings.length).toBeGreaterThan(0);
+    const [a, b] = order === "week first" ? [week, season] : [season, week];
+    expect((await apply(a)).body.kind).toBe("applied");
+    expect((await apply(b)).body.kind).toBe(order === "week first" ? "applied" : "stale");
+    expect(headOf((await store.state())!.roadmap!.roadmap).skeleton.weeks[0]!.minutes.run).toBe(0);
+    const page = await reload();
+    if (order === "week first") {
+      expect(rows).toEqual([minutes]);
+      expect(page.thread).toContainEqual(expect.objectContaining({ kind: "notice", tone: "warn", retryJob: "week" }));
+    } else {
+      expect(rows).toEqual([]);
+      expect((await replies.weekProposal(week))?.status).toBe("stale");
+    }
+    expect((await weekLayoutRequest({ ...deps, scheduled: true })).body.kind).toBe("made");
+    expect(context.briefOf().training.week.plan).toMatchObject({ minutes: expect.not.objectContaining({ run: expect.any(Number) }) });
+    const replacement = (await replies.weekProposals("1970-01-01", 10)).at(-1)!;
+    expect(replacement.status).toBe("pending");
+    expect(Object.values(replacement.layout.days).flat().some((session) => session.modality === "run")).toBe(false);
+    expect((await weekLayoutRequest({ ...deps, scheduled: true })).body.kind).toBe("already");
+    if (order === "week first") {
+      expect(context.briefOf().training.week.changedSinceApproval).toEqual([expect.stringContaining(String(minutes))]);
+      expect((await replies.weekProposal(week))?.status).toBe("approved");
+      await replies.decide(replacement.id, "rejected");
+      expect((await weekLayoutRequest({ ...deps, scheduled: true })).body.kind).toBe("already");
+      expect((await reload()).thread).toContainEqual(expect.objectContaining({ kind: "notice", retryJob: "week" }));
+      expect(rows).toEqual([minutes]);
+    }
+  });
+
   const keep = async (context: Awaited<ReturnType<typeof setup>>, status: "pending" | "approved" | "rejected" | "stale", basis?: string) => {
     const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
     const { proposalId } = await context.replies.keepWeek({ layout: validLayout(), basis: basis ?? `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
@@ -1707,7 +1782,7 @@ describe("a layout already made for the week", () => {
     expect(context.readExport).toHaveBeenCalledTimes(1);
   });
 
-  it("is found accepted, and nothing is asked, whatever the plan has become since", async () => {
+  it("keeps a legacy approval with no comparable season history rather than guessing a change", async () => {
     const context = await setup();
     await keep(context, "approved", "r0:old");
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "already", status: "approved" } });

@@ -123,6 +123,13 @@ function initial(scenario: Scenario): State {
     case "week-block": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }, ...readyItems(false)] };
     case "week-why": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, false, true) }, ...readyItems(false)] };
     case "week-accepted": return { ...base, items: [{ kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture(), undoable: true } }, ...readyItems(false)], canPlan: true, planAgain: true };
+    case "week-changed": {
+      const week = initial("week-accepted");
+      return { ...week, items: [{ kind: "notice", id: "updated-week", tone: "warn", retryJob: "week",
+        text: "Your season changed after you accepted this week. Running: 90 to 0 min. Review the remaining workouts." }, ...week.items] };
+    }
+    case "unapplied": return { ...base, items: [{ kind: "note", id: "note-1", reveal: false, unread: false,
+      note: noteView({ suggestion: { text: "Move the long ride to Sunday.", dismissed: false, unapplied: true } }) }] };
     case "week-review": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture() }, ...readyItems(false)] };
     case "swim": return { ...base, items: [{ kind: "swim", id: "swim-0", swim: swimPlanFixture() }, ...readyItems(false)], canPlanSwim: false };
     case "swim-ask": return { ...base, items: [{ kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }, ...readyItems(false)], canPlanSwim: false };
@@ -250,7 +257,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
     const typing = id("typing");
     const week = id("week");
     setState((s) => ({ ...s, planning: true, items: [{ kind: "typing", id: typing }, ...s.items] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [{ kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }, ...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-week" && !(s.planAgain && item.kind === "week"))] })));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [{ kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }, ...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-week" && item.id !== "updated-week" && !(s.planAgain && item.kind === "week"))] })));
   };
 
   // With swimming in the week and no swimming plan, the plan is made with the week and is shown in its card.

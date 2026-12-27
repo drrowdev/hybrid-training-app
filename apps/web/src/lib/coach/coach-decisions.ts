@@ -139,7 +139,7 @@ const observation = z.object({
   evidence: response.array().optional(),
 });
 const nextCheck = z.object({ weekStart: date, criterion: words });
-export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional() }).array();
+export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional(), unreviewed: z.literal(true).optional() }).array();
 export type DecisionReview = z.infer<typeof decisionReviews>[number];
 
 /** Changes in dose replace an earlier week's review, not another movement or slot. */
@@ -189,7 +189,7 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
           ...(next.success && upcoming.includes(next.data.weekStart) && next.data.weekStart > source.weekStart ? { nextCheck: next.data } : {}) }];
       }
     }
-    return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review }] : [];
+    return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review, unreviewed: true }] : [];
   });
 }
 

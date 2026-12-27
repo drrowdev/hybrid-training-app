@@ -9,7 +9,8 @@ import { billingReplies, storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
-import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
+import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type ChangeStatus, type Conversation } from "./conversation";
+import { basisOf } from "./reply";
 import { openReportsOf, performanceOf, reportRef } from "./follow-up";
 import { noteKey, notesFromIntake } from "./intake";
 import type { CoachState, StoredNote } from "./coach-state";
@@ -60,11 +61,14 @@ const NOTES_READ = 26;
 
 // Read each outcome independently: a run of approvals must not evict a refusal.
 async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
-  decisions: readonly Commitment[]): Promise<NonNullable<Conversation["priorChoices"]>> {
+  decisions: readonly Commitment[], basis?: string): Promise<{
+    choices: NonNullable<Conversation["priorChoices"]>; changeStatus?: ReadonlyMap<string, ChangeStatus>;
+  }> {
   try {
-    const [approved, declined] = await Promise.all([
+    const [approved, declined, pending] = await Promise.all([
       replies.seasonProposals(EVER, ANSWERED_READ, ["approved"]),
       replies.seasonProposals(EVER, ANSWERED_READ, ["rejected"]),
+      basis ? replies.seasonProposals(EVER, ANSWERED_READ, ["pending"]) : [],
     ]);
     const missing = approved.length === ANSWERED_READ
       ? missingFamilies(decisions, approved.flatMap((row) => row.adjustment?.commitments ?? [])) : [];
@@ -72,6 +76,12 @@ async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
     const all = [...new Map([...approved, ...matches.flat(), ...declined].map((row) => [row.id, row])).values()];
     const ids = all.filter((row) => row.status === "approved").map((row) => row.id);
     const back = new Set((await replies.undone(EVER, ids.length, ids)).map((entry) => entry.proposalId));
+    const changeStatus = new Map<string, ChangeStatus>();
+    for (const row of [...all, ...pending].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      changeStatus.set(row.noteId, row.preview.blocked || back.has(row.id) ? "not applied" :
+        row.status === "approved" ? "accepted" : row.status === "rejected" ? "declined" :
+        row.basis === basis && !row.needsRefresh ? "awaiting approval" : "not applied");
+    }
     const active = new Set(decisions.map(decisionFamily));
     const choices = all.filter((entry) => entry.preview.blocked === null && !back.has(entry.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -86,11 +96,11 @@ async function priorChoices(replies: ReplyStore, day: (stamp: string) => string,
       });
     const retained = new Set(choices.filter(({ choice }) => choice.answer === "declined").slice(-DECLINED_LIMIT));
     const relevant = new Set(choices.filter(({ related, choice }) => related && choice.answer === "accepted").slice(-3));
-    return choices.filter((entry, index) => retained.has(entry) || relevant.has(entry) || index >= choices.length - ANSWERED_LIMIT)
-      .map(({ choice }) => choice);
+    return { changeStatus, choices: choices.filter((entry, index) => retained.has(entry) || relevant.has(entry) || index >= choices.length - ANSWERED_LIMIT)
+      .map(({ choice }) => choice) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_prior_choices_unread" }));
-    return [];
+    return { choices: [] };
   }
 }
 
@@ -164,12 +174,13 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
     const from = query ? EVER : since;
-    const [said, putBack, proposed, logged, choices, history] = await Promise.all([
+    const [said, putBack, proposed, logged, { choices, changeStatus }, history] = await Promise.all([
       replies.replies(from, HISTORY_READ, { chatOnly: true }),
       replies.undone(EVER, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return null; }),
       replies.proposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_proposals_unread" })); return null; }),
       replies.logProposals(from, HISTORY_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_logs_unread" })); return null; }),
-      roadmap ? priorChoices(replies, day, decisions) : [],
+      roadmap ? priorChoices(replies, day, decisions, head && options?.state && notes.slice(0, EARLIER_NOTES).some((run) => run.note.change)
+        ? basisOf(head.id, options.state.intake) : undefined) : { choices: [], changeStatus: undefined },
       roadmap && weekStart ? reviewHistory(store, replies, roadmap, notes, weekStart, decisions, notes.length === NOTES_READ) : { notes, feedback: [] },
     ]);
     const back = new Set(putBack?.map((entry) => entry.proposalId));
@@ -206,7 +217,7 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const excludeOlder = new Set(changes.flatMap(({ statementId }) => statementId ? [statementId] : []));
     if (coveredFrom) for (const row of said) if (row.recordedAt <= coveredFrom) excludeOlder.add(row.id);
     const conversation = conversationOf(history.notes, said.filter((row) => !ignored.has(row.id)), day, {
-      since, weekStart, decisions, feedback: history.feedback, query: putBack && proposed && logged ? query : "", excludeOlder,
+      since, weekStart, decisions, changeStatus, feedback: history.feedback, query: putBack && proposed && logged ? query : "", excludeOlder,
     });
     const performance = performanceOf(reports.filter((row) => !ignored.has(row.id)), day, options?.state)
       .filter((item) => options?.interpreting || item.answer || item.question);

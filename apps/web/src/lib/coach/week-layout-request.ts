@@ -47,6 +47,7 @@ import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
+import { weekAlignment } from "./week-alignment";
 import { decisionSessions, decisionWarning, decisionsFor, discretionarySports, hasMovement, isFullBody, loggedSessions, scheduledSessions, sessionCheck, shortfall, strengthDetailDue } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
@@ -154,7 +155,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const injuryTriggers = avoidFromInjuries(activeInjuriesOf(initial));
   const open = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis);
   const rules = watchRulesFromIntake(state.intake);
-  const initialSessions = open.length ? fusedSessionsWithSources(initial, rules) : undefined;
+  const accepted = acceptedLayoutOf(kept, weekStart);
+  const initialSessions = open.length || (accepted && accepted.basis !== basis) ? fusedSessionsWithSources(initial, rules) : undefined;
   const initialAvailability = initialSessions && swimAvailability(state.intake, initial, today, initialSessions, weekStart);
   const initialRecord = initialSessions && { ...completedWeek(initialSessions, weekStart, today),
     calendar: writable ? preservedWeek(initial, weekStart, today) : undefined };
@@ -172,11 +174,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (!resolution) for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.
-  const accepted = acceptedLayoutOf(live, weekStart);
-  const again = !!resolution || deps.again === true || (!!accepted && !layoutFits(accepted.layout, head, state.intake, today, catalog, injuryTriggers));
+  const changed = accepted && initialRecord ? weekAlignment(state.roadmap.roadmap, accepted, today,
+    { calendar: initial, done: loggedSessions(initialRecord.doneSoFar) }) : [];
+  const again = !!resolution || deps.again === true || changed.length > 0 || (!!accepted && !layoutFits(accepted.layout, head, state.intake, today, catalog, injuryTriggers));
   const standing = (again ? undefined : accepted)
     ?? live.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis).at(-1)
-    ?? (deps.scheduled === true ? live.filter((entry) => entry.weekStart === weekStart && entry.status === "rejected").at(-1) : undefined);
+    ?? (deps.scheduled === true ? live.filter((entry) => entry.weekStart === weekStart && entry.status === "rejected" && (!changed.length || entry.basis === basis)).at(-1) : undefined);
   if (resolution) {
     if (standing?.id !== resolution.id || !standing.layout.movementReview) return { status: 200, body: { kind: "stale" } };
   } else if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
@@ -350,6 +353,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weekLayoutBrief({
+      ...(changed.length && { changedSinceApproval: changed }),
       postRace,
       rebuildReview: rebuild,
       completedWork: recentWork, coachRunning: athlete.coachRunning,
@@ -439,7 +443,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const failures = skipped.filter((entry) => entry.reason === "cannot_build" || entry.reason === "no_parts");
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const scheduled = checked.scheduledDays ? { ...checked.layout, days: checked.scheduledDays } : checked.layout;
-    const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(scheduled.days, pool)];
+    const done = loggedSessions(doneSoFar);
+    const planned = scheduledSessions(scheduled.days, pool);
+    const actual = [...done, ...planned];
     const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
     const prescribedKg = checks.map(({ decision }) => decision.loadKg !== undefined || decision.setPlan?.some((set) => set.loadKg !== undefined));
     const missed = checks.flatMap((check, index) => {
@@ -458,6 +464,17 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
         (fullBody ? " Include lower body, press and pull in each qualifying lift. Count distinct days for fullBodyDays. Show working sets, reps and load or effort; exclude warm-ups." : "")];
     });
     const balanceGaps: ReturnType<typeof sportShortfalls> = [];
+    if (accepted && changed.length && state.roadmap) {
+      const unresolved = weekAlignment(state.roadmap.roadmap, accepted, today,
+        { done, replacement: [...planned, ...(calendar?.independent ?? [])] });
+      if (unresolved.length) {
+        const text = `This draft differs from the updated season plan. ${unresolved.join(". ")}.`;
+        checked.warnings.push(findingLine({ id: "sport-balance", held: false, text }, draft.departures ?? []));
+        if (!draft.departures?.some((item) => item.guideline === "sport-balance")) {
+          missed.push(`${text} Revise the remaining workouts or explain the trade-off under sport-balance.`);
+        }
+      }
+    }
     if (swimPlan && (swimPlan.sessions.length || poolStrategy) && !externalPrograms.some((program) => program.modality === "swim")) {
       const totals = [...actual, ...(calendar?.independent ?? [])];
       const poolTime = swimPlan.sessions.reduce<number | null>((sum, visit) =>

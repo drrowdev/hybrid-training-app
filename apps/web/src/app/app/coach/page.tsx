@@ -33,8 +33,9 @@ import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { askedEfforts } from "@/lib/coach/effort-read";
 import { catalogFor } from "@/lib/coach/movement-review";
 import { toldRunsOf } from "@/lib/coach/told-runs";
-import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
+import { acceptedLayoutOf, layoutConflicts, layoutFits, weekBasisOf } from "@/lib/coach/week-layout";
 import { completedWeek } from "@/lib/coach/layout-lived";
+import { loggedSessions } from "@/lib/coach/coach-decisions";
 import { activeInjuriesOf, avoidFromInjuries } from "@/lib/coach/injuries";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -125,6 +126,8 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   const labels = coachLabels(profile ?? null);
   const currentWeek = state?.roadmap && headOf(state.roadmap.roadmap).facts.start;
   const pending = weekProposals.find((proposal) => proposal.status === "pending" && proposal.weekStart === currentWeek);
+  const accepted = currentWeek && acceptedLayoutOf(weekProposals, currentWeek);
+  const compare = accepted && state?.roadmap && accepted.basis !== weekBasisOf(headOf(state.roadmap.roadmap));
   // What the Coach view is drawn from: the athlete's record over the weeks it shows and the layouts they were offered over them, each read apart so that one that cannot be read leaves the rest, and the season page's own model. A record that cannot be read leaves every week of the view as not in it.
   const overview = state?.roadmap
     ? await (async () => {
@@ -132,7 +135,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
         const [facts, layouts, calendar] = await Promise.all([
           readRecord(supabase, user.id, from, new Date()).catch(() => null),
           replies.weekProposals(`${from}T00:00:00.000Z`, 80).catch(() => { console.error(JSON.stringify({ event: "coach_overview_layouts_failed" })); return []; }),
-          swimWritable && pending ? readCoachCalendar(supabase, user.id, profile?.timezone ?? "UTC")
+          swimWritable && (pending || compare) ? readCoachCalendar(supabase, user.id, profile?.timezone ?? "UTC")
             .catch(() => { console.error(JSON.stringify({ event: "coach_calendar_read_failed" })); return null; }) : undefined,
         ]);
         const running = swimPlans.error ? null : ((swimPlans.data ?? []).find((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today) ?? null);
@@ -148,7 +151,10 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
           available: pending.swimProposalId && swimWritable
             ? swimAvailability(state.intake, calendar ?? {}, today, record.sessions, pending.weekStart) : undefined,
         } : undefined;
-        return { record, layouts, page, pendingRecord };
+        const delivery = compare && record && currentWeek ? {
+          calendar: calendar ?? undefined, done: loggedSessions(completedWeek(record.sessions, currentWeek, today, record.raw).doneSoFar),
+        } : undefined;
+        return { record, layouts, page, pendingRecord, delivery };
       })()
     : undefined;
   const model = coachPageOf({
@@ -173,6 +179,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
     swimProgression,
     efforts,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
+    weekDelivery: overview?.delivery,
     weekFits: (layout, status) => !state?.roadmap || layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog, injuryTriggers,
       status === "pending" && layout.weekStart === pending?.weekStart ? overview?.pendingRecord : undefined),
     swimFits: (plan) => swimTimeFits(overview?.pendingRecord?.available, plan),

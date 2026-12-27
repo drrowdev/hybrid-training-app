@@ -14,6 +14,7 @@ import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import type { StoredWeekProposal } from "./reply-store";
+import { acceptedLayoutOf, currentLayouts } from "./week-layout";
 import { SEASON_LABEL, type DetailEdit, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonSportView, type SeasonWeekView } from "./season-view";
 import { focusFromIntake, outcomeOf, sportPlanOf } from "./focus";
 import { planPoolM, planShapeOf, poolLabel, statedPoolFromIntake } from "./swim-facts";
@@ -99,12 +100,6 @@ function objectiveOf(objective: string): string {
   return words.length > OBJECTIVE_WORDS ? `${words.slice(0, OBJECTIVE_WORDS).join(" ").replace(/[,;:\s]+$/, "")}\u2026` : first;
 }
 
-/** The week's layout the page shows: the one the athlete accepted, else the newest still open. A declined or replaced one is not shown. */
-function layoutOf(proposals: readonly StoredWeekProposal[], weekStart: string): StoredWeekProposal | null {
-  const mine = proposals.filter((entry) => entry.weekStart === weekStart && (entry.status === "approved" || entry.status === "pending"));
-  return mine.filter((entry) => entry.status === "approved").at(-1) ?? mine.at(-1) ?? null;
-}
-
 const hoursOf = (minutes: number): string => (minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
 const sentence = (value: string): string => (value === "" ? value : `${value[0]!.toUpperCase()}${value.slice(1)}`);
 const listOf = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
@@ -162,7 +157,9 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   // Where the races and today fall along the weeks, and the rows their labels take so that none sits on another: the Coach page's season card works the same out.
   const placed = seasonView(seasonInputOf(input.roadmap, today)!, day);
 
-  const kept = layoutOf(input.weekProposals, skeleton[now]!.weekStart);
+  const layouts = currentLayouts(input.weekProposals, head);
+  const start = skeleton[now]!.weekStart;
+  const kept = acceptedLayoutOf(layouts, start) ?? layouts.findLast((entry) => entry.weekStart === start);
   const runSource = runSourceFromIntake(intake);
   const thisWeek = kept
     ? {
@@ -171,7 +168,7 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
           const date = addDaysToYmd(kept.weekStart, index);
           return {
             date, weekday: input.weekday(date), dateLabel: day(date), today: date === today,
-            sessions: kept.layout.days[name].map((session): SeasonSessionView => ({ modality: session.modality, title: session.title, minutes: session.minutes, held: session.setBy === "swim_plan" ? "Swim plan" : session.held ? (session.modality === "run" && runSource ? runSource : "Fixed") : null })),
+            sessions: kept.layout.days[name].map((session): SeasonSessionView => ({ modality: session.modality, title: session.title, minutes: session.swimTimeUnknown ? null : session.minutes, held: session.setBy === "swim_plan" ? "Swim plan" : session.held ? (session.modality === "run" && runSource ? runSource : "Fixed") : null })),
           };
         }),
       }

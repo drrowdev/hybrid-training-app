@@ -10,7 +10,7 @@ import type { SkeletonKind, SkeletonWeek } from "./progression-skeleton";
 import { watchRulesFromIntake, runSourceFromIntake } from "./intake";
 import type { SeasonPageModel, SeasonRaceView } from "./season-view";
 import type { Tell } from "./tell";
-import type { KeptLayout } from "./week-layout";
+import { currentLayouts, type KeptLayout } from "./week-layout";
 import {
   layoutOfWeek, matrixOf, plannedFor, recordEndsOf, SPORTS, sportShort, standoutsOf, lastDoneOf, TREND_WEEKS, trendsOf, usualTiles, verdictOf, weekFacts, weekStanding, weekTiles, weeksEndingAt,
   type DayTile, type MatrixRow, type PillState, type SportKey, type Standout, type TrendView, type UsualTile, type Verdict, type WeekFacts,
@@ -216,7 +216,8 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   // A record with nothing in it is not one that reaches today: there is nothing to say the athlete did nothing from.
   const recordEnds = input.record && sessions.length > 0 ? recordEndsOf(input.health, today) : null;
   const usual = usualSessionsOf(sessions, currentWeek, { recordEnds });
-  const plan = { skeleton, layouts: input.layouts, usual, currentWeek };
+  const layouts = currentLayouts(input.layouts, head);
+  const plan = { skeleton, layouts, usual, currentWeek };
   const facts = weekFacts({ raw, sessions, weeks: weeksEndingAt(today, RECORD_WEEKS), today, recordEnds, plan });
   const trendWeeks = facts.slice(-TREND_WEEKS);
   const verdict = verdictOf(trendWeeks, day);
@@ -232,7 +233,7 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const stands = standouts.slice(0, 4);
 
   const classes = watchRulesFromIntake(intake).flatMap((rule) => rule.classes.filter((slot) => slot.ignored !== true).map((slot) => ({ name: slot.name, weekday: slot.weekday })));
-  const layout = layoutOfWeek(input.layouts, currentWeek, currentWeek);
+  const layout = layoutOfWeek(layouts, currentWeek, currentWeek);
   const week = weekTiles({ weekStart: currentWeek, today, recordEnds, sessions, layout, weekdayLabel: labels.weekday, heldTag: runSourceFromIntake(intake) ?? null, classes });
 
   const purposeOf = (weekStart: string): string => input.page.blocks.find((block) => block.from <= skeleton.findIndex((entry) => entry.weekStart === weekStart) && skeleton.findIndex((entry) => entry.weekStart === weekStart) <= block.to)?.purpose ?? "";
