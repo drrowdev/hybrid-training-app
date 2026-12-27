@@ -55,7 +55,7 @@ export function courseSwimActions(actions: CourseActions): SwimActions {
 }
 
 /** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
-export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown; weekdaysByWeek?: unknown; activeWeeks?: unknown; courseHash?: unknown } } };
+export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown; weekdaysByWeek?: unknown; activeWeeks?: unknown; courseHash?: unknown; calendarWeeks?: unknown } } };
 
 /** A weekday union cannot identify a dated plan: the same days can belong to different weeks. */
 export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
@@ -66,7 +66,9 @@ export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
   const source = plan.form.courseFile;
   if (schedule.courseHash !== undefined && (typeof source !== "string" || schedule.courseHash !== scheduleInputHash(source))) return false;
   try {
-    const days = typeof source === "string" ? parseSwimCourseFile(source).weekdaysByWeek : undefined;
+    const course = typeof source === "string" ? parseSwimCourseFile(source) : undefined;
+    if (schedule.calendarWeeks !== course?.calendarWeeks) return false;
+    const days = course?.weekdaysByWeek;
     if (!days) return schedule.weekdaysByWeek === undefined;
     return JSON.stringify(schedule.weekdaysByWeek) === JSON.stringify(plan.weeks === 1 ? [...days, []] : days);
   } catch (error) {
@@ -98,13 +100,17 @@ const swimsOf = (plan: StoredSwimPlan): number => plan.preview.weeks.reduce((sum
 
 /** Recording a past swim advances the plan revision. Only reuse a preview
  * if the source plan and every visit being replaced are still identical. */
-export function replacementScope(definition: unknown, workouts: unknown, planId: string, start: string) {
+export function replacementScope(definition: unknown, workouts: unknown, planId: string, start: string, futureOnly = false) {
   if (!definition || !Array.isArray(workouts)) return;
   const visits: [string, string, string, number][] = [];
   for (const row of workouts) {
     if (row?.plan_id !== planId) continue;
     if (typeof row.scheduled_date !== "string") return;
     if (row.scheduled_date < start) continue;
+    if (futureOnly && row.scheduled_date === start) {
+      if (row.status === "completed" || row.status === "skipped") continue;
+      return;
+    }
     if (typeof row.id !== "string" || typeof row.slot !== "string" || !Number.isInteger(row.revision) ||
       row.status !== "scheduled" || row.session_id) return;
     visits.push([row.id, row.scheduled_date, row.slot, row.revision]);
@@ -133,15 +139,19 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
         if (replacing !== undefined) {
           const old = (active.data ?? []).find((row) => row.id === replacing);
           if (!old || old.ends_on !== plan.replaces?.endedOn) return { status: "changed" };
-          if (form.replacePlanRevision !== undefined && String(old.revision) !== form.replacePlanRevision) {
-            if (typeof form.replaceScope !== "string" || !Number.isInteger(old.revision) || old.revision <= Number(form.replacePlanRevision)) return { status: "changed" };
+          const partial = typeof form.courseFile === "string" && parseSwimCourseFile(form.courseFile).calendarWeeks === true;
+          const changed = form.replacePlanRevision !== undefined && String(old.revision) !== form.replacePlanRevision;
+          if (partial || changed) {
+            if (typeof form.replaceScope !== "string" || !Number.isInteger(old.revision) ||
+              (changed && old.revision <= Number(form.replacePlanRevision))) return { status: "changed" };
             // Finishing the old plan also removes any bookings before the new
             // course starts. Never absorb a new booking in that gap.
             const from = today();
+            if (partial && from !== plan.start) return { status: "changed" };
             const visits = await own.from("swim_workouts").select("id,plan_id,scheduled_date,slot,revision,status,session_id")
               .eq("user_id", userId).eq("plan_id", replacing).gte("scheduled_date", from);
             if (visits.error) throw new Error("visits", { cause: visits.error });
-            if (replacementScope(old.definition, visits.data, replacing, from) !== form.replaceScope) return { status: "changed" };
+            if (replacementScope(old.definition, visits.data, replacing, from, partial) !== form.replaceScope) return { status: "changed" };
             form.replacePlanRevision = String(old.revision);
           }
         }

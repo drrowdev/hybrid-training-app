@@ -214,6 +214,38 @@ describe("DC-SW5/SW8/SW9 private course actions", () => {
     expect(after.preview).toEqual(before.preview);
     expect(after.preview!.plan.weeks.flatMap((week) => week.workouts).every((workout) => workout.budgetMinutes === null)).toBe(true);
   });
+  it("DC-SW3/DC-SW5: a midweek replacement commits only future dates in the reviewed calendar weeks", async () => {
+    const form = formForCourse();
+    const { plan } = swimFixture();
+    vi.mocked(storage.listSwimPlans).mockResolvedValue([plan]);
+    vi.setSystemTime(new Date("2027-01-20T09:00:00Z"));
+    form.set("startDate", "2027-01-20");
+    form.set("replacePlanId", plan.id);
+    form.set("replacePlanRevision", String(plan.revision));
+    const source = syntheticCourse();
+    const course = { ...source, weeks: [...source.weeks].reverse(), calendarWeeks: true };
+    for (const invalid of [2, 3]) {
+      form.set("weekdays", String(invalid));
+      form.append("weekdays", "4");
+      form.set("courseFile", JSON.stringify({ ...course, weekdaysByWeek: [[invalid], [invalid, 4]] }));
+      expect((await previewPrivateSwimCourse(form)).errorCode).toBe("validation");
+    }
+    form.set("weekdays", "2");
+    form.append("weekdays", "4");
+    form.append("weekdays", "5");
+    form.set("courseFile", JSON.stringify({ ...course, weekdaysByWeek: [[4], [2, 5]] }));
+    const { preview } = await previewPrivateSwimCourse(form);
+    expect(preview?.plan.weeks.map((week) => week.startDate)).toEqual(["2027-01-18", "2027-01-25"]);
+    form.set("reviewed", "on");
+    expect((await importPrivateSwimCourse(form, preview!.id)).errorCode).toBe("validation");
+    expect(storage.createSwimPlan).not.toHaveBeenCalled();
+    form.set("acceptReplacement", "on");
+    expect(await importPrivateSwimCourse(form, preview!.id)).toMatchObject({ ok: true });
+    const request = vi.mocked(storage.createSwimPlan).mock.calls[0]![1];
+    expect(request).toMatchObject({ replaces: { id: plan.id, revision: plan.revision },
+      startedOn: "2027-01-20", endsOn: "2027-01-31", definition: { schedule: { calendarWeeks: true } } });
+    expect(request.workouts.map((row) => row.scheduled_date)).toEqual(["2027-01-21", "2027-01-26", "2027-01-29"]);
+  });
   it("invalidates changed previews and refuses safety, auth and capability failures before writes", async () => {
     const form = formForCourse();
     const preview = await previewPrivateSwimCourse(form);

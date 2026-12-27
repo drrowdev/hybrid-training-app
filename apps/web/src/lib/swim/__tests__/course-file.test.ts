@@ -74,6 +74,17 @@ describe("DC-SW1/SW3/SW4/SW5 private course file", () => {
     expect(result.workouts).toHaveLength(2);
     expect(result.definition.schedule).toMatchObject({ weeks: 2, weekdaysByWeek: [[1, 4], []] });
   });
+  it("DC-SW5: a final partial week leaves Monday free and its date editor stops on Sunday", () => {
+    const source = syntheticCourse();
+    const result = planPrivateSwimCourse({ source: { ...source, weeks: [source.weeks[1]!], weekdaysByWeek: [[0]], calendarWeeks: true },
+      setup, startDate: "2027-01-21", weekdays: [0], poolChoices: [] });
+    expect(result.endsOn).toBe("2027-01-24");
+    expect(result.workouts.map((workout) => workout.scheduled_date)).toEqual(["2027-01-24"]);
+    const fixture = swimFixture();
+    const plan = { ...fixture.plan, definition: result.definition, started_on: "2027-01-21", ends_on: result.endsOn };
+    const workout = { ...fixture.workouts[0]!, ...result.workouts[0]! };
+    expect(swimWorkoutDateRange(plan, [workout], workout, "2027-01-21")).toEqual({ min: "2027-01-22", max: "2027-01-24" });
+  });
   it.each([0, 1, 2, 3, 4, 5, 6])("M4 DC-SW7 materializes a future week-two primary overlap without another swim (start offset %s)", (offset) => {
     const startDate = addDaysToYmd("2026-09-14", offset);
     const sundayIndex = new Date(`${startDate}T00:00:00Z`).getUTCDay();

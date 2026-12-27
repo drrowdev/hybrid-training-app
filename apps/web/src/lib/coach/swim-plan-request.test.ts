@@ -179,6 +179,106 @@ describe("setting up a swimming plan on request", () => {
     expect((await run.replies.swimProposal(week!.swimProposalId!))?.status).toBe(minutes === 39 ? "approved" : "stale");
   });
 
+  it.each(["move", "changed", "past", "closed", "asked", "started", "new booking", "unreadable"] as const)(
+    "DC-K4/DC-SW5/DC-SW7: Wednesday replan with Friday closed and a Saturday ride (%s)", async (scenario) => {
+      const today = "2027-01-20";
+      const rows = swimPlanRows({ start: "2027-01-18", weeks: 2 });
+      const [tuesday, friday] = rows.swim_workouts;
+      const visits = rows.swim_workouts.map((row) => row === tuesday ? { ...row, status: "completed", session_id: "done" }
+        : row === friday && scenario === "started" ? { ...row, status: "started", session_id: "open" } : row);
+      const initial = pool(2500);
+      const record = { ...initial, ...rows, exported_at: `${today}T10:00:00Z`, swim_workouts: visits, garmin_activities: [...initial.garmin_activities,
+        { garmin_activity_id: 7100, started_at: "2027-01-19T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1500, summary: { poolLength: 2500 } }] };
+      const run = await setup({ export: record, intake: { ...statedPool(25, today),
+        unavailable: [{ modality: "swim", from: "2027-01-22", until: "2027-01-22", provenance: "reported" }] } });
+      run.tables.swim_plans = rows.swim_plans;
+      run.tables.swim_workouts = visits;
+      const before = structuredClone(visits);
+      const proposedDay = scenario === "past" ? 2 : scenario === "closed" ? 5 : 4;
+      const ride = { modality: "bike", title: "Steady ride", minutes: 50, intensity: "easy",
+        parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 3000 }] }] };
+      const inputs: unknown[] = [];
+      const ask: NonNullable<SwimPlanDeps["ask"]> = async (_config, call) => {
+        if (call.system === SWIM_PLAN_SYSTEM) {
+          inputs.push(JSON.parse(call.prepared.body).brief.training.swim);
+          if (scenario === "unreadable") return result("not a schedule");
+          return result(JSON.stringify(scenario === "asked" ? { ask: ["Can you swim on Thursday?"] }
+            : plan({ weeks: 2, weekdaysByWeek: [[proposedDay], [2, 5]] })));
+        }
+        if (call.system === SWIM_BLOCK_SYSTEM) return blockFor(call.prepared.body);
+        return result(JSON.stringify({ days: { Sat: [ride] }, reasons: ["Saturday is available."] }));
+      };
+      const response = await weekLayoutRequest({ ...run.deps, scheduled: false, ask, scheduledSwim: { previewSwim: run.previewSwim },
+        env: { ...env, COACH_WRITE_WEEKS: "1" } });
+      expect(response.body.kind).toBe("made");
+      if (scenario === "started") expect(inputs).toEqual([]);
+      else expect(inputs[0]).toMatchObject({
+        start: "2027-01-18", reconsider: { conflicts: ["2027-01-22"], after: today, completed: [{ day: "Tue", minutes: 40 }] },
+        skeleton: expect.arrayContaining([expect.objectContaining({ weekStart: "2027-01-18", swimMinutes: 40 })]),
+      });
+
+      const [week] = await run.replies.weekProposals("1970-01-01", 1);
+      expect(week?.layout.days.Sat).toMatchObject([{ modality: "bike", minutes: 50 }]);
+      const stale = scenario === "changed" || scenario === "new booking";
+      const linked = scenario === "move" || stale;
+      if (linked) {
+        const proposal = (await run.replies.swimProposal(week!.swimProposalId!))!.plan!;
+        expect(proposal.start).toBe(today);
+        expect(proposal.preview.weeks.map((week) => [week.startDate, week.swims.map((swim) => swim.date)])).toEqual([
+          ["2027-01-18", ["2027-01-21"]], ["2027-01-25", ["2027-01-26", "2027-01-29"]],
+        ]);
+        expect(week?.layout.days.Thu).toMatchObject([{ setBy: "swim_plan" }]);
+        expect(week?.layout.days.Fri).toEqual([]);
+        expect(week?.warnings.some((warning) => warning.includes("2027-01-22"))).toBe(true);
+      } else {
+        expect(week?.swimProposalId).toBeUndefined();
+        expect(week?.layout.days.Fri).toMatchObject([{ setBy: "swim_plan", retainedSwim: { id: friday!.id } }]);
+        expect(week?.warnings.some((warning) => /Friday.*swim/i.test(warning))).toBe(true);
+      }
+      expect(visits).toEqual(before);
+      if (scenario === "changed") {
+        rows.swim_plans[0]!.revision++;
+        visits[1]!.revision++;
+      }
+      if (scenario === "new booking") run.tables.swim_workouts.push({ ...friday, id: "extra", scheduled_date: today });
+      const save = vi.fn(async (form: FormData) => {
+        expect(form.get("acceptReplacement")).toBe("on");
+        expect(form.get("replacePlanRevision")).toBe("1");
+        expect(form.get("startDate")).toBe(today);
+        const compiled = compile(form);
+        expect(compiled.workouts.map((row) => row.scheduled_date)).toEqual(["2027-01-21", "2027-01-26", "2027-01-29"]);
+        expect(compiled.endsOn).toBe("2027-01-31");
+        return { ok: true, planId: "new" };
+      });
+      const swims = swimWriter(run.client, A, courseSwimActions({
+        preview: async (form) => ({ preview: { id: "new-preview", plan: compile(form).preview } }), import: save,
+      }), () => today);
+      const write = vi.fn(async () => {
+        const { rows, skipped } = weekToRows(week!.layout, { today, proposalId: week!.id, weekIndex: 0, catalog: seedCatalog() });
+        expect(rows.map((row) => [row.date, row.title])).toEqual([["2027-01-23", ride.title]]);
+        expect(skipped).toEqual([]);
+        return { status: "written" as const, added: rows.map(({ date, title }) => ({ date, title })), notAdded: [] };
+      });
+      const applied = await applyRequest({ ...run.deps, today, swims, weeks: { preflight: async () => ({ status: "ready" }), write } }, { proposalId: week!.id });
+      expect(applied.body.kind).toBe(stale ? "stale" : "applied");
+      expect(save).toHaveBeenCalledTimes(scenario === "move" ? 1 : 0);
+      expect(write).toHaveBeenCalledTimes(stale ? 0 : 1);
+      expect(visits[0]).toEqual(before[0]);
+    });
+
+  it("DC-SW3/DC-SW5: a Thursday closure through Sunday permits a reviewed empty remainder, not a catch-up swim", async () => {
+    const today = "2027-01-21";
+    const rows = swimPlanRows({ start: "2027-01-18", weeks: 2 });
+    const run = await setup({ export: { ...pool(2500), ...rows, exported_at: `${today}T10:00:00Z` },
+      intake: { ...statedPool(25, today), unavailable: [{ modality: "swim", from: today, until: "2027-01-24", provenance: "reported" }] },
+      reply: async () => result(JSON.stringify(plan({ weeks: 2, weekdaysByWeek: [[], [2, 5]] }))) });
+    expect((await swimPlanRequest(run.deps)).body.kind).toBe("made");
+    const pending = itemOf(run.tables).plan!;
+    expect(proposedSwimWeek(pending, "2027-01-18", today)).toEqual({ sessions: [] });
+    expect(pending.preview.weeks[1]?.swims.map((visit) => visit.date)).toEqual(["2027-01-26", "2027-01-29"]);
+    expect(rows.swim_workouts.map((visit) => visit.scheduled_date)).toContain("2027-01-22");
+  });
+
   it.each([
     { weekdaysByWeek: [[2, 5], [5], [2, 5], []], dates: [["2027-01-19", "2027-01-22"], ["2027-01-29"], ["2027-02-02", "2027-02-05"], []] },
     { weekdaysByWeek: [[0]], dates: [["2027-01-24"]] },
