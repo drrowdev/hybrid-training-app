@@ -32,7 +32,9 @@ export function swimTimeConflicts(available: ReturnType<typeof swimAvailability>
   const byWeek = new Map<string, number>();
   for (const swim of swims) {
     const monday = mondayOfYmd(swim.date);
-    const minutes = Math.max(MIN_SESSION_MINUTES, swim.minutes ?? sessionMinutes);
+    const estimate = swim.minutes === undefined ? sessionMinutes : swim.minutes;
+    if (estimate === null || !Number.isSafeInteger(estimate) || estimate <= 0) return [`${swim.date}: swim duration unknown.`];
+    const minutes = Math.max(MIN_SESSION_MINUTES, estimate);
     byWeek.set(monday, (byWeek.get(monday) ?? 0) + minutes);
   }
   return [...byWeek].flatMap(([week, minutes]) => {

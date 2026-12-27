@@ -264,7 +264,7 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
 
 export type DecisionStatus = "fulfilled" | "partial" | "compromised" | "deferred" | "unknown";
 export type DecisionCheck = { decision: Commitment; weekStart: string; status: DecisionStatus; value: number | null; basis: "calculated" | "scheduled" | "logged" | "mixed" };
-export type DecisionSession = { day: Day; modality: Modality; minutes: number; metres?: number;
+export type DecisionSession = { day: Day; modality: Modality; minutes: number; metres?: number; swimTimeUnknown?: true;
   parts?: LayoutSession["parts"]; exercises?: NonNullable<DoneSession["detail"]>["exercises"]; unverifiedStations?: string[]; logged?: boolean };
 
 function result(decision: Commitment, weekStart: string, value: number | null, basis: DecisionCheck["basis"]): DecisionCheck {
@@ -415,7 +415,11 @@ export function decisionSessions<T extends DecisionSession>(decision: Commitment
 }
 
 export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed", catalog: readonly CatalogMovement[] = []) {
-  const mine = decisionSessions(decision, sessions).filter((session) =>
+  const matching = decisionSessions(decision, sessions);
+  if ((decision.metric === "minutes" || decision.slotMinutes) && matching.some((session) => session.swimTimeUnknown)) {
+    return result(decision, weekStart, null, basis);
+  }
+  const mine = matching.filter((session) =>
     !decision.slotMinutes || session.logged || session.minutes >= decision.slotMinutes);
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
@@ -466,6 +470,7 @@ export function scheduledSessions(days: Record<Day, LayoutSession[]>, swims: rea
     const pool = swims.filter((swim) => swim.day === day);
     return days[day].map((session) => ({
       day, modality: session.modality, minutes: session.minutes, parts: session.parts,
+      ...(session.swimTimeUnknown && { swimTimeUnknown: true as const }),
       metres: session.setBy === "swim_plan" ? pool.shift()?.metres ?? session.metres : undefined,
     }));
   });

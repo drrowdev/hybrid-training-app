@@ -4,7 +4,7 @@ import { SWIM_PLAN_ID, swimPlanRows } from "./swim-plan-fixtures";
 import { fixtureCourse, storedSwimPlan } from "./swim-proposal-fixtures";
 import { activeSwimsFit, proposedSwimWeek, swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { SWIM_COURSE_VERSION } from "@hta/domain";
-import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout } from "./week-layout";
+import { checkLayout, MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
 const rows = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK }) => swimPlanRows(over);
@@ -90,10 +90,25 @@ describe("the swims of the athlete's swimming plan in a week", () => {
     };
     const swum = { exported_at: "2027-01-17T10:00:00Z", garmin_activities: [{ garmin_activity_id: 1, started_at: "2027-01-12T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1500, summary: { poolLength: 2500, movingDuration: 1900 } }] };
 
-    it("take the time they take at the pace of the athlete's recent swims, and the least they take without a swim to say it", () => {
+    it("uses recent elapsed pace and leaves a legacy swim without a timing basis unknown", () => {
       // 1500 m in 40 minutes is 37.5 m a minute: the first swim is 1100 m.
       expect(week({ ...coachRows, ...swum })!.sessions.map((swim) => swim.minutes)).toEqual([30, 32]);
-      expect(week(coachRows)!.sessions.map((swim) => swim.minutes)).toEqual([MIN_SESSION_MINUTES, MIN_SESSION_MINUTES]);
+      expect(week(coachRows)!.sessions.map((swim) => swim.minutes)).toEqual([null, null]);
+    });
+
+    it("DC-K4: an old layout cannot use a five-minute placeholder to pass a weekly limit", () => {
+      const held = withSwimPlan({ days: {}, reasons: ["Pool sessions."] }, week(coachRows));
+      const checked = checkLayout(held, { weekStart: WEEK, unavailable: [], sessionLimits: [], externalRuns: false });
+      if (!checked.ok) throw new Error(checked.reasons.join());
+      expect(activeSwimsFit(coachRows, WEEK, WEEK, checked.layout)).toBe(true);
+      const cap = { availability: { maxWeeklyMinutes: 120 } };
+      expect(activeSwimsFit(coachRows, WEEK, WEEK, checked.layout, cap)).toBe(false);
+      for (const swim of Object.values(checked.layout.days).flat()) {
+        delete swim.swimTimeUnknown;
+        swim.minutes = MIN_SESSION_MINUTES;
+      }
+      expect(activeSwimsFit(coachRows, WEEK, WEEK, checked.layout, cap)).toBe(false);
+      expect(activeSwimsFit({ ...coachRows, ...swum }, WEEK, WEEK, checked.layout, cap)).toBe(false);
     });
 
     it("take the pace from the longer record when the athlete has not swum in the last weeks", () => {
@@ -175,16 +190,16 @@ describe("the swims of the athlete's swimming plan in a week", () => {
     expect(week({ ...all, swim_workouts: [damaged, friday!] })!.sessions.map((swim) => swim.day)).toEqual(["Fri"]);
   });
 
-  it("say how long from the time the athlete set for the swim, and else from what the plan holds: the least it takes, never a figure it does not hold", () => {
+  it("DC-SW3: retains generated budgets and calibrated estimates but never treats rest accounting as elapsed time", () => {
     const all = rows({ start: WEEK, weekdays: [2, 5], budget: 60 });
     expect(week(all)!.sessions[0]!.minutes).toBe(60);
     const [tuesday, friday] = all.swim_workouts;
     // An imported course has no time budget, whatever an older import kept in it.
     const imported = (workout: typeof tuesday) => ({ ...workout!, definition: { ...workout!.definition, issued: { ...workout!.definition.issued, snapshot: { ...workout!.definition.issued.snapshot, versions: { ...workout!.definition.issued.snapshot.versions, generator: SWIM_COURSE_VERSION } }, budget: { minutes: 60, accountedMs: 25 * 60_000 } } } });
-    expect(week({ ...all, swim_workouts: [imported(tuesday), friday!] })!.sessions.map((swim) => swim.minutes)).toEqual([25, 60]);
+    expect(week({ ...all, swim_workouts: [imported(tuesday), friday!] })!.sessions.map((swim) => swim.minutes)).toEqual([null, 60]);
     const issued = (workout: typeof tuesday, budget: Record<string, unknown>, estimatedMs: number | null) => ({ ...workout!, definition: { ...workout!.definition, issued: { ...workout!.definition.issued, budget, estimatedMs } } });
     const bounded = week({ ...all, swim_workouts: [issued(tuesday, { minutes: null, accountedMs: 20 * 60_000 + 1 }, null), issued(friday, { minutes: null, accountedMs: 900_000 }, 31 * 60_000)] })!;
-    expect(bounded.sessions.map((swim) => swim.minutes)).toEqual([21, 31]);
+    expect(bounded.sessions.map((swim) => swim.minutes)).toEqual([null, 31]);
   });
 });
 

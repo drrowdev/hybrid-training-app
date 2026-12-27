@@ -203,11 +203,11 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   return out;
 }
 
-export type LaidSession = Pick<LayoutSession, "modality" | "title" | "minutes" | "intensity" | "held" | "parts" | "note" | "brick" | "steps" | "metres" | "setBy">;
+export type LaidSession = Pick<LayoutSession, "modality" | "title" | "intensity" | "held" | "parts" | "note" | "brick" | "steps" | "metres" | "setBy"> & { minutes: number | null };
 export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
 
-function prescribedSession({ modality, title, minutes, intensity, held, parts, note, brick, setBy, steps, metres }: LayoutSession): LaidSession {
-  const base = { modality, title, minutes, intensity };
+function prescribedSession({ modality, title, minutes, intensity, held, parts, note, brick, setBy, steps, metres, swimTimeUnknown }: LayoutSession): LaidSession {
+  const base = { modality, title, minutes: swimTimeUnknown ? null : minutes, intensity };
   if (held && !(modality === "swim" && setBy === "swim_plan")) return { ...base, held };
   return { ...base, ...(held && { held, setBy }), ...(!held && parts?.length && { parts }),
     ...(steps?.length && { steps }), ...(modality === "swim" && metres && { metres }),
@@ -240,7 +240,7 @@ export function earlierPractice(kept: readonly KeptLayout[], lastWeek: string, s
     return [{ weekStart, prescribed, logged, coverage: end <= covered ? "complete" : "incomplete" }];
   });
   const targets = [...recent.flatMap(({ prescribed }) => prescribed), ...prescribedIn(lastWeek)]
-    .map(({ modality, minutes, parts }) => ({ modality, minutes, slugs: [...new Set(movementsOf(parts ?? []).map(({ slug }) => slug))] }));
+    .flatMap(({ modality, minutes, parts }) => minutes === null ? [] : [{ modality, minutes, slugs: [...new Set(movementsOf(parts ?? []).map(({ slug }) => slug))] }]);
   const older = comparableWork(sessions, raw, since, covered, targets, latest);
   const samples = [...new Set(older.map(({ date }) => mondayOfYmd(date)))].sort().map((weekStart) => {
     const logged = older.filter(({ date }) => mondayOfYmd(date) === weekStart);
@@ -269,7 +269,7 @@ export type LayoutVsLived = {
   calendar?: { date: string; modality: Modality; minutes?: number; status: string; fromLayout?: boolean }[];
   weekStart: string;
   days: DayVsLived[];
-  week: Partial<Record<Modality, { layout: number; did: number }>>;
+  week: Partial<Record<Modality, { layout: number | null; did: number }>>;
 };
 
 export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
@@ -278,14 +278,17 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
   const lived = livedByDay(sessions, layout.weekStart, end < asOf ? end : asOf);
   const each = sessionsByDay(sessions, layout.weekStart, end < asOf ? end : asOf, raw);
   const days: DayVsLived[] = [];
-  const layoutTotal: Partial<Record<Modality, number>> = {};
+  const layoutTotal: Partial<Record<Modality, number | null>> = {};
   const didTotal: Partial<Record<Modality, number>> = {};
   DAYS.forEach((day, index) => {
     const date = addDaysToYmd(layout.weekStart, index);
     if (date > asOf) return;
     const laid = layout.days[day].map(prescribedSession);
     const did = lived.get(date) ?? {};
-    for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
+    for (const session of laid) {
+      const previous = layoutTotal[session.modality];
+      layoutTotal[session.modality] = previous === null || session.minutes === null ? null : (previous ?? 0) + session.minutes;
+    }
     for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;
     if (laid.length === 0 && Object.keys(did).length === 0) return;
     const done = each.get(date) ?? [];
@@ -295,9 +298,9 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
     });
   });
   const week = Object.fromEntries(MODALITIES.flatMap((modality) => {
-    const had = layoutTotal[modality] ?? 0;
+    const had = layoutTotal[modality];
     const did = Math.round(didTotal[modality] ?? 0);
-    return had > 0 || did > 0 ? [[modality, { layout: had, did }]] : [];
+    return had === null || (had ?? 0) > 0 || did > 0 ? [[modality, { layout: had === undefined ? 0 : had, did }]] : [];
   }));
   return { weekStart: layout.weekStart, days, week, ...(layout.racePractice ? { racePractice: layout.racePractice } : {}) };
 }

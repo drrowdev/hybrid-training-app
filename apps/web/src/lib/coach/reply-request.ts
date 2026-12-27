@@ -863,7 +863,7 @@ async function applyWeek(deps: ApplyDeps, proposal: StoredWeekProposal, confirm?
   const completedRuns = deps.weeks ? runOverlaps(read.payload, proposal.layout, from, rules, sessions) : [];
   const swim = proposal.swimProposalId ? await deps.replies.swimProposal(proposal.swimProposalId) : null;
   if (proposal.swimProposalId && (!swim?.plan || (swim.status !== "pending" && swim.status !== "approved"))) return stale();
-  if (swim?.status !== "pending" && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
+  if (swim?.status !== "pending" && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout, state.intake)) return stale();
   if (!layoutFits(proposal.layout, head, state.intake, from, catalog, injuries, record)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules,
     ...(completedRuns.length && { completedRuns }), ...(confirm ? { confirm } : {}) };

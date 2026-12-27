@@ -299,7 +299,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
                     <>
                       <span className={styles.what}><span className={styles.sr}>{session.label}: </span>{session.title}</span>
                       <span className={styles.meta}>
-                        <span className={styles.min}>{session.minutes} min</span>
+                        <span className={styles.min}>{session.minutes === null ? "Time unknown" : `${session.minutes} min`}</span>
                         {(session.setBy === "swim_plan" || !session.held) && <span className={styles.tag}>{session.setBy === "swim_plan" ? "Swim plan" : session.intensity}</span>}
                         {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
                       </span>

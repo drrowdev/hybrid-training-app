@@ -41,7 +41,9 @@ export async function preparePrivateSwimCourse(form: FormData, { client, user }:
   if (input.startDate < today) throw new SwimActionError("Choose today or a future start date.", "validation");
   const poolChoices = choicesSchema.parse(JSON.parse(z.string().parse(form.get("poolChoices") ?? "[]")));
   const planned = planPrivateSwimCourse({ source, ...input, poolChoices });
-  if (source.weekdaysByWeek) planned.definition.schedule.courseHash = scheduleInputHash(file);
+  if (source.weekdaysByWeek || source.weeks.some((week) => week.workouts.some((workout) => workout.elapsed))) {
+    planned.definition.schedule.courseHash = scheduleInputHash(file);
+  }
   const strengthContext = await loadSwimStrengthContext(client, user.id);
   const dates = new Set(planned.workouts.map((workout) => workout.scheduled_date));
   const advice = swimScheduleAdvice({ ...strengthContext, sessions: strengthContext.sessions.filter((session) => dates.has(session.date)) },

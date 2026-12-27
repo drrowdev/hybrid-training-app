@@ -13,10 +13,10 @@ import { marksFromExport, statedEffort } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { longestSwimByWeek } from "./roadmap-candidate";
-import { swimPlanWeek } from "./swim-plan";
-import { metresPerMinuteOf, poolMinutes } from "./swim-block";
+import { swimPlanWeek, swimReservation } from "./swim-plan";
+import { poolMinutes } from "./swim-block";
 import { materialWeekGap } from "./week-read";
-import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
+import { elapsedPoolPace } from "./swim-facts";
 import { estimateMinutes, exceedsDurationEstimate, type CatalogMovement } from "./session-parts";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogFor } from "./movement-review";
@@ -93,12 +93,12 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
 
 export function scheduledChecks(head: Revision, today: string,
   weeks: readonly { weekStart: string; acceptedLayout: { days: { date: string; sessions: LayoutSession[] }[] } | null;
-    upcomingSwims: { day: DecisionSession["day"]; metres?: number; minutes: number }[] }[]) {
+    upcomingSwims: { day: DecisionSession["day"]; metres?: number; minutes: number | null }[] }[]) {
   return weeks.flatMap(({ weekStart, acceptedLayout, upcomingSwims }) => {
     if (weekStart < today) return [];
     const scheduled: DecisionSession[] = (acceptedLayout?.days ?? []).flatMap(({ date, sessions }) =>
       sessions.map((session) => ({ ...session, day: DAYS[daysBetweenYmd(weekStart, date)]! })));
-    scheduled.push(...upcomingSwims.map((swim) => ({ ...swim, modality: "swim" as const })));
+    scheduled.push(...upcomingSwims.map((swim) => ({ ...swim, ...swimReservation(swim.minutes), modality: "swim" as const })));
     return decisionsFor(head.intents, weekStart).flatMap((decision) =>
       (acceptedLayout || (decision.modality === "swim" && upcomingSwims.length)) && !head.facts.externalPrograms?.some((p) => p.modality === decision.modality)
         ? [sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog())] : []);
@@ -127,7 +127,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
   const catalog = catalogFor(raw);
   const near = { ...head, intents: detailPhases(head.intents, head.facts.start) };
   const targets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
-  const pace = metresPerMinuteOf(recentSwimsFromExport(raw, rules), swimFromExport(raw, rules)?.weeks ?? []);
+  const pace = elapsedPoolPace(raw, rules);
   const external = new Set(head.facts.externalPrograms?.map((program) => program.modality));
   const past = [1, 2, 3, 4].map((i) => addDaysToYmd(mondayOfYmd(today), -7 * i));
   let recent: ReturnType<typeof completedWork> | undefined;

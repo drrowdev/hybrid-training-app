@@ -18,6 +18,7 @@ import * as poolEditing from "../pool-editing";
 import { poolCourse } from "@hta/domain";
 import type { SwimPoolEditInput } from "../view-types";
 import { syntheticCourse } from "./course-fixtures";
+import { swimPlanWeek } from "@/lib/coach/swim-plan";
 import { previewPrivateSwimCourse, importPrivateSwimCourse, previewPrivateSwimEdit, savePrivateSwimEdit } from "../course-actions";
 import * as courseCapability from "../course-capability";
 import { planPrivateSwimCourse } from "../course-planning";
@@ -185,6 +186,30 @@ describe("DC-SW5/SW8/SW9 private course actions", () => {
     expect(request.workouts[0]!.definition.courseSource).toEqual(syntheticCourse().weeks[0]!.workouts[0]);
     expect(request.workouts[0]!.definition.issued).toEqual(request.workouts[0]!.definition.original);
     expect(assertSwimSafety).toHaveBeenCalled();
+  });
+  it("DC-SW3/SW5/SW7: changing only a visit estimate invalidates approval and the native import retains reviewed times", async () => {
+    const form = formForCourse();
+    const source = syntheticCourse();
+    const file = (minutes: number) => JSON.stringify({ ...source, weeks: source.weeks.map((week) => ({
+      workouts: week.workouts.map((workout, index) => ({ ...workout, elapsed: { minutes: index ? 35 : minutes, basis: "coach" } })),
+    })) });
+    form.set("courseFile", file(25));
+    const { preview } = await previewPrivateSwimCourse(form);
+    expect(preview?.plan.weeks[0]?.workouts.map((workout) => workout.elapsed?.minutes)).toEqual([25, 35]);
+    form.set("reviewed", "on");
+    form.set("courseFile", file(30));
+    expect((await importPrivateSwimCourse(form, preview!.id)).errorCode).toBe("validation");
+    expect(storage.createSwimPlan).not.toHaveBeenCalled();
+    form.set("courseFile", file(25));
+    expect((await importPrivateSwimCourse(form, preview!.id)).ok).toBe(true);
+    const request = vi.mocked(storage.createSwimPlan).mock.calls[0]![1];
+    expect(request.definition).toMatchObject({ schedule: { courseHash: expect.any(String) } });
+    expect(request.workouts[0]!.definition.issued).toMatchObject({ estimatedMs: null, budget: { minutes: null } });
+    const read = swimPlanWeek({
+      swim_plans: [{ id: planId, status: "active", started_on: request.startedOn, ends_on: request.endsOn, definition: request.definition }],
+      swim_workouts: request.workouts.map((row) => ({ ...row, plan_id: planId, status: "scheduled" })),
+    }, request.startedOn, request.startedOn);
+    expect(read?.sessions.map((visit) => visit.minutes)).toEqual([25, 35]);
   });
   it.each([
     { weekdaysByWeek: [[1, 4]], dates: ["2026-09-07", "2026-09-10"], end: "2026-09-13" },

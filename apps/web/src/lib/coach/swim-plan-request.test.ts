@@ -152,6 +152,11 @@ describe("setting up a swimming plan on request", () => {
     expect(attempts).toBe(2);
     expect(itemOf(run.tables).plan!.sessionMinutes).toBe(30);
     expect(itemOf(run.tables).plan!.preview.weeks.map((week) => week.swims.length)).toEqual([2, 2, 2]);
+    const [stored] = await run.replies.swimProposals("1970-01-01", 1);
+    const visits = stored!.plan!.preview.weeks.flatMap((week) => week.swims);
+    expect(visits.map(({ minutes }) => minutes)).toEqual([30, 30, 30, 30, 30, 30]);
+    const course = parseSwimCourseFile(String(stored!.plan!.form.courseFile));
+    expect(course.weeks.flatMap((week) => week.workouts.map((workout) => workout.elapsed?.minutes))).toEqual(visits.map(({ minutes }) => minutes));
   });
 
   it.each([39, 40])("DC-K4/SW9: rechecks an untouched future %i-minute booking before either linked write", async (minutes) => {

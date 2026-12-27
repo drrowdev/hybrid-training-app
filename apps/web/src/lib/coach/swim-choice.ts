@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SwimCourse } from "@hta/domain";
+import type { SwimCourse, SwimCourseWorkout } from "@hta/domain";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { limitOn, type SessionLimit, type Unavailable } from "./limits";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
@@ -337,13 +337,13 @@ export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) =
 /* ─────────── what the module's preview is kept as ─────────── */
 
 /** A swim of the plan as it is kept for the card: its day, what it is, how far, one line to a section of it, and about how long it takes at the athlete's recent pace when their record says it, and how hard its main set is. */
-export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number; intensity?: Intensity; metres?: number };
+export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number; elapsedBasis?: NonNullable<SwimCourseWorkout["elapsed"]>["basis"]; intensity?: Intensity; metres?: number };
 export type StoredSwimPreview = { course: string; weeks: { startDate: string; swims: StoredSwim[] }[]; sameDay: { date: string; title: string }[] };
 
 type PreviewStep = { section: string; title: string; detail: string; effort: string; rest: string; guidance?: string };
 type PreviewLike = {
   course: string;
-  weeks: { startDate: string; workouts: { date: string; title: string; total: string; steps: PreviewStep[] }[] }[];
+  weeks: { startDate: string; workouts: { date: string; title: string; total: string; steps: PreviewStep[]; elapsed?: SwimCourseWorkout["elapsed"] }[] }[];
   overlaps: readonly { date: string; title: string }[];
 };
 
@@ -390,22 +390,25 @@ export function storedPreviewOf(preview: PreviewLike, minutes: ReadonlyMap<strin
     weeks: preview.weeks.map((week, w) => ({
       startDate: week.startDate,
       swims: week.workouts.map((swim, i) => {
-        const about = minutes.get(swim.date);
+        const elapsed = swim.elapsed ?? source?.weeks[w]?.workouts[i]?.elapsed;
+        const about = elapsed?.minutes ?? minutes.get(swim.date);
         const metres = metresOfTotal(swim.total);
         const efforts = source?.weeks[w]?.workouts[i]?.sections.filter((section) => section.kind === "main")
           .flatMap((section) => section.items.map((item) => item.effort)) ?? swim.steps.filter((step) => /^main/i.test(step.section)).map((step) => step.effort);
         return { date: swim.date, title: swim.title.replace(COURSE_LABEL, ""), total: swim.total, lines: previewLinesOf(swim.steps),
-          intensity: intensityOfEfforts(efforts), ...(typeof about === "number" ? { minutes: about } : {}), ...(metres ? { metres } : {}) };
+          intensity: intensityOfEfforts(efforts), ...(typeof about === "number" ? { minutes: about } : {}),
+          ...(elapsed && { elapsedBasis: elapsed.basis }), ...(metres ? { metres } : {}) };
       }),
     })),
     sameDay: preview.overlaps.map((entry) => ({ date: entry.date, title: entry.title })),
   };
 }
 
-/** Ignore object-key order (including JSONB's), but retain array order and the preview's content. The module's IDs and coach's minutes are excluded. */
+/** Legacy estimates were not part of a course. Bind new reviewed estimates, including their basis, to the preview. */
 export const previewDigestOf = (preview: StoredSwimPreview): string =>
   createHash("sha256").update(JSON.stringify(
-    { ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines })) })) },
+    { ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines,
+      ...(swim.elapsedBasis && { minutes: swim.minutes, elapsedBasis: swim.elapsedBasis }) })) })) },
     (_key, value: unknown) => {
       if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
       return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));

@@ -164,7 +164,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       || (entry.swimProposalId && !usableLinkedSwim(linked, swimBasis, today))
       || (linked?.status === "pending" && linked.plan && !swimTimeFits(initialAvailability, linked.plan))
       || (writable && hasUnscheduledSwim(entry.layout, today))
-      || (linked?.status !== "pending" && !activeSwimsFit(initial, weekStart, today, entry.layout))
+      || (linked?.status !== "pending" && !activeSwimsFit(initial, weekStart, today, entry.layout, state.intake))
       || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers, initialRecord);
   });
   if (!resolution) for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);

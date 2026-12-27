@@ -67,6 +67,7 @@ export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
   if (schedule.courseHash !== undefined && (typeof source !== "string" || schedule.courseHash !== scheduleInputHash(source))) return false;
   try {
     const course = typeof source === "string" ? parseSwimCourseFile(source) : undefined;
+    if (course?.weeks.some((week) => week.workouts.some((workout) => workout.elapsed)) && !schedule.courseHash) return false;
     if (schedule.calendarWeeks !== course?.calendarWeeks) return false;
     const days = course?.weekdaysByWeek;
     if (!days) return schedule.weekdaysByWeek === undefined;

@@ -55,6 +55,8 @@ export type LayoutSession = {
   held?: true;
   /** The swimming plan sets this session: the swimming module wrote it, so it is held, it is not the coach's to write or to change, and it carries the lines of what the plan has in it. */
   setBy?: "swim_plan";
+  /** An untimed visit occupies the day. The numeric sum includes only known minutes. */
+  swimTimeUnknown?: true;
   /** Existing calendar visit left in place, not a new prescription. Never read from a model reply. */
   retainedSwim?: { id: string; revision: number; unavailable: boolean; limit: number | null };
   /** Total workout distance from the pool plan at the time of scheduling. */
@@ -272,7 +274,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
     && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
       const prior = last.week[modality];
-      if (modality === "strength" || discretionary.has(modality) || !prior || !nearOrAboveTime(prior.did, prior.layout) ||
+      if (modality === "strength" || discretionary.has(modality) || !prior || prior.layout === null || !nearOrAboveTime(prior.did, prior.layout) ||
         week.minutes[modality] <= Math.max(prior.did, prior.layout) ||
         input.decisionHistory?.some((row) => row.weekStart === last.weekStart && row.decision.modality === modality &&
           row.decision.metric !== "minutes" && row.decision.metric !== "optional" && row.logged.status !== "fulfilled")
@@ -348,7 +350,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
 /* ─────────── what the coach answered ─────────── */
 
 /** A session as the coach wrote it, before its kind, length and hardness are checked: what is refused is named, and so it has to be kept to be named. */
-export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; retainedSwim?: LayoutSession["retainedSwim"]; metres?: number; brick?: true; parts?: CoachPart[]; steps?: string[] };
+export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; swimTimeUnknown?: true; retainedSwim?: LayoutSession["retainedSwim"]; metres?: number; brick?: true; parts?: CoachPart[]; steps?: string[] };
 export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; evidence?: Evidence[]; racePractice?: RacePractice; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
 
 /**
@@ -466,7 +468,8 @@ export function layoutOf(value: unknown): WeekLayout | null {
       const title = isRow(entry) ? textOf(entry["title"], TITLE_CHARS) : null;
       if (!isRow(entry) || !title || !MODALITY_KEYS.includes(entry["modality"] as string) || !INTENSITIES.includes(entry["intensity"] as string)) return null;
       const minutes = entry["minutes"];
-      if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < MIN_SESSION_MINUTES || minutes > sessionMax(entry["modality"])) return null;
+      const untimed = planSwimEntry(entry, entry.modality as Modality) && entry.swimTimeUnknown === true && minutes === 0;
+      if (typeof minutes !== "number" || !Number.isInteger(minutes) || (!untimed && minutes < MIN_SESSION_MINUTES) || minutes > sessionMax(entry["modality"])) return null;
       const note = textOf(entry["note"], WORKOUT_CUE_CHARS);
       const brick = entry["brick"] === true && entry["modality"] === "run" && read.at(-1)?.modality === "bike";
       const retained = entry.retainedSwim;
@@ -476,6 +479,7 @@ export function layoutOf(value: unknown): WeekLayout | null {
       read.push({
         modality: entry["modality"] as Modality, title, minutes, intensity: entry["intensity"] as Intensity, ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}),
         ...(planSwimEntry(entry, entry["modality"] as Modality) ? { setBy: "swim_plan" as const,
+          ...(untimed && { swimTimeUnknown: true }),
           ...(retainedSwim && { retainedSwim }),
           ...(typeof entry.metres === "number" && Number.isFinite(entry.metres) && entry.metres > 0 ? { metres: entry.metres } : {}) } : {}),
         ...detailKept(entry, entry["modality"] as Modality),
@@ -640,7 +644,7 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
   const counted = MODALITIES.filter((modality) => !(external.has(modality) || (externalRuns && modality === "run")));
   // From the middle of the week the plan's minutes are what is left of them after what the athlete did.
   const left = facts.today !== undefined && facts.weekStart !== undefined && facts.today > facts.weekStart;
-  if (planned) {
+  if (planned && !DAYS.some((day) => layout.days[day].some((session) => session.swimTimeUnknown))) {
     const laid: Partial<Record<Modality, number>> = {};
     for (const day of DAYS) for (const session of layout.days[day]) laid[session.modality] = (laid[session.modality] ?? 0) + session.minutes;
     const planTotal = counted.reduce((sum, modality) => sum + (planned[modality] ?? 0), 0);
@@ -887,7 +891,8 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       const intensityOk = typeof intensity === "string" && INTENSITIES.includes(intensity);
       if (!intensityOk) reasons.push(`${where}: "${clip(String(intensity), 12)}" is not an intensity.`);
       const maxMinutes = sessionMax(modality);
-      const minutesOk = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= MIN_SESSION_MINUTES && minutes <= maxMinutes;
+      const untimed = modality === "swim" && session.setBy === "swim_plan" && session.held && session.swimTimeUnknown && minutes === 0;
+      const minutesOk = untimed || (typeof minutes === "number" && Number.isInteger(minutes) && minutes >= MIN_SESSION_MINUTES && minutes <= maxMinutes);
       if (!minutesOk) reasons.push(`${where}: minutes are not a whole number from ${MIN_SESSION_MINUTES} to ${maxMinutes}.`);
       if (!kindOk) return;
       const kind = modality as Modality;
@@ -917,13 +922,16 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       }
       const unavailable = unavailableOn(facts.unavailable, kind, date);
       const limit = limitOn(facts.sessionLimits, kind, day, date);
+      if (untimed && (!facts.remainingFrom || date >= facts.remainingFrom) && (limit !== null || facts.statedWeeklyMinutes !== undefined)) {
+        reasons.push(`${where}: the booked swim has no duration estimate to check against the stated time limit.`);
+      }
       const retained = planSwim && session.retainedSwim?.unavailable === unavailable && session.retainedSwim.limit === limit;
       if (!retained && unavailable) reasons.push(`${where}: a ${kind} session on a day the athlete said they cannot do it.`);
       if (!retained && limit !== null && minutesOk && (minutes as number) > limit) reasons.push(`${where}: a ${kind} session of ${minutes as number} min, the athlete can fit in ${limit}.`);
       // Hard intervals count for spacing even inside a mixed session.
       const harder = "parts" in detail && detail.parts !== undefined && intensityOfCardioParts(detail.parts) === "hard" && intensity !== "hard";
       if (harder) counted.push(`${DAY_NAME[day]}'s ${SESSION_WORD[kind]} has hard work in its intervals, so I counted it as a hard session.`);
-      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: harder ? "hard" : intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const, ...(retained && { retainedSwim: session.retainedSwim }), ...(session.metres ? { metres: session.metres } : {}) } : {}), ...detail });
+      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: harder ? "hard" : intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const, ...(untimed && { swimTimeUnknown: true }), ...(retained && { retainedSwim: session.retainedSwim }), ...(session.metres ? { metres: session.metres } : {}) } : {}), ...detail });
     });
     if ((facts.requireDetail || (facts.remainingFrom && date >= facts.remainingFrom)) && built.filter(usesProgramSlot).length > MAX_PROGRAM_WORKOUTS_PER_DAY) {
       reasons.push(`${day}: at most ${MAX_PROGRAM_WORKOUTS_PER_DAY} calendar workouts including held runs. Swims and other held work are separate.`);
