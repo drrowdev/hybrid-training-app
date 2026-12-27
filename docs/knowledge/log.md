@@ -7670,3 +7670,25 @@ estimate through preview and calendar readback. Disposable PostgreSQL
 replayed eight course schedules, including recurring and variable timed
 visits, without changing their definitions. These are application
 checks, not evidence that a projected training load is sustainable.
+
+## [2026-12-27] evidence | Decisions across season, week and calendar
+
+DC-K4, DC-R3, DC-SW3/SW5; ADRs 0096 and 0117. The acceptance contract
+was recorded before implementation. Against `0f8b03aa`, accepting a
+week first left a run scheduled without warning after the season removed
+it; the reverse order invalidated the draft. The same cases now expose
+the mismatch and offer replanning or prevent the obsolete write. A change
+to another week or to wording alone does not reopen an accepted week.
+
+Six of eight scripted seven-week runs passed initially. In two, later
+unanswered observations hid a dated review and its check-in. All eight
+now pass, including the answer corrected outside the recent chat window.
+A separate cycling case follows a lighter middle ride through approval,
+calendar compilation and the next review: 120 minutes prescribed, 97
+recorded. Independent critique exposed a lost projection origin, a
+constrained ride that stayed clipped after an allocation edit, and missing
+sport comparisons outside pool planning. Matched tests cover each.
+
+These are offline checks of application behaviour. A scripted response
+cannot establish that the model makes the right coaching decision. The
+longitudinal model assessment in ADR 0096 remains outstanding.

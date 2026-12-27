@@ -9,6 +9,7 @@ import type { askCoach } from "./provider";
 import { roadmapFor } from "./reply-fixtures";
 import { applyRequest } from "./reply-request";
 import { replyStore } from "./reply-store";
+import { proposeSeason } from "./season-proposal";
 import { syntheticRaceReply } from "./synthetic-athlete";
 import { applyTell } from "./tell";
 import { weekLayoutRequest } from "./week-layout-request";
@@ -305,4 +306,69 @@ it.each([true, false])("DC-R3: a due review retains its evidence and latest answ
     asked: [{ question, theyAnswered: [correct ? { on: "2027-02-07", text: corrected } : { on: "2027-01-31", text: initial }] }],
   };
   expect(due).toMatchObject({ writer: expected, review: expected });
+});
+
+it("DC-K4 / DC-R3: follow a lighter middle ride through approval, the calendar and a partial effort in the next review", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { client } = fakeClient();
+  const store = coachStore(client, "synthetic");
+  const replies = replyStore(client, client, "synthetic");
+  const athlete = history(true);
+  const intake = { goals: { main: "Ride a spring circuit.", events: [
+    { date: "2027-03-07", kind: "ride", name: "Circuit", priority: "A", provenance: "reported" },
+  ] } };
+  let today = "2027-01-17";
+  vi.setSystemTime(`${today}T19:00:00Z`);
+  const watch: Record<string, unknown>[] = [];
+  const readExport = async () => {
+    const raw: Record<string, unknown> = athlete.raw(today);
+    if (!Array.isArray(raw.garmin_activities)) throw new Error("Missing synthetic history");
+    return { ok: true as const, payload: { ...raw, garmin_activities: [...raw.garmin_activities, ...watch] } };
+  };
+  const raw = (await readExport()).payload;
+  const season = roadmapFor(intake, { raw });
+  await store.saveState({ intake, roadmap: season, shared: true });
+  const block = headOf(season.roadmap).intents[0]!;
+  const proposed = await proposeSeason({ state: (await store.state())!, raw, day: String, suggestion: "Give the second week a shorter long ride.",
+    ask: async ({ prepared }) => ({ text: JSON.stringify({ id: "key", phases: [{ ...block, longRide: [110, 65, 130, 145],
+      targets: { ...block.targets, bike: [185, 120, 215, 230] } }] }), manifest: prepared.manifest, requestId: null, inputTokens: 1, outputTokens: 1, costUsd: 0 }) });
+  if (proposed.status !== "proposed") throw new Error(proposed.status);
+  const { proposalId } = await replies.keepSeason({ noteId: "review", proposal: proposed.proposal, costUsd: 0 });
+  expect(athlete.raw(today).planned_sessions).toHaveLength(0);
+  expect((await applyRequest({ store, replies, readExport, today }, { proposalId })).body.kind).toBe("applied");
+  for (const [monday, scheduled, shorter, logged] of [
+    ["2027-01-18", 110, 75, 110], ["2027-01-25", 65, 55, 42], ["2027-02-01", 130, 85, 130],
+  ] as const) {
+    const requests: string[] = [];
+    const ask: typeof askCoach = async (_, { prepared }) => {
+      requests.push(prepared.body);
+      const note = JSON.parse(prepared.body).brief.kind === "weekly-note";
+      const response = note ? { summary: "Review the rides.", questions: [], suggestion: null, change: null } :
+        { days: { Tue: [cardio("bike", shorter)], Sat: [cardio("bike", scheduled)] }, reasons: ["Keep Friday open."] };
+      return { text: JSON.stringify({ ...response, ...syntheticRaceReply(prepared.body) }),
+        manifest: prepared.manifest, requestId: null, inputTokens: 1, outputTokens: 1, costUsd: 0 };
+    };
+    const deps = { store, replies, readExport, env, ask };
+    expect((await weekLayoutRequest({ ...deps, scheduled: true })).body.kind).toBe("made");
+    const brief = JSON.parse(requests[0]!).brief.training.week;
+    expect(brief.plan).toMatchObject({ longRideMinutes: scheduled, longRideBasis: "coach" });
+    if (monday === "2027-02-01") expect(brief.lastWeek.week.bike).toMatchObject({ layout: 120, did: 97 });
+    const [offer] = await replies.weekProposals("1970-01-01", 1, ["pending"]);
+    expect(offer!.weekStart).toBe(monday);
+    expect(offer!.warnings.some((line) => line.includes("Strength: 0 of"))).toBe(true);
+    expect((await applyRequest({ ...deps, today, weeks: { write: athlete.write } }, { proposalId: offer!.id })).body.kind).toBe("applied");
+    const rows = athlete.raw(today).planned_sessions.slice(-2);
+    expect(rows.map((row) => [row.date, row.prescription.meta?.coachSession?.minutes])).toEqual([
+      [addDaysToYmd(monday, 1), shorter], [addDaysToYmd(monday, 5), scheduled],
+    ]);
+    for (const [offset, minutes] of [[1, shorter], [5, logged]] as const) {
+      watch.push({ garmin_activity_id: 783000 + watch.length, sport: "cycling",
+        started_at: `${addDaysToYmd(monday, offset)}T09:00:00Z`, duration_s: minutes * 60, distance_m: minutes * 350, summary: {} });
+    }
+    today = addDaysToYmd(monday, 6);
+    vi.setSystemTime(`${today}T19:00:00Z`);
+    expect((await writeNoteRequest({ ...deps, now: new Date(), proposing: { replies, day: String } })).body, today).toMatchObject({ kind: "written" });
+    const reviewed = JSON.parse(requests.at(-1)!).brief.training.weekly;
+    expect(reviewed.layout.week.bike).toMatchObject({ layout: scheduled + shorter, did: logged + shorter });
+  }
 });

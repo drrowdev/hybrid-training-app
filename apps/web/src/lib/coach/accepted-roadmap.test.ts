@@ -227,6 +227,17 @@ describe("Coach-authored key sessions", () => {
     expect(rides(restored)[1]).toBe(rides(original)[1]);
   });
 
+  it.each([0, 150])("DC-K4: a deliberate allocation edit restores a projected ride after a %i-minute week", (cut) => {
+    const allocation = (minutes: number) => [{ modality: "bike" as const, minutes: [500, 500, minutes, 500] }];
+    const original = accept(plan(420, 2300));
+    const limited = revise(original, { weekly: allocation(cut) });
+    const afterRoll = carry(limited, block.from);
+    expect(rides(afterRoll)).toEqual([205, 280, cut || undefined, 420]);
+    const restored = revise(afterRoll, { weekly: allocation(480) });
+    expect(rides(restored)).toEqual([205, 280, 350, 420]);
+    expect(headOf(restored).reconciled.filter((entry) => entry.of === "long ride")).toEqual([]);
+  });
+
   it("DC-K4: editing the ride endpoint before or after a roll uses the same dated origin, not the remaining bike time", () => {
     const initial = plan(420, 2300);
     initial.phases[0]!.targets.bike = 530;

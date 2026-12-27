@@ -495,7 +495,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       // An approved allocation edit can make room for a previously clipped
       // choice. An unchanged date or a passive carry keeps the accepted ride.
       const chosen = phase.keySessions?.longRide?.[step];
-      const refit = (chosen != null || step === inPhase.length - 1) && original && original.minutes.bike !== minutes.bike;
+      const refit = original && original.minutes.bike !== minutes.bike &&
+        (!unchanged.has("bike") || chosen != null || step === inPhase.length - 1);
       const preserveRide = carried ?? (sameRide && !refit ? original : undefined);
       const ride = preserveRide ? preserveRide.longRide : phase.longRide;
       if (ride !== undefined && minutes.bike > 0 && !external.has("bike")) {
