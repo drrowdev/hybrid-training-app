@@ -23,6 +23,35 @@ const next: Tell = { kind: "add-event", name: "Ride", date: "2027-09-04", eventK
 const head = headOf(roadmap.roadmap);
 
 describe("what the coach does once the last event is over", () => {
+  it.each(["earlier", "keep", "unreadable"])("DC-K4: a fragile build gets one optional comparison, not an automatic increase (%s)", async (choice) => {
+    const told = intakeOf([{ name: "Keep running", date: LAST_EVENT, kind: "run", goal: true, horizon: true, provenance: "reported" }]);
+    const state = { intake: told, roadmap: roadmapFor(told), shared: true };
+    const initial = [50, 55, 60, 65, 70, 75, 85, 160, 40];
+    const earlier = [60, 65, 70, 80, 35, 25, 125, 160, 40];
+    expect(earlier.reduce((sum, minutes) => sum + minutes)).toBe(initial.reduce((sum, minutes) => sum + minutes));
+    const askRedraw = vi.fn<Ask>(async ({ prepared, stage }) => {
+      const correction = stage === "correction";
+      const reply = correction && choice === "keep" ? { phases: [], tradeoffs: ["Keep the limited riding time to protect the run."] } : {
+        phases: [{ id: "p", from: "2027-07-05", until: "2027-09-04", role: "build", basis: "assumed",
+          objective: "Build endurance.", targets: { bike: correction ? earlier : initial, run: 60 }, longestSwimMetres: 1000 }],
+        tradeoffs: [correction ? "Start earlier while maintaining running." : "Prioritize the final ride."],
+      };
+      return { text: correction && choice === "unreadable" ? "not JSON" : JSON.stringify(reply),
+        inputTokens: 1, outputTokens: 1, costUsd: 0, requestId: null, manifest: prepared.manifest };
+    });
+    const result = await readChanges({ raw: after, state, tells: [next], said: "Add the September ride.", askRedraw });
+    if (result.status !== "read" || !result.redraw || !result.considered.revised) throw new Error("No successor");
+    expect(askRedraw).toHaveBeenCalledTimes(2);
+    const review = JSON.parse(askRedraw.mock.calls[1]![0].prepared.body).brief.training.prescription;
+    expect(review.initialGaps).toBeUndefined();
+    expect(review.brittle).toContainEqual(expect.objectContaining({ modality: "bike" }));
+    expect(review.buildDistribution).toContainEqual(expect.objectContaining({ ongoing: "Keep running", modality: "run" }));
+    const offered = headOf(result.considered.revised.roadmap);
+    expect(offered.skeleton.weeks.map((week) => week.minutes.bike)).toEqual(choice === "earlier" ? earlier : initial);
+    expect(result.considered.reasons).toHaveLength(choice === "keep" ? 2 : 1);
+    expect(applyReply({ raw: after, state, tells: [next], basis: result.considered.basis, redraw: result.redraw }).status).toBe("ready");
+  });
+
   it.each([
     { minimum: 120, alternative: 200, selected: 160 },
     { minimum: 240, alternative: 200, selected: 200 },

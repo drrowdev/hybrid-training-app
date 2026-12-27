@@ -8,6 +8,7 @@ import { MEASURE_GUIDANCE } from "./coach-decisions";
 import { detailCommitments, HORIZON_GUIDANCE, planningHorizon } from "./planning-horizon";
 import { alignWeeklyDecisions, distinctPrescriptions, groupedPrescriptions, missingCoverage, overlappingWeeks, primaryDecisions, resolveOverlap, sharedReasons, strategyErrors } from "./prescriptions";
 import { REBUILD_GUIDANCE } from "./rebuild-review";
+import { DISTRIBUTION_GUIDANCE } from "./season-account";
 import { figurePrompt, renderer } from "./figure";
 import { RESPONSE_GUIDANCE } from "./modality-progress";
 import { prepareModelPayload, type ModelInput, type OutboundConsent, type SpecialistBrief } from "./outbound";
@@ -90,7 +91,7 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
     // preparation gaps and dose alternatives belong to the strategy decision.
     const roadmap = "roadmap" in training && training.roadmap && typeof training.roadmap === "object" ? training.roadmap : {};
     const prepared = prepare({ ...training, planningChecks: undefined, feasibility: undefined,
-      roadmap: { ...roadmap, preparation: undefined, simulatedBuildBalance: undefined, earlierDoses: undefined } });
+      roadmap: { ...roadmap, preparation: undefined, simulatedBuildBalance: undefined, buildDistribution: undefined, earlierDoses: undefined } });
     const result = await ask({ day, prepared, stage: "athlete", format: "athlete",
       system: [...shared, grounding, INVESTIGATE, figurePrompt("strengths, priorities and reasoning")].join("\n"),
       task: "Assess the athlete only. Return strengths, priorities and reasoning as short standalone findings for the athlete. Compare dated performance, workload, stated effort and feedback across all relevant sports against current goals and the accepted plan. Distinguish lifetime experience, rolling-year records and current conditioning. Include counterexamples, gaps and trade-offs. No proposed changes or phases. Two short paragraphs per field at most." });
@@ -169,7 +170,7 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
     const result = await ask({ day, prepared, stage: "strategy", format: saved ? "strategy_page" : "strategy",
       system: [...shared, HORIZON_GUIDANCE, REBUILD_GUIDANCE, MEASURE_GUIDANCE,
         "For strength, put the requested or recommended count in frequency even if you also change minutes. Full-body days mean metric trainingDays with coverage fullBody. Use sessions for a session count. Use unrestricted and sets:null for a split or unspecified pattern. Defer only if another group already specifies frequency for these weeks or the count is genuinely unknown. Explain genuine uncertainty in rationale.why, not how groups relate. Leave slotMinutes null rather than guessing. Put additional measures in checks, or [] for frequency alone. Never add token minutes to represent an exercise.", ...(saved ? [] :
-        [STRATEGY_GUIDANCE, grounding, checkpoint, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")])].join("\n"),
+        [STRATEGY_GUIDANCE, request.scope === "season" && DISTRIBUTION_GUIDANCE, grounding, checkpoint, figurePrompt("recommendation, rationale, bySport, reassess and returnReasons")])].filter(Boolean).join("\n"),
       task: `${task}
 Group related measures by sport and date range, sharing one rationale. Do not repeat a frequency in overlapping groups. Use calendar IDs for from and until, inclusive, even for one week. Put the main measure first. Consider returnWeeks against actual work and feedback; explain a reduced return, do not invent a dose. Give slotMinutes including rests when known. Leave exercise detail to the workout writer unless specifically promised.
 Optional means skipping all of this sport would still fulfil your advice. Omit unchanged work instead of making it optional. For a build or a protected routine, give the smallest supported commitment for each affected week. If progression depends on feedback, keep the supported work and put the condition for increasing it in review. If no work can be promised, explain why and what would change that. Match the recommendation to the actual weeks and measures.

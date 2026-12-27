@@ -124,6 +124,37 @@ describe("assessment advice", () => {
     } };
   };
 
+  it("DC-K4: season strategy sees the accepted distribution, then can revise a newly isolated build without raising its peak", async () => {
+    const request = await input();
+    const head = headOf(request.state.roadmap!.roadmap);
+    const phase = head.intents[0]!;
+    const dates = head.skeleton.weeks.filter((week) => week.weekStart <= phase.until);
+    expect(dates).toHaveLength(2);
+    const event = addDaysToYmd(phase.until, 7);
+    head.facts.events = [{ kind: "run", date: event, priority: "B" }, ...head.facts.events];
+    const peak = dates[1]!.minutes.run;
+    const check = { modality: "run", metric: "minutes", timing: "weekly", minimum: 30,
+      why: "Keep both runs.", expected: "Hold consistency.", review: "Check effort." };
+    const draft = (first: number) => answer(reply(request.state, { assessment: {
+      ...findings, ...advice, decision: "revise", recommendation: "Redistribute running.",
+      rationale: "Protect an earlier run in case the final build is lost.",
+    } }, (prior) => ({ ...prior, commitments: [check], targets: { ...prior.targets, run: [first, peak] } })));
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(draft(30)).mockResolvedValueOnce(draft(80));
+    const made = await proposeSeason({ ...request, ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+    const briefs = ask.mock.calls.map(([call]) => JSON.parse(call.prepared.body).brief.training);
+    expect(briefs[0].roadmap.buildDistribution).toContainEqual(expect.objectContaining({ event, modality: "run", peakMinutes: peak }));
+    expect(briefs[1].prescription.brittle).toContainEqual(expect.objectContaining({ event, modality: "run" }));
+    expect(briefs[1].prescription.buildDistribution).toContainEqual(expect.objectContaining({
+      event, peakMinutes: peak, withoutBusiestBuild: expect.objectContaining({ peakMinutes: 30 }),
+    }));
+    if (made.status !== "proposed") throw new Error(made.status);
+    const applied = reviseFromProposal(request.state.roadmap!, made.proposal, SUNDAY);
+    if (!applied.committed) throw new Error(applied.reason);
+    expect(headOf(applied.roadmap).skeleton.weeks.slice(0, 2).map((week) => week.minutes.run)).toEqual([80, peak]);
+    expect(dates[0]!.minutes.run).not.toBe(80);
+  });
+
   it("DC-K4: an unexplained post-race cut gets one reconsideration, not an automatic increase", async () => {
     const request = await input();
     const state = structuredClone(request.state);

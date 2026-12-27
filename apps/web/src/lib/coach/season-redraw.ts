@@ -114,7 +114,8 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     }), input.repair),
   }, { granted: true, garmin: true });
 
-  const compared = input.repair?.prescription.initialGaps?.length ? input.repair.previous : undefined;
+  const compared = input.repair && (input.repair.prescription.initialGaps?.length || input.repair.prescription.brittle?.length)
+    ? input.repair.previous : undefined;
   let result: CoachResult;
   try {
     const transfer = handoff ? ` ${input.retryRunning ? "The last draft omitted running targets. " : ""}The athlete just transferred running to you. All remaining phases are affected: replace them with explicit targets.run in minutes, zero for a deliberate pause. Previous external running instructions are history.` : "";
@@ -122,7 +123,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       ? "Write all phases of the new season. The previous season is history only. Use compact JSON, short IDs and one short clause per explanation. Omit unused fields and repeated reasoning. Keep substantive commitments through detailUntil."
       : PROPOSAL_TASK_ADDENDUM;
     const comparison = compared
-      ? " Compare initialGaps against simulatedBuildBalance. These are estimates, not requirements. Check earlier investment, what yields, and support riding alongside the longest ride. Never add work solely to close a gap. Keep firstDraft doses by returning doses:[]. Explain remaining compromises and the decision needed. Only if keeping firstDraft intact, return just phases:[] and tradeoffs with your additional reasoning." : "";
+      ? " Compare any initialGaps and brittle dependencies against simulatedBuildBalance. These are estimates, not requirements. Never add work solely to close a gap. Keep firstDraft doses by returning doses:[]. Explain remaining compromises and the decision needed. Only if keeping firstDraft intact, return just phases:[] and tradeoffs with your additional reasoning." : "";
     result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${scope}${transfer}${comparison}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
       stage: input.repair || input.retryRunning ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
   } catch (error) {

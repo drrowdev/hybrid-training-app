@@ -11,7 +11,7 @@ import { eventBrief, isOngoingGoal, ongoingGoalBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { currentInterruption, interruptionForBrief } from "./interruption";
-import { buildBalance, eventPreparation, goalOutlook } from "./season-account";
+import { buildBalance, buildDistribution, eventPreparation, goalOutlook } from "./season-account";
 import { eventProgressionGaps } from "./prescription-review";
 import type { LongHistory } from "./history-brief";
 import type { SessionLimit } from "./limits";
@@ -98,7 +98,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.raceReviews && "Earlier raceReviews are hypotheses. Check them against recent exercises and performance. Revisit only when evidence changes or a current session or block decision depends on them.",
     (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
-    isRow(weekly.season) && weekly.season.goalOutlook && "Privately weigh every goal and leg against logged practice, performance, feedback and remaining opportunity. Test priorEstimate against sustained work and remaining builds; never raise work just to match it. goalOutlook and simulatedBuildBalance are provisional, not quotas. A blockThrough is never a deadline. Compare holding, progressing, reducing or reallocating work and what each costs later goals. Preserve effective work, pauses, external plans and agreed reviews. Respect unavailable dates; judge what fits on other days without cramming. Raise only decisions needed now. Explain a proposed trade-off and when to reassess; never prescribe catch-up.",
+    isRow(weekly.season) && weekly.season.goalOutlook && "Privately weigh every goal and leg against logged practice, performance, feedback and remaining opportunity. Test priorEstimate against sustained work; never raise work just to match it. goalOutlook, simulatedBuildBalance and buildDistribution are provisional, not quotas. Compare earlier investment with waiting, support alongside the longest ride, and losing one build without catch-up. Decide which goals develop, hold or temporarily yield. A blockThrough is never a deadline. Preserve effective work, pauses, external plans and agreed reviews. Respect unavailable dates without cramming. Raise only decisions needed now. Explain a proposed trade-off and when to reassess.",
     (weekly.earlierPractice || weekly.layout) && PRACTICE_REVIEW,
     weekly.running && "You now plan running. This assignment overrides earlier messages and old plans, even from the same date. Never defer to a former provider. Compare the planned intervals with logged duration, distance, effort and feedback. Totals do not prove interval completion. Explain how you will adapt the next run alongside other training.",
     isRow(weekly.layout) && weekly.layout.racePractice && "Compare layout.racePractice with calendar and dated exercise or interval evidence. An accepted session, similar minutes or a matching sport alone does not establish that the stimulus happened. Revisit a deferral or an unaddressed weakness when it changes the next decision.",
@@ -256,7 +256,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
             minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes), ...optionalForWeek(before.intents, week.weekStart) } } : {}) };
         }),
         season: {
-          ...(goals.length ? { goalOutlook: goals, simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start) } : {}),
+          ...(goals.length ? { goalOutlook: goals, simulatedBuildBalance: buildBalance(head.skeleton, head.facts.events, start),
+            buildDistribution: buildDistribution(head.skeleton, head.facts, head.intents, head.unavailable, head.doses) } : {}),
           ...(preparation.length ? { preparation } : {}),
           events: head.facts.events.filter((event) => !isOngoingGoal(event)).map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
           ...(ongoingGoals.length ? { ongoingGoals } : {}),
