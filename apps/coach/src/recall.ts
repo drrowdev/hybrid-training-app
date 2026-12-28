@@ -1,5 +1,5 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
-import { booked, days, linkedWorkout, observations, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
+import { booked, days, linkedWorkout, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -18,16 +18,21 @@ function related<T>(rows: T[], question: string, describe: (row: T) => string, c
 }
 
 export function conversation(state: Journal, question: string) {
-  const messages = state.messages.filter((m, i) => !m.withdrawn &&
-    !(m.role === "coach" && state.messages[i - 1]?.withdrawn));
-  const recent = messages.slice(-12);
-  const older = messages.slice(0, -12).filter(m => m.role === "athlete" && m.action === "discuss" &&
-    !state.reminders.includes(m.text));
+  const keys = reminderLines(state);
+  const messages = state.messages.flatMap((m, i) => {
+    const hidden = m.withdrawn || (m.role === "coach" && (state.messages[i - 1]?.withdrawn ||
+      (state.messages[i + 1]?.withdrawn && keys[i + 1] !== state.messages[i + 1]?.text)));
+    return hidden ? [] : [{ m, i }];
+  });
+  const recent = messages.slice(-12).map(({ m }) => m);
+  const older = messages.slice(0, -12).flatMap(({ m, i }) => m.role === "athlete" && m.action === "discuss" &&
+    !state.reminders.includes(m.text) && keys[i] === m.text ? [m] : []);
   const decisions = state.decisions.filter(d => d.outcome !== "superseded");
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
-  const recentAnswers = state.answers.slice(-4);
-  const latest = new Map(state.answers.map(a => [a.text, a]));
-  const olderAnswers = state.answers.slice(0, -4).filter(a => latest.get(a.text) === a);
+  const answers = recalledAnswers(state, keys);
+  const recentAnswers = answers.slice(-4);
+  const latest = new Map(answers.map(a => [a.text, a]));
+  const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
   return {
     conversation: recent,
     recentAnswers,

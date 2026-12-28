@@ -43,6 +43,10 @@ p { margin: 12px 0; max-width: 68ch; }
 .line { min-height: 44px; }
 .line > span, .phase span, .goal span, .row span, .row small { color: var(--cp-text-muted); font-size: .9rem; }
 .line > span, .goal span { text-align: right; flex-shrink: 0; }
+.goal { flex-wrap: wrap; row-gap: 4px; }
+.goal strong { min-width: 0; }
+.goal span { margin-left: auto; max-width: 100%; }
+dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text-underline-offset: 4px; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 12px 0 20px; }
 .days button { font-size: .8125rem; color: var(--cp-text-muted); padding: 8px 0; }
 .days strong { display: block; color: var(--cp-text); font-size: 1.25rem; }
