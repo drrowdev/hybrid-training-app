@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "./head-coach";
-import { example, walkthrough } from "./sample";
+import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
 import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, start, total, type Evidence, type Session } from "./training";
 
@@ -12,8 +12,8 @@ const answer = (sessions: Session[], available: readonly string[] = days) => ({
   message: "Proposed changes",
   proposal: {
     milestones: {
-      "2027-04-18": { focus: "Run", rationale: "First race", buildUp: [plan.phases[0]] },
-      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", buildUp: [] },
+      "2027-04-18": { focus: "Run", rationale: "First race", outlook: sampleOutlook, buildUp: [plan.phases[0]] },
+      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", outlook: sampleOutlook, buildUp: [] },
     },
     progression: plan.block, reassess: plan.reassess,
     week: Object.fromEntries(available.map(d => [d, sessions.flatMap(({ day, title, ...s }) => day === d ? [s] : [])])),
@@ -102,6 +102,33 @@ describe("review, train and adjust", () => {
 });
 
 describe("athlete constraints", () => {
+  it("DC-K4: checks a proposed phase against the stated weekly budget without treating its estimate as scheduled work", async () => {
+    const proposal = answer([ride]);
+    const request = { state: start(example), action: "plan" as const, question: "Plan", athlete: { ...example, weeklyLimit: 195 } };
+    const draft = await consult(request, async () => proposal);
+    expect(draft.proposal?.sessions).toEqual([ride]);
+    expect(draft.proposal?.phases[0]?.outlook).toEqual(sampleOutlook);
+    const low = { ...request, athlete: { ...request.athlete, weeklyLimit: 194 } };
+    await expect(consult(low, async () => proposal)).rejects.toThrow();
+    expect((await consult({ ...request, athlete: { ...example, weeklyLimit: null } }, async () => proposal)).proposal).toEqual(draft.proposal);
+  });
+
+  it("repairs impossible long sessions and refuses duplicated sport allocations without changing the approved week", async () => {
+    const request = { state: walkthrough(), action: "plan" as const, question: "Revise", athlete: example };
+    const invalid = answer([run], request.state.available);
+    const row = { sport: "swim" as const, sessions: 3, minutes: 95, longestMinutes: 30, intensity: "Easy" };
+    const phase = invalid.proposal.milestones["2027-04-18"];
+    phase.outlook = { sports: [row], checkpoint: "Check continuous distance" };
+    const fixed = answer([run], request.state.available);
+    fixed.proposal.milestones["2027-04-18"].outlook = { ...phase.outlook, sports: [{ ...row, longestMinutes: 40 }] };
+    const output = await consult(request, async (_, input) => JSON.parse(input).problem ? fixed : invalid);
+    expect(output.proposal?.phases[1]?.outlook?.sports[0]?.longestMinutes).toBe(40);
+    const valid = { ...row, longestMinutes: 40 };
+    phase.outlook = { ...phase.outlook, sports: [valid, valid] };
+    await expect(consult(request, async () => invalid)).rejects.toThrow();
+    expect(request.state.accepted).toEqual(plan);
+  });
+
   it("retries an unavailable day once, then refuses an invalid replacement", async () => {
     const model = vi.fn(async () => answer([{ ...ride, day: "Fri" }], ["Tue", "Fri"]));
     const request = { athlete: example, state: { ...walkthrough(), available: ["Tue" as const] }, action: "plan" as const, question: "Plan" };

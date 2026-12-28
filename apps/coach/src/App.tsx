@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outside, planningState, recordResult, rememberMessage, reply, respond,
+  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, planningState, recordResult, rememberMessage, reply, respond,
   reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
 import type { Request } from "./head-coach";
@@ -473,7 +473,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </section>
         <section><h2>Season</h2>{plan.phases.map((phase, i) => <article className="phase" key={i}>
           <span>Through {stamp(phase.through)} {phase.through.slice(0, 4)}</span><h3>{phase.focus}</h3>
-          {upcoming || state.archive.length > 0 ? <details><summary>Why this phase was chosen</summary><p>{phase.rationale}</p></details> : <p>{phase.rationale}</p>}
+          {phase.outlook ? <details className="outlook">
+            <summary>Example week · {time(outlookMinutes(phase.outlook))}</summary>
+            <p>{phase.rationale}</p>
+            <dl>{phase.outlook.sports.map(row => <div key={row.sport}>
+              <dt>{labels[row.sport]}</dt>
+              <dd>{row.sessions === 1 ? "1 session" : `${row.sessions} sessions`} · {time(row.minutes)}</dd>
+              <dd>{row.sessions > 1 && `Longest: ${time(row.longestMinutes)} · `}{row.intensity}</dd>
+            </div>)}</dl>
+            <p className="checkpoint">{phase.outlook.checkpoint}</p>
+          </details> : upcoming || state.archive.length > 0
+            ? <details><summary>Why this phase was chosen</summary><p>{phase.rationale}</p></details> : <p>{phase.rationale}</p>}
         </article>)}<h3>Next review</h3><p>{plan.reassess}</p></section>
       </div> : <div className="narrow">{intro}</div>)}
     </main>

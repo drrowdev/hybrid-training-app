@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { example, walkthrough } from "../../../../coach/src/sample";
+import { example, sampleOutlook, walkthrough } from "../../../../coach/src/sample";
 import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
 import { trialMeter, TrialLimit } from "./head-coach-trial";
 import type { Send } from "./provider";
@@ -75,7 +75,7 @@ describe("live Head Coach provider boundary", () => {
     expect(await liveConsult({ ...deps, env }, plan)).toEqual({ disabled: true });
     expect(await liveConsult({ ...deps, env, trial: true }, body)).toEqual({ disabled: true });
     expect(send).not.toHaveBeenCalled();
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", buildUp: [] }]] : []));
+    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : []));
     const proposal = { milestones, progression: "Steady", reassess: "Compare", week: { Mon: [], Tue: [], Thu: [], Sat: [] } };
     for (const output of [{}, { proposal, message: "Review", followUp: null }]) {
       send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
@@ -105,7 +105,7 @@ describe("live Head Coach provider boundary", () => {
     await expect(liveConsult({ ...deps, record }, plan)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     const proposal = {
-      milestones: Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", buildUp: [] }]] : [])),
+      milestones: Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : [])),
       progression: "Hold", reassess: "Review effort", week: { Mon: [], Tue: [], Thu: [], Sat: [] },
     };
     send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
