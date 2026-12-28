@@ -10,10 +10,10 @@ import { z } from "zod";
 import { isDedicatedSwimEnvironment } from "../e2e/fixtures/swim-environment";
 import { acceptanceAssert as assert } from "./swim-acceptance-errors";
 import { projectAlertObservations, readAlertAnnotations, type AlertObservation } from "./swim-alert-membership";
-import { MODULAR_BROWSER_CASES, type BrowserCase } from "./modular-browser-profile";
+import { MODULAR_BROWSER_CASES, modularCaseId, type BrowserCase } from "./modular-browser-profile";
 import {
   projectModularObservation, readModularAnnotations, readModularFailurePhase, readHistoryDeleteFailure,
-  readNativeUiFailure, type NativeUiFailure, type ModularObservation, type ModularFailurePhase, type HistoryDeleteFailure,
+  MODULAR_STAGE_CODES, NATIVE_UI_CASES, readNativeUiFailure,  type NativeUiFailure, type ModularObservation, type ModularFailurePhase, type HistoryDeleteFailure,
   readViewportOverflow, type ViewportOverflow,
   readSwimSetupFailure, type SwimSetupFailure,
 } from "./modular-browser-observations";
@@ -482,7 +482,9 @@ const resultSchema = z.object({
   annotations: z.unknown().transform((value) => ({
     alerts: readAlertAnnotations(value), modular: readModularAnnotations(value), phase: readModularFailurePhase(value),
     historyDelete: readHistoryDeleteFailure(value),
-    nativeUi: [7, 8, 10, 12, 13].map((index) => readNativeUiFailure(value, index)),
+    nativeUi: new Map<string, NativeUiFailure | undefined>(
+      NATIVE_UI_CASES.map((id) => [id, readNativeUiFailure(value, id)]),
+    ),
     viewportOverflow: readViewportOverflow(value),
     swimSetupFailure: readSwimSetupFailure(value),
   })),
@@ -645,6 +647,8 @@ export function validateSwimBrowserReport(text: string, paths: BrowserPaths, web
         cases: cases.map((item, index) => {
           const test = specs.get(index)!.tests[0]!;
           const last = test.results.at(-1);
+          const caseId = cases === MODULAR_BROWSER_CASES ? modularCaseId(item.title) : "";
+          const nativeUiFailure = last?.nativeUiFailures.get(caseId);
           // Like status, durationMs belongs to the final attempt, not the sum of retries.
           return { ...item, status: last?.status ?? "not-run", testStatus: test.status,
             expectedStatus: test.expectedStatus, attempts: test.results.length, durationMs: last?.duration ?? null,
@@ -654,12 +658,10 @@ export function validateSwimBrowserReport(text: string, paths: BrowserPaths, web
               ...(last.viewportOverflow ? { viewportOverflow: last.viewportOverflow } : {}),
               ...(last.swimSetupFailure ? { swimSetupFailure: last.swimSetupFailure } : {}),
               ...(cases === MODULAR_BROWSER_CASES ? { failurePhase: last.failurePhase } : {}),
-              ...(cases === MODULAR_BROWSER_CASES && index === 10 ? { historyDeleteFailure: last.historyDeleteFailure } : {}),
-              ...(cases === MODULAR_BROWSER_CASES && [7, 8, 10, 12, 13].includes(index) ? {
-                nativeUiFailure: last.nativeUiFailures[[7, 8, 10, 12, 13].indexOf(index)],
-              } : {}),
-              ...(cases === MODULAR_BROWSER_CASES && [2, 3, 7, 11, 12].includes(index) ? {
-                modularObservation: projectModularObservation(index, last.modularAnnotations),
+              ...(caseId === "m11" ? { historyDeleteFailure: last.historyDeleteFailure } : {}),
+              ...(nativeUiFailure ? { nativeUiFailure } : {}),
+              ...(Object.hasOwn(MODULAR_STAGE_CODES, caseId) ? {
+                modularObservation: projectModularObservation(caseId, last.modularAnnotations),
               } : {}),
             } : {}),
             alertObservations: cases === SWIM_BROWSER_CASES && last

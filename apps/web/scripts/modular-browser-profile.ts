@@ -27,6 +27,11 @@ export const MODULAR_BROWSER_CASES: readonly BrowserCase[] = Object.freeze([
   file: "e2e/program-builder-mobile.spec.ts", describe: "Modular program builder", title,
 })));
 
+/** Diagnostics follow the title's case id, so adding a case cannot move them. */
+export function modularCaseId(title: string) {
+  return /^(M\d+b?) /.exec(title)?.[1]!.toLowerCase() ?? "";
+}
+
 export function isModularBrowserProfile(env: Readonly<Record<string, string | undefined>>) {
   assert(env.SXC_ACCEPTANCE_PROFILE === undefined || ["swimming", "modular"].includes(env.SXC_ACCEPTANCE_PROFILE),
     "Unexpected acceptance profile");
