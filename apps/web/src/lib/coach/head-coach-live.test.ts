@@ -91,9 +91,11 @@ describe("live Head Coach provider boundary", () => {
 
   it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {
     const { deps, body, send } = fixture();
-    const pastRide = { date: "2026-08-15", sport: "bike", minutes: 205, metres: 69000 };
+    const pastRide = { date: "2026-08-15", sport: "bike", minutes: 205, metres: 69000, watch: { ascentM: 720, averageWatts: 160 } };
+    const pool = { date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5,
+      watch: { recordedSeconds: 2100, movingSeconds: 1725, poolLengthM: 25 } };
     const history = [
-      { date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5, refs: ["private-watch-ref"] },
+      { ...pool, refs: ["private-watch-ref"] },
       ...Array.from({ length: 16 }, (_, i) => ({ date: `2027-01-${10 + i}`, sport: "run", minutes: 25 })),
       ...example.history,
     ];
@@ -116,7 +118,8 @@ describe("live Head Coach provider boundary", () => {
     expect(send).toHaveBeenCalledOnce();
     const { input } = JSON.parse(send.mock.calls[0]![0].body);
     const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
-    expect(brief.last).toContainEqual({ date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5 });
+    expect(brief.last).toContainEqual(pool);
+    expect(brief.recent.find((w: { week: string }) => w.week === "2026-12-28").minutes.swim).toBe(35);
     expect(brief.recent.flatMap((w: { sessions: unknown[] }) => w.sessions)).toHaveLength(history.length);
     expect(brief.goals).toEqual(goals);
     expect(brief.pastEndurance).toEqual([pastRide]);

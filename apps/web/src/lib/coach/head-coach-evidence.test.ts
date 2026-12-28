@@ -374,11 +374,60 @@ describe("head coach live record", () => {
     expect(identity).toEqual(["PRIVATE NAME"]);
   });
 
+  it("distinguishes moving time, pool length and open water at the same swim distance and recorded time", async () => {
+    const swim = async (sport: string, movingDuration: number, poolLength: number) => {
+      const rows = record();
+      const summary = { movingDuration, poolLength, averageHR: 150, startLatitude: 60.1, locationName: "PRIVATE" };
+      Object.assign(rows.garmin_activities!.find(r => r.garmin_activity_id === 10)!, { sport, summary });
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const brief = context(athlete, start(athlete));
+      const result = brief.recent.flatMap(w => w.sessions).find(s => s.sport === "swim")!;
+      const captured = readEvidence(capture(rows)).history.find(s => s.sport === "swim");
+      expect(result).toEqual(captured);
+      expect(JSON.stringify(brief)).not.toMatch(/PRIVATE|averageHR|startLatitude/);
+      return result;
+    };
+    const a = await swim("lap_swimming", 1800, 2500);
+    const b = await swim("lap_swimming", 2100, 2500);
+    expect(a).not.toEqual(b);
+    expect(a).toMatchObject({ minutes: 40, metres: 1600, watch: { movingSeconds: 1800, poolLengthM: 25 } });
+    expect(b).toMatchObject({ minutes: 40, metres: 1600, watch: { movingSeconds: 2100, poolLengthM: 25 } });
+    expect(await swim("lap_swimming", 1800, 5000)).toMatchObject({ watch: { poolLengthM: 50 } });
+    const open = await swim("open_water_swimming", 3000, 2500);
+    expect(open).toMatchObject({ watch: { openWater: true } });
+    expect(open).not.toHaveProperty("watch.movingSeconds");
+    expect(open).not.toHaveProperty("watch.poolLengthM");
+  });
+
+  it("keeps cycling watts and terrain for earlier comparisons when identical totals hide different rides", async () => {
+    const ride = async (summary: Row) => {
+      const rows = record();
+      rows.garmin_activities!.push(owned({ garmin_activity_id: 51, sport: "cycling", started_at: "2026-12-07T09:00:00Z",
+        duration_s: 3600, distance_m: 24000, summary }));
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).recent.flatMap(w => w.sessions).find(s => s.sport === "bike");
+    };
+    const low = await ride({ averagePower: 145, elevationGain: 0 });
+    const high = await ride({ avgPower: 195, elevationGain: 0 });
+    expect(low).not.toEqual(high);
+    expect(low).toMatchObject({ watch: { averageWatts: 145, ascentM: 0 } });
+    expect(high).toMatchObject({ watch: { averageWatts: 195, ascentM: 0 } });
+    expect(await ride({ elevationGain: 400, normPower: 200 })).toMatchObject({ watch: { ascentM: 400 } });
+    expect(await ride({ avgPower: -5, elevationGain: -1, movingDuration: 0 })).not.toHaveProperty("watch");
+  });
+
   it("asks for no wellness, heart rate, titles or earlier coach output", async () => {
     const { asked, record: result } = read(record());
     await result;
     expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
-    expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->directWorkoutRpe)/);
+    expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->)/);
+    const watch = asked.filter(q => q.table === "garmin_activities");
+    expect(watch.length).toBeGreaterThan(0);
+    for (const { columns } of watch) {
+      expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
+        "directWorkoutRpe:summary->directWorkoutRpe", "movingDuration:summary->movingDuration", "poolLength:summary->poolLength",
+        "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower"]));
+    }
   });
 
   it("DC-K4: preserves timed holds and measured station distance, never a distance copied from the prescription", async () => {

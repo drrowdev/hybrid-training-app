@@ -98,7 +98,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
       effort: actual?.effort ?? entry?.effort ?? null,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
-      sets: actual?.sets ?? entry?.sets, metres: actual?.metres,
+      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch,
     };
   });
   return {
@@ -132,8 +132,8 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort }: TrainingEntry) {
-  return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) };
+function summary({ date, sport, minutes, metres, effort, watch }: TrainingEntry) {
+  return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }), ...(watch && { watch }) };
 }
 
 /** Keep older experience separate from recent load, including a more recent season than a lifetime best. */
@@ -204,7 +204,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
       week: w.week,
       outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
-        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, metres: s.metres,
+        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, metres: s.metres, watch: s.watch,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),

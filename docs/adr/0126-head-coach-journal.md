@@ -174,3 +174,15 @@ app. It holds what was typed, checked steps and the time a rest ends. It
 becomes a result only on Save, with entered actual minutes and only the
 logged sets; missing weight and effort stay unknown. A tab whose copy is
 out of date cannot write. This adds no signed-in workout logging.
+
+## Comparing endurance sessions
+
+The watch projection selects moving duration, pool length, elevation
+gain and average power individually, alongside the existing effort
+rating. Keep moving time separate from recorded time; only the latter
+counts towards weekly time. Compare pool swims by course length and
+keep open water separate. A ride can include measured average watts,
+not normalized power in their place. An absent measurement is unknown.
+The brief carries these facts with the session in recent weeks,
+matched outcomes and older endurance examples, without a route or
+heart-rate fields.

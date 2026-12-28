@@ -170,7 +170,7 @@ export function asClient(database: postgres.Sql, userId: string | null, options:
         const selected = columns
           .replace("*, movement:movements(slug, display_name)", "base.*, (SELECT jsonb_build_object('slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
           .replace("movement:movements(id, slug, display_name)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
-          .replace("directWorkoutRpe:summary->directWorkoutRpe", "summary->'directWorkoutRpe' AS \"directWorkoutRpe\"");
+          .replace(/\b([a-zA-Z]+):summary->\1\b/g, `summary->'$1' AS "$1"`);
         query = `SELECT ${selected} FROM public.${table}${movementJoin ? " base" : ""}${filter}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}${limit}${offset}`;
       }
       const { rows, error } = await run(query, params);

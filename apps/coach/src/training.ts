@@ -16,6 +16,11 @@ export const recordedSet = set.partial({ reps: true }).extend({
 export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
+  watch: z.strictObject({
+    recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
+    poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
+    averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
+  }).optional(),
   effort: z.number().optional(), sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });

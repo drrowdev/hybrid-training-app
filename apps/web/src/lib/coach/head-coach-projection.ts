@@ -15,7 +15,7 @@ import {
 } from "./intake";
 import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { fusedSessionsWithSources } from "./load-fusion";
-import { statedPoolFromIntake } from "./swim-facts";
+import { movingSecondsOf, poolLengthM, statedPoolFromIntake } from "./swim-facts";
 import { swimPlanWeek } from "./swim-plan";
 import { effectivePool, kitWords, levelWords, statedPoolFromProfile, strokesWords } from "./swim-profile-facts";
 import { watchSessionIdOf } from "./workout-id";
@@ -223,6 +223,25 @@ function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row
   };
 }
 
+function watchConditions(activity: Row, sport: string) {
+  if (!["run", "bike", "swim", "row", "walk"].includes(sport)) return;
+  const summary = isRow(activity.summary) ? activity.summary : {};
+  const recordedSeconds = positive(activity.duration_s);
+  const movingSeconds = recordedSeconds && movingSecondsOf(summary, recordedSeconds);
+  const openWater = sport === "swim" && /open/i.test(text(activity.sport));
+  const pool = sport === "swim" && !openWater ? poolLengthM(summary) : null;
+  const watts = sport === "bike" ? positive(summary.avgPower) ?? positive(summary.averagePower) : null;
+  const gain = summary.elevationGain;
+  const watch = {
+    ...(movingSeconds && recordedSeconds && { recordedSeconds, movingSeconds }),
+    ...(openWater && { openWater: true as const }),
+    ...(pool && { poolLengthM: pool }),
+    ...(watts && { averageWatts: watts }),
+    ...(["run", "bike", "walk"].includes(sport) && typeof gain === "number" && Number.isFinite(gain) && gain >= 0 && { ascentM: gain }),
+  };
+  return Object.keys(watch).length ? watch : undefined;
+}
+
 function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, reference?: (key: string) => string): HeadCoachEvidence["history"] {
   const exerciseNames = new Map(tables.movements!.map((row) => [text(row.slug), text(row.display_name)]));
   const rules = watchRulesFromIntake(intake);
@@ -243,6 +262,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
       : undefined;
     const minutes = Math.round(source.minutes);
+    const watch = activity && watchConditions(activity, modality);
     const effort = statedEffort(source, marks)?.rpe;
     const refs = reference ? [
       ...(activity?.garmin_activity_id ? [reference(`watch:${activity.garmin_activity_id}`)] : []),
@@ -251,6 +271,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
     const start = text(activity?.started_at) || text(session?.performed_at);
     out.push({
       date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
+      ...(watch && { watch }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...(effort !== undefined ? { effort } : {}), ...(sets.length ? { sets } : {}),
     });

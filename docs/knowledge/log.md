@@ -7912,3 +7912,11 @@ ADR 0126, DC-K4. The local Coach simulator logs performed sets with reps,
 time or distance, has a manual rest timer and restores an unfinished
 workout after a reload. Targets are never prefilled as performed work.
 The signed-in Coach is unchanged.
+
+## [2026-12-28] fix | Distinguish different efforts at the same distance and duration
+
+ADR 0126, DC-P4. Synthetic swim sessions with different moving times
+and rides with different average power previously gave identical briefs.
+Keep those measurements and relevant course conditions without changing
+the weekly time calculation. Missing or inconsistent moving time is not
+a pace estimate.
