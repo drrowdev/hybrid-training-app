@@ -133,6 +133,30 @@ describe("evidence-backed revisions", () => {
     await expect(propose({ ...basis, scope: "season", milestones: { "2027-06-20": milestones["2027-06-20"] } })).rejects.toThrow();
     await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
   });
+
+  it("DC-K4: reconsiders an approved phase only when its example exceeds a changed standing time limit", async () => {
+    const state = walkthrough();
+    const request = { state, action: "next" as const, question: "Review my week", athlete: { ...example, weeklyLimit: 195 } };
+    const unchanged = await consult(request, async () => nextReply(20));
+    expect(unchanged.proposal?.phases).toEqual(state.accepted!.phases);
+    const tighter = { ...request, athlete: { ...request.athlete, weeklyLimit: 180 } };
+    await expect(consult(tighter, async () => nextReply(20))).rejects.toThrow();
+    const changed = { ...tighter, state: { ...state, reviewDue: true }, mode: "automatic" as const, action: "adjust" as const };
+    await expect(consult(changed, async () => ({
+      decision: "keep", message: "Keep the same weeks", proposal: null, followUp: null,
+    }))).rejects.toThrow();
+    const smaller = { ...sampleOutlook, sports: sampleOutlook.sports.filter(s => s.sport !== "bike") };
+    const revised = await consult(tighter, async () => ({
+      message: "Shorter build", proposal: { ...nextReply(20).proposal,
+        milestones: Object.fromEntries(Object.entries(milestones).map(([day, phase]) => [day, { ...phase, outlook: smaller }])) },
+    }));
+    const open = reload(respond(tighter.athlete, state, request.question, revised, "next"));
+    expect(open.pending?.phases[0]?.outlook).toEqual(smaller);
+    expect(decide(open, false).accepted).toEqual(state.accepted);
+    const after = { ...tighter, athlete: { ...tighter.athlete, live: true as const, asOf: "2027-03-08" } };
+    const expired = await consult(after, async () => nextReply(20));
+    expect(expired.proposal?.phases[0]?.through).toBe("2027-04-18");
+  });
   it("DC-K4: rebuilds an outdated season around an added event without changing the approved week", async () => {
     const state = walkthrough();
     const added = { title: "Pool meet", sport: "swim", date: "2027-05-09" };
@@ -559,6 +583,29 @@ describe("durable recall", () => {
   });
 
   describe("automatic review and follow-up", () => {
+    it("DC-K4: can remove remaining work after a logged overrun but cannot add another minute", async () => {
+      const state = { ...walkthrough(), reviewDue: true };
+      state.accepted!.phases[0]!.outlook = { ...sampleOutlook, sports: sampleOutlook.sports.filter(s => s.sport !== "bike") };
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10", weeklyLimit: 120,
+        history: [{ date: "2027-02-08", sport: "bike", minutes: 125 }] };
+      const request = { athlete, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
+      const response = (extra: boolean) => ({
+        decision: "revise", followUp: null, message: "No more sessions this week.",
+        proposal: { progression: "Hold", reassess: "Review next week", week: {
+          Thu: extra ? nextReply(1).proposal.week.Mon : [], Sat: [],
+        } },
+      });
+      const answer = await consult(request, async () => response(false));
+      const draft = reload(respond(athlete, state, "Review", answer, "adjust", undefined, "automatic"));
+      expect(draft.pending?.sessions.map(s => s.day)).toEqual(["Mon", "Tue"]);
+      expect(total(athlete, draft, draft.pending!).minutes).toBe(125);
+      expect(draft.accepted).toEqual(state.accepted);
+      expect(context(athlete, state).remainingMinutes).toBe(0);
+      await expect(consult(request, async () => response(true))).rejects.toThrow();
+      const booked = { ...athlete, bookings: [{ date: "2027-02-12", sport: "swim", title: "Swim", minutes: 30 }] };
+      await expect(consult({ ...request, athlete: booked }, async () => response(false))).rejects.toThrow();
+    });
+
     it("answers a discussion without switching into planning or discarding a separate next-week proposal", async () => {
       const base = walkthrough();
       const next = await consult({ athlete: example, state: base, action: "next", question: "Plan next week" }, async () => nextReply(35));

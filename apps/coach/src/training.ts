@@ -155,6 +155,8 @@ export function openTrainingFile(value: unknown) {
   if (delegated.some(sport => !athlete.external.some(p => p.sport === sport)))
     throw Error("The outside workouts don’t match this record.");
   state.delegated = delegated;
+  const conflict = seasonConflict(athlete, week, proposal.phases);
+  if (conflict) throw Error(conflict);
   state.pending = checkProposal(athlete, state, proposal);
   state.draft = { week, available: state.available, reason: message };
   state.messages.push({ role: "coach", text: message, week, action: "plan" });
@@ -236,6 +238,11 @@ export function optionsForDay(athlete: Evidence, state: Journal, day: Session["d
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
 }
 
+export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], results: Result[]) {
+  const logged = athlete.live ? observed : results;
+  return logged.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
+}
+
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
@@ -248,11 +255,24 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
       observed.some(r => r.date === when && r.sport === s.sport))) return sum;
     return sum + (completed(state, s)?.minutes ?? s.minutes);
   }, 0);
-  return { minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0), unknown: held.some(b => b.minutes === null) };
+  const logged = loggedMinutes(athlete, observed, state.results);
+  return {
+    minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0),
+    unknown: held.some(b => b.minutes === null),
+    logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
+  };
 }
 
-export function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]) {
+function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]) {
   return athlete.goals.some(g => g.date && g.date >= week && !phases.some(p => p.through === g.date));
+}
+
+export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"]) {
+  if (missingGoalDate(athlete, week, phases)) return "The season is missing a goal date.";
+  const limit = athlete.weeklyLimit;
+  if (limit !== null && phases.some(p => p.through >= week && p.outlook && outlookMinutes(p.outlook) > limit))
+    return `An example week exceeds your ${limit}-minute weekly limit.`;
+  return null;
 }
 
 /**
@@ -343,7 +363,8 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const next: Plan = { ...rest, sessions, ...(sessions.some(s => s.lifts) && { loading: position }) };
   const time = total(athlete, state, next);
   if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
-  if (athlete.weeklyLimit !== null && time.minutes > athlete.weeklyLimit)
+  // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
+  if (athlete.weeklyLimit !== null && time.minutes > athlete.weeklyLimit && (added.length || time.minutes > time.logged))
     throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
   return next;
 }

@@ -7844,3 +7844,14 @@ ADR 0126. A dated fitness target remains a milestone without becoming a
 race. An event between today and the requested week remains visible, and
 recent events carry the athlete's completion mark or an unknown outcome.
 Events are not counted as additional activity or evidence of recovery.
+
+## [2026-12-28] fix | Account for a weekly limit already exceeded
+
+DC-K4. Logged work is not a new prescription. Once the athlete has
+exceeded the stated time, the Coach can propose removing all remaining
+work. Recorded minutes and the overrun stay visible. Adding even one
+minute, hiding untimed work or ignoring a future booking is still refused.
+
+A change in the athlete's standing limit also prompts a new season proposal
+if a remaining example week no longer fits. Expired examples and temporary
+changes to available days do not trigger that revision.

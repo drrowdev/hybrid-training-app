@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, missingGoalDate, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, seasonConflict, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -53,7 +53,8 @@ export function context(athlete: Evidence, state: Journal, question = "") {
       ...b, day: days.find(d => sessionDate(state.week, d) === b.date),
     })),
     externallyProgrammed: outside(athlete, state), delegatedToCoach: state.delegated,
-    remainingMinutes: athlete.weeklyLimit === null || used.unknown ? null : athlete.weeklyLimit - used.minutes,
+    remainingMinutes: athlete.weeklyLimit === null || used.unknown ? null : Math.max(0, athlete.weeklyLimit - used.minutes),
+    ...(used.overrun && { alreadyLoggedMinutes: used.logged }),
     accepted: remaining(state.accepted), proposedNotAccepted: isNextDraft(state, athlete) ? state.pending : remaining(state.pending),
     proposalWeek: state.draft?.week,
     recorded: state.results, standingInstructions: state.reminders,
@@ -151,16 +152,15 @@ export async function consult(input: Request, model: Model) {
     const output = await model(`${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`, data, z.toJSONSchema(fields));
     return { ...fields.parse(output), proposal: null };
   }
-  const changedDates = carry.length > 0 && missingGoalDate(athlete, state.week, carry);
-  const format = proposalFormat(athlete, state, changedDates ? [] : carry);
+  const conflict = carry.length ? seasonConflict(athlete, state.week, carry) : null;
+  const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
   const canClarify = advancing && input.mode === "manual" && !input.state.question && !input.state.pending;
   const proposed = reviewing ? z.strictObject({
     decision: z.enum(["ask", "keep", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
   }).superRefine((value, ctx) => {
-    // Keeping an open draft is fine when the draft already has every date.
-    if (changedDates && value.decision === "keep" && (!state.pending || missingGoalDate(athlete, state.week, state.pending.phases)))
-      ctx.addIssue({ code: "custom", message: "The approved season omits a current goal date. Revise it or ask for clarification." });
+    if (conflict && value.decision === "keep" && (!state.pending || seasonConflict(athlete, state.week, state.pending.phases)))
+      ctx.addIssue({ code: "custom", message: `${conflict} Revise the season or ask for clarification.` });
     if ((value.decision === "ask") !== !!value.followUp)
       ctx.addIssue({ code: "custom", message: "Ask requires a direct follow-up; keep and revise do not." });
     if ((value.decision === "revise") !== !!value.proposal)
@@ -171,7 +171,7 @@ export async function consult(input: Request, model: Model) {
     : z.strictObject({ proposal: format, ...fields.shape });
   const schema = z.toJSONSchema(proposed, { io: "input" });
   const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
-  const horizon = changedDates ? `The approved phases omit a current goal date. Rebuild the season around the current goals, preserve unaffected work and explain what changes. ${season}`
+  const horizon = conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Follow approvedPhases unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite the relevant observed week-start dates, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
   const decision = reviewing ? "Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. Choose keep only if no change is needed; explain why without prescribing changes. Choose revise for any change, with the complete proposed week. Use null for unused fields."
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null." : "";

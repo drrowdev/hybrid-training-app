@@ -46,8 +46,11 @@ toward its end, separately from the actual workouts and the event itself.
 Per-sport frequency, minutes, longest outing and intensity share one
 weekly time budget. A checkpoint explains what to observe and when to
 change course. These are conditional estimates, never a second schedule.
-An approved phase carries through ordinary weekly updates. Earlier plans
-without these estimates still load and retain their original rationale.
+An approved phase carries through ordinary weekly updates. If a remaining
+phase exceeds a changed standing time limit or misses a current milestone,
+the next proposal must address that conflict. The prior approval stays in
+place until the athlete decides. Earlier plans without these estimates
+still load and retain their original rationale.
 
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the

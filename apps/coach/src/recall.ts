@@ -1,5 +1,5 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
-import { booked, days, historyWeeks, linkedWorkout, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
+import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -80,8 +80,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       .filter(g => g.date && g.date >= week.week && g.date <= addDaysISO(week.week, 6)),
     prescribedMinutes: prescribedMinutes(week.plan),
     untimed: observed.filter(s => s.minutes === null).length,
-    recordedMinutes: athlete.live ? observed.reduce((sum, s) => sum + (s.minutes ?? 0), 0)
-      : week.results.reduce((sum, r) => sum + r.minutes, 0),
+    recordedMinutes: loggedMinutes(athlete, observed, week.results),
     unreportedBookings: booked(athlete, week.week),
   };
 }
