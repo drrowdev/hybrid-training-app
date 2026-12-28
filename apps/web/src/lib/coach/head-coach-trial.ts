@@ -14,6 +14,11 @@ export function trialBinding(scope: string, revision: string, version: string) {
   return createHash("sha256").update(JSON.stringify([scope, revision, version])).digest("hex");
 }
 
+// A separate domain, so neither authorization can stand in for the other.
+export function comparisonBinding(scope: string, revision: string, version: string) {
+  return trialBinding(`comparison:${scope}`, revision, version);
+}
+
 export class TrialLimit extends Error {}
 
 const usage = z.object({

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook } from "../../../../../coach/src/sample";
-import { trialBinding } from "@/lib/coach/head-coach-trial";
+import { comparisonBinding, trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET, POST } from "./route";
 
 const owner = "11111111-1111-4111-8111-111111111111";
@@ -34,6 +34,7 @@ describe("Head Coach access", () => {
     vi.stubEnv("HEAD_COACH_ENABLED", "1");
     vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "0");
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", undefined);
+    vi.stubEnv("HEAD_COACH_COMPARISON_BINDING", undefined);
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", owner);
     mocks.user.mockResolvedValue({ data: { user: { id: owner } } });
     mocks.state.mockResolvedValue({ shared: true, intake: {} });
@@ -119,5 +120,18 @@ describe("Head Coach access", () => {
     expect((await post(trial)).status).toBe(409);
     expect(mocks.send).toHaveBeenCalledOnce();
     expect(mocks.keepCost).toHaveBeenCalledOnce();
+
+    mocks.read.mockResolvedValue({ athlete: { ...example, weeklyLimit: 2000 }, identity: [] });
+    const changed = await (await GET()).json();
+    const synced = await (await post({ version: changed.version, revision: changed.revision, command: { kind: "sync" } })).json();
+    const second = { version: synced.version, revision: synced.revision, command: { kind: "trial" } };
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", undefined);
+    vi.stubEnv("HEAD_COACH_COMPARISON_BINDING", comparisonBinding(scope, synced.revision, synced.version));
+    const compared = await post(second);
+    expect(compared.status).toBe(200);
+    expect(JSON.parse(compared.headers.get("X-Head-Coach-Trial")!)).toEqual({ attempts: 1, upperMicros: 9000 });
+    expect((await compared.json()).state.messages).toHaveLength(4);
+    expect((await post(second)).status).toBe(409);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
   });
 });

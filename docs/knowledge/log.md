@@ -7768,3 +7768,10 @@ and a conditional checkpoint. The Coach keeps the event separate from
 training minutes, checks the longest outing against frequency and time,
 and respects a stated weekly limit. Examples never create workouts.
 Existing approved phases remain readable without invented estimates.
+
+## [2026-12-28] decision | Allow one comparison of the first Head Coach proposal
+
+ADR 0126, DC-K4. A changed record superseded the first proposal. The owner
+authorized one second proposal on the same journal, under a separate
+binding, without the first advice as evidence. A journal is compared once,
+including when the attempt fails. No paid call has been made with it.

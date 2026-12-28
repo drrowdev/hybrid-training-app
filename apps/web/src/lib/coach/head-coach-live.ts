@@ -50,7 +50,8 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
 export function headCoachConfig(env: Record<string, string | undefined>, trial = false) {
   if (!env.COACH_MONTHLY_CAP_USD?.trim()) return null;
   if (trial) {
-    if (env.HEAD_COACH_AZURE_ENABLED !== "0" || !env.HEAD_COACH_TRIAL_BINDING) return null;
+    if (env.HEAD_COACH_AZURE_ENABLED !== "0" ||
+      !(env.HEAD_COACH_TRIAL_BINDING || env.HEAD_COACH_COMPARISON_BINDING)) return null;
   } else if (env.HEAD_COACH_AZURE_ENABLED !== "1") return null;
   try {
     const config = coachConfigForProposal(env);
