@@ -165,3 +165,12 @@ sync splits the sources, the note remains visible to the athlete for
 review, but is not presented as feedback on either result. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
+
+## Workout rehearsal in the local simulator
+
+The simulator keeps an unfinished workout beside the journal in browser
+storage, never inside it, so it is not sent to the model or the signed-in
+app. It holds what was typed, checked steps and the time a rest ends. It
+becomes a result only on Save, with entered actual minutes and only the
+logged sets; missing weight and effort stay unknown. A tab whose copy is
+out of date cannot write. This adds no signed-in workout logging.

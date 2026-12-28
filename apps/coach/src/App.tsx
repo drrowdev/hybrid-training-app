@@ -5,14 +5,17 @@ import { actions, answerAction, booked, canReportSkip, changePreferences, comple
   reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
+import { absenceText, fullDate, goalDates, limitText, setDetails, sportName, stamp } from "./record";
+import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
+import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
 import type { Command, Live } from "./live";
 import { example, walkthrough } from "./sample";
 import "./theme.css";
 import "./style.css";
 
-const saved = z.strictObject({ athlete: evidence, state: journal, sample: z.boolean() });
+// `workout` is the unsaved workout. It stays outside the journal, so no request carries it.
+const saved = z.strictObject({ athlete: evidence, state: journal, sample: z.boolean(), workout: workoutDraft.optional() });
 type Saved = z.infer<typeof saved>;
 const localKey = "head-coach.private.v1";
 type Connection = Live & { commit: (command: Command) => Promise<Live> };
@@ -36,14 +39,6 @@ function Availability({ available, change, disabled, elapsed = [] }: {
   return <div className="choices availability" role="group" aria-label="Available days">{days.map(day =>
     <button type="button" key={day} disabled={disabled || elapsed.includes(day)} aria-pressed={!elapsed.includes(day) && available.includes(day)}
       onClick={() => change(available.includes(day) ? available.filter(d => d !== day) : [...available, day])}>{day}</button>)}</div>;
-}
-
-function setDetails(set: NonNullable<Saved["athlete"]["history"][number]["sets"]>[number]) {
-  return [
-    set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
-    set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
-    set.rpe !== undefined && `RPE ${set.rpe}`,
-  ].filter(Boolean).join(" · ");
 }
 
 function Lifts({ lifts, prior }: { lifts: Session["lifts"]; prior?: { athlete: Saved["athlete"]; date: string } | undefined }) {
@@ -74,67 +69,44 @@ function WorkoutNote({ saved, busy, save }: { saved: string | undefined; busy: b
   </details>;
 }
 
-function Workout({ item, logged, save, discuss, busy, live, matched, date }: {
+function Workout({ item, logged, save, discuss, busy, live, matched, date, draft, begin, change, frozen }: {
   item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: Connection | undefined;
   date: string;
   matched: ReturnType<typeof linkedWorkout>;
+  draft: WorkoutDraft | undefined; begin: (skipping: boolean) => void; change: (draft: WorkoutDraft | undefined) => void; frozen: boolean;
 }) {
-  const [active, setActive] = useState(false);
-  const [done, setDone] = useState<number[]>([]);
-  const [skipping, setSkipping] = useState(false);
-  const [sets, setSets] = useState<Result["sets"]>([]);
+  const done = draft?.checked ?? [];
+  const logging = !!draft && !draft.skipping;
   const missed = live && skipped(live.state, item);
   return <article className="workout">
     <h1>{item.title}</h1>
     <div className="line">
       <div className="duration">{matched?.minutes === null ? <small>Time unknown</small> :
         <>{matched?.minutes ?? logged?.minutes ?? item.minutes}<small> min{item.title !== labels[item.sport] && ` · ${labels[item.sport]}`}</small></>}</div>
-      <span>{matched ? "Logged" : missed ? "Skipped" : logged ? (logged.minutes ? "Completed" : "Skipped") : active && !skipping ? `${done.length} of ${item.steps.length} steps` : "Planned"}</span>
+      <span>{matched ? "Logged" : missed ? "Skipped" : logged ? (logged.minutes ? "Completed" : "Skipped") : logging ? `${done.length} of ${item.steps.length} steps` : "Planned"}</span>
     </div>
     {matched && <strong>Planned workout · {time(item.minutes)}</strong>}
     <p>{item.purpose}</p>
     <div className="segments" aria-hidden="true">{item.steps.map((_, i) =>
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
-        data-done={logged ? logged.checked?.includes(i) : active && !skipping && done.includes(i)} />)}</div>
+        data-done={logged ? logged.checked?.includes(i) : logging && done.includes(i)} />)}</div>
     <Lifts lifts={item.lifts} prior={live && !matched && !missed ? { athlete: live.athlete, date } : undefined} />
     <ol className="steps">{item.steps.map((step, i) => <li key={i}>
-      {active && !skipping ? <label><input type="checkbox" checked={done.includes(i)}
-        onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(n => n !== i))} />{step}</label>
+      {logging ? <label><input type="checkbox" checked={done.includes(i)} disabled={frozen}
+        onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />{step}</label>
         : <><span>{String(i + 1).padStart(2, "0")}</span>{step}</>}
     </li>)}</ol>
     {live ? ((!matched && !missed) || discuss) && <div className="line">{!matched && !missed && <a href="/app/log">Log workout</a>}{discuss && <button onClick={discuss}>Discuss workout</button>}</div> : logged ? <>
-      {logged.effort && <p>Effort {logged.effort}/10</p>}
-      {logged.sets.map((s, i) => <div key={i}>{s.exercise} · {s.reps} reps{s.kg !== undefined && ` · ${s.kg} kg`}</div>)}
+      {logged.effort && <p>Workout effort {logged.effort}/10</p>}
+      {logged.sets.length > 0 && <ol className="logged" aria-label="Logged sets">{logged.sets.map((set, i) =>
+        <li key={i}><div><strong>{set.exercise}</strong><span>{setDetails(set)}</span></div></li>)}</ol>}
       {logged.feedback && <p>{logged.feedback}</p>}
       <button className="primary" onClick={discuss}>Review with Coach</button>
-    </> : active ? <form onSubmit={e => {
-      e.preventDefault();
-      const form = new FormData(e.currentTarget);
-      save({ session: item, minutes: skipping ? 0 : Number(form.get("minutes")), effort: Number(form.get("effort")) || null,
-        feedback: String(form.get("feedback")), sets: skipping ? [] : sets, checked: skipping ? [] : done });
-    }}>
-      {!skipping && <>
-        <div className="pair">
-          <label>Actual minutes<input name="minutes" type="number" min="1" required defaultValue={item.minutes} /></label>
-          <label>Effort (1–10)<input name="effort" type="number" min="1" max="10" placeholder="Optional" /></label>
-        </div>
-        {(item.sport === "strength" || item.sport === "hyrox") && <>
-          {sets.map((set, i) => <div className="set" key={i}>
-            <input aria-label={`Exercise ${i + 1}`} required pattern=".*\S.*" placeholder="Exercise" value={set.exercise} onChange={e => setSets(sets.map((s, j) => i === j ? { ...s, exercise: e.target.value } : s))} />
-            <input aria-label={`Reps ${i + 1}`} required type="number" min="1" placeholder="Reps" value={set.reps || ""} onChange={e => setSets(sets.map((s, j) => i === j ? { ...s, reps: Number(e.target.value) } : s))} />
-            <input aria-label={`Weight ${i + 1} in kg`} type="number" min="0" step="any" placeholder="kg" value={set.kg ?? ""} onChange={e => setSets(sets.map((s, j) => i === j ? { ...s, kg: e.target.value ? Number(e.target.value) : undefined } : s))} />
-            <button type="button" aria-label={`Remove set ${i + 1}`} onClick={() => setSets(sets.filter((_, j) => i !== j))}>×</button>
-          </div>)}
-          <button type="button" onClick={() => setSets([...sets, sets.at(-1) ?? { exercise: "", reps: 0 }])}>Add set</button>
-        </>}
-      </>}
-      <label>{skipping ? "Why did you skip it?" : "How did it feel?"}<textarea name="feedback" rows={2} maxLength={1200} placeholder="Optional" /></label>
-      <button disabled={busy} className="primary">{skipping ? "Save skipped workout" : "Save workout"}</button>
-      <button type="button" onClick={() => { setActive(false); setSkipping(false); }}>Cancel</button>
-    </form> : <>
-      <button className="primary" onClick={() => setActive(true)}>Start workout</button>
+    </> : draft ? <WorkoutForm draft={draft} change={change} save={save} busy={busy} frozen={frozen}
+      cancel={() => { if (!hasInput(draft) || confirm("Discard this unsaved workout?")) change(undefined); }} /> : <>
+      <button className="primary" disabled={frozen} onClick={() => begin(false)}>Start workout</button>
       <div className="line"><button onClick={discuss}>Discuss workout</button>
-        <button onClick={() => { setSkipping(true); setActive(true); }}>Skip workout</button></div>
+        <button disabled={frozen} onClick={() => begin(true)}>Skip workout</button></div>
     </>}
   </article>;
 }
@@ -166,7 +138,9 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
         e.target.value = "";
         try {
           const next = openTrainingFile(JSON.parse(await file.text()));
-          if ((!data.sample || state.messages.length || state.results.length) && !confirm("Replace the current local record, including your plan and logs?")) return;
+          if ((!data.sample || state.messages.length || state.results.length || data.workout) &&
+            !confirm(data.workout && hasInput(data.workout) ? "Replace the current local record, including your plan, logs and unsaved workout?"
+              : "Replace the current local record, including your plan and logs?")) return;
           change({ ...next, sample: false });
         } catch (e) {
           setError(e instanceof Error && !(e instanceof z.ZodError || e instanceof SyntaxError)
@@ -218,7 +192,9 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
       <label>Imported preferences<textarea rows={5} readOnly={!!athlete.live} value={preferences} onChange={e => setPreferences(e.target.value)} /></label></details>
     <details><summary>Recent training</summary>{athlete.history.slice(-20).reverse().map((s, i) =>
       <p key={i}>{stamp(s.date)} · {sportName(s.sport)} · {time(s.minutes)}{s.metres ? ` · ${s.metres} m` : ""}</p>)}</details>
-    {!athlete.live && <button onClick={() => { if (confirm("Clear this browser’s training record and return to the sample?")) change(demo()); }}>Reset to sample</button>}
+    {!athlete.live && <button onClick={() => { if (confirm(data.workout && hasInput(data.workout)
+      ? "Clear this browser’s training record, including your unsaved workout, and return to the sample?"
+      : "Clear this browser’s training record and return to the sample?")) change(demo()); }}>Reset to sample</button>}
   </dialog>;
 }
 
@@ -250,7 +226,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const { state, athlete, sample } = data;
   const memory = reminderLines(state);
   const [page, setPage] = useState<Page>("Today");
-  const [day, setDay] = useState<Session["day"]>(() => days.find(d => sessionDate(state.week, d) === live?.athlete.asOf) ?? "Mon");
+  const [day, setDay] = useState<Session["day"]>(() => initial.record.workout?.session.day ??
+    days.find(d => sessionDate(state.week, d) === live?.athlete.asOf) ?? "Mon");
   const [profile, setProfile] = useState(false);
   const [question, setQuestion] = useState("");
   const [answering, setAnswering] = useState(false);
@@ -280,6 +257,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const unlogged = current?.sessions.filter(s => !completed(state, s) && !skipped(state, s) && !linkedWorkout(athlete, state, state.week, s)).length ?? 0;
   const date = sessionDate(state.week, day);
   const previous = useRef(initial.source);
+  // The record as last written, for writes that resume after an await.
+  const latest = useRef(initial.record);
+  const [stale, setStale] = useState(false);
+  const workout = data.workout;
   const liveWork = observations(athlete, state.week);
   const held = booked(athlete, state.week);
   const bookingTitle = (b: (typeof held)[number]) => live && b.sport === "swim" && b.id
@@ -294,14 +275,24 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   useEffect(() => {
     if (state.question && !busy) followUp.current?.scrollIntoView({ block: "nearest" });
   }, [state.question, busy]);
+  useEffect(() => {
+    if (live) return;
+    const changed = () => { if (localStorage.getItem(localKey) !== previous.current) setStale(true); };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [live]);
   function saveLocal(next: Journal, record: Saved = data) {
     try {
       if (live) throw Error("Save this change from your signed-in journal.");
-      if (previous.current !== localStorage.getItem(localKey)) throw Error("This record changed in another tab. Reload before saving.");
+      if (previous.current !== localStorage.getItem(localKey)) {
+        setStale(true);
+        throw Error("This record changed in another tab. Reload before saving.");
+      }
       const valid = saved.parse({ ...record, state: next });
       const serialized = JSON.stringify(valid);
       localStorage.setItem(localKey, serialized);
       previous.current = serialized;
+      latest.current = valid;
       setData(valid);
       setError("");
       return true;
@@ -309,6 +300,12 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       setError(e instanceof z.ZodError ? "Check the entered workout details." : e instanceof Error ? e.message : "Couldn’t save. Try again.");
       return false;
     }
+  }
+  const writeWorkout = (next: WorkoutDraft | undefined) => saveLocal(state, { ...data, workout: next });
+  function begin(item: Session, skipping: boolean) {
+    if (workout && hasInput(workout) &&
+      !confirm(`Discard your unsaved ${workout.session.title} workout from ${workout.session.day}?`)) return;
+    writeWorkout(startDraft(state.week, item, skipping));
   }
   async function change(command: Command, updated?: Saved) {
     if (busy) return;
@@ -339,7 +336,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   async function send(mode: ReviewMode = "manual", record = data) {
     const automatic = mode === "automatic";
     const line = automatic ? "Review the latest results." : mode === "answer" ? answer : question;
-    if (!canConsult || busy || !line.trim()) return;
+    if (!canConsult || busy || stale || !line.trim()) return;
     setBusy(true);
     setError("");
     try {
@@ -353,7 +350,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           body: JSON.stringify({ athlete: record.athlete, state: active, ...intent }), signal: AbortSignal.timeout(380_000) });
         const body = await response.json();
         if (!response.ok) throw Error(body.error || "The Coach couldn’t finish. Try again.");
-        if (!saveLocal(respond(record.athlete, active, line, reply.parse(body), target, selected, mode), record)) return;
+        const next = respond(record.athlete, active, line, reply.parse(body), target, selected, mode);
+        if (!saveLocal(next, { ...record, workout: latest.current.workout })) return;
       }
       if (!automatic) {
         if (mode === "answer") { setAnswer(""); setAnswering(false); }
@@ -365,7 +363,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   }
   function log(entry: Result) {
     const next = recordResult(state, entry);
-    if (saveLocal(next) && reviewReady(next)) void send("automatic", { ...data, state: next });
+    const record = { athlete, sample, state: next };
+    if (saveLocal(next, record) && reviewReady(next)) void send("automatic", record);
   }
   function answerPrompt() {
     setAnswering(true);
@@ -476,9 +475,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {!live && (!sample || state.messages.length > 0 || page === "Coach") &&
         <p className="trial">Simulation only. Don’t train from these recommendations.</p>}
       {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
-      {error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+      {stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
+        : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-      {canConsult && !busy && reviewReady(state) && <button onClick={() => void send("automatic")}>Review training</button>}
+      {canConsult && !busy && !workout && reviewReady(state) && <button onClick={() => void send("automatic")}>Review training</button>}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}
@@ -492,6 +492,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                 {(held.some(b => b.date === sessionDate(state.week, d)) || external.some(p => p.days.includes(d))) && <i />}</span>
             </button>)}</div>
           {review}
+          {workout && draftFits(workout, state) && workout.session.day !== day && <div className="follow-up">
+            <strong>Unsaved workout · {workout.session.title} · {workout.session.day}</strong>
+            <button onClick={() => setDay(workout.session.day)}>Resume</button>
+          </div>}
           {unmatched(state.week, current?.sessions ?? []).filter(w => w.date === date).map((w, i) =>
             <p key={i}>Logged · {sportName(w.sport)} · {time(w.minutes)}{w.time && ` · ${w.time}`}</p>)}
           {external.filter(p => p.days.includes(day)).map(p => <article key={p.sport} className="workout"><h2>{sportName(p.sport)}</h2><p>Planned elsewhere</p></article>)}
@@ -500,6 +504,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {current?.sessions.map(s =>
             <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={live} date={sessionDate(state.week, s.day)}
               save={log} matched={linkedWorkout(athlete, state, state.week, s)}
+              draft={draftFor(workout, state.week, s)} begin={skipping => begin(s, skipping)} change={writeWorkout} frozen={stale}
               discuss={canConsult ? () => ask("discuss", completed(state, s) || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`) : undefined} />{match(state.week, s)}</Activity>)}
           {current && !current.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&
             <article className="workout"><h1>{pastDay(athlete, state.week, day) ? "No log" : "Rest day"}</h1>
@@ -572,7 +577,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           <p className="focus">{plan.block}</p>{schedule(plan.sessions, true)}
           {draft && <><button className="primary" disabled={busy} onClick={async () => {
             if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
-            const next = await change({ kind: "decide", accept: true }, { ...data, state: decide(state, true, athlete) });
+            const accepted = decide(state, true, athlete);
+            const dropped = workout && !draftFits(workout, accepted);
+            if (dropped && hasInput(workout) && !confirm("Accepting this plan discards your unsaved workout. Continue?")) return;
+            const next = await change({ kind: "decide", accept: true }, { ...data, state: accepted, ...(dropped && { workout: undefined }) });
             if (next) { setDay(plan.sessions.find(s => !completed(next, s))?.day ?? "Mon"); setAvailable(next.available); setAction("discuss"); navigate("Today"); }
           }}>{live ? "Accept plan" : "Accept in simulation"}</button><button disabled={busy} onClick={() => void change({ kind: "decide", accept: false }, { ...data, state: decide(state, false, athlete) })}>Decline</button></>}
           {canConsult && <button disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
@@ -606,7 +614,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const { regularDays, available, reminders, delegated } = next.state;
       if (next.state === state) { setProfile(false); return; }
       const updated = await change({ kind: "preferences", available: regularDays ?? available, reminders, delegated }, next);
-      if (updated) { setProfile(false); setDay("Mon"); setAvailable(updated.available); setQuestion(""); setAnswer(""); setAnswering(false); setAction("discuss"); navigate(updated.pending ? "Training" : "Today"); }
+      if (updated) { setProfile(false); setDay(next.workout?.session.day ?? "Mon"); setAvailable(updated.available); setQuestion(""); setAnswer(""); setAnswering(false); setAction("discuss"); navigate(updated.pending ? "Training" : "Today"); }
     }} />}
   </>;
 }

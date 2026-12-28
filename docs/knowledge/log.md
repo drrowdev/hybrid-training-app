@@ -7905,3 +7905,10 @@ ADR 0126, DC-K4. The next review used to lose the block's end and
 evidence even while the season stayed intact. Read them from the
 accepted decision for planning and Training. An ordinary week is not a
 new block decision, and an expired block does not become active again.
+
+## [2026-12-28] feat | Rehearse strength and HYROX logging locally
+
+ADR 0126, DC-K4. The local Coach simulator logs performed sets with reps,
+time or distance, has a manual rest timer and restores an unfinished
+workout after a reload. Targets are never prefilled as performed work.
+The signed-in Coach is unchanged.
