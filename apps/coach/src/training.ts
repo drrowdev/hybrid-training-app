@@ -19,16 +19,20 @@ const history = z.object({
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
+export const historyWeeks = 12;
 export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
   goals: z.array(z.object({
     title: text, date: date.nullable(), sport: text,
-    startsOn: date.optional(), blockThrough: date.optional(),
+    startsOn: date.optional(), blockThrough: date.optional(), targetOnly: z.literal(true).optional(),
     course: z.object({
       distance: text, swimMetres: z.number().positive(), rideKm: z.number().positive(), runKm: z.number().positive(), from: text,
     }).optional(),
   })),
+  recentEvents: z.array(z.object({
+    title: text, date, sport: text, completion: z.enum(["unknown", "marked complete"]),
+  })).optional(),
   weeklyLimit: duration.nullable(),
   preferences: z.array(text),
   external: z.array(external),

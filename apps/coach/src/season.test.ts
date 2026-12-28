@@ -162,6 +162,22 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  it("separates an upcoming weekend event from the next week and never treats a fitness deadline as a race", () => {
+    const state = walkthrough();
+    const race = { sport: "bike", date: "2027-02-07", title: "Gravel event" };
+    const goal = { sport: "swim", date: race.date, title: "Swim steadily", targetOnly: true as const };
+    const athlete: Evidence = { ...example, goals: [race, goal, ...example.goals] };
+    const before = context(athlete, state);
+    expect(before.eventsBeforeWeek).toEqual([race]);
+    expect(before.goals).toEqual(example.goals);
+    const prior = { week: "2027-02-01", plan: state.accepted!, results: [] };
+    expect(context(athlete, { ...state, archive: [prior] }).previousWeek?.events).toEqual([race]);
+    const completed = { ...race, completion: "marked complete" as const };
+    const later = context({ ...example, asOf: state.week, recentEvents: [completed] }, { ...state, archive: [prior] });
+    expect(later.previousWeek?.events).toEqual([completed]);
+    expect(later.remainingMinutes).toBe(before.remainingMinutes);
+  });
+
   it("DC-K4: asks before prescribing after a break and carries temporary availability into the answer only", async () => {
     const state = walkthrough();
     const athlete: Evidence = { ...example, live: true, asOf: "2027-03-03" };

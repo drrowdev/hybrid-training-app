@@ -1,5 +1,5 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
-import { booked, days, linkedWorkout, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
+import { booked, days, historyWeeks, linkedWorkout, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -76,7 +76,8 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   return {
     week: week.week, block: week.plan.block, reassess: week.plan.reassess, sessions,
     observed,
-    events: athlete.goals.filter(g => g.date && g.date >= week.week && g.date <= addDaysISO(week.week, 6)),
+    events: [...athlete.goals.filter(g => !g.targetOnly), ...(athlete.recentEvents ?? [])]
+      .filter(g => g.date && g.date >= week.week && g.date <= addDaysISO(week.week, 6)),
     prescribedMinutes: prescribedMinutes(week.plan),
     untimed: observed.filter(s => s.minutes === null).length,
     recordedMinutes: athlete.live ? observed.reduce((sum, s) => sum + (s.minutes ?? 0), 0)
@@ -85,7 +86,6 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   };
 }
 
-const historyWeeks = 12;
 const recentSessions = 14;
 const comparisonsPerSport = 2;
 const pastSeasonWeeks = 52;

@@ -8,6 +8,7 @@ describe("training record wording", () => {
     expect(goalDates({ ...goal, startsOn: "2026-12-28", blockThrough: "2027-02-21" })).toBe("Fitness block 28 Dec 2026 – 21 Feb 2027");
     expect(goalDates({ ...goal, blockThrough: "2027-02-21" })).toBe("Fitness block to 21 Feb 2027");
     expect(goalDates({ ...goal, date: "2028-06-18" })).toBe("Event 18 Jun 2028");
+    expect(goalDates({ ...goal, date: "2028-06-18", targetOnly: true })).toBe("Target 18 Jun 2028");
     expect(goalDates({ ...goal, date: "2028-06-18", startsOn: "2027-01-04" })).toBe("From 4 Jan 2027 · Event 18 Jun 2028");
   });
 

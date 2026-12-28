@@ -79,8 +79,9 @@ so earlier journals read unchanged. Other work stays prescribed by effort.
 
 ## The training record view
 
-My record and the first-plan card label a goal's `blockThrough` as a fitness
-block and its `date` as an event; a goal with neither shows no date. My record
+My record and the first-plan card label `blockThrough` as a fitness block.
+A dated `targetOnly` goal is a fitness deadline, not an event. A goal
+without a date shows no date. My record
 lists the stated session limits and absences, and the maxes `loadableMaxes`
 returns, so it shows exactly the maxes that can be loaded. It reads only the
 evidence already in the record and edits nothing; the live view links to the
@@ -102,3 +103,9 @@ and local record update date, when known, are not proof of a recent test.
 For a new week the Coach can ask for missing information before proposing
 any workouts. A question can carry that week's availability until the
 athlete answers. It does not change the approved week or regular days.
+
+The brief distinguishes scheduled events before the requested week from
+recent events. A prior event in the training window is unconfirmed unless
+marked complete in the athlete's record. Neither a calendar entry nor a
+completion flag adds work to the log, establishes a result or indicates
+recovery. Fitness deadlines remain season milestones, never races.

@@ -7837,3 +7837,10 @@ targets and recent feedback from accepted adjustments. A break between
 prescribed lifting weeks requires an explicit choice of load instead of
 advancing on an old completion alone. The Coach may ask about intervening
 training without proposing a week or discarding one-off availability.
+
+## [2026-12-28] fix | Preserve event context across the week boundary
+
+ADR 0126. A dated fitness target remains a milestone without becoming a
+race. An event between today and the requested week remains visible, and
+recent events carry the athlete's completion mark or an unknown outcome.
+Events are not counted as additional activity or evidence of recovery.

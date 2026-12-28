@@ -276,6 +276,37 @@ describe("head coach live record", () => {
     expect(goals.flatMap(g => g.date ?? [])).toEqual(["2027-02-01"]);
   });
 
+  it("keeps recent race evidence apart from a deadline and never infers a finish from the calendar", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.goals = { events: [
+      reported({ name: "Winter ride", kind: "ride", date: "2027-01-09", distanceKm: 80 }),
+      reported({ name: "Base fitness", kind: "triathlon", date: "2027-01-08", goal: true }),
+      reported({ name: "Spring target", kind: "swim", date: "2027-03-01", goal: true }),
+    ] };
+    const ride = owned({ id: "ride", name: "Winter ride", event_date: "2027-01-09", modality: "bike",
+      completed: false, notes: "PRIVATE", result: { description: "PRIVATE" } });
+    rows.priority_events!.push(ride,
+      owned({ id: "old", name: "Earlier season", event_date: "2025-02-01", completed: true }),
+      owned({ id: "race", name: "Club race", event_date: "2027-01-10", modality: "row", completed: true }));
+    const brief = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete));
+    };
+    const before = await brief();
+    expect(before.goals).toContainEqual({ title: "Spring target", date: "2027-03-01", sport: "swim", targetOnly: true });
+    expect(before.recentEvents).toEqual([
+      { title: "Winter ride", date: "2027-01-09", sport: "bike", completion: "unknown" },
+      { title: "Club race", date: "2027-01-10", sport: "row", completion: "marked complete" },
+    ]);
+    ride.completed = true;
+    const after = await brief();
+    expect(after.recentEvents?.[0]?.completion).toBe("marked complete");
+    expect(after.goals).toEqual(before.goals);
+    expect(after.recent).toEqual(before.recent);
+    expect(JSON.stringify(after.recentEvents)).not.toContain("PRIVATE");
+  });
+
   it("distinguishes a max update from a test date and omits future or unrecognised provenance", async () => {
     const rows = record();
     Object.assign(rows.training_maxes![0]!, { source: "scheduled_progression", updated_at: "2027-01-08T23:00:00Z" });
