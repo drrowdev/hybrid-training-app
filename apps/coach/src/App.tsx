@@ -1,8 +1,8 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, missingGoalDate, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
-  reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
+  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
+  reviewAction, seasonConflict, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
@@ -242,7 +242,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const requestNext = resuming ? "Review my training since the last plan and plan the rest of this week."
     : "Review how this week went and plan next week. What should change and why?";
   const nextLabel = resuming ? "Plan this week" : "Plan next week";
-  const newMilestones = draft && current && missingGoalDate(athlete, preview.week, current.phases);
+  const conflict = current && seasonConflict(athlete, preview.week, current.phases);
   const prior = upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
   const unlogged = current?.sessions.filter(s => !completed(state, s)).length ?? 0;
@@ -494,7 +494,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </form>)}
       </section>}
       {page === "Training" && (plan ? <div className="spread training">
-        <section><div className="line"><h2>{draft ? `Proposed ${newMilestones ? "season" : plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
+        <section><div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
+          {summary?.overrun && <p role="status">You logged {summary.logged} min, above your {athlete.weeklyLimit} min weekly limit.</p>}
           {plan.revision && <section className="review-summary"><h3>Block through {stamp(plan.revision.blockThrough)}</h3>
             <p>{plan.revision.reason}</p><p>Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p>
             {draft && current && <details><summary>Compare with current plan</summary><p>{current.block}</p>
@@ -526,7 +527,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {review.unreportedBookings.map((b, i) => <p key={i}>{stamp(b.date)} · {b.title} · Unreported</p>)}</details>;
           })}</>}
         </section>
-        <section><h2>Season</h2>{plan.phases.map((phase, i) => <article className="phase" key={i}>
+        <section><h2>Season</h2>{!draft && conflict && <p role="status">{conflict}</p>}{plan.phases.map((phase, i) => <article className="phase" key={i}>
           <span>Through {stamp(phase.through)} {phase.through.slice(0, 4)}</span><h3>{phase.focus}</h3>
           {phase.outlook ? <details className="outlook">
             <summary>Example week · {time(outlookMinutes(phase.outlook))}</summary>

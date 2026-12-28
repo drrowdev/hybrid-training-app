@@ -1,5 +1,5 @@
 import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, type SwimWorkout } from "@hta/domain";
-import type { Evidence } from "../../../../coach/src/training";
+import { historyWeeks, maxSource, type Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { swimProfileOfRow } from "../settings/swim-profile";
 import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
@@ -26,6 +26,7 @@ export type EvidenceTables = Record<string, Row[]>;
 export type HeadCoachEvidence = {
   asOf: string;
   goals: Evidence["goals"];
+  recentEvents?: Evidence["recentEvents"];
   weeklyLimit: number | null;
   preferences: string[];
   external: { sport: string; days: string[]; minutes: number | null }[];
@@ -35,7 +36,7 @@ export type HeadCoachEvidence = {
   limitations: string[];
   history: Evidence["history"];
   bookings: Evidence["bookings"];
-  maxes: { exercise: string; kg: number; loadable?: true }[];
+  maxes: Evidence["maxes"];
 };
 
 /** The message is a fixed code and never holds any of the athlete's data. */
@@ -62,25 +63,45 @@ const scrub = (value: string): string => value
   .replace(/\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b/g, "[removed]")
   .trim();
 
-function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): HeadCoachEvidence["goals"] {
+function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): Pick<HeadCoachEvidence, "goals" | "recentEvents"> {
   const sportOf = (kind: string) => (kind === "ride" ? "bike" : kind);
+  const key = (date: string, name: string) => `${date}|${name.toLowerCase()}`;
   const events = eventsFromIntake(intake);
-  const goals: HeadCoachEvidence["goals"] = events.filter(event => relevantFrom(event, asOf)).map(event => {
+  const since = addDaysToYmd(mondayOfYmd(asOf), -historyWeeks * 7);
+  const recent = new Map<string, NonNullable<Evidence["recentEvents"]>[number]>();
+  for (const row of tables.priority_events!) {
+    const name = text(row.name);
+    const date = text(row.event_date).slice(0, 10);
+    if (!name || date < since || date > asOf || (date === asOf && row.completed !== true)) continue;
+    const id = key(date, name);
+    if (recent.get(id)?.completion === "marked complete") continue;
+    recent.set(id, { title: scrub(name), date, sport: sportOf(text(row.modality) || "general"),
+      completion: row.completed === true ? "marked complete" : "unknown" });
+  }
+  for (const event of events) {
+    const name = eventName(event);
+    const id = key(event.date, name);
+    if (event.goal || event.date < since || event.date >= asOf || recent.has(id)) continue;
+    recent.set(id, { title: scrub(name), date: event.date, sport: sportOf(event.kind), completion: "unknown" });
+  }
+  const goals: HeadCoachEvidence["goals"] = events.filter(event => relevantFrom(event, asOf) &&
+    (event.goal || !recent.has(key(event.date, eventName(event))))).map(event => {
     const { startsOn, course } = eventBrief(event);
     const ongoing = isOngoingGoal(event);
     return {
       title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
       date: ongoing ? null : event.date, sport: sportOf(event.kind),
       ...(ongoing && { blockThrough: event.date }),
+      ...(event.goal && !ongoing && { targetOnly: true as const }),
       ...(startsOn && { startsOn }),
       ...(course && course !== "not known" && { course }),
     };
   });
-  const seen = new Set(events.map(event => `${event.date}|${eventName(event).toLowerCase()}`));
+  const seen = new Set(events.map(event => key(event.date, eventName(event))));
   for (const row of tables.priority_events!) {
     const name = text(row.name);
     const date = text(row.event_date).slice(0, 10);
-    if (!name || row.completed === true || date < asOf || seen.has(`${date}|${name.toLowerCase()}`)) continue;
+    if (!name || row.completed === true || date < asOf || seen.has(key(date, name)) || recent.has(key(date, name))) continue;
     goals.push({ title: scrub(name), date, sport: sportOf(text(row.modality) || "general") });
   }
   const freeText = isRow(intake.goals) ? intake.goals : {};
@@ -90,7 +111,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): HeadCoachEv
   for (const value of current ? [freeText.main, ...list(freeText.alsoWants)] : []) {
     if (text(value)) goals.push({ title: scrub(text(value)), date: null, sport: "general" });
   }
-  return goals;
+  return { goals, ...(recent.size && { recentEvents: [...recent.values()].sort((a, b) => a.date.localeCompare(b.date)) }) };
 }
 
 function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
@@ -260,7 +281,8 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
 /** The evidence of one athlete's records, from a capture or a live read. `tables.profiles` holds their one profile. */
 export function projectEvidence(capturedAt: string, intake: Row, tables: EvidenceTables, reference?: (key: string) => string): HeadCoachEvidence {
   const profile = tables.profiles![0]!;
-  const asOf = localDate(capturedAt, profileTimeZone({ profile }));
+  const timeZone = profileTimeZone({ profile });
+  const asOf = localDate(capturedAt, timeZone);
   const availability = isRow(intake.availability) && intake.availability.provenance === "reported";
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   const movements = new Map(tables.movements!.map((row) => [row.id, text(row.display_name) || text(row.slug)]));
@@ -270,7 +292,7 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
   const raw = recordOf(profile, tables, capturedAt);
   return {
     asOf,
-    goals: goalsOf(intake, tables, asOf),
+    ...goalsOf(intake, tables, asOf),
     weeklyLimit: availability ? maxWeeklyMinutesFromIntake(intake) ?? null : null,
     external: externalProgramsFromIntake(intake).map(p => ({ sport: p.modality, days: p.days ?? [], minutes: p.minutesPerWeek ?? null })),
     limits: sessionLimitsFromIntake(intake, asOf),
@@ -282,8 +304,12 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
     bookings: bookingsOf(intake, raw, tables, asOf, !!reference),
     maxes: tables.training_maxes!.flatMap((row) => {
       const kg = positive(row.one_rm_kg);
+      const source = maxSource.safeParse(row.source);
+      const updated = text(row.updated_at);
       return kg === null ? [] : [{
         exercise: scrub(movements.get(row.movement_id)!), kg,
+        ...(source.success && { source: source.data }),
+        ...(Date.parse(updated) <= Date.parse(capturedAt) && { updatedOn: localDate(updated, timeZone) }),
         ...(loadable.has(row.movement_id) && kg <= 1000 && { loadable: true as const }),
       }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),

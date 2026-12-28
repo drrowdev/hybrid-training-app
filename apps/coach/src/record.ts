@@ -10,10 +10,10 @@ function period(from?: string, until?: string) {
   return from ? `From ${fullDate(from)}` : until ? `Until ${fullDate(until)}` : "";
 }
 
-/** `blockThrough` ends a fitness block; only `date` is an event. */
-export function goalDates({ date, startsOn, blockThrough }: Evidence["goals"][number]) {
+export function goalDates({ date, startsOn, blockThrough, targetOnly }: Evidence["goals"][number]) {
   if (blockThrough) return `Fitness block ${startsOn ? period(startsOn, blockThrough) : `to ${fullDate(blockThrough)}`}`;
-  return [period(startsOn), date ? `Event ${fullDate(date)}` : startsOn ? "" : "No date"].filter(Boolean).join(" · ");
+  const end = date ? `${targetOnly ? "Target" : "Event"} ${fullDate(date)}` : startsOn ? "" : "No date";
+  return [period(startsOn), end].filter(Boolean).join(" · ");
 }
 
 export const limitText = ({ modality, maxMinutes, days, from, until }: Evidence["limits"][number]) =>

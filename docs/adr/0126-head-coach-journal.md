@@ -46,8 +46,11 @@ toward its end, separately from the actual workouts and the event itself.
 Per-sport frequency, minutes, longest outing and intensity share one
 weekly time budget. A checkpoint explains what to observe and when to
 change course. These are conditional estimates, never a second schedule.
-An approved phase carries through ordinary weekly updates. Earlier plans
-without these estimates still load and retain their original rationale.
+An approved phase carries through ordinary weekly updates. If a remaining
+phase exceeds a changed standing time limit or misses a current milestone,
+the next proposal must address that conflict. The prior approval stays in
+place until the athlete decides. Earlier plans without these estimates
+still load and retain their original rationale.
 
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
@@ -79,9 +82,33 @@ so earlier journals read unchanged. Other work stays prescribed by effort.
 
 ## The training record view
 
-My record and the first-plan card label a goal's `blockThrough` as a fitness
-block and its `date` as an event; a goal with neither shows no date. My record
+My record and the first-plan card label `blockThrough` as a fitness block.
+A dated `targetOnly` goal is a fitness deadline, not an event. A goal
+without a date shows no date. My record
 lists the stated session limits and absences, and the maxes `loadableMaxes`
 returns, so it shows exactly the maxes that can be loaded. It reads only the
 evidence already in the record and edits nothing; the live view links to the
 training maxes settings.
+
+## Reviewing a return to training
+
+Older outcomes in the four-week review keep their prescribed purpose and
+steps. The last twelve planning notes within the training history window
+are historical context, not instructions. Only unambiguous requests tied
+to accepted decisions qualify; withdrawn replies stay out.
+
+When the last loading week was completed but the next prescription is
+not for the following week, its completion alone no longer selects the
+next dose. The Coach sees the calculated loads and must choose whether
+to continue the wave, repeat the previous week or propose a lighter week.
+A gap between prescriptions is not proof of inactivity. A max's source
+and local record update date, when known, are not proof of a recent test.
+For a new week the Coach can ask for missing information before proposing
+any workouts. A question can carry that week's availability until the
+athlete answers. It does not change the approved week or regular days.
+
+The brief distinguishes scheduled events before the requested week from
+recent events. A prior event in the training window is unconfirmed unless
+marked complete in the athlete's record. Neither a calendar entry nor a
+completion flag adds work to the log, establishes a result or indicates
+recovery. Fitness deadlines remain season milestones, never races.
