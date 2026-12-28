@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, linkedWorkout, nextWeek, observations, optionsForDay, outside, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -22,7 +22,8 @@ If a specific missing fact would change the decision, ask one short direct quest
 Return plain text in JSON. Keep medical concerns out of programming. Never prescribe through an active limitation.`;
 
 const season = `Propose one integrated season. Only a goal's date is an event. Respect startsOn and blockThrough as fitness block boundaries, not race dates. Do not restart an underway block.
-Use the phases to show how each sport's frequency, duration and intensity change. Give dated, conditional checkpoints for the biggest gaps between recent training and event demands, including what gives way within the weekly limit. Mark proposed targets as estimates, not readiness tests.
+For each phase give one estimated training week toward its end, excluding the event itself. Include each active sport once: sessions, total minutes including the longest outing, longestMinutes for that single outing and brief intensity guidance. Count fixed and outside training once. Respect weeklyLimit, not a quota. Omit paused sports; explain trade-offs in rationale. Never assign an integrated session to two sports.
+Make the checkpoint a measurable comparison and a decision: when to progress and what to hold or reduce otherwise. Bridge large gaps from recent loads to the event across the earlier phases, not only the final build. Include recovery and skill practice. Estimates are not readiness tests.
 Each dated milestone ends a phase. Use buildUp for any distinct earlier phases before that milestone, in order, with a through date, focus and rationale. Do not duplicate a milestone date. Explain what gives way, why and when to back off. Treat dates and deadlines separately from readiness.`;
 const planning = `In progression give the current block's length and how to progress in at most 320 characters. In reassess name a specific comparison and how the result changes the next decision.
 Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work.
@@ -59,14 +60,17 @@ const discussion = z.strictObject({ message: z.string().trim().min(1), followUp:
 
 function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]) {
   const dates = [...new Set(athlete.goals.flatMap(g => g.date && g.date >= state.week ? [g.date] : []))].sort();
-  const phase = plan.shape.phases.element;
+  const phase = plan.shape.phases.element.extend({
+    outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookMinutes(value) <= athlete.weeklyLimit,
+      { message: `Keep the combined training week within the stated ${athlete.weeklyLimit} minutes.` }),
+  });
   // Supply immutable calendar coordinates instead of asking a model to reconstruct them.
   const milestone = phase.omit({ through: true }).extend({ buildUp: z.array(phase) });
   const milestones = dates.length ? z.strictObject(Object.fromEntries(dates.map(d => [d, milestone])))
     .transform(entries => dates.flatMap(through => {
       const { buildUp, ...end } = entries[through]!;
       return [...buildUp, { ...end, through }];
-    })) : plan.shape.phases;
+    })) : z.array(phase).min(1);
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { example } from "../../../../../coach/src/sample";
+import { example, sampleOutlook } from "../../../../../coach/src/sample";
 import { comparisonBinding, trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET, POST } from "./route";
 
@@ -103,7 +103,7 @@ describe("Head Coach access", () => {
     expect((await post(trial)).status).toBe(503);
     expect(mocks.send).not.toHaveBeenCalled();
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", trialBinding(scope, revision, view.version));
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Goal", buildUp: [] }]] : []));
+    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]] : []));
     const week = Object.fromEntries(view.state.available.map((day: string) => [day, []]));
     const proposal = { milestones, progression: "Steady", reassess: "Review", week };
     mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
