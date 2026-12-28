@@ -88,6 +88,20 @@ describe("server-owned Head Coach commands", () => {
     expect(on("2027-02-09").state.pending).toBeNull();
   });
 
+  it("DC-K4: retires an expired empty draft and moves an unstarted journal to the current local week", async () => {
+    const { store, state } = fixture();
+    state.accepted = null;
+    state.pending!.sessions = [];
+    const later = liveRecord({ ...example, asOf: "2027-03-07" }, "fixture");
+    const next = snapshot(later, await store.read(), Date.now());
+    expect(next.sync).toBe(true);
+    expect(next.state.week).toBe("2027-03-01");
+    expect(next.state.pending).toBeNull();
+    expect(next.state.decisions).toMatchObject([{ week: state.week, outcome: "superseded" }]);
+    expect(next.state.archive).toEqual([]);
+    expect(next.state.reviewDue).toBeUndefined();
+  });
+
   it("releases failed review claims without losing logs, pending decisions or enabling a duplicate send", async () => {
     const { store, submit, state } = fixture();
     const attempt = submit({ kind: "consult", mode: "manual", action: "discuss", question: "Why?", available: state.available });

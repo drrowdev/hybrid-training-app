@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
+import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
   rememberMessage, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
@@ -65,6 +66,40 @@ describe("confirmed training", () => {
     expect(result.recordedMinutes).toBe(26);
     expect(result.sessions[0]?.status).toBe("unknown");
   });
+
+  it("distinguishes declining and improving matched sets despite identical minutes and a busy recent fortnight", async () => {
+    const weeks = ["2027-01-11", "2027-01-18", "2027-01-25", "2027-02-01"];
+    const input = async (loads: number[]) => {
+      const state = walkthrough();
+      const athlete: Evidence = { ...example, live: true, history: [] };
+      state.archive = weeks.map((week, i) => {
+        const id = `00000000-0000-4000-8000-00000000000${i}`;
+        const lifts = prescribeLifts([{ exercise: "Front squat", kg: 80, loadable: true }], ["Front squat"],
+          { week: i + 1, recovery: false });
+        const session = { ...state.accepted!.sessions[1]!, day: "Mon" as const, id, lifts };
+        state.links.push({ sessionId: id, refs: [`private-${i}`] });
+        athlete.history.push({ date: week, sport: "strength", minutes: 40, effort: 6, refs: [`private-${i}`],
+          sets: [{ exercise: "Front squat", kg: loads[i]!, reps: 5, rpe: 7 }] });
+        return { week, plan: { ...state.accepted!, sessions: [session] }, results: [] };
+      });
+      for (let i = 0; i < 14; i++) athlete.history.push({ date: `2027-02-0${Math.floor(i / 2) + 1}`,
+        sport: i % 2 ? "walk" : "bike", minutes: 20 });
+      let body = "";
+      await consult({ athlete, state: reload(state), action: "discuss", question: "What should change?" }, async (_, data) => {
+        body = data;
+        return { message: "Review only" };
+      });
+      expect(body).not.toContain("private-");
+      return body;
+    };
+    const rising = await input([35, 40, 45, 45]);
+    const falling = await input([55, 50, 45, 45]);
+    expect(falling).not.toBe(rising);
+    expect(JSON.parse(falling).trends[0].outcomes[0]).toMatchObject({
+      prescribedLifts: [{ exercise: "Front squat", kg: 60 }],
+      status: "linked", sets: [{ exercise: "Front squat", kg: 55, reps: 5, rpe: 7 }],
+    });
+  });
 });
 
 describe("evidence-backed revisions", () => {
@@ -127,6 +162,39 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  it("DC-K4: resumes after a gap without approving empty past weeks or inventing missed sessions", async () => {
+    const base = walkthrough();
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-03-03", history: [
+      ...example.history, { date: "2027-02-22", sport: "swim", minutes: 33 },
+      { date: "2027-03-02", sport: "bike", minutes: 36 },
+    ] };
+    const reply = await consult({ athlete, state: base, action: "next", mode: "manual", question: "Resume training" },
+      async (_, raw, schema) => {
+        const brief = JSON.parse(raw);
+        expect(brief.weekStartingMonday).toBe("2027-03-01");
+        expect(brief.previousWeek.week).toBe(base.week);
+        expect(brief.previousWeek.sessions.every((s: { status: string }) => s.status === "unknown")).toBe(true);
+        expect(brief.recent.at(-1).minutes).toEqual({ swim: 33 });
+        expect(brief.remainingMinutes).toBe(324);
+        expect(brief.availableDays).toEqual(["Thu", "Sat"]);
+        expect(JSON.stringify(schema)).not.toContain('"Mon"');
+        const plan = nextReply(25).proposal;
+        return { message: "Restart with a short run.", followUp: "Does Thursday work?",
+          proposal: { ...plan, week: { Thu: plan.week.Mon, Sat: [] } } };
+      });
+    const draft = reload(respond(athlete, base, "Resume training", reply, "next"));
+    expect(draft.draft?.week).toBe("2027-03-01");
+    expect(draft.accepted).toEqual(base.accepted);
+    expect(draft.archive).toHaveLength(0);
+    expect(planningState(draft, "adjust", undefined, athlete).week).toBe("2027-03-01");
+    expect(decide(draft, false, athlete).accepted).toEqual(base.accepted);
+    const resumed = decide(draft, true, athlete);
+    expect(resumed.week).toBe("2027-03-01");
+    expect(resumed.archive.map(w => w.week)).toEqual([base.week]);
+    expect(resumed.accepted?.sessions.map(s => s.day)).toEqual(["Thu"]);
+    expect(() => decide(draft, true, { ...athlete, asOf: "2027-03-08" })).toThrow();
+  });
+
   it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {
     const state = walkthrough();
     const first = state.accepted!.sessions[0]!;
@@ -180,6 +248,17 @@ describe("season continuity", () => {
     const next = decide(respond(athlete, state, "Review", proposal, "next"), true);
     expect(completed(next, next.accepted!.sessions[0]!)).toBeUndefined();
     expect(context(athlete, next).previousWeek).toEqual(ctx.previousWeek);
+  });
+
+  it("retains the reason for an earlier skipped workout and identifies which sport went unreported", () => {
+    const state = walkthrough();
+    const plan = state.accepted!;
+    const skipped = { session: plan.sessions[3]!, minutes: 0, effort: null, feedback: "Away on business", sets: [] };
+    state.archive = [{ week: "2027-01-25", plan, results: [skipped] }, { week: "2027-02-01", plan, results: [] }];
+    const first = context(example, reload(state)).trends[0]!;
+    expect(first.outcomes).toMatchObject([{ sport: "bike", status: "skipped", feedback: skipped.feedback }]);
+    expect(first.unreported).toBe(3);
+    expect(first.unreportedSessions.map(s => s.sport)).toEqual(["run", "strength", "run"]);
   });
 
   it("keeps one-off travel out of the usual schedule and excludes an unavailable day at generation", async () => {

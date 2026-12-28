@@ -31,7 +31,7 @@ export function LiveCoach() {
         const { state, athlete } = next;
         const action = reviewAction(state, athlete);
         const command: Command = next.canConsult && state.reviewDue && !state.question
-          ? { kind: "consult", mode: "automatic", action, available: planningState(state, action).available, question: "Review the latest results." }
+          ? { kind: "consult", mode: "automatic", action, available: planningState(state, action, undefined, athlete).available, question: "Review the latest results." }
           : { kind: "sync" };
         if (command.kind === "consult") setRecord({ ...next, reviewing: true });
         try {

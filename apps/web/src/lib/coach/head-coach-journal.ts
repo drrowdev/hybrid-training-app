@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, sessionDate, start,
+import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -40,15 +40,17 @@ export function journalStore(own: SupabaseClient, admin: () => SupabaseClient, u
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
   const current = saved?.definition;
   const draft = current?.state.draft;
-  const elapsed = current && draft && current.state.pending?.sessions.some(s => {
+  const monday = weekOf(record.athlete.asOf);
+  const unstarted = current && !current.state.accepted && current.state.week < monday;
+  const elapsed = current && draft && (draft.week < monday || current.state.pending?.sessions.some(s => {
     const date = sessionDate(draft.week, s.day);
     return date >= current.asOf && date < record.athlete.asOf;
-  });
-  const sync = !current || current.basis !== record.basis || !!elapsed;
+  }));
+  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted;
   const state = !current ? start(record.athlete) : sync
     ? refreshRecord(current.state, current.training !== record.training) : current.state;
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
-    state, sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
+    state: unstarted ? { ...state, week: monday } : state, sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
 
 type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
@@ -67,7 +69,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
     case "sync": return current.sync ? commit(state) : current;
     case "decide": {
       if (!state.pending) throw new JournalConflict();
-      return commit(decide(state, command.accept));
+      return commit(decide(state, command.accept, athlete));
     }
     case "remember": return commit(rememberMessage(state, command.index, command.keep));
     case "preferences": {
