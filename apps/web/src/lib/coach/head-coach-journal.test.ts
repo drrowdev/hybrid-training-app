@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { addDaysISO } from "../../../../../packages/domain/src/swimming";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import type { Command } from "../../../../coach/src/live";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
@@ -169,7 +168,7 @@ describe("server-owned Head Coach commands", () => {
     const request = await body({ kind: "trial" });
     await expect(handleJournal(store, on, request, model, deadline, undefined,
       comparisonBinding(on.scope, on.revision, request.version!))).rejects.toThrow(CoachingDisabled);
-    const late = liveRecord({ ...example, weeklyLimit: 2000, asOf: addDaysISO(state.week, 1) }, "fixture");
+    const late = liveRecord({ ...example, weeklyLimit: 2000, asOf: state.week }, "fixture");
     const stale = { ...await body({ kind: "trial" }), revision: late.revision };
     await expect(handleJournal(store, late, stale, model, deadline, undefined,
       comparisonBinding(late.scope, late.revision, stale.version!))).rejects.toThrow(CoachingDisabled);

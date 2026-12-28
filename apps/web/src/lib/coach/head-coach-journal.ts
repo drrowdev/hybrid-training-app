@@ -60,7 +60,7 @@ function comparable(state: Journal, asOf: string) {
   const [asked, advised] = state.messages;
   const [first] = state.decisions;
   const initial = (item?: { week?: string; action?: string }) => item?.week === state.week && item.action === "plan";
-  return state.week >= asOf && !state.accepted && !state.pending && !state.draft &&
+  return state.week > asOf && !state.accepted && !state.pending && !state.draft &&
     !state.results.length && !state.archive.length && !state.answers.length && !state.links.length &&
     state.messages.length === 2 && asked?.role === "athlete" && asked.text === trialQuestion && initial(asked) &&
     advised?.role === "coach" && initial(advised) &&
