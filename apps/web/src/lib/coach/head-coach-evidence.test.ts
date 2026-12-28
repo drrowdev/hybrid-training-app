@@ -305,6 +305,37 @@ describe("head coach live record", () => {
     expect(await onDay()).toMatchObject([{ sport: "strength", minutes: 31 }]);
   });
 
+  it("does not report a possible set average as the athlete's workout effort, even after watch pairing", async () => {
+    const rows = record();
+    rows.set_logs![0]!.rpe = 6;
+    rows.set_logs![1]!.rpe = 8;
+    const readLift = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const data = context(athlete, start(athlete));
+      return data.recent.flatMap(w => w.sessions).find(s => s.date === "2027-01-05");
+    };
+    expect(await readLift()).not.toHaveProperty("effort");
+    expect(await readLift()).toMatchObject({ unverifiedLogRpe: 7 });
+    const captured = readEvidence(capture(rows)).history.find(s => s.date === "2027-01-05");
+    expect(captured?.sets?.map(s => s.rpe)).toEqual([6, 8]);
+    expect(captured).not.toHaveProperty("effort");
+    const watch = owned({ garmin_activity_id: 89, started_at: "2027-01-05T10:02:00Z", sport: "strength_training", duration_s: 3600 });
+    rows.garmin_activities!.push(watch);
+    expect(await readLift()).not.toHaveProperty("effort");
+    watch.summary = { directWorkoutRpe: 50 };
+    expect(await readLift()).toMatchObject({ effort: 5 });
+  });
+
+  it("does not take a warm-up rating as a workout rating when the working sets have no effort", async () => {
+    const rows = tables();
+    rows.set_logs![2]!.rpe = 7;
+    const { athlete } = await read(rows).record;
+    const lift = athlete.history.find(s => s.sport === "strength");
+    expect(lift?.sets).toHaveLength(2);
+    expect(lift).not.toHaveProperty("effort");
+    expect(lift).toMatchObject({ unverifiedLogRpe: 7 });
+  });
+
   it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;

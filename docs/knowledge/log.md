@@ -7927,3 +7927,10 @@ ADR 0126, DC-K4. Completed off-plan circuits appeared as generic cardio
 and runs with stations as plain runs. The Head Coach now uses the saved
 format with the recorded block to offer a HYROX match. A paired watch
 activity counts once and an athlete's classification still wins.
+
+## [2026-12-28] fix | Separate workout effort from possible set averages
+
+ADR 0126, DC-A2. A disposable database rehearsal returned a whole-workout
+rating even though only one set was rated. Head Coach keeps the value
+separate when it could have been computed from sets, preserving individual
+set ratings and explicit workout ratings.

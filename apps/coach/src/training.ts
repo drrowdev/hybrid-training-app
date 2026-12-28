@@ -21,7 +21,8 @@ const history = z.object({
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
     averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
   }).optional(),
-  effort: z.number().optional(), sets: z.array(recordedSet).optional(),
+  effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
+  sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);

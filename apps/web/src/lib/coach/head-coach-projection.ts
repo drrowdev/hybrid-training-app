@@ -264,6 +264,10 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
   const marks = marksFromExport(raw);
   const timeZone = profileTimeZone(raw);
   const mixed = mixedSessions(tables);
+  // Completion can populate session_rpe from rated sets, including warm-ups (0148).
+  // There is no provenance flag, so never promote a possible aggregate to a workout rating.
+  const ratedSets = new Set(tables.set_logs!.filter(row => row.skipped !== true && row.rpe != null &&
+    positive(row.weight_kg) && positive(row.reps)).map(row => row.session_id));
   const out: HeadCoachEvidence["history"] = [];
   for (const source of fusedSessionsWithSources(raw, rules)) {
     const { day, activity, session } = source;
@@ -283,7 +287,9 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
       : undefined;
     const minutes = Math.round(source.minutes);
     const watch = activity && watchConditions(activity, modality);
-    const effort = statedEffort(source, marks)?.rpe;
+    const rating = statedEffort(source, marks);
+    const effort = rating?.source === "session" && session && ratedSets.has(session.id)
+      ? { unverifiedLogRpe: rating.rpe } : rating ? { effort: rating.rpe } : {};
     const refs = reference ? [
       ...(activity?.garmin_activity_id ? [reference(`watch:${activity.garmin_activity_id}`)] : []),
       ...(session?.id ? [reference(`log:${session.id}`)] : []),
@@ -293,7 +299,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
       date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
       ...(watch && { watch }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
-      ...(distance ? { metres: distance } : {}), ...(effort !== undefined ? { effort } : {}), ...(sets.length ? { sets } : {}),
+      ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
     });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));

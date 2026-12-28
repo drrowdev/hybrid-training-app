@@ -130,6 +130,26 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const afterCircuit = await load("2027-01-05");
     assert.deepEqual(afterCircuit.athlete.history.map(s => [s.sport, s.minutes]), [["run", 25], ["hyrox", 30]]);
     assert.equal(afterCircuit.athlete.history[1]?.sets, undefined);
+    const lift = randomUUID();
+    const [squat] = await sql`SELECT id FROM public.movements WHERE user_id IS NULL AND slug='back-squat-high-bar'`;
+    assert(squat);
+    await sql`INSERT INTO public.sessions(id,user_id,performed_at) VALUES (${lift},${owner},'2027-01-06T09:00:00Z')`;
+    const own = asClient(sql, owner);
+    const inserted = await own.rpc("insert_set_logs_with_bw_progress", {
+      p_set_logs: [6, 8].map(rpe => ({ session_id: lift, movement_id: squat.id, client_log_id: randomUUID(),
+        set_kind: "main", reps: 5, weight_kg: 80, rpe })),
+    });
+    assert.equal(inserted.error, null);
+    const finished = await own.rpc("complete_training_session_with_transition", {
+      p_session_id: lift, p_notes: null, p_completion_entry_id: randomUUID(),
+    });
+    assert.equal(finished.error, null);
+    const [result] = await sql`SELECT completed_at FROM public.sessions WHERE id=${lift}`;
+    const through = new Date(Math.max(Date.parse("2027-01-06"), Date.parse(String(result!.completed_at)) + 86400000));
+    const rated = (await load(through.toISOString().slice(0, 10))).athlete.history.find(s => s.sport === "strength");
+    assert.equal(rated?.unverifiedLogRpe, 7);
+    assert.equal(rated.effort, undefined);
+    assert.deepEqual(rated.sets?.map(s => s.rpe), [6, 8]);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);
     assert.equal((await sql`SELECT roadmap FROM public.coach_state WHERE user_id=${owner}`)[0]!.roadmap, null);
     await sql`DELETE FROM public.coach_state WHERE user_id=${owner}`;

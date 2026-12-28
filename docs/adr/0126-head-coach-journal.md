@@ -193,3 +193,12 @@ timed block together to recognise mixed work, never the workout title
 or prescribed station targets. A plain run or row stays separate.
 Watch classification rules still take precedence. One mixed workout
 does not establish how many reps or how much load the athlete performed.
+
+## Workout effort and set ratings
+
+The session completion function in migration 0148 can fill `session_rpe`
+with a load-weighted average of rated sets, including warm-ups. The stored
+value has no source flag. If those inputs are present, keep the fallback
+value as `unverifiedLogRpe` and leave workout effort unknown. A separate
+watch rating or athlete response still supplies workout effort. Individual
+working-set ratings remain attached to the sets.
