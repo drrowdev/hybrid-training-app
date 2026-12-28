@@ -48,6 +48,19 @@ export type SwimWorkoutView = {
   notes?: string;
 };
 
+/** Use the displayed prescription in its original units and order, not any recorded outcome or identifiers. */
+export function swimInstructions(workout: Pick<SwimWorkoutView, "course" | "total" | "date" | "steps">) {
+  return [
+    `${workout.date} · ${workout.total} · ${workout.course} pool`,
+    ...workout.steps.map(step => [
+      `${step.section}: ${step.title}`,
+      step.lengths !== undefined && `${step.lengths} lengths per repeat`,
+      [step.detail, step.effort, step.rest, step.pace].filter(Boolean).join(" · "),
+      step.guidance,
+    ].filter(Boolean).join("\n")),
+  ].join("\n\n");
+}
+
 export type SwimCompletion = {
   receiptId: string;
   workoutId: string;

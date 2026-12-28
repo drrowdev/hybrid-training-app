@@ -230,6 +230,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const previous = useRef(initial.source);
   const liveWork = observations(athlete, state.week);
   const held = booked(athlete, state.week);
+  const bookingTitle = (b: (typeof held)[number]) => live && b.sport === "swim" && b.id
+    ? <a href={`/app/swim/${b.id}`}>{b.title}</a> : b.title;
   const external = outside(athlete, state);
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
   const summary = plan && total(athlete, preview, plan);
@@ -372,12 +374,13 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const additional = unmatched(view.week, items).filter(w => w.date === sessionDate(view.week, d));
     const fixed = booked(athlete, view.week).filter(b => b.date === sessionDate(view.week, d));
     const elsewhere = external.filter(p => p.days.includes(d));
+    if (!details && !current && !additional.length && !fixed.length && !elsewhere.length) return null;
     return <section className="row" key={d}>
       <strong>{d}<small>{stamp(sessionDate(view.week, d))}</small></strong>
       <div>{!sessions.length && !additional.length && !fixed.length && !elsewhere.length && <span>Rest</span>}
         {additional.map((s, i) => <p key={i}>{sportName(s.sport)} · {time(s.minutes)} · Logged</p>)}
         {elsewhere.map(p => <p key={p.sport}>{sportName(p.sport)} · Planned elsewhere</p>)}
-        {fixed.map((b, i) => <p key={i}>{b.title} · {b.minutes ? `~${time(b.minutes)}` : time(null)} · Booked</p>)}
+        {fixed.map((b, i) => <p key={i}>{bookingTitle(b)} · {b.minutes ? `~${time(b.minutes)}` : time(null)} · Booked</p>)}
         {sessions.map((s, i) => {
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, view.week, s);
@@ -413,11 +416,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                 {(held.some(b => b.date === sessionDate(state.week, d)) || external.some(p => p.days.includes(d))) && <i />}</span>
             </button>)}</div>
           {review}
-          {!current && !draft && intro}
           {unmatched(state.week, current?.sessions ?? []).filter(w => w.date === date).map((w, i) =>
             <p key={i}>Logged · {sportName(w.sport)} · {time(w.minutes)}{w.time && ` · ${w.time}`}</p>)}
           {external.filter(p => p.days.includes(day)).map(p => <article key={p.sport} className="workout"><h2>{sportName(p.sport)}</h2><p>Planned elsewhere</p></article>)}
-          {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h1>{b.title}</h1><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
+          {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h2>{bookingTitle(b)}</h2><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
+          {!current && !draft && intro}
           {current?.sessions.map(s =>
             <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={!!live}
               save={log} matched={linkedWorkout(athlete, state, state.week, s)}
@@ -427,7 +430,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {canConsult && current && !draft && !unlogged && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
         </section>
         <aside><div className="line"><h2>This week</h2><button onClick={() => navigate("Training")}>View plan</button></div>
-          {current ? schedule(current.sessions, false) : <p>No approved workouts.</p>}
+          {current || held.length ? schedule(current?.sessions ?? [], false) : <p>No approved workouts.</p>}
           {current && <p className="focus">{current.block}</p>}
         </aside>
       </div></Activity>

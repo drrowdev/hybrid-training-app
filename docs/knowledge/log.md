@@ -7797,3 +7797,11 @@ because it falls before the season ends. The Coach must propose the
 remaining season with that date included or ask for clarification. The
 athlete still decides. Older relevant answers retain the original question
 and week, including short replies given during planning.
+
+## [2026-12-28] decision | Open a booked swim and copy its instructions
+
+DC-SW1, DC-SW3, DC-SW5, ADR 0090. The signed-in Head Coach links to the
+scheduled workout without including its ID in the model request or an
+offline capture. Copying uses the poolside view's units, rounds, guidance,
+rest and send-offs. Manual entry is distinct from a Garmin Training API
+grant or device delivery. See [pool swimming](pool-swimming.md#future-garmin-delivery-access).

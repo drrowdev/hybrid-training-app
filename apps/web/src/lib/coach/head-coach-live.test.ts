@@ -126,11 +126,16 @@ describe("live Head Coach provider boundary", () => {
 
   it("sends server training only, scrubs identity and records the cost once", async () => {
     const { deps, body, send, keepCost } = fixture();
-    expect(await liveConsult(deps, body)).toMatchObject({ reply: { proposal: null } });
+    const id = "00000000-0000-4000-8000-000000000021";
+    const booking = { date: body.state.week, sport: "swim", title: "Pool swim", minutes: 30 };
+    const record = liveRecord({ ...example, bookings: [{ ...booking, id }] }, "synthetic");
+    expect(await liveConsult({ ...deps, record }, { ...body, revision: record.revision })).toMatchObject({ reply: { proposal: null } });
     expect(send).toHaveBeenCalledTimes(1);
     const request = JSON.parse(send.mock.calls[0]![0].body);
     expect(request).toMatchObject({ store: false, model: "gpt-6-2-sol" });
     expect(request.input).toContain("Spring 10 km");
+    expect(request.input).toContain(booking.title);
+    expect(request.input).not.toContain(id);
     expect(request.input).not.toContain("confirm_limitations");
     expect(request.input).not.toMatch(/Synthetic Name|example@example\.com|unused-test-only/);
     expect(keepCost).toHaveBeenCalledTimes(1);

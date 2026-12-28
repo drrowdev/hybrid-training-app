@@ -36,7 +36,7 @@ function tables(): Record<string, Row[]> {
     priority_events: [],
     swim_plans: [owned({ id: "plan", status: "active", started_on: "2027-01-01", ends_on: "2027-03-01" })],
     swim_workouts: [
-      owned({ id: "w1", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-12", definition: { title: "PRIVATE SETS" } }),
+      owned({ id: "00000000-0000-4000-8000-000000000021", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-12", definition: { title: "PRIVATE SETS" } }),
       owned({ id: "w2", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-01" }),
     ],
     garmin_activities: [
@@ -318,7 +318,9 @@ describe("head coach live record", () => {
 
     expect(athlete.history.every(s => s.refs?.length && s.refs.every(ref => /^[a-f0-9]{64}$/.test(ref)))).toBe(true);
     expect(athlete.history.map(s => s.refs)).toEqual((await read(stored).record).athlete.history.map(s => s.refs));
-    expect({ ...athlete, history: athlete.history.map(s => {
+    expect(athlete.bookings[0]?.id).toBe(rows.swim_workouts![0]!.id);
+    expect(captured.bookings[0]).not.toHaveProperty("id");
+    expect({ ...athlete, bookings: athlete.bookings.map(({ date, sport, title, minutes }) => ({ date, sport, title, minutes })), history: athlete.history.map(s => {
       const row = { ...s };
       delete row.refs;
       delete row.time;

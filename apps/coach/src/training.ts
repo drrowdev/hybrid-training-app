@@ -35,7 +35,7 @@ export const evidence = z.strictObject({
   limits: z.array(z.object({ modality: text, maxMinutes: z.number().positive(), days: z.array(z.enum(days)).optional(), from: date.optional(), until: date.optional() })),
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
-  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable() })),
+  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional() })),
   maxes: z.array(z.object({ exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional() })),
   history: z.array(history),
 });
