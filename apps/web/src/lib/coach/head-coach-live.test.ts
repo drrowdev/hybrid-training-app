@@ -24,6 +24,23 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("allows both verified EU resource endpoints and binds the trial to the configured one", async () => {
+    const { deps } = fixture();
+    const service = "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1";
+    const env = { ...deps.env, COACH_AZURE_BASE_URL: `${service}/`, HEAD_COACH_AZURE_ENABLED: "0", HEAD_COACH_TRIAL_BINDING: "fixture" };
+    const config = headCoachConfig(env, true);
+    expect(config?.baseUrl).toBe(service);
+    expect(headCoachConfig({ ...env, COACH_AZURE_BASE_URL: service.replace("hta-coach-eu", "other") }, true)).toBeNull();
+    const send = vi.fn<Send>(async () => ({ status: 200, headers: {}, text: "{}" }));
+    const request = {
+      url: `${service}/responses`, headers: {}, timeoutMs: 1000,
+      body: JSON.stringify({ model: "gpt-6-2-sol", store: false, instructions: "Plan", input: "Week", max_output_tokens: 12000 }),
+    };
+    await trialMeter(config!, send).send(request);
+    await expect(trialMeter(config!, send).send({ ...request, url: `${deps.env.COACH_AZURE_BASE_URL}/responses` })).rejects.toThrow(TrialLimit);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("holds the full output and input byte bound for the correction against the same $0.50", async () => {
     const { deps } = fixture();
     const config = headCoachConfig(deps.env)!;

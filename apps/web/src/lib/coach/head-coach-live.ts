@@ -7,7 +7,7 @@ import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
-import { TrialLimit, trialMeter } from "./head-coach-trial";
+import { isHeadCoachTarget, TrialLimit, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { askUntil, type ProviderDeps } from "./provider";
@@ -54,7 +54,7 @@ export function headCoachConfig(env: Record<string, string | undefined>, trial =
   } else if (env.HEAD_COACH_AZURE_ENABLED !== "1") return null;
   try {
     const config = coachConfigForProposal(env);
-    if (config.deployment === "gpt-6-2-sol" && config.baseUrl === "https://hta-coach-eu.openai.azure.com/openai/v1") return config;
+    if (isHeadCoachTarget(config)) return config;
   } catch (error) {
     if (!(error instanceof CoachConfigError)) throw error;
   }
