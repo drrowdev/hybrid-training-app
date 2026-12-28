@@ -7,7 +7,7 @@ import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
 import { eventBrief, eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
 import { describeFocus, focusFromIntake } from "./focus";
-import { isLeftOut } from "./garmin-modality";
+import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
   commitmentListFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
@@ -242,15 +242,35 @@ function watchConditions(activity: Row, sport: string) {
   return Object.keys(watch).length ? watch : undefined;
 }
 
+/** Quick HYROX records one cardio block, not the individual stations. A format alone is not a result. */
+function mixedSessions(tables: EvidenceTables) {
+  const mixed = new Set<unknown>();
+  const formats = new Map(tables.sessions!.map(row => {
+    const meta = isRow(row.prescription) ? row.prescription.meta : undefined;
+    return [row.id, row.quickFormat ?? (isRow(meta) ? meta.hyroxQuickFormat : undefined)];
+  }));
+  for (const block of tables.cardio_logs!) {
+    if (!block.session_id || !positive(block.duration_sec)) continue;
+    const format = formats.get(block.session_id);
+    if ((format === "circuit" && block.modality === "other_cardio") || (format === "compromised" && block.modality === "run"))
+      mixed.add(block.session_id);
+  }
+  return mixed;
+}
+
 function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, reference?: (key: string) => string): HeadCoachEvidence["history"] {
   const exerciseNames = new Map(tables.movements!.map((row) => [text(row.slug), text(row.display_name)]));
   const rules = watchRulesFromIntake(intake);
   const marks = marksFromExport(raw);
   const timeZone = profileTimeZone(raw);
+  const mixed = mixedSessions(tables);
   const out: HeadCoachEvidence["history"] = [];
   for (const source of fusedSessionsWithSources(raw, rules)) {
-    const { day, modality, activity, session } = source;
+    const { day, activity, session } = source;
     if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
+    const modality = !session || !mixed.has(session.id) ? source.modality : activity
+      ? classifyActivity(text(activity.sport), text(activity.started_at), rules, timeZone, activity.garmin_activity_id, "hyrox")
+      : "hyrox";
     // A lift the watch filed under another sport still has its logged sets.
     const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" }, true)?.exercises ?? [] : []).flatMap(exercise =>
       exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => ({

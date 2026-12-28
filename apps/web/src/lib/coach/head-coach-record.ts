@@ -55,7 +55,7 @@ export async function readHeadCoachRecord(
   });
 
   const [sessions, activities, maxes, limitations, events, plans, observations] = await Promise.all([
-    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe")
+    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat")
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
     all("garmin_activities", ["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
       ...WATCH_FIELDS.map(key => `${key}:summary->${key}`)].join(", "), ["started_at", "garmin_activity_id"]),

@@ -7920,3 +7920,10 @@ and rides with different average power previously gave identical briefs.
 Keep those measurements and relevant course conditions without changing
 the weekly time calculation. Missing or inconsistent moving time is not
 a pace estimate.
+
+## [2026-12-28] fix | Match completed station workouts with the Head Coach plan
+
+ADR 0126, DC-K4. Completed off-plan circuits appeared as generic cardio
+and runs with stations as plain runs. The Head Coach now uses the saved
+format with the recorded block to offer a HYROX match. A paired watch
+activity counts once and an athlete's classification still wins.

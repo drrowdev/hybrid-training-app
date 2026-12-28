@@ -121,6 +121,15 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert.equal(review.sessions[0]?.feedback, note.feedback);
     assert.equal(review.recordedMinutes, 25);
     assert.equal(requests, 3);
+    const circuit = randomUUID();
+    await sql`INSERT INTO public.sessions(id,user_id,performed_at,completed_at,duration_min,prescription)
+      VALUES (${circuit},${owner},'2027-01-05T09:00:00Z','2027-01-05T09:30:00Z',30,
+        '{"items":[],"meta":{"hyroxQuickFormat":"circuit"}}'::jsonb)`;
+    await sql`INSERT INTO public.cardio_logs(session_id,block_index,modality,duration_sec)
+      VALUES (${circuit},0,'other_cardio',1800)`;
+    const afterCircuit = await load("2027-01-05");
+    assert.deepEqual(afterCircuit.athlete.history.map(s => [s.sport, s.minutes]), [["run", 25], ["hyrox", 30]]);
+    assert.equal(afterCircuit.athlete.history[1]?.sets, undefined);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);
     assert.equal((await sql`SELECT roadmap FROM public.coach_state WHERE user_id=${owner}`)[0]!.roadmap, null);
     await sql`DELETE FROM public.coach_state WHERE user_id=${owner}`;

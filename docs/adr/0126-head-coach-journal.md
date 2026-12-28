@@ -186,3 +186,10 @@ not normalized power in their place. An absent measurement is unknown.
 The brief carries these facts with the session in recent weeks,
 matched outcomes and older endurance examples, without a route or
 heart-rate fields.
+
+Completed Quick HYROX circuits and runs with stations have a single
+cardio log. The Head Coach reads the format tag and the corresponding
+timed block together to recognise mixed work, never the workout title
+or prescribed station targets. A plain run or row stays separate.
+Watch classification rules still take precedence. One mixed workout
+does not establish how many reps or how much load the athlete performed.
