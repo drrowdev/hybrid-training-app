@@ -14,6 +14,7 @@ type Definition = z.infer<typeof definition>;
 const row = z.strictObject({ version: z.uuid(), definition });
 type Row = z.infer<typeof row>;
 export class JournalConflict extends Error {}
+export class CoachingDisabled extends Error {}
 
 export function journalStore(own: SupabaseClient, admin: () => SupabaseClient, userId: string) {
   return {
@@ -46,7 +47,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   const state = !current ? start(record.athlete) : sync
     ? refreshRecord(current.state, current.training !== record.training) : current.state;
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
-    state, sync, reviewing: (current?.leaseUntil ?? 0) > now };
+    state, sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
 
 type Consult = (state: Journal, request: Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>) => Promise<Reply>;
@@ -74,6 +75,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
     }
     case "match": return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     case "consult": {
+      if (!current.canConsult) throw new CoachingDisabled();
       // Claim before inference. Concurrent devices cannot both pay for the same review.
       const claim = await store.replace(version, { ...content, leaseUntil: deadline });
       let next: Journal;

@@ -34,7 +34,7 @@ function Availability({ available, change, disabled }: {
 }
 
 function Workout({ item, logged, save, discuss, busy, live, matched }: {
-  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: () => void; busy: boolean; live: boolean; matched: boolean;
+  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: boolean; matched: boolean;
 }) {
   const [active, setActive] = useState(false);
   const [done, setDone] = useState<number[]>([]);
@@ -55,7 +55,7 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
         onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(n => n !== i))} />{step}</label>
         : <><span>{String(i + 1).padStart(2, "0")}</span>{step}</>}
     </li>)}</ol>
-    {live ? <div className="line">{!matched && <a href="/app/log">Log workout</a>}<button onClick={discuss}>Discuss workout</button></div> : logged ? <>
+    {live ? <div className="line">{!matched && <a href="/app/log">Log workout</a>}{discuss && <button onClick={discuss}>Discuss workout</button>}</div> : logged ? <>
       {logged.effort && <p>Effort {logged.effort}/10</p>}
       {logged.sets.map((s, i) => <div key={i}>{s.exercise} · {s.reps} reps{s.kg !== undefined && ` · ${s.kg} kg`}</div>)}
       {logged.feedback && <p>{logged.feedback}</p>}
@@ -92,7 +92,7 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
   </article>;
 }
 
-function Profile({ data, close, change }: { data: Saved; close: () => void; change: (data: Saved) => void }) {
+function Profile({ data, canConsult, close, change }: { data: Saved; canConsult: boolean; close: () => void; change: (data: Saved) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const { state } = data;
@@ -104,8 +104,9 @@ function Profile({ data, close, change }: { data: Saved; close: () => void; chan
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog ref={dialog} onCancel={close} aria-label="Training record">
     <div className="line"><h2>Training record</h2><button onClick={close}>Close</button></div>
-    <p>{athlete.live ? "Training record" : data.sample ? "Sample athlete" : "Imported snapshot"} · {athlete.asOf} · {athlete.history.length} sessions</p>
-    <p>{athlete.live ? "Azure reviews your training and messages." : "Stored in this browser. New messages go to the local model."}</p>
+    <p>{!athlete.live && (data.sample ? "Sample athlete · " : "Imported snapshot · ")}{athlete.history.length} sessions through {stamp(athlete.asOf)} {athlete.asOf.slice(0, 4)}</p>
+    <p>{!athlete.live ? "Stored in this browser. New messages go to the local model."
+      : canConsult ? "Azure reviews your training and messages." : "Coaching is off."}</p>
     {!athlete.live && <label>Import record or proposal
       <input type="file" accept=".json" onChange={async e => {
         const file = e.target.files?.[0];
@@ -128,7 +129,7 @@ function Profile({ data, close, change }: { data: Saved; close: () => void; chan
     {athlete.external.map((p, i) => <div key={p.sport}>
       <label className="check"><input type="checkbox" checked={delegated.includes(p.sport)}
         onChange={e => setDelegated(e.target.checked ? [...delegated, p.sport] : delegated.filter(s => s !== p.sport))} />
-        Let Coach plan {sportName(p.sport).toLowerCase()} workouts</label>
+        Let Coach plan: {sportName(p.sport)}</label>
       {!athlete.live && !delegated.includes(p.sport) && <label>{sportName(p.sport)} · {p.days.join(", ")} weekly minutes
         <input type="number" min="1" value={p.minutes ?? ""} onChange={e => setAthlete({ ...athlete,
           external: athlete.external.map((entry, n) => n === i ? { ...entry, minutes: Number(e.target.value) || null } : entry) })} /></label>}
@@ -194,6 +195,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [answer, setAnswer] = useState("");
   const [sending, setBusy] = useState(false);
   const busy = sending || !!live?.reviewing;
+  const canConsult = !live || live.canConsult;
   const [error, setError] = useState("");
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [available, setAvailable] = useState(state.available);
@@ -266,7 +268,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   async function send(mode: ReviewMode = "manual", record = data) {
     const automatic = mode === "automatic";
     const line = automatic ? "Review the latest results." : mode === "answer" ? answer : question;
-    if (busy || !line.trim()) return;
+    if (!canConsult || busy || !line.trim()) return;
     setBusy(true);
     setError("");
     try {
@@ -299,11 +301,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     navigate("Coach");
   }
   const intro = <section className="workout">
-    <h1>Plan your first week</h1>
-    <p>{athlete.history.length} recorded sessions through {athlete.asOf}</p>
+    <h1>{canConsult ? "Plan your first week" : "Training goals"}</h1>
+    <p>{athlete.history.length} recorded sessions through {stamp(athlete.asOf)} {athlete.asOf.slice(0, 4)}</p>
     {athlete.goals.map((g, i) => <div className="goal" key={i}><strong>{g.title}</strong><span>{g.date ? stamp(g.date) : "Ongoing"}</span></div>)}
     {needsTime ? <button className="primary" onClick={() => setProfile(true)}>Review training time</button>
-      : <button className="primary" onClick={() => ask("plan", requestPlan)}>Plan with Coach</button>}
+      : canConsult && <button className="primary" onClick={() => ask("plan", requestPlan)}>Plan with Coach</button>}
   </section>;
   const review = draft && <button className="primary review" onClick={() => navigate("Training")}>Review proposed plan</button>;
   function unmatched(week: string, items: Session[]) {
@@ -364,11 +366,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     <main>
       {!live && (!sample || state.messages.length > 0 || page === "Coach") &&
         <p className="trial">Simulation only. Don’t train from these recommendations.</p>}
-      {live && <p className="trial">Private preview</p>}
+      {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
-      {busy && page !== "Coach" && <p role="status">Reviewing training…</p>}
-      {!busy && state.reviewDue && !state.question && <button onClick={() => void send("automatic")}>Review training</button>}
-      {state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
+      {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
+      {canConsult && !busy && state.reviewDue && !state.question && <button onClick={() => void send("automatic")}>Review training</button>}
+      {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}
       <Activity mode={page === "Today" ? "visible" : "hidden"}><div className="spread">
@@ -389,10 +391,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {current?.sessions.map(s =>
             <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={!!live}
               save={log} matched={!!linkedWorkout(athlete, state, state.week, s)}
-              discuss={() => ask("discuss", completed(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`)} />{match(state.week, s)}</Activity>)}
+              discuss={canConsult ? () => ask("discuss", completed(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`) : undefined} />{match(state.week, s)}</Activity>)}
           {current && !current.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&
-            <article className="workout"><h1>Rest day</h1><button onClick={() => ask("adjust", "")}>Adjust the week</button></article>}
-          {current && !draft && !unlogged && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
+            <article className="workout"><h1>Rest day</h1>{canConsult && <button onClick={() => ask("adjust", "")}>Adjust the week</button>}</article>}
+          {canConsult && current && !draft && !unlogged && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
         </section>
         <aside><div className="line"><h2>This week</h2><button onClick={() => navigate("Training")}>View plan</button></div>
           {current ? schedule(current.sessions, false) : <p>No approved workouts.</p>}
@@ -400,9 +402,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </aside>
       </div></Activity>
       {page === "Coach" && <section className="narrow chat">
-        <div className="line"><h2>Coach</h2><span>{live ? "Azure" : "Local model"} · Week of {stamp(action === "next" || (action === "adjust" && upcoming) ? nextWeek(state) : state.week)}</span></div>
+        <div className="line"><h2>Coach</h2><span>{canConsult && (live ? "Azure · " : "Local model · ")}Week of {stamp(action === "next" || (action === "adjust" && upcoming) ? nextWeek(state) : state.week)}</span></div>
         <div className="messages" aria-live="polite">
-          {!state.messages.length && <><h1>What should we work on?</h1>
+          {!state.messages.length && !canConsult && <p>No messages yet.</p>}
+          {!state.messages.length && canConsult && <><h1>What should we work on?</h1>
             <button className="suggestion" onClick={() => ask("plan", requestPlan)}>Plan my season and first week</button>
             <button className="suggestion" onClick={() => ask("discuss", "What stands out in my recent training?")}>Review my training</button></>}
           {state.messages.map((m, i) => <div key={i} className="turn">
@@ -416,12 +419,12 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               }}>{state.reminders.includes(m.text) ? "Forget" : "Remember"}</button>
             </div>}
           </div>)}
-          {busy && <p role="status">Reviewing training…</p>}
-          {state.question && !answering && <div className="follow-up"><strong>{state.question.text}</strong>
+          {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
+          {canConsult && state.question && !answering && <div className="follow-up"><strong>{state.question.text}</strong>
             <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
           {review}<div ref={conversationEnd} />
         </div>
-        {answering && state.question ? <form className="composer" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
+        {canConsult && (answering && state.question ? <form className="composer" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
           <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswer(e.target.value)} /></label>
           <button className="primary" disabled={busy || !answer.trim()}>Send answer</button>
           <button type="button" disabled={busy} onClick={() => setAnswering(false)}>Later</button>
@@ -433,7 +436,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <Availability available={available} change={setAvailable} disabled={busy} /></>}
           <textarea aria-label="Message" rows={3} placeholder="Message your coach" disabled={busy} maxLength={1600} value={question} onChange={e => setQuestion(e.target.value)} />
           <button className="primary" disabled={busy || !question.trim()}>Send</button>
-        </form>}
+        </form>)}
       </section>}
       {page === "Training" && (plan ? <div className="spread training">
         <section><div className="line"><h2>{draft ? `Proposed ${plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
@@ -457,8 +460,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             const next = await change({ kind: "decide", accept: true }, { ...data, state: decide(state, true) });
             if (next) { setDay(plan.sessions.find(s => !completed(next, s))?.day ?? "Mon"); setAvailable(next.available); setAction("discuss"); navigate("Today"); }
           }}>{live ? "Accept plan" : "Accept in simulation"}</button><button disabled={busy} onClick={() => void change({ kind: "decide", accept: false }, { ...data, state: decide(state, false) })}>Decline</button></>}
-          <button disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>
-          {current && !draft && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
+          {canConsult && <button disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
+          {canConsult && current && !draft && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
           {state.archive.length > 0 && <><h3>Past weeks</h3>{state.archive.slice().reverse().map(w => {
             const review = weekReview(w, athlete, state);
             return <details key={w.week}><summary>{stamp(w.week)} {w.week.slice(0, 4)} · {time(review.recordedMinutes)} logged</summary>
@@ -474,7 +477,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </article>)}<h3>Next review</h3><p>{plan.reassess}</p></section>
       </div> : <div className="narrow">{intro}</div>)}
     </main>
-    {profile && <Profile key={live?.version} data={data} close={() => setProfile(false)} change={async next => {
+    {profile && <Profile key={live?.version} data={data} canConsult={canConsult} close={() => setProfile(false)} change={async next => {
       const { regularDays, available, reminders, delegated } = next.state;
       if (next.state === state) { setProfile(false); return; }
       const updated = await change({ kind: "preferences", available: regularDays ?? available, reminders, delegated }, next);

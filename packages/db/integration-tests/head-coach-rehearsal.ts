@@ -33,7 +33,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
       const state = await coachStore(own, owner).state();
       assert(state?.shared);
       const { athlete } = await readHeadCoachRecord(own, owner, state.intake, new Date(`${date}T21:00:00Z`));
-      return liveRecord(athlete, owner);
+      return liveRecord(athlete, owner, true);
     };
     let record = await load("2027-01-03");
     const reopen = async () => snapshot(record, await device().read(), Date.now());

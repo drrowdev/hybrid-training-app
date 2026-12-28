@@ -5,6 +5,7 @@ import { textModel } from "../../../../coach/src/responses";
 import { evidence, type Evidence } from "../../../../coach/src/training";
 import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
+import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
 import { intakeToLedger } from "./intake";
 import { prepareModelPayload } from "./outbound";
@@ -13,10 +14,11 @@ import type { ReplyStore } from "./reply-store";
 
 const fingerprint = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 
-export function liveRecord(athlete: unknown, owner: string) {
+export function liveRecord(athlete: unknown, owner: string, canConsult = false) {
   const current = evidence.parse(athlete);
   return {
     athlete: { ...current, live: true as const },
+    canConsult,
     scope: fingerprint(["head-coach", owner]),
     revision: fingerprint(current),
     basis: fingerprint({ ...current, asOf: undefined }),
@@ -39,8 +41,21 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
   }, intakeToLedger(intake, athlete.asOf));
   return prepareModelPayload({
     today: athlete.asOf, context, memory: [], limitations: [], identity,
-    brief: { kind: "head-coach", training: JSON.parse(data) },
-  }, { granted: true });
+    // The combined brief contains both watch and manual work under the app's single sharing choice (ADR 0096).
+    brief: { kind: "head-coach", garmin: JSON.parse(data) },
+  }, { granted: true, garmin: true });
+}
+
+export function headCoachConfig(env: Record<string, string | undefined>) {
+  if (env.HEAD_COACH_AZURE_ENABLED !== "1" || !env.COACH_MONTHLY_CAP_USD?.trim()) return null;
+  try {
+    const config = coachConfigForProposal(env);
+    if (config.deployment === "gpt-6-2-sol" && config.baseUrl === "https://hta-coach-eu.openai.azure.com/openai/v1") return config;
+  } catch (error) {
+    if (!(error instanceof CoachConfigError)) throw error;
+  }
+  console.error(JSON.stringify({ event: "head_coach_config_invalid" }));
+  return null;
 }
 
 export async function liveConsult(deps: {
@@ -56,13 +71,8 @@ export async function liveConsult(deps: {
   if (data.state.results.length || data.state.archive.some(w => w.results.length)) {
     throw Error("Simulation results are not live training.");
   }
-  if (env.HEAD_COACH_AZURE_ENABLED !== "1" || !env.COACH_MONTHLY_CAP_USD?.trim()) {
-    return { disabled: true } as const;
-  }
-  const config = coachConfigForProposal(env);
-  if (config.deployment !== "gpt-6-2-sol" || config.baseUrl !== "https://hta-coach-eu.openai.azure.com/openai/v1") {
-    return { disabled: true } as const;
-  }
+  const config = headCoachConfig(env);
+  if (!config) return { disabled: true } as const;
   const model = textModel(async (system, content) => {
     const prepared = briefing(athlete, identity, deps.intake, content);
     let billed = 0;

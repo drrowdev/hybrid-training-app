@@ -23,6 +23,37 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {
+    const { deps, body, send } = fixture();
+    const history = [
+      { date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5, refs: ["private-watch-ref"] },
+      ...Array.from({ length: 16 }, (_, i) => ({ date: `2027-01-${10 + i}`, sport: "run", minutes: 25 })),
+      ...example.history,
+    ];
+    const record = liveRecord({ ...example, history, external: [{ sport: "run", days: ["Tue"], minutes: null }] }, "synthetic", true);
+    const state = { ...body.state, accepted: null };
+    const plan = { ...body, action: "plan", revision: record.revision, question: "Plan the season", state };
+    await expect(liveConsult({ ...deps, record }, plan)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    const proposal = {
+      milestones: Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", buildUp: [] }]] : [])),
+      progression: "Hold", reassess: "Review effort", week: { Mon: [], Tue: [], Thu: [], Sat: [] },
+    };
+    send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Plan", followUp: null, proposal }) }] }],
+    }) });
+    await liveConsult({ ...deps, record }, { ...plan, state: { ...state, delegated: ["run"] } });
+    expect(send).toHaveBeenCalledOnce();
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief.last).toContainEqual({ date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5 });
+    expect(brief.recent.flatMap((w: { sessions: unknown[] }) => w.sessions)).toHaveLength(history.length);
+    expect(brief.goals).toEqual(example.goals);
+    expect(brief.externallyProgrammed).toEqual([]);
+    expect(input).not.toContain("private-watch-ref");
+  });
+
   it("sends server training only, scrubs identity and records the cost once", async () => {
     const { deps, body, send, keepCost } = fixture();
     expect(await liveConsult(deps, body)).toMatchObject({ reply: { proposal: null } });
