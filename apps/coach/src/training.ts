@@ -15,7 +15,13 @@ const history = z.object({
 export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
-  goals: z.array(z.object({ title: text, date: date.nullable(), sport: text })),
+  goals: z.array(z.object({
+    title: text, date: date.nullable(), sport: text,
+    startsOn: date.optional(), blockThrough: date.optional(),
+    course: z.object({
+      distance: text, swimMetres: z.number().positive(), rideKm: z.number().positive(), runKm: z.number().positive(), from: text,
+    }).optional(),
+  })),
   weeklyLimit: duration.nullable(),
   preferences: z.array(text),
   external: z.array(external),

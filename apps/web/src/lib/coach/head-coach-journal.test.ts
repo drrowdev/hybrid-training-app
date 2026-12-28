@@ -87,6 +87,9 @@ describe("server-owned Head Coach commands", () => {
     const now = async () => (await store.read())!;
     const body = async (command: Command) => ({ version: (await now()).version, revision: changed.revision, command });
     await handleJournal(store, changed, await body({ kind: "sync" }), vi.fn(), deadline);
+    // New training evidence also leaves a review due; that alone must not block or run anything.
+    const synced = (await now()).definition;
+    await store.replace((await now()).version, { ...synced, state: { ...synced.state, reviewDue: true } });
     const trial = await body({ kind: "trial" });
     const approved = comparisonBinding(changed.scope, changed.revision, trial.version!);
     const run = (model: Parameters<typeof handleJournal>[3], binding: string | undefined = approved, request = trial) =>
@@ -106,7 +109,9 @@ describe("server-owned Head Coach commands", () => {
     expect(JSON.stringify(model.mock.calls[0])).not.toMatch(/First advice|First question/);
     expect(model.mock.calls[0]![0]).toMatchObject({ messages: [], decisions: [], reminders: before.reminders });
     const after = (await now()).definition.state;
-    expect(after).toEqual({ ...before, pending: after.pending, draft: after.draft, messages: after.messages });
+    expect(before.reviewDue).toBe(true);
+    expect(after).toEqual({ ...before, pending: after.pending, draft: after.draft, messages: after.messages,
+      reviewDue: undefined });
     expect(after.messages.slice(0, 2)).toEqual(before.messages);
     expect(after.messages.slice(2).map(m => m.text)).toEqual([expect.any(String), "Second advice", "Second question?"]);
     expect(after.draft?.reason).toBe("Second advice");

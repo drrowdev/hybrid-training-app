@@ -7752,6 +7752,15 @@ configured Cognitive Services URL was absent from the OpenAI-only check.
 Configuration and metering now share the same two exact resource URLs and
 Sol deployment. Each request must use its configured endpoint.
 
+## [2026-12-28] review | Preserve the evidence behind a multisport season
+
+The first live proposal reached the private journal without approval or
+calendar writes. Review identified missing fitness block dates, dated swim
+profile facts and earlier endurance efforts in the model brief. ADR 0126
+separates them from race deadlines, total workout distance and recent
+load. The two saved planners had different running responsibilities, so
+their schedules are not a controlled comparison of coaching quality.
+
 ## [2026-12-28] decision | Allow one comparison of the first Head Coach proposal
 
 ADR 0126, DC-K4. A changed record superseded the first proposal. The owner
