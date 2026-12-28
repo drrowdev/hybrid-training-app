@@ -46,6 +46,7 @@ p { margin: 12px 0; max-width: 68ch; }
 .goal { flex-wrap: wrap; row-gap: 4px; }
 .goal strong { min-width: 0; }
 .goal span { margin-left: auto; max-width: 100%; }
+.goal small { flex-basis: 100%; color: var(--cp-text-muted); font-size: .9rem; }
 dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text-underline-offset: 4px; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 12px 0 20px; }
 .days button { font-size: .8125rem; color: var(--cp-text-muted); padding: 8px 0; }
@@ -176,6 +177,7 @@ dialog::backdrop { background: var(--cp-panel); }
   @keyframes reveal { from { opacity: .65; transform: translateY(4px); } }
 }
 @media (max-width: 760px) {
+  dialog .goal span { flex-basis: 100%; text-align: left; }
   .bar, main { padding-inline: 16px; }
   .bar { min-height: 60px; }
   .brand { font-size: 1.125rem; }

@@ -217,3 +217,7 @@ Interactive first planning can ask a question instead of inventing a
 priority or forcing a week. The question retains the selected days for
 that week only. The one-shot trial still requires a proposal, since
 there is no follow-up consultation under that authorization.
+
+My record shows the stated expected time and saved event targets. If
+the priorities differ, it names both sources. The signed-in view links
+to Events for edits to the event record.

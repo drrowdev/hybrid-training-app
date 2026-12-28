@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, goalDates, limitText } from "./record";
+import { absenceText, goalDates, goalDetails, limitText } from "./record";
 
 const goal = { title: "Goal", sport: "run", date: null };
 
 describe("training record wording", () => {
+  it("shows conflicting priorities separately, with no inferred priority or duration", () => {
+    expect(goalDetails(goal)).toEqual([]);
+    const same = goalDetails({ ...goal, statedPriority: "B", eventRecord: { priority: "B" } });
+    expect(same.join(" ").match(/\bB\b/g)).toHaveLength(1);
+    const conflict = goalDetails({ ...goal, statedPriority: "A", statedExpectedMinutes: 390,
+      eventRecord: { priority: "B", targetDistanceKm: 155, avgPowerW: 165 } });
+    expect(conflict[0]).toMatch(/A.*Coach.*B.*Events/);
+    expect(conflict[0]).toContain("6 h 30 min");
+    expect(conflict[1]).toMatch(/155 km.*165 W/);
+    const ride = { ...goal, title: "Harbour loop — 155 km" };
+    expect(goalDetails({ ...ride, eventRecord: { targetDistanceKm: 155 } })).toEqual([]);
+    expect(goalDetails({ ...ride, eventRecord: { targetDistanceKm: 55 } }).join(" ")).toContain("55 km");
+    expect(goalDetails({ ...goal, eventRecord: { paceSecPerKm: 304 } }).join(" ")).toContain("5:04/km");
+  });
+
   it("keeps a fitness block end apart from an event date, with years", () => {
     expect(goalDates({ ...goal, startsOn: "2026-12-28", blockThrough: "2027-02-21" })).toBe("Fitness block 28 Dec 2026 – 21 Feb 2027");
     expect(goalDates({ ...goal, blockThrough: "2027-02-21" })).toBe("Fitness block to 21 Feb 2027");

@@ -7948,3 +7948,9 @@ ADR 0126, DC-K4. An interactive planning question can precede the
 first proposal. The answer carries that week's availability without
 changing regular days or accepting anything. The bound trial remains
 proposal-only.
+
+## [2026-12-28] feat | Inspect priorities and targets in My record
+
+ADR 0126. Show the priorities, expected time and targets that inform
+planning. Show both sources when priorities disagree and link to Events
+for corrections to saved events.
