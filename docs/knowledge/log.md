@@ -7878,3 +7878,30 @@ ADR 0126. Synthetic provider requests with repeated sets became smaller
 without losing repetitions, order or effort changes. Workouts with no
 repeats gained only the instruction explaining the count. No live spend
 or improvement in model judgment is inferred from request size.
+
+## [2026-12-28] feat | Report and undo a missed Head Coach workout
+
+ADR 0126, DC-K4. Only an explicit skip distinguishes a missed workout
+from an unreported one. The optional reason travels with the prescription
+through review. The report does not create a workout, spend training
+time, or change the calendar. An unrelated log remains separate.
+
+## [2026-12-28] feat | Keep athlete feedback with a matched workout
+
+ADR 0126, DC-K4. An optional workout note can now qualify a matched
+result in the current review and in later weekly comparisons. Feedback
+is withheld when the match becomes ambiguous and does not transfer to
+a different workout. The note can be edited or removed with coaching off.
+
+## [2026-12-28] fix | Recheck remaining sessions before recommending no change
+
+DC-K4, ADR 0126. A review could retain a ride on an unavailable day
+even though a new proposal could not put it there. Both paths now check
+the same scheduling constraints. Elapsed and reported work is preserved.
+
+## [2026-12-28] fix | Keep the approved block in view across weeks
+
+ADR 0126, DC-K4. The next review used to lose the block's end and
+evidence even while the season stayed intact. Read them from the
+accepted decision for planning and Training. An ordinary week is not a
+new block decision, and an expired block does not become active again.

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
-import { conversation, performance } from "./recall";
+import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -39,7 +39,11 @@ export function context(athlete: Evidence, state: Journal, question = "") {
   const { week, lastPlannedWeek, repeatWeek } = liftProgress(athlete, state);
   const doses = (week: number, recovery = false) => prescribeLifts(athlete.maxes, names, { week, recovery });
   const used = total(athlete, state, { sessions: state.results.map(r => r.session) });
-  const unmatched = (s: Plan["sessions"][number]) => !completed(state, s) && !linkedWorkout(athlete, state, state.week, s);
+  const unmatched = (s: Plan["sessions"][number]) => !completed(state, s) && !skipped(state, s) && !linkedWorkout(athlete, state, state.week, s);
+  const missed = state.accepted?.sessions.flatMap(prescription => {
+    const report = skipped(state, prescription);
+    return report ? [{ prescription, reason: report.reason }] : [];
+  });
   const remaining = (p: Journal["accepted"]) => p && { ...p, sessions: p.sessions.filter(s =>
     !pastDay(athlete, state.week, s.day) && unmatched(s)) };
   const elapsed = state.accepted?.sessions.filter(s => pastDay(athlete, state.week, s.day) && unmatched(s));
@@ -47,6 +51,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
     ...facts, goals: athlete.goals.filter(g => !g.date || g.date >= state.week),
     eventsBeforeWeek: athlete.goals.filter(g => !g.targetOnly && g.date && g.date >= athlete.asOf && g.date < state.week),
     ...performance(athlete, state, question), ...conversation(state, question),
+    approvedBlock: approvedBlock(athlete, state),
     ...(names.length && { strengthChoices: {
       lastPlannedWeek, continue: doses(week), lighter: doses(week, true),
       ...(repeatWeek && { repeat: doses(repeatWeek) }),
@@ -59,12 +64,13 @@ export function context(athlete: Evidence, state: Journal, question = "") {
     ...(used.overrun && { alreadyLoggedMinutes: used.logged }),
     accepted: remaining(state.accepted), proposedNotAccepted: isNextDraft(state, athlete) ? state.pending : remaining(state.pending),
     ...(elapsed?.length && { elapsedWithoutConfirmedResult: elapsed }),
+    ...(missed?.length && { skippedThisWeek: missed }),
     proposalWeek: state.draft?.week,
     recorded: state.results, standingInstructions: state.reminders,
     observedThisWeek: observations(athlete, state.week),
     confirmedResults: state.accepted?.sessions.flatMap(s => {
       const actual = linkedWorkout(athlete, state, state.week, s);
-      return actual ? [{ prescription: s, actual }] : [];
+      return actual ? [{ prescription: s, actual, feedback: workoutLink(state, s)?.feedback }] : [];
     }),
     openQuestion: state.question,
     availableDays: state.available.filter(day => !pastDay(athlete, state.week, day)),
@@ -175,10 +181,7 @@ export async function consult(input: Request, model: Model) {
   const conflict = carry.length ? seasonConflict(athlete, state.week, carry) : null;
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
-  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  const scheduled = existing && total(athlete, state, existing);
-  const canKeep = existing && scheduled && (!scheduled.aboveLimit || scheduled.minutes === scheduled.logged) &&
-    !seasonConflict(athlete, state.week, existing.phases);
+  const canKeep = reviewing && canKeepWeek(athlete, state);
   const canClarify = advancing && input.mode === "manual" && !input.state.question && !input.state.pending;
   const proposed = reviewing ? z.strictObject({
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
@@ -194,7 +197,7 @@ export async function consult(input: Request, model: Model) {
   const schema = z.toJSONSchema(proposed, { io: "input" });
   const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
   const horizon = conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
-    : carry.length ? `Follow approvedPhases unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite the relevant observed week-start dates, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
+    : carry.length ? `Follow approvedPhases and the current approvedBlock through its end unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite the relevant observed week-start dates, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
   const decision = reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null." : "";
   const lifting = loadableMaxes(athlete.maxes).length

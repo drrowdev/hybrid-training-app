@@ -159,6 +159,26 @@ describe("live Head Coach provider boundary", () => {
     expect(keepCost).toHaveBeenCalledTimes(1);
     expect(keepCost.mock.calls[0]![0]).toBeCloseTo(0.0084);
   });
+  it("sends a workout note only with its matched activity and scrubs it like the athlete's other words", async () => {
+    const { deps, body, send } = fixture();
+    const state = body.state;
+    const sessionId = crypto.randomUUID();
+    state.accepted!.sessions[0]!.id = sessionId;
+    state.links = [{ sessionId, refs: ["private-ref"], feedback: "Heavy legs despite an easy pace. Synthetic Name" }];
+    const logged = { date: state.week, sport: "run", minutes: 38, refs: ["private-ref"] };
+    for (const history of [[logged], []]) {
+      const record = liveRecord({ ...example, history, asOf: state.week }, "synthetic", true);
+      await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+      const { input } = JSON.parse(send.mock.calls.at(-1)![0].body);
+      expect(input).not.toMatch(/Synthetic Name|private-ref/);
+      expect(input).not.toContain(sessionId);
+      const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+      if (history.length) {
+        expect(data.confirmedResults[0].feedback).toContain("Heavy legs");
+        expect(data.confirmedResults[0].actual).toEqual({ date: state.week, sport: "run", minutes: 38 });
+      } else expect(input).not.toContain("Heavy legs");
+    }
+  });
   it("does not send a client-supplied record, stale revision, disabled integration or over-budget request", async () => {
     const { deps, body, send } = fixture();
     await expect(liveConsult(deps, { ...body, athlete: example })).rejects.toThrow();

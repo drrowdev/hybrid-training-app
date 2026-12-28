@@ -52,6 +52,12 @@ the next proposal must address that conflict. The prior approval stays in
 place until the athlete decides. Earlier plans without these estimates
 still load and retain their original rationale.
 
+An ordinary week need not propose the current block again. Read its
+original purpose, checkpoint, evidence weeks and end from the latest
+accepted revision within the same remaining season. Do not carry it past
+its end or a replacement season. A declined adjustment does not replace
+the accepted block.
+
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
 current scope, record revision and non-null journal version. The authenticated
@@ -119,7 +125,9 @@ An automatic review waits for an open question or proposal to be resolved,
 before claiming the journal or contacting the provider. A review can keep
 an existing week, including a proposal awaiting the athlete's decision.
 It cannot keep a missing week, an outdated season or remaining work over
-the athlete's weekly limit. Ask for the missing information or propose
+the athlete's weekly limit. The same availability, booking and dated
+session limits apply to keeping remaining work as to proposing it.
+Ask for the missing information or propose
 the week instead. Elapsed prescriptions without confirmed results remain
 available for comparison, separate from work that can still be done.
 
@@ -139,3 +147,21 @@ Only the model brief counts consecutive identical sets together (`n`).
 Different exercise, reps, load, effort, time, distance or missing values
 start a new row. The journal, load progression and workout display still
 use the individual observations.
+
+## Missed workouts
+
+An athlete can mark an approved workout as skipped on or after its
+local day, including in a past week. The optional journal entry holds
+the workout reference and an optional reason. It is not a result, a
+watch match or evidence of effort. The workout stays in the approved
+plan but reserves no time. Marking or undoing a skip supersedes any
+open proposal after confirmation and leaves the training due for review.
+Undo before matching a late result; unlink before reporting a skip.
+The model sees the prescription and reason, not the reference.
+
+A confirmed link can hold an athlete's workout note. It accompanies the
+measured results only while the link resolves to one workout. If a later
+sync splits the sources, the note remains visible to the athlete for
+review, but is not presented as feedback on either result. Unlinking
+removes the note after confirmation. It does not edit any underlying
+measurement, imply an effort rating or start a model call.

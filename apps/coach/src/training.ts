@@ -108,6 +108,7 @@ const message = z.strictObject({
   withdrawn: z.boolean().optional(),
 });
 const question = z.strictObject({ text, week: date, action: z.enum(actions) });
+export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   available: availability, regularDays: availability.optional(), reminders: z.array(text),
@@ -120,7 +121,8 @@ export const journal = z.strictObject({
   question: question.extend({ available: availability.optional() }).optional(),
   answers: z.array(question.extend({ answer: text })).default([]),
   reviewDue: z.boolean().optional(),
-  links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1) })).default([]),
+  skips: z.array(skippedWorkout).optional(),
+  links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1), feedback: result.shape.feedback.optional() })).default([]),
 });
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
@@ -182,9 +184,13 @@ function sharesSource(work: Observation, link: Journal["links"][number]) {
   return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
 }
 
+export function workoutLink(state: Journal, item: Session) {
+  return state.links.find(l => l.sessionId === item.id);
+}
+
 /** A later watch sync may fuse or split sources. A confirmation is usable only while one-to-one. */
 export function linkedWorkout(athlete: Evidence, state: Journal, week: string, item: Session) {
-  const link = state.links.find(l => l.sessionId === item.id);
+  const link = workoutLink(state, item);
   if (!link) return;
   const matches = observations(athlete, week).filter(s => s.sport === item.sport && sharesSource(s, link));
   const hit = matches[0];
@@ -193,20 +199,55 @@ export function linkedWorkout(athlete: Evidence, state: Journal, week: string, i
 }
 
 export function matchChoices(athlete: Evidence, state: Journal, week: string, item: Session) {
+  if (skipped(state, item)) return [];
   return observations(athlete, week).filter(s => s.sport === item.sport && s.refs?.length &&
     !state.links.some(l => sharesSource(s, l)));
 }
 
-export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {
+function approvedWorkout(athlete: Evidence, state: Journal, sessionId: string) {
   const weeks = [...state.archive, { week: state.week, plan: state.accepted }];
   const week = weeks.find(w => w.plan?.sessions.some(s => s.id === sessionId));
   const item = week?.plan?.sessions.find(s => s.id === sessionId);
   if (!athlete.live || !week || !item) throw Error("This workout is no longer in the plan.");
+  return { week: week.week, item };
+}
+
+export function skipped(state: Journal, item: Session) {
+  return state.skips?.find(s => s.sessionId === item.id);
+}
+
+export function canReportSkip(athlete: Evidence, state: Journal, week: string, item: Session) {
+  return !!athlete.live && !!item.id && sessionDate(week, item.day) <= athlete.asOf && !workoutLink(state, item);
+}
+
+/** A missed prescription is a statement, never an activity or a simulated result. */
+export function reportSkip(athlete: Evidence, state: Journal, sessionId: string, reason: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  const undo = reason === null;
+  if (!canReportSkip(athlete, state, week, item) || !!skipped(state, item) !== undo)
+    throw Error("This workout is no longer available to mark as skipped.");
+  const skips = (state.skips ?? []).filter(s => s.sessionId !== sessionId);
+  if (reason !== null) skips.push(skippedWorkout.parse({ sessionId, reason }));
+  return { ...refreshRecord(state, true), skips };
+}
+
+export function noteWorkout(athlete: Evidence, state: Journal, sessionId: string, value: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  const link = workoutLink(state, item);
+  if (!link || !linkedWorkout(athlete, state, week, item)) throw Error("Check the workout match before adding a note.");
+  const feedback = value === null ? undefined : result.shape.feedback.min(1).parse(value);
+  if (feedback === link.feedback) return state;
+  const updated = { sessionId, refs: link.refs, ...(feedback && { feedback }) };
+  return { ...refreshRecord(state, true), links: state.links.map(l => l === link ? updated : l) };
+}
+
+export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
   const links = state.links.filter(l => l.sessionId !== sessionId);
   if (ref === null) {
     if (links.length === state.links.length) throw Error("This workout has no confirmed result.");
   } else {
-    const selected = matchChoices(athlete, state, week.week, item).filter(s => s.refs?.includes(ref));
+    const selected = matchChoices(athlete, state, week, item).filter(s => s.refs?.includes(ref));
     if (links.length !== state.links.length || selected.length !== 1 || !selected[0]?.refs)
       throw Error("Choose an unmatched result for this workout.");
     links.push({ sessionId, refs: selected[0].refs });
@@ -233,7 +274,7 @@ export function optionsForDay(athlete: Evidence, state: Journal, day: Session["d
   if (!state.available.includes(day)) return [];
   if (athlete.allowsDoubles === false && (observed.length || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
-    !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && linkedWorkout(athlete, state, state.week, s)) &&
+    !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && (skipped(state, s) || linkedWorkout(athlete, state, state.week, s))) &&
     !observed.some(s => s.sport === sport) && !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
 }
@@ -243,6 +284,13 @@ export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], 
   return logged.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
 }
 
+/** Reserve same-sport observations without claiming they completed the prescription. */
+function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evidence["history"]) {
+  const date = sessionDate(state.week, s.day);
+  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s) ||
+    observed.some(r => r.date === date && r.sport === s.sport);
+}
+
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
@@ -250,9 +298,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     return { minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
   })];
   const minutes = draft.sessions.reduce((sum, s) => {
-    const when = sessionDate(state.week, s.day);
-    if (athlete.live && (when < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
-      observed.some(r => r.date === when && r.sport === s.sport))) return sum;
+    if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
     return sum + (completed(state, s)?.minutes ?? s.minutes);
   }, 0);
   const logged = loggedMinutes(athlete, observed, state.results);
@@ -307,6 +353,32 @@ export function liftProgress(athlete: Evidence, state: Journal): {
   };
 }
 
+function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
+  const occupied = new Set<string>();
+  for (const s of sessions) {
+    const when = sessionDate(state.week, s.day);
+    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
+      return `${s.day} is unavailable for another ${labels[s.sport]} workout.`;
+    if (athlete.allowsDoubles === false && occupied.has(when)) return `Only one workout is allowed on ${s.day}.`;
+    occupied.add(when);
+    for (const l of athlete.limits) {
+      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
+        return `${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`;
+    }
+  }
+  return null;
+}
+
+export function canKeepWeek(athlete: Evidence, state: Journal) {
+  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
+  if (!existing || seasonConflict(athlete, state.week, existing.phases)) return false;
+  const scheduled = total(athlete, state, existing);
+  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged) return false;
+  const observed = observations(athlete, state.week);
+  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
+  return !scheduleConflict(athlete, state, remaining);
+}
+
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
   if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
@@ -326,24 +398,15 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
   }
-  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s =>
-    sessionDate(state.week, s.day) < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
-    observations(athlete, state.week).some(r => r.date === sessionDate(state.week, s.day) && r.sport === s.sport))
+  const observed = observations(athlete, state.week);
+  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s, observed))
     : state.results.map(r => r.session);
-  const occupied = new Set<string>();
+  const conflict = scheduleConflict(athlete, state, candidate.sessions);
+  if (conflict) throw Error(conflict);
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
     if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
       throw Error("The step times do not match the workout duration.");
-    const when = sessionDate(state.week, s.day);
-    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      throw Error(`${s.day} is unavailable for another ${labels[s.sport]} workout.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) throw Error(`Only one workout is allowed on ${s.day}.`);
-    occupied.add(when);
-    for (const l of athlete.limits) {
-      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
-        throw Error(`${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`);
-    }
     const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
     if (seen.has(key)) throw Error("The draft repeats a workout.");
     seen.add(key);

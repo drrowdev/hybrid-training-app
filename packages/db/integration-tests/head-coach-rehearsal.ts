@@ -90,9 +90,20 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert(observed.state.reviewDue);
     assert.equal(observed.state.links.length, 0);
     const ref = observed.athlete.history[0]!.refs![0]!;
-    const matched = await submit(observed, { kind: "match", sessionId: accepted.state.accepted!.sessions[0]!.id!, ref });
+    const sessionId = accepted.state.accepted!.sessions[0]!.id!;
+    const skipped = await submit(observed, { kind: "skip", sessionId, reason: "Changed plans" });
+    assert.deepEqual((await reopen()).state.skips, [{ sessionId, reason: "Changed plans" }]);
+    assert.equal(skipped.state.results.length, 0);
+    assert.equal(requests, 1);
+    await assert.rejects(submit(observed, { kind: "match", sessionId, ref }), JournalConflict);
+    const undone = await submit(skipped, { kind: "skip", sessionId, reason: null });
+    const matched = await submit(undone, { kind: "match", sessionId, ref });
+    const note = { kind: "feedback", sessionId, feedback: "Stopped to catch the train" } as const;
+    const noted = await submit(matched, note);
+    assert.equal((await reopen()).state.links[0]?.feedback, note.feedback);
+    await assert.rejects(submit(matched, { ...note, feedback: null }), JournalConflict);
     const prompt: Command = { kind: "consult", action: "adjust", mode: "automatic", question: "Review results", available: [...days] };
-    const pair = await Promise.allSettled([0, 1].map(() => submit(matched, prompt, {
+    const pair = await Promise.allSettled([0, 1].map(() => submit(noted, prompt, {
       decision: "ask", followUp: "How did it feel?", proposal: null, message: "You stopped early.",
     })));
     assert.equal(pair.filter(p => p.status === "fulfilled").length, 1);
@@ -106,6 +117,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert.equal(answered.state.accepted?.sessions[0]?.minutes, 40);
     const review = context(record.athlete, planningState(answered.state, "next")).previousWeek!;
     assert.equal(review.sessions[0]?.actualMinutes, 25);
+    assert.equal(review.sessions[0]?.feedback, note.feedback);
     assert.equal(review.recordedMinutes, 25);
     assert.equal(requests, 3);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);

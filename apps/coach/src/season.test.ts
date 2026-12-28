@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
-import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
-  rememberMessage, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
+  rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -26,6 +26,49 @@ describe("confirmed training", () => {
     two!.id = second;
     return { state, one: one!, two: two! };
   }
+
+  it("DC-K4: a missed session is neither a match nor a log, even with a different workout that day", async () => {
+    const { state, one } = setup();
+    expect(() => reportSkip(record, state, second, "Not yet")).toThrow();
+    const missed = reload(reportSkip(record, state, first, "Travel"));
+    expect(matchChoices(record, missed, state.week, one)).toEqual([]);
+    expect(() => matchWorkout(record, missed, first, "log-ref")).toThrow();
+    await consult({ athlete: record, state: missed, action: "discuss", question: "Review" }, async (_, raw) => {
+      const data = JSON.parse(raw);
+      expect(data.skippedThisWeek).toMatchObject([{ prescription: { title: one.title }, reason: "Travel" }]);
+      expect(data.elapsedWithoutConfirmedResult).toBeUndefined();
+      expect(data.remainingMinutes).toBe(323);
+      expect(data.observedThisWeek).toHaveLength(2);
+      expect(raw).not.toContain(first);
+      return { message: "Reviewed" };
+    });
+    const next = planningState(missed, "next");
+    const previous = context(record, next).previousWeek!;
+    expect(previous.sessions[0]).toMatchObject({ status: "skipped", feedback: "Travel", actualMinutes: 0, effort: null });
+    expect(previous.sessions[2]?.status).toBe("unknown");
+    expect(previous.recordedMinutes).toBe(37);
+    const corrected = reportSkip(record, next, first, null);
+    expect(context(record, corrected).previousWeek?.sessions[0]?.status).toBe("unknown");
+    const matched = matchWorkout(record, corrected, first, "log-ref");
+    expect(() => reportSkip(record, matched, first, "")).toThrow();
+    expect(context(record, matched).previousWeek?.sessions[0]).toMatchObject({ status: "linked", actualMinutes: 26 });
+  });
+
+  it("DC-K4: removing a skipped workout's minutes does not remove its original prescription", () => {
+    const { state, one } = setup();
+    const today = { ...record, asOf: state.week, history: [] };
+    const missed = reportSkip(today, state, first, "");
+    expect(total(today, missed, state.accepted!).minutes).toBe(155);
+    const change = respond(today, missed, "Shorter", {
+      message: "Remove the remaining work", proposal: { ...state.accepted!, sessions: [] },
+    }, "adjust");
+    expect(change.pending?.sessions).toEqual([one]);
+    expect(change.accepted).toEqual(state.accepted);
+    expect(total(today, change, change.pending!).minutes).toBe(0);
+    const restored = reportSkip(today, change, first, null);
+    expect(restored.pending).toBeNull();
+    expect(total(today, restored, restored.accepted!).minutes).toBe(195);
+  });
 
   it("never guesses from proximity, matches only once and resolves a later correction by source", () => {
     const { state, one, two } = setup();
@@ -51,6 +94,27 @@ describe("confirmed training", () => {
       expect(linkedWorkout({ ...record, history }, result, state.week, one)).toBeUndefined();
     }
     expect(() => matchWorkout(record, state, first, "foreign")).toThrow();
+  });
+
+  it("DC-K4: keeps subjective feedback with its confirmed workout, never with a different result", () => {
+    const { state } = setup();
+    const note = "Breathing was easy but my legs felt heavy.";
+    expect(() => noteWorkout(record, state, first, note)).toThrow();
+    const linked = matchWorkout(record, state, first, "log-ref");
+    const noted = reload(noteWorkout(record, linked, first, note));
+    const weekly = (s: Journal, athlete = record) => context(athlete, planningState(s, "next")).previousWeek!;
+    expect(weekly(noted).sessions[0]).toMatchObject({ feedback: note, actualMinutes: 26, effort: null });
+    const split = { ...record, history: [{ ...work, refs: ["log-ref"] }, { ...work, refs: ["watch-ref"] }] };
+    expect(() => noteWorkout(split, noted, first, "Correction")).toThrow();
+    expect(JSON.stringify(weekly(noted, split))).not.toContain(note);
+    const corrected = noteWorkout(record, noted, first, "My shoes were too tight.");
+    expect(JSON.stringify(weekly(corrected))).not.toContain(note);
+    const removed = noteWorkout(record, corrected, first, null);
+    expect(weekly(removed).sessions[0]?.feedback).toBeUndefined();
+    expect(weekly(removed).recordedMinutes).toBe(37);
+    const relinked = matchWorkout(record, matchWorkout(record, noted, first, null), first, "other");
+    expect(weekly(relinked).sessions[0]?.actualMinutes).toBe(11);
+    expect(weekly(relinked).sessions[0]?.feedback).toBeUndefined();
   });
 
   it("carries partial evidence into the next review without turning a match into a completed prescription", () => {
@@ -132,6 +196,41 @@ describe("evidence-backed revisions", () => {
     await expect(propose({ ...basis, scope: "block", weeks: ["2026-12-21"] })).rejects.toThrow();
     await expect(propose({ ...basis, scope: "season", milestones: { "2027-06-20": milestones["2027-06-20"] } })).rejects.toThrow();
     await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
+  });
+
+  it("DC-K4: remembers the approved block across ordinary weeks without re-proposing or extending it", async () => {
+    const approved = { ...basis, scope: "block", blockThrough: "2027-03-14" };
+    const open = await propose(approved);
+    const next = async (state: Journal) => {
+      let input = "";
+      const answer = await consult({ athlete: example, state, action: "next", question: "Review" }, async (_, raw) => {
+        input = raw;
+        return nextReply(25);
+      });
+      const draft = respond(example, state, "Review", answer, "next");
+      expect(draft.pending?.revision).toBeUndefined();
+      return { brief: JSON.parse(input), accepted: reload(decide(draft, true)) };
+    };
+    expect((await next(decide(open, false))).brief.approvedBlock).toBeUndefined();
+    let state = reload(decide(open, true));
+    for (const week of ["2027-02-22", "2027-03-01", "2027-03-08"]) {
+      const { brief, accepted } = await next(state);
+      expect(brief.weekStartingMonday).toBe(week);
+      expect(brief.approvedBlock).toMatchObject({ ...approved, week: "2027-02-15" });
+      state = accepted;
+    }
+    expect((await next(state)).brief.approvedBlock).toBeUndefined();
+  });
+
+  it("does not revive a longer block after an earlier end or a replacement season", async () => {
+    const state = decide(await propose({ ...basis, scope: "block", blockThrough: "2027-04-01" }), true);
+    const replace = (proposal: NonNullable<Journal["accepted"]>) =>
+      decide(respond(example, state, "Change course", { message: "New direction", proposal }, "adjust"), true);
+    const shorter = replace({ ...state.accepted!, revision: { ...basis, scope: "block", blockThrough: "2027-02-16" } });
+    expect(context(example, planningState(shorter, "next")).approvedBlock).toBeUndefined();
+    const season = replace({ ...state.accepted!, revision: undefined,
+      phases: state.accepted!.phases.map(p => ({ ...p, focus: "New objective" })) });
+    expect(context(example, planningState(season, "next")).approvedBlock).toBeUndefined();
   });
 
   it("DC-K4: reconsiders an approved phase only when its example exceeds a changed standing time limit", async () => {
@@ -598,6 +697,23 @@ describe("durable recall", () => {
   });
 
   describe("automatic review and follow-up", () => {
+    it("DC-K4: keeps a week only if the remaining work still fits the athlete's days and session limits", async () => {
+      const state = { ...walkthrough(), reviewDue: true };
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10" };
+      const review = (changes: Partial<Evidence>) => consult({
+        state, athlete: { ...athlete, ...changes }, action: "adjust", mode: "automatic", question: "Review",
+      }, async () => ({ decision: "keep", message: "Stay with the plan", proposal: null, followUp: null }));
+      const away = { from: "2027-02-13", until: "2027-02-14" };
+      await expect(review({ absences: [{ ...away, modality: "swim" }] })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ absences: [{ ...away, modality: "bike" }] })).rejects.toThrow();
+      await expect(review({ limits: [{ modality: "run", maxMinutes: 30 }] })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ limits: [{ modality: "run", maxMinutes: 29 }] })).rejects.toThrow();
+      const bookings = [{ date: "2027-02-11", sport: "swim", title: "Pool", minutes: 25 }];
+      await expect(review({ bookings, allowsDoubles: true })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ bookings, allowsDoubles: false })).rejects.toThrow();
+      expect(state.accepted).toEqual(walkthrough().accepted);
+    });
+
     it("DC-K4: asks or proposes when there is no week to keep, including after clarification", async () => {
       const athlete = { ...example, live: true as const, asOf: "2027-02-17" };
       const state = { ...walkthrough(), reviewDue: true };

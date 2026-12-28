@@ -26,6 +26,33 @@ function fixture() {
 }
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: records and undoes a missed workout across devices while consultations are off", async () => {
+    const { store, state } = fixture();
+    const sessionId = randomUUID();
+    state.accepted!.sessions[0]!.id = sessionId;
+    const off = liveRecord({ ...example, asOf: state.week }, "fixture");
+    const view = async () => snapshot(off, await store.read(), Date.now());
+    const model = vi.fn();
+    const send = (version: string | null, command: Command) =>
+      handleJournal(store, off, { version, revision: off.revision, command }, model, Date.now());
+    const before = await view();
+    const skip = { kind: "skip", sessionId, reason: "Flight delayed" } as const;
+    await expect(send(before.version, { ...skip, sessionId: randomUUID() })).rejects.toThrow();
+    await send(before.version, skip);
+    const saved = await view();
+    expect(saved.state.skips).toEqual([{ sessionId, reason: skip.reason }]);
+    expect(saved.state.pending).toBeNull();
+    expect(saved.state.decisions.at(-1)?.outcome).toBe("superseded");
+    expect(saved.state.accepted).toEqual(before.state.accepted);
+    expect(saved.state.results).toEqual([]);
+    expect(saved.state.reviewDue).toBe(true);
+    const undo = { ...skip, reason: null };
+    await expect(send(before.version, undo)).rejects.toThrow(JournalConflict);
+    await send(saved.version, undo);
+    expect((await view()).state.skips ?? []).toEqual([]);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("DC-K4: binds a single first proposal to the owner, evidence and journal without enabling chat or approval", async () => {
     const { store, submit, state } = fixture();
     const proposal = state.accepted!;

@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
+import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -65,6 +65,23 @@ export function conversation(state: Journal, question: string) {
   };
 }
 
+/** Ordinary weeks carry the season, not a second copy of the decision that changed the block. */
+export function approvedBlock(athlete: Evidence, state: Journal, current = state.accepted ?? state.archive.at(-1)?.plan) {
+  if (!current) return;
+  const remaining = (p: Plan) => JSON.stringify(p.phases.filter(phase => phase.through >= state.week));
+  const season = remaining(current);
+  for (let i = state.decisions.length - 1; i >= 0; i--) {
+    const { outcome, proposal, week } = state.decisions[i]!;
+    if (outcome !== "accepted") continue;
+    if (remaining(proposal) !== season) return;
+    const { revision } = proposal;
+    if (!revision) continue;
+    if (revision.blockThrough < state.week || (athlete.live && revision.blockThrough < athlete.asOf)) return;
+    return { ...revision, week, block: proposal.block, reassess: proposal.reassess };
+  }
+  return undefined;
+}
+
 export function prescribedMinutes(plan: Plan) {
   return plan.sessions.reduce((sum, s) => sum + s.minutes, 0);
 }
@@ -74,11 +91,13 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   const sessions = week.plan.sessions.map(s => {
     const entry = week.results.find(r => sameSession(r.session, s));
     const actual = linkedWorkout(athlete, state, week.week, s);
+    const missed = skipped(state, s);
     return {
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
-      status: actual ? "linked" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
-      actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? null,
-      effort: actual?.effort ?? entry?.effort ?? null, feedback: entry?.feedback,
+      status: actual ? "linked" : missed || entry?.minutes === 0 ? "skipped" : entry ? "completed" : "unknown",
+      actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
+      effort: actual?.effort ?? entry?.effort ?? null,
+      feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres,
     };
   });
