@@ -7760,3 +7760,10 @@ profile facts and earlier endurance efforts in the model brief. ADR 0126
 separates them from race deadlines, total workout distance and recent
 load. The two saved planners had different running responsibilities, so
 their schedules are not a controlled comparison of coaching quality.
+
+## [2026-12-28] decision | Give the Head Coach's main lifts a weight
+
+ADR 0126, DC-K4. The submaximal wave already used by the in-app Coach now
+sets the Head Coach's main lift sets, reps and weight from the saved 1RM.
+The wave moves on only after its lifts were trained. No migration.
+Evidence is synthetic tests; no live model run.
