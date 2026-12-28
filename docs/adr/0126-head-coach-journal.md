@@ -112,3 +112,30 @@ recent events. A prior event in the training window is unconfirmed unless
 marked complete in the athlete's record. Neither a calendar entry nor a
 completion flag adds work to the log, establishes a result or indicates
 recovery. Fitness deadlines remain season milestones, never races.
+
+## What a review may keep
+
+An automatic review waits for an open question or proposal to be resolved,
+before claiming the journal or contacting the provider. A review can keep
+an existing week, including a proposal awaiting the athlete's decision.
+It cannot keep a missing week, an outdated season or remaining work over
+the athlete's weekly limit. Ask for the missing information or propose
+the week instead. Elapsed prescriptions without confirmed results remain
+available for comparison, separate from work that can still be done.
+
+Withdrawal affects recall, not the journal of past decisions. Omit the
+reply to a withdrawn message from the brief, including any copy saved as
+the decision rationale. When a corrected answer is withdrawn, earlier
+answers to that question stay out of recent chat as well as answer recall.
+
+For each eligible main lift the brief also keeps the last two sessions
+that contain that exact exercise, across sports. A session already in
+the detailed history appears there only once. Before an unmatched lift,
+Today can show the sets from its most recent earlier training date.
+These are dated measurements, not substitutes for a missing load or
+proof that the athlete can progress.
+
+Only the model brief counts consecutive identical sets together (`n`).
+Different exercise, reps, load, effort, time, distance or missing values
+start a new row. The journal, load progression and workout display still
+use the individual observations.

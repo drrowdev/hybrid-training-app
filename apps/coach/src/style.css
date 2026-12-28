@@ -73,6 +73,9 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .lifts span { text-align: right; margin-left: auto; }
 .lifts b { display: block; font-weight: 600; }
 .lifts small { color: var(--cp-text-muted); }
+.lifts details { flex-basis: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.lifts summary { color: var(--cp-accent); }
+.lifts details div { padding-block: 4px; }
 .steps { padding: 0; list-style: none; margin: 0; }
 .steps li, .steps label, label.check { display: flex; align-items: center; gap: 16px; }
 .steps li, .goal { padding: 14px 0; border-bottom: 1px solid var(--cp-border); }

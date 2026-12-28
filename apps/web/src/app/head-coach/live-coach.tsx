@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { App } from "../../../../coach/src/App";
 import { liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
-import { planningState, reviewAction } from "../../../../coach/src/training";
+import { planningState, reviewAction, reviewReady } from "../../../../coach/src/training";
 
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
@@ -30,7 +30,7 @@ export function LiveCoach() {
       if (next.sync && !next.reviewing) {
         const { state, athlete } = next;
         const action = reviewAction(state, athlete);
-        const command: Command = next.canConsult && state.reviewDue && !state.question
+        const command: Command = next.canConsult && reviewReady(state)
           ? { kind: "consult", mode: "automatic", action, available: planningState(state, action, undefined, athlete).available, question: "Review the latest results." }
           : { kind: "sync" };
         if (command.kind === "consult") setRecord({ ...next, reviewing: true });

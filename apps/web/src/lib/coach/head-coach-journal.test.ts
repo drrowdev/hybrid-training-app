@@ -102,6 +102,25 @@ describe("server-owned Head Coach commands", () => {
     expect(next.state.reviewDue).toBeUndefined();
   });
 
+  it("DC-K4: an automatic review cannot claim an outstanding question or a pending decision", async () => {
+    const { store, submit, state } = fixture();
+    state.reviewDue = true;
+    const model = vi.fn();
+    const body = submit({ kind: "consult", mode: "automatic", action: "adjust", question: "Review", available: state.available });
+    await expect(handleJournal(store, record, body, model, Date.now() + 10000)).rejects.toThrow(JournalConflict);
+    state.pending = null;
+    delete state.draft;
+    state.question = { text: "Are you travelling?", week: state.week, action: "adjust" };
+    await expect(handleJournal(store, record, body, model, Date.now() + 10000)).rejects.toThrow(JournalConflict);
+    expect(model).not.toHaveBeenCalled();
+    expect((await store.read())?.version).toBe(body.version);
+    delete state.question;
+    model.mockResolvedValue({ message: "Continue", proposal: null });
+    const done = await handleJournal(store, record, body, model, Date.now() + 10000);
+    expect(model).toHaveBeenCalledOnce();
+    expect(done.state.reviewDue).toBeUndefined();
+  });
+
   it("releases failed review claims without losing logs, pending decisions or enabling a duplicate send", async () => {
     const { store, submit, state } = fixture();
     const attempt = submit({ kind: "consult", mode: "manual", action: "discuss", question: "Why?", available: state.available });

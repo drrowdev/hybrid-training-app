@@ -1,4 +1,5 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { loadableMaxes } from "./strength";
 import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
@@ -19,10 +20,17 @@ function related<T>(rows: T[], question: string, describe: (row: T) => string, c
 
 export function conversation(state: Journal, question: string) {
   const keys = reminderLines(state);
+  const { answers, hidden } = recalledAnswers(state, keys);
+  const omitted = (i: number) => {
+    const m = state.messages[i];
+    return m?.role === "athlete" && (m.withdrawn || (keys[i] !== m.text && hidden.has(keys[i]!)));
+  };
+  const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
-    const hidden = m.withdrawn || (m.role === "coach" && (state.messages[i - 1]?.withdrawn ||
-      (state.messages[i + 1]?.withdrawn && keys[i + 1] !== state.messages[i + 1]?.text)));
-    return hidden ? [] : [{ m, i }];
+    if (m.role === "coach" && omitted(i - 1)) withheld.add(`${m.week}:${m.text}`);
+    if (m.withdrawn || omitted(i) || (m.role === "coach" && (omitted(i - 1) ||
+      (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
+    return [{ m, i }];
   });
   const recent = messages.slice(-12).map(({ m }) => m);
   const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
@@ -37,9 +45,10 @@ export function conversation(state: Journal, question: string) {
     const matches = state.decisions.filter(d => d.week === m.week && d.reason === reply.text);
     return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
-  const decisions = state.decisions.filter(d => d.outcome !== "superseded");
+  // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
+  const decisions = state.decisions.filter(d => d.outcome !== "superseded").map(d =>
+    d.reason && withheld.has(`${d.week}:${d.reason}`) ? { ...d, reason: undefined } : d);
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
-  const answers = recalledAnswers(state, keys);
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
@@ -86,10 +95,24 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
 }
 
 const recentSessions = 14;
-const comparisonsPerSport = 2;
+const comparisonSessions = 2;
 const pastSeasonWeeks = 52;
 
 type TrainingEntry = Evidence["history"][number];
+
+function liftSessions(history: TrainingEntry[], exercise: string) {
+  return history.filter(s => s.sets?.some(set => set.exercise === exercise));
+}
+
+export function previousSets(athlete: Evidence, date: string, exercise: string) {
+  if (!loadableMaxes(athlete.maxes).some(max => max.exercise === exercise)) return;
+  const entries = liftSessions(athlete.history, exercise).filter(s => s.date <= athlete.asOf && s.date < date);
+  const latest = entries.reduce((day, s) => s.date > day ? s.date : day, "");
+  if (!latest) return;
+  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(s =>
+    s.sets?.filter(set => set.exercise === exercise) ?? []) };
+}
+
 function summary({ date, sport, minutes, metres, effort }: TrainingEntry) {
   return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) };
 }
@@ -142,8 +165,12 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     const active = entries.filter(s => s.date >= since);
     const latestSets = entries.findLast(s => s.sets?.length);
     if (latestSets) selected.add(latestSets);
-    for (const s of active.slice(-comparisonsPerSport)) selected.add(s);
-    for (const s of active.filter(s => s.sets?.length).slice(-comparisonsPerSport)) selected.add(s);
+    for (const s of active.slice(-comparisonSessions)) selected.add(s);
+    for (const s of active.filter(s => s.sets?.length).slice(-comparisonSessions)) selected.add(s);
+  }
+  // A recent strength session may not include the lift under consideration.
+  for (const { exercise } of loadableMaxes(athlete.maxes)) {
+    for (const s of liftSessions(history, exercise).slice(-comparisonSessions)) selected.add(s);
   }
   const last = history.filter(s => selected.has(s));
   const earlier = related(history.filter(s => !selected.has(s)), question,

@@ -2,8 +2,8 @@ import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
-  reviewAction, seasonConflict, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
-import { prescribedMinutes, weekReview } from "./recall";
+  reviewAction, reviewReady, seasonConflict, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
+import { prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
 import type { Request } from "./head-coach";
@@ -38,15 +38,30 @@ function Availability({ available, change, disabled, elapsed = [] }: {
       onClick={() => change(available.includes(day) ? available.filter(d => d !== day) : [...available, day])}>{day}</button>)}</div>;
 }
 
-function Lifts({ lifts }: { lifts: Session["lifts"] }) {
-  return lifts && <ul className="lifts" aria-label="Lifts">{lifts.map(l => <li key={l.exercise}>
-    <strong>{l.exercise}</strong>
-    <span><b>{liftDose(l)} · {l.kg} kg</b><small>{l.percent}% of {l.maxKg} kg 1RM</small></span>
-  </li>)}</ul>;
+function setDetails(set: NonNullable<Saved["athlete"]["history"][number]["sets"]>[number]) {
+  return [
+    set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
+    set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
+    set.rpe !== undefined && `RPE ${set.rpe}`,
+  ].filter(Boolean).join(" · ");
 }
 
-function Workout({ item, logged, save, discuss, busy, live, matched }: {
-  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: boolean;
+function Lifts({ lifts, prior }: { lifts: Session["lifts"]; prior?: { athlete: Saved["athlete"]; date: string } | undefined }) {
+  return lifts && <ul className="lifts" aria-label="Lifts">{lifts.map(l => {
+    const last = prior && previousSets(prior.athlete, prior.date, l.exercise);
+    return <li key={l.exercise}>
+      <strong>{l.exercise}</strong>
+      <span><b>{liftDose(l)} · {l.kg} kg</b><small>{l.percent}% of {l.maxKg} kg 1RM</small></span>
+      {last && <details><summary>Previous sets · {fullDate(last.date)}</summary>
+        {last.sets.map((set, i) => <div key={i}>{setDetails(set)}</div>)}
+      </details>}
+    </li>;
+  })}</ul>;
+}
+
+function Workout({ item, logged, save, discuss, busy, live, matched, date }: {
+  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: Connection | undefined;
+  date: string;
   matched: ReturnType<typeof linkedWorkout>;
 }) {
   const [active, setActive] = useState(false);
@@ -65,7 +80,7 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
     <div className="segments" aria-hidden="true">{item.steps.map((_, i) =>
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
         data-done={logged ? logged.checked?.includes(i) : active && !skipping && done.includes(i)} />)}</div>
-    <Lifts lifts={item.lifts} />
+    <Lifts lifts={item.lifts} prior={live && !matched ? { athlete: live.athlete, date } : undefined} />
     <ol className="steps">{item.steps.map((step, i) => <li key={i}>
       {active && !skipping ? <label><input type="checkbox" checked={done.includes(i)}
         onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(n => n !== i))} />{step}</label>
@@ -333,7 +348,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   }
   function log(entry: Result) {
     const next = recordResult(state, entry);
-    if (saveLocal(next) && !next.question) void send("automatic", { ...data, state: next });
+    if (saveLocal(next) && reviewReady(next)) void send("automatic", { ...data, state: next });
   }
   function answerPrompt() {
     setAnswering(true);
@@ -371,11 +386,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         <summary>{comparisonText || "Logged details"}</summary>
         {actual.metres !== undefined && <p>{actual.metres} m</p>}
         {actual.effort !== undefined && <p>Workout effort · {actual.effort}/10</p>}
-        {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {[
-          set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
-          set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
-          set.rpe !== undefined && `RPE ${set.rpe}`,
-        ].filter(Boolean).join(" · ")}</p>)}
+        {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {setDetails(set)}</p>)}
       </details> : comparisonText && <p>{comparisonText}</p>)}
     </div>;
     if (!choices.length) return null;
@@ -423,7 +434,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-      {canConsult && !busy && state.reviewDue && !state.question && <button onClick={() => void send("automatic")}>Review training</button>}
+      {canConsult && !busy && reviewReady(state) && <button onClick={() => void send("automatic")}>Review training</button>}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}
@@ -443,7 +454,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h2>{bookingTitle(b)}</h2><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
           {!current && !draft && intro}
           {current?.sessions.map(s =>
-            <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={!!live}
+            <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={live} date={sessionDate(state.week, s.day)}
               save={log} matched={linkedWorkout(athlete, state, state.week, s)}
               discuss={canConsult ? () => ask("discuss", completed(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`) : undefined} />{match(state.week, s)}</Activity>)}
           {current && !current.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&

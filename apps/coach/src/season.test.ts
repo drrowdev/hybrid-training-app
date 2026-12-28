@@ -544,6 +544,18 @@ describe("durable recall", () => {
     expect(JSON.stringify(after)).not.toContain("45 minutes");
   });
 
+  it("does not restore an earlier answer through recent chat after its correction is withdrawn", () => {
+    let state = walkthrough();
+    for (const answer of ["Velodrome", "Outdoor track"]) {
+      const asked = respond(example, state, "Access", { message: "Check first", followUp: "Which facility?", proposal: null });
+      state = respond(example, asked, answer, { message: `Noted: ${answer}`, proposal: null }, "discuss", undefined, "answer");
+    }
+    const i = state.messages.findIndex(m => m.text === "Outdoor track");
+    const next = reload(rememberMessage(rememberMessage(state, i, true), i, false));
+    expect(JSON.stringify(context(example, next, "Which facility?"))).not.toMatch(/Velodrome|Outdoor track/);
+    expect(next.answers).toHaveLength(2);
+  });
+
   it("recalls a relevant older discussion and exercise but not a withdrawn instruction or a discarded proposal", () => {
     const old = "I use the red hills route for gravel climbs.";
     const corrected = "Use the canal path instead.";
@@ -570,7 +582,7 @@ describe("durable recall", () => {
     const correction = "Monday was short because my bike had a flat tyre.";
     const discarded = "Replace Friday with hill repeats.";
     const base = walkthrough();
-    const adjusted = decide(respond(example, base, correction, { message: "Maintain the block", proposal: base.accepted }, "adjust"), true);
+    const adjusted = decide(respond(example, base, correction, { message: `Maintain the block. ${correction}`, proposal: base.accepted }, "adjust"), true);
     const index = adjusted.messages.findIndex(m => m.text === correction);
     let state = decide(respond(example, adjusted, discarded, { message: "A different session", proposal: base.accepted }, "adjust"), false);
     for (let i = 0; i < 9; i++) state = respond(example, state, `Topic ${i}`, { message: "Discussed", proposal: null });
@@ -579,10 +591,39 @@ describe("durable recall", () => {
     expect(data.conversation.some(m => m.text === correction)).toBe(false);
     expect(JSON.stringify(data)).toContain(correction);
     expect(JSON.stringify(data)).not.toContain(discarded);
-    expect(JSON.stringify(next(rememberMessage(rememberMessage(state, index, true), index, false)))).not.toContain(correction);
+    const forgotten = rememberMessage(rememberMessage(state, index, true), index, false);
+    expect(JSON.stringify(next(forgotten))).not.toContain(correction);
+    expect(next(forgotten).decisions).toMatchObject([{ outcome: "accepted" }, { outcome: "declined", reason: "A different session" }]);
+    expect(forgotten.decisions).toEqual(state.decisions);
   });
 
   describe("automatic review and follow-up", () => {
+    it("DC-K4: asks or proposes when there is no week to keep, including after clarification", async () => {
+      const athlete = { ...example, live: true as const, asOf: "2027-02-17" };
+      const state = { ...walkthrough(), reviewDue: true };
+      const automatic = { athlete, state, action: reviewAction(state, athlete), mode: "automatic" as const, question: "Review" };
+      const keep = async () => ({ decision: "keep", message: "Keep it", proposal: null, followUp: null });
+      await expect(consult(automatic, keep)).rejects.toThrow();
+      const ask = await consult(automatic, async () => ({
+        decision: "ask", message: "Check availability", followUp: "Can you ride?", proposal: null,
+      }));
+      const asked = reload(respond(athlete, state, "Review", ask, automatic.action, undefined, "automatic"));
+      const answer = { athlete, state: asked, action: answerAction(asked, athlete), mode: "answer" as const, question: "Yes" };
+      await expect(consult(answer, keep)).rejects.toThrow();
+      expect(asked.accepted).toEqual(state.accepted);
+      expect(asked.pending).toBeNull();
+    });
+
+    it("keeps the intent of elapsed workouts separate from remaining work until a result is matched", () => {
+      const state = walkthrough();
+      const athlete = { ...example, live: true as const, asOf: "2027-02-11" };
+      const data = context(athlete, state);
+      expect(data.accepted?.sessions.map(s => s.day)).toEqual(["Thu", "Sat"]);
+      expect(data.elapsedWithoutConfirmedResult).toEqual(state.accepted!.sessions.slice(0, 2));
+      expect(data.confirmedResults).toEqual([]);
+      expect(data.remainingMinutes).toBe(athlete.weeklyLimit);
+    });
+
     it("DC-K4: can remove remaining work after a logged overrun but cannot add another minute", async () => {
       const state = { ...walkthrough(), reviewDue: true };
       state.accepted!.phases[0]!.outlook = { ...sampleOutlook, sports: sampleOutlook.sports.filter(s => s.sport !== "bike") };
@@ -596,6 +637,9 @@ describe("durable recall", () => {
         } },
       });
       const answer = await consult(request, async () => response(false));
+      await expect(consult(request, async () => ({
+        decision: "keep", message: "No change", followUp: null, proposal: null,
+      }))).rejects.toThrow();
       const draft = reload(respond(athlete, state, "Review", answer, "adjust", undefined, "automatic"));
       expect(draft.pending?.sessions.map(s => s.day)).toEqual(["Mon", "Tue"]);
       expect(total(athlete, draft, draft.pending!).minutes).toBe(125);

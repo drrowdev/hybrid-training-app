@@ -7855,3 +7855,26 @@ minute, hiding untimed work or ignoring a future booking is still refused.
 A change in the athlete's standing limit also prompts a new season proposal
 if a remaining example week no longer fits. Expired examples and temporary
 changes to available days do not trigger that revision.
+
+## [2026-12-28] fix | Keep only an existing week and respect withdrawn answers
+
+ADR 0126, DC-K4. A review cannot keep a week that has not been planned
+or retain additional work over the stated limit. Open questions and
+proposals take precedence over automatic reviews. Elapsed, unmatched
+work remains unconfirmed. The brief omits withdrawn replies copied into
+decision reasons and does not restore older answers through recent chat.
+The original decisions remain in the journal.
+
+## [2026-12-28] fix | Compare the lift, not just the sport
+
+ADR 0126. Two opposite changes in working weight produced the same
+brief after unrelated strength and HYROX sessions filled recent history.
+The Coach now retains the last two sessions for each loadable lift.
+Today shows the earlier dated sets on request, separate from the target.
+
+## [2026-12-28] perf | Count consecutive identical sets in the Head Coach brief
+
+ADR 0126. Synthetic provider requests with repeated sets became smaller
+without losing repetitions, order or effort changes. Workouts with no
+repeats gained only the instruction explaining the count. No live spend
+or improvement in model judgment is inferred from request size.
