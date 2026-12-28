@@ -55,11 +55,17 @@ export type SwimProgress = { weeks: SwimWeek[]; pace: SwimPace | null };
 type Swim = { date: string; at: number; open: boolean; metres: number; seconds: number; movingSeconds: number | null; poolLengthM: number | null };
 
 /** Garmin gives the pool length in centimetres; a figure under 100 is already metres. Lengths no pool has are dropped. */
-function poolLengthM(summary: Row): number | null {
+export function poolLengthM(summary: Row): number | null {
   const value = num(summary, "poolLength");
   if (value === null || value <= 0) return null;
   const metres = value >= 100 ? value / 100 : value;
   return metres >= POOL_METRES.min && metres <= POOL_METRES.max ? Math.round(metres * 10) / 10 : null;
+}
+
+/** Allow rounding at the recorded duration, but not a moving time longer than the workout. */
+export function movingSecondsOf(summary: Row, seconds: number): number | null {
+  const moving = num(summary, "movingDuration");
+  return moving !== null && moving > 0 && moving <= seconds * 1.02 ? Math.min(moving, seconds) : null;
 }
 
 function swims(raw: Record<string, unknown>, rules: readonly WatchRule[] | undefined, from: string, until: string): Swim[] {
@@ -74,12 +80,10 @@ function swims(raw: Record<string, unknown>, rules: readonly WatchRule[] | undef
     const sport = text(row, "sport") ?? "";
     if (classifyActivity(sport, startedAt, rules, timeZone, row.garmin_activity_id) !== "swim") continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
-    const moving = num(summary, "movingDuration");
     const distance = num(row, "distance_m");
     out.push({
       date, at: Date.parse(startedAt), open: /open/i.test(sport), metres: distance !== null && distance > 0 ? distance : 0, seconds,
-      // Moving time can be no more than the time recorded: a rounding difference is kept to it, and a figure well above it is not one to take a pace from.
-      movingSeconds: moving !== null && moving > 0 && moving <= seconds * 1.02 ? Math.min(moving, seconds) : null,
+      movingSeconds: movingSecondsOf(summary, seconds),
       poolLengthM: poolLengthM(summary),
     });
   }

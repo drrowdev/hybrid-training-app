@@ -1,4 +1,10 @@
-import { labels, type Evidence } from "./training";
+import { labels, type Evidence, type RecordedSet } from "./training";
+
+export const setDetails = (set: RecordedSet) => [
+  set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
+  set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
+  set.rpe !== undefined && `RPE ${set.rpe}`,
+].filter(Boolean).join(" · ");
 
 export const stamp = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 export const fullDate = (iso: string) => `${stamp(iso)} ${iso.slice(0, 4)}`;

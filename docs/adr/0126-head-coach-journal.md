@@ -165,3 +165,31 @@ sync splits the sources, the note remains visible to the athlete for
 review, but is not presented as feedback on either result. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
+
+## Workout rehearsal in the local simulator
+
+The simulator keeps an unfinished workout beside the journal in browser
+storage, never inside it, so it is not sent to the model or the signed-in
+app. It holds what was typed, checked steps and the time a rest ends. It
+becomes a result only on Save, with entered actual minutes and only the
+logged sets; missing weight and effort stay unknown. A tab whose copy is
+out of date cannot write. This adds no signed-in workout logging.
+
+## Comparing endurance sessions
+
+The watch projection selects moving duration, pool length, elevation
+gain and average power individually, alongside the existing effort
+rating. Keep moving time separate from recorded time; only the latter
+counts towards weekly time. Compare pool swims by course length and
+keep open water separate. A ride can include measured average watts,
+not normalized power in their place. An absent measurement is unknown.
+The brief carries these facts with the session in recent weeks,
+matched outcomes and older endurance examples, without a route or
+heart-rate fields.
+
+Completed Quick HYROX circuits and runs with stations have a single
+cardio log. The Head Coach reads the format tag and the corresponding
+timed block together to recognise mixed work, never the workout title
+or prescribed station targets. A plain run or row stays separate.
+Watch classification rules still take precedence. One mixed workout
+does not establish how many reps or how much load the athlete performed.

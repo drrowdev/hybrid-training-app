@@ -246,8 +246,10 @@ describe("DC-SW8 modular acceptance report membership", () => {
       { case: "m11", control: "menu-closed", request: "http-success", record: "deleted" },
       { case: "m13", control: "pending", request: "pending", record: "present" },
       { case: "m14", control: "error", request: "http-success", record: "absent" },
+      { case: "m19", page: "history", control: "badge-archived", trigger: "disabled", request: "pending",
+        refresh: "not-observed", refreshes: "none", script: "none", record: "active" },
     ] as const;
-    const indices = ["M8", "M9", "M11", "M13", "M14"].map(modularIndex);
+    const indices = ["M8", "M9", "M11", "M13", "M14", "M19"].map(modularIndex);
     const fixture = report(paths, MODULAR_BROWSER_CASES);
     for (const [position, sample] of samples.entries()) {
       const index = indices[position]!;
@@ -269,7 +271,7 @@ describe("DC-SW8 modular acceptance report membership", () => {
         expect(JSON.stringify(projected)).not.toContain("private-value");
       }
     }
-    fixture.stats = { expected: 13, unexpected: 5, flaky: 0, skipped: 0 };
+    fixture.stats = { expected: MODULAR_BROWSER_CASES.length - samples.length, unexpected: samples.length, flaky: 0, skipped: 0 };
     let caught: unknown;
     try { validateSwimBrowserReport(JSON.stringify(fixture), paths, webRoot, MODULAR_BROWSER_CASES); }
     catch (error) { caught = error; }
@@ -297,7 +299,7 @@ describe("DC-SW8 modular acceptance report membership", () => {
       const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
       test.status = "skipped"; test.results = [];
     }
-    fixture.stats = { expected: 13, unexpected: 0, flaky: 0, skipped: 5 };
+    fixture.stats = { expected: MODULAR_BROWSER_CASES.length - samples.length, unexpected: 0, flaky: 0, skipped: samples.length };
     try { validateSwimBrowserReport(JSON.stringify(fixture), paths, webRoot, MODULAR_BROWSER_CASES); }
     catch (error) { caught = error; }
     for (const index of indices) {
@@ -361,6 +363,60 @@ describe("DC-SW8 modular acceptance report membership", () => {
     expect(annotations.join("")).not.toContain("private");
     observer.dispose();
     for (const event of ["request", "response", "requestfailed"]) expect(events.listenerCount(event)).toBe(0);
+  });
+
+  it("tells a History refresh that never finished from a stale or missing M19 row", async () => {
+    const source = readFileSync(join(webRoot, "e2e/program-builder-mobile.spec.ts"), "utf8");
+    const helper = source.slice(source.indexOf("function observeNativeUi("), source.indexOf("function movement("));
+    const events = new EventEmitter(), annotations: string[] = [];
+    let status: string | null = "archived", rows = 1, disabled = true;
+    const row = { querySelector: (selector: string) => selector.includes("badge")
+      ? { getAttribute: () => status } : { disabled } };
+    const createObserver = runInNewContext(transpileModule(`${helper}\nobserveNativeUi;`, {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    }).outputText, {
+      unavailableNativeUi, nativeUiFailureSchema, URL,
+      document: { title: "SxC", querySelector: () => null,
+        querySelectorAll: (selector: string) => selector.includes("block-history-row") ? Array(rows).fill(row) : [] },
+      location: { pathname: "/app/plan/history" },
+      diagnosticAnnotation: (_type: string, description: string) => annotations.push(description),
+    }) as (page: unknown, caseId: string, target: string, read: () => Promise<string>) => {
+      capture(): Promise<void>; recordFailure(): Promise<void>; dispose(): void;
+    };
+    const url = "http://127.0.0.1:3210/app/plan/history";
+    const observer = createObserver({
+      url: () => url, mainFrame: () => null, on: events.on.bind(events), off: events.off.bind(events),
+      evaluate: async (callback: (args: unknown) => unknown, args: unknown) => callback(args),
+    }, "m19", "private-id", async () => "active");
+    const request = (method: string, headers: Record<string, string>) => ({
+      url: () => `${url}?_rsc=private`, method: () => method, headers: () => headers,
+      isNavigationRequest: () => false,
+    });
+    const action = request("POST", { "next-action": "private-action" });
+    const refresh = request("GET", { rsc: "1" });
+    const last = () => readNativeUiFailure([{ type: "native-ui-failure", description: annotations.at(-1)! }], "m19");
+    events.emit("request", request("GET", { rsc: "1", "next-router-prefetch": "1" }));
+    events.emit("request", action);
+    events.emit("response", { request: () => action, ok: () => true });
+    events.emit("request", refresh);
+    await observer.recordFailure();
+    expect(last()).toEqual({ case: "m19", page: "history", control: "badge-archived", trigger: "disabled",
+      request: "pending", refresh: "pending", refreshes: "one", script: "none", record: "active" });
+    events.emit("requestfinished", action);
+    events.emit("requestfailed", refresh);
+    events.emit("request", refresh);
+    events.emit("requestfinished", refresh);
+    events.emit("pageerror", new Error("private-error"));
+    status = "active"; disabled = false;
+    await observer.capture();
+    expect(last()).toMatchObject({ control: "badge-active", trigger: "enabled", request: "http-success",
+      refresh: "http-success", refreshes: "multiple", script: "error" });
+    rows = 0;
+    await observer.capture();
+    expect(last()).toMatchObject({ control: "row-absent", trigger: "absent" });
+    expect(annotations.join("")).not.toContain("private");
+    observer.dispose();
+    expect(events.eventNames()).toEqual([]);
   });
 
   it.each(["boundary", "heading", "hidden-heading", "normal", "offline", "loading", "hidden-plan"] as const)(
@@ -615,6 +671,17 @@ describe("DC-SW8 modular acceptance report membership", () => {
     expect(source).toContain("await expect(hybridHistory).toHaveCount(0, { timeout: test.info().timeout });");
     expect(source).toContain('await createRehabInLibrary(page, selected, "Shared rehab", actor, test.info().timeout)');
     expect(source).not.toMatch(/test\.setTimeout|test\.slow|waitForTimeout/);
+    const m19 = source.slice(source.indexOf('ownedTest("M19 '), source.indexOf('ownedTest("M12 '));
+    const resumed = [
+      "await expect(dialog).toHaveCount(0);",
+      "expect(await planned(actor)).toEqual(rows);",
+      'expect(block.data).toEqual({ status: "active", ended_at: null, archived_at: null });',
+      'expect(instance.data?.status).toBe("active");',
+      'await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active", { timeout: test.info().timeout });',
+      'await page.goto("/app/programs");',
+    ].map((line) => m19.indexOf(line));
+    expect(resumed).not.toContain(-1);
+    expect(resumed).toEqual([...resumed].sort((a, b) => a - b));
     const helper = source.slice(source.indexOf("function clearNativeUiObservation("), source.indexOf("async function draftPair("));
     const annotations = [{ type: "modular-stage", description: "m8-07" }, { type: "native-ui-failure", description: "old-tab" }];
     runInNewContext(transpileModule(`${helper}\nclearNativeUiObservation();`, {

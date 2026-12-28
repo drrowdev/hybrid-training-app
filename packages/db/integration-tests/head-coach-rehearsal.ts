@@ -83,8 +83,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert.deepEqual(deviceB, draft);
     const accepted = await submit(deviceB, { kind: "decide", accept: true });
     await assert.rejects(submit(draft, { kind: "decide", accept: false }), JournalConflict);
-    await sql`INSERT INTO public.garmin_activities(user_id,garmin_activity_id,started_at,sport,duration_s,distance_m)
-      VALUES (${owner},42,'2027-01-04T10:00:00Z','running',1500,4000)`;
+    await sql`INSERT INTO public.garmin_activities(user_id,garmin_activity_id,started_at,sport,duration_s,distance_m,summary)
+      VALUES (${owner},42,'2027-01-04T10:00:00Z','running',1500,4000,'{"movingDuration":1410,"elevationGain":32,"averageHR":155}'::jsonb)`;
     record = await load("2027-01-04");
     const observed = await reopen();
     assert(observed.state.reviewDue);
@@ -117,9 +117,19 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert.equal(answered.state.accepted?.sessions[0]?.minutes, 40);
     const review = context(record.athlete, planningState(answered.state, "next")).previousWeek!;
     assert.equal(review.sessions[0]?.actualMinutes, 25);
+    assert.deepEqual(review.sessions[0]?.watch, { recordedSeconds: 1500, movingSeconds: 1410, ascentM: 32 });
     assert.equal(review.sessions[0]?.feedback, note.feedback);
     assert.equal(review.recordedMinutes, 25);
     assert.equal(requests, 3);
+    const circuit = randomUUID();
+    await sql`INSERT INTO public.sessions(id,user_id,performed_at,completed_at,duration_min,prescription)
+      VALUES (${circuit},${owner},'2027-01-05T09:00:00Z','2027-01-05T09:30:00Z',30,
+        '{"items":[],"meta":{"hyroxQuickFormat":"circuit"}}'::jsonb)`;
+    await sql`INSERT INTO public.cardio_logs(session_id,block_index,modality,duration_sec)
+      VALUES (${circuit},0,'other_cardio',1800)`;
+    const afterCircuit = await load("2027-01-05");
+    assert.deepEqual(afterCircuit.athlete.history.map(s => [s.sport, s.minutes]), [["run", 25], ["hyrox", 30]]);
+    assert.equal(afterCircuit.athlete.history[1]?.sets, undefined);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);
     assert.equal((await sql`SELECT roadmap FROM public.coach_state WHERE user_id=${owner}`)[0]!.roadmap, null);
     await sql`DELETE FROM public.coach_state WHERE user_id=${owner}`;

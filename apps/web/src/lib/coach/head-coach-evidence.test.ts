@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
-import { start } from "../../../../coach/src/training";
+import { matchChoices, start, type Session } from "../../../../coach/src/training";
 import { liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
@@ -205,8 +205,9 @@ function database(rows: Record<string, Row[]>, failing?: string) {
       const found = rows.movements!.find((movement) => movement.id === row.movement_id);
       return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name } : null];
     }
-    const [source, key] = (path ?? name!).split("->");
-    return [name, (key ? (row[source!] as Row | undefined)?.[key] : row[source!]) ?? null];
+    const value = (path ?? name!).split("->").reduce<unknown>((part, key) =>
+      part && typeof part === "object" ? (part as Row)[key] : undefined, row);
+    return [name, value ?? null];
   }));
   const from = (table: string) => {
     const filters: ((row: Row) => boolean)[] = [];
@@ -263,6 +264,46 @@ describe("head coach live record", () => {
     } };
     return rows;
   }
+
+  it("offers completed mixed station work for a HYROX match without counting a plain run or an unfinished circuit", async () => {
+    const rows = record();
+    const add = (day: number, format: string, modality: string, done = true) => {
+      const date = `2027-01-0${day}`;
+      const id = `quick-${day}`;
+      rows.sessions!.push(owned({ id, performed_at: `${date}T06:00:00Z`, completed_at: done ? `${date}T06:30:00Z` : null,
+        duration_min: 30, session_rpe: 6, prescription: { meta: { hyroxQuickFormat: format, hyroxQuickView: { title: "PRIVATE" } } } }));
+      rows.cardio_logs!.push({ id, session_id: id, block_index: 0, modality, duration_sec: 1800 });
+    };
+    add(4, "circuit", "other_cardio");
+    add(6, "compromised", "run");
+    add(7, "run", "run");
+    add(8, "circuit", "other_cardio", false);
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const week = "2027-01-04";
+    const planned: Session = { day: "Mon", sport: "hyrox", title: "Station circuit", purpose: "Practise transitions", minutes: 40, steps: ["Stations"] };
+    const options = matchChoices(athlete, start(athlete), week, planned);
+    expect(options.map(o => o.date)).toEqual(["2027-01-04", "2027-01-05", "2027-01-06"]);
+    expect(options[0]).toMatchObject({ minutes: 30, effort: 6 });
+    expect(options[0]?.sets).toBeUndefined();
+    const original = readEvidence(capture(rows));
+    expect(original.history.map(s => s.sport)).toEqual(athlete.history.map(s => s.sport));
+    expect(athlete.history.find(s => s.date === "2027-01-07")?.sport).toBe("run");
+    expect(athlete.history.some(s => s.date === "2027-01-08")).toBe(false);
+    expect(JSON.stringify(athlete.history)).not.toContain("PRIVATE");
+  });
+
+  it("keeps the athlete's watch classification when a mixed session and watch entry coincide", async () => {
+    const rows = record();
+    const at = "2027-01-04T06:00:00Z";
+    rows.sessions!.push(owned({ id: "stations", performed_at: at, completed_at: "2027-01-04T06:30:00Z", duration_min: 30,
+      prescription: { meta: { hyroxQuickFormat: "circuit" } } }));
+    rows.cardio_logs!.push({ id: "cardio", session_id: "stations", block_index: 0, modality: "other_cardio", duration_sec: 1800 });
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 88, started_at: at, sport: "indoor_cardio", duration_s: 1860 }));
+    const onDay = async () => (await read(rows).record).athlete.history.filter(s => s.date === "2027-01-04");
+    expect(await onDay()).toMatchObject([{ sport: "hyrox", minutes: 31 }]);
+    (rows.coach_state![0]!.intake as Row).watchClassification = [reported({ sport: "indoor_cardio", otherwise: "strength", classes: [] })];
+    expect(await onDay()).toMatchObject([{ sport: "strength", minutes: 31 }]);
+  });
 
   it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {
     const rows = record();
@@ -374,11 +415,63 @@ describe("head coach live record", () => {
     expect(identity).toEqual(["PRIVATE NAME"]);
   });
 
+  it("distinguishes moving time, pool length and open water at the same swim distance and recorded time", async () => {
+    const swim = async (sport: string, movingDuration: number, poolLength: number) => {
+      const rows = record();
+      const summary = { movingDuration, poolLength, averageHR: 150, startLatitude: 60.1, locationName: "PRIVATE" };
+      Object.assign(rows.garmin_activities!.find(r => r.garmin_activity_id === 10)!, { sport, summary });
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const brief = context(athlete, start(athlete));
+      const result = brief.recent.flatMap(w => w.sessions).find(s => s.sport === "swim")!;
+      const captured = readEvidence(capture(rows)).history.find(s => s.sport === "swim");
+      expect(result).toEqual(captured);
+      expect(JSON.stringify(brief)).not.toMatch(/PRIVATE|averageHR|startLatitude/);
+      return result;
+    };
+    const a = await swim("lap_swimming", 1800, 2500);
+    const b = await swim("lap_swimming", 2100, 2500);
+    expect(a).not.toEqual(b);
+    expect(a).toMatchObject({ minutes: 40, metres: 1600, watch: { movingSeconds: 1800, poolLengthM: 25 } });
+    expect(b).toMatchObject({ minutes: 40, metres: 1600, watch: { movingSeconds: 2100, poolLengthM: 25 } });
+    expect(await swim("lap_swimming", 1800, 5000)).toMatchObject({ watch: { poolLengthM: 50 } });
+    const open = await swim("open_water_swimming", 3000, 2500);
+    expect(open).toMatchObject({ watch: { openWater: true } });
+    expect(open).not.toHaveProperty("watch.movingSeconds");
+    expect(open).not.toHaveProperty("watch.poolLengthM");
+  });
+
+  it("keeps cycling watts and terrain for earlier comparisons when identical totals hide different rides", async () => {
+    const ride = async (summary: Row) => {
+      const rows = record();
+      rows.garmin_activities!.push(owned({ garmin_activity_id: 51, sport: "cycling", started_at: "2026-12-07T09:00:00Z",
+        duration_s: 3600, distance_m: 24000, summary }));
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).recent.flatMap(w => w.sessions).find(s => s.sport === "bike");
+    };
+    const low = await ride({ averagePower: 145, elevationGain: 0 });
+    const high = await ride({ avgPower: 195, elevationGain: 0 });
+    expect(low).not.toEqual(high);
+    expect(low).toMatchObject({ watch: { averageWatts: 145, ascentM: 0 } });
+    expect(high).toMatchObject({ watch: { averageWatts: 195, ascentM: 0 } });
+    expect(await ride({ elevationGain: 400, normPower: 200 })).toMatchObject({ watch: { ascentM: 400 } });
+    expect(await ride({ avgPower: -5, elevationGain: -1, movingDuration: 0 })).not.toHaveProperty("watch");
+  });
+
   it("asks for no wellness, heart rate, titles or earlier coach output", async () => {
     const { asked, record: result } = read(record());
     await result;
     expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
-    expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->directWorkoutRpe)/);
+    expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->)/);
+    for (const { columns } of asked.filter(q => q.table === "sessions")) {
+      expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat"]);
+    }
+    const watch = asked.filter(q => q.table === "garmin_activities");
+    expect(watch.length).toBeGreaterThan(0);
+    for (const { columns } of watch) {
+      expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
+        "directWorkoutRpe:summary->directWorkoutRpe", "movingDuration:summary->movingDuration", "poolLength:summary->poolLength",
+        "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower"]));
+    }
   });
 
   it("DC-K4: preserves timed holds and measured station distance, never a distance copied from the prescription", async () => {

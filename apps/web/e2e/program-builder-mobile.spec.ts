@@ -183,28 +183,39 @@ function observeNativeUi(
   state.request = "not-observed";
   let navigationStatus = 0;
   const pending = new Set<Request>();
+  const refreshing = new Set<Request>();
+  let refreshes = 0;
+  if (state.case === "m19") Object.assign(state, { refresh: "not-observed", refreshes: "none", script: "none" });
   const publish = () => diagnosticAnnotation("native-ui-failure", JSON.stringify(state));
   const action = (request: Request) => request.method() === "POST" &&
     new URL(request.url()).origin === new URL(page.url()).origin &&
     new URL(request.url()).pathname === (caseId === "m8" || caseId === "m9" ? "/app/plan" :
-      caseId === "m11" ? "/app/plan/history" : "/app/settings/rehab-protocols") &&
+      caseId === "m11" || caseId === "m19" ? "/app/plan/history" : "/app/settings/rehab-protocols") &&
     !!request.headers()["next-action"];
+  const settle = (request: Request, result: NativeUiFailure["request"]) => {
+    if (pending.delete(request)) state.request = pending.size ? "pending" : result;
+    else if (state.case === "m19" && refreshing.delete(request)) state.refresh = refreshing.size ? "pending" : result;
+    else return;
+    publish();
+  };
   const requested = (request: Request) => {
-    if (!action(request)) return;
-    pending.add(request); state.request = "pending"; publish();
+    if (action(request)) { pending.add(request); state.request = "pending"; publish(); return; }
+    if (state.case !== "m19" || request.method() !== "GET" || request.headers()["rsc"] !== "1" ||
+      request.headers()["next-router-prefetch"] || new URL(request.url()).pathname !== "/app/plan/history") return;
+    refreshing.add(request); state.refresh = "pending";
+    state.refreshes = ++refreshes === 1 ? "one" : "multiple"; publish();
   };
   const responded = (response: Response) => {
     const request = response.request();
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigationStatus = response.status();
-    if (!pending.delete(request)) return;
-    state.request = pending.size ? "pending" : response.ok() ? "http-success" : "http-failure";
-    publish();
+    if (!response.ok()) settle(request, "http-failure");
+    else if (caseId !== "m19") settle(request, "http-success");
   };
-  const failed = (request: Request) => {
-    if (!pending.delete(request)) return;
-    state.request = pending.size ? "pending" : "transport-failure"; publish();
-  };
+  const finished = (request: Request) => settle(request, "http-success");
+  const failed = (request: Request) => settle(request, "transport-failure");
+  const crashed = () => { if (state.case === "m19") { state.script = "error"; publish(); } };
   page.on("request", requested); page.on("response", responded); page.on("requestfailed", failed);
+  if (caseId === "m19") { page.on("requestfinished", finished); page.on("pageerror", crashed); }
   publish();
   const capture = async () => {
     try {
@@ -245,6 +256,26 @@ function observeNativeUi(
             visible(menu?.querySelector("p") ?? null) ? "error" : visible(menu ?? null) ? "menu-open" : "menu-closed";
           return { case: "m11", control, request: "unavailable", record: "unavailable" };
         }
+        if (caseId === "m19") {
+          const rows = document.querySelectorAll(`[data-testid="block-history-row"][data-block-id="${target}"]`);
+          const badge = rows[0]?.querySelector('[data-testid="block-status-badge"]')?.getAttribute("data-status");
+          const trigger = rows[0]?.querySelector<HTMLButtonElement>('[data-testid="block-actions-trigger"]');
+          const errorPage = !!document.querySelector("#__next_error__") ||
+            [...document.querySelectorAll("h1,h2")].some((heading) =>
+              visible(heading) && /^Application error:/i.test(heading.textContent?.trim() ?? ""));
+          return { case: "m19",
+            page: visible(document.querySelector('[data-testid="offline-document"]')) ? "offline" :
+              navigationStatus === 404 ? "not-found" :
+                navigationStatus >= 500 || document.title.startsWith("Application error") || errorPage ? "error" :
+                  location.pathname.startsWith("/login") || location.pathname.startsWith("/auth") ? "auth" :
+                    location.pathname === "/app/plan/history" ? "history" : "other",
+            control: !rows.length ? "row-absent" : rows.length > 1 ? "row-multiple" :
+              badge === "active" ? "badge-active" : badge === "archived" ? "badge-archived" :
+                badge === "completed" ? "badge-completed" : "badge-absent",
+            trigger: !trigger ? "absent" : trigger.disabled ? "disabled" : "enabled",
+            request: "unavailable", refresh: "unavailable", refreshes: "unavailable", script: "unavailable",
+            record: "unavailable" };
+        }
         const submit = document.querySelector<HTMLButtonElement>('[data-testid="rehab-protocol-save"]');
         const control = submit?.disabled ? "pending" :
           visible(document.querySelector('[data-testid="rehab-protocol-error"],[aria-invalid="true"]')) ? "error" :
@@ -252,7 +283,9 @@ function observeNativeUi(
               visible(document.querySelector('[data-testid="rehab-protocol-new"]')) ? "library" : "empty";
         return { case: caseId, control, request: "unavailable", record: "unavailable" };
       }, { caseId, target, navigationStatus, date });
-      state = nativeUiFailureSchema.parse({ ...ui, request: state.request, record: state.record });
+      const observed = state.case === "m19"
+        ? { refresh: state.refresh, refreshes: state.refreshes, script: state.script } : {};
+      state = nativeUiFailureSchema.parse({ ...ui, ...observed, request: state.request, record: state.record });
       publish();
     } catch {
       // Timeout teardown can close the page; keep the last observable enum snapshot.
@@ -269,6 +302,7 @@ function observeNativeUi(
     },
     dispose() {
       page.off("request", requested); page.off("response", responded); page.off("requestfailed", failed);
+      if (caseId === "m19") { page.off("requestfinished", finished); page.off("pageerror", crashed); }
     },
   };
 }
@@ -1405,15 +1439,32 @@ test.describe("Modular program builder", () => {
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Resume program", exact: true })).toBeDisabled();
       await dialog.getByRole("checkbox", { name: "Keep both workouts on these dates", exact: true }).check();
-      await dialog.getByRole("button", { name: "Resume program", exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active");
-      expect(await planned(actor)).toEqual(rows);
-      const block = await actor.from("training_blocks").select("status,ended_at,archived_at").eq("id", program.block_id).single();
-      expect(block.error).toBeNull();
-      expect(block.data).toEqual({ status: "active", ended_at: null, archived_at: null });
-      const instance = await actor.from("program_instances").select("status").eq("block_id", program.block_id).single();
-      expect(instance.error).toBeNull(); expect(instance.data?.status).toBe("active");
+      const resumed = observeNativeUi(page, "m19", program.block_id, async () => {
+        const read = await actor.from("training_blocks").select("status").eq("id", program.block_id)
+          .abortSignal(AbortSignal.timeout(1000)).maybeSingle();
+        const status = read.data?.status;
+        return read.error ? "unavailable" : !read.data ? "absent" :
+          status === "active" || status === "archived" || status === "completed" ? status : "unavailable";
+      });
+      // A case timeout closes the page before a catch can read it, so a slow resume is also sampled early.
+      let sample: Promise<void> | undefined;
+      const sampler = setTimeout(() => { sample = resumed.recordFailure(); }, test.info().timeout / 3);
+      try {
+        await dialog.getByRole("button", { name: "Resume program", exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        expect(await planned(actor)).toEqual(rows);
+        const block = await actor.from("training_blocks").select("status,ended_at,archived_at").eq("id", program.block_id).single();
+        expect(block.error).toBeNull();
+        expect(block.data).toEqual({ status: "active", ended_at: null, archived_at: null });
+        const instance = await actor.from("program_instances").select("status").eq("block_id", program.block_id).single();
+        expect(instance.error).toBeNull(); expect(instance.data?.status).toBe("active");
+        // The dialog closes before the refreshed History row arrives.
+        await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active", { timeout: test.info().timeout });
+        clearTimeout(sampler);
+        await sample;
+        clearNativeUiObservation();
+      } catch (error) { await resumed.recordFailure(); throw error; }
+      finally { clearTimeout(sampler); resumed.dispose(); }
       await page.goto("/app/programs");
       await expect(page.getByRole("region", { name: "Programs", exact: true }).getByText("Finish this week", { exact: true })).toBeVisible();
       await page.goto("/app");

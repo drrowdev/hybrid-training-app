@@ -7905,3 +7905,25 @@ ADR 0126, DC-K4. The next review used to lose the block's end and
 evidence even while the season stayed intact. Read them from the
 accepted decision for planning and Training. An ordinary week is not a
 new block decision, and an expired block does not become active again.
+
+## [2026-12-28] feat | Rehearse strength and HYROX logging locally
+
+ADR 0126, DC-K4. The local Coach simulator logs performed sets with reps,
+time or distance, has a manual rest timer and restores an unfinished
+workout after a reload. Targets are never prefilled as performed work.
+The signed-in Coach is unchanged.
+
+## [2026-12-28] fix | Distinguish different efforts at the same distance and duration
+
+ADR 0126, DC-P4. Synthetic swim sessions with different moving times
+and rides with different average power previously gave identical briefs.
+Keep those measurements and relevant course conditions without changing
+the weekly time calculation. Missing or inconsistent moving time is not
+a pace estimate.
+
+## [2026-12-28] fix | Match completed station workouts with the Head Coach plan
+
+ADR 0126, DC-K4. Completed off-plan circuits appeared as generic cardio
+and runs with stations as plain runs. The Head Coach now uses the saved
+format with the recorded block to offer a HYROX match. A paired watch
+activity counts once and an athlete's classification still wins.

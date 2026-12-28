@@ -7,7 +7,7 @@ import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
 import { eventBrief, eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
 import { describeFocus, focusFromIntake } from "./focus";
-import { isLeftOut } from "./garmin-modality";
+import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
   commitmentListFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
@@ -15,7 +15,7 @@ import {
 } from "./intake";
 import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { fusedSessionsWithSources } from "./load-fusion";
-import { statedPoolFromIntake } from "./swim-facts";
+import { movingSecondsOf, poolLengthM, statedPoolFromIntake } from "./swim-facts";
 import { swimPlanWeek } from "./swim-plan";
 import { effectivePool, kitWords, levelWords, statedPoolFromProfile, strokesWords } from "./swim-profile-facts";
 import { watchSessionIdOf } from "./workout-id";
@@ -223,15 +223,54 @@ function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row
   };
 }
 
+function watchConditions(activity: Row, sport: string) {
+  if (!["run", "bike", "swim", "row", "walk"].includes(sport)) return;
+  const summary = isRow(activity.summary) ? activity.summary : {};
+  const recordedSeconds = positive(activity.duration_s);
+  const movingSeconds = recordedSeconds && movingSecondsOf(summary, recordedSeconds);
+  const openWater = sport === "swim" && /open/i.test(text(activity.sport));
+  const pool = sport === "swim" && !openWater ? poolLengthM(summary) : null;
+  const watts = sport === "bike" ? positive(summary.avgPower) ?? positive(summary.averagePower) : null;
+  const gain = summary.elevationGain;
+  const watch = {
+    ...(movingSeconds && recordedSeconds && { recordedSeconds, movingSeconds }),
+    ...(openWater && { openWater: true as const }),
+    ...(pool && { poolLengthM: pool }),
+    ...(watts && { averageWatts: watts }),
+    ...(["run", "bike", "walk"].includes(sport) && typeof gain === "number" && Number.isFinite(gain) && gain >= 0 && { ascentM: gain }),
+  };
+  return Object.keys(watch).length ? watch : undefined;
+}
+
+/** Quick HYROX records one cardio block, not the individual stations. A format alone is not a result. */
+function mixedSessions(tables: EvidenceTables) {
+  const mixed = new Set<unknown>();
+  const formats = new Map(tables.sessions!.map(row => {
+    const meta = isRow(row.prescription) ? row.prescription.meta : undefined;
+    return [row.id, row.quickFormat ?? (isRow(meta) ? meta.hyroxQuickFormat : undefined)];
+  }));
+  for (const block of tables.cardio_logs!) {
+    if (!block.session_id || !positive(block.duration_sec)) continue;
+    const format = formats.get(block.session_id);
+    if ((format === "circuit" && block.modality === "other_cardio") || (format === "compromised" && block.modality === "run"))
+      mixed.add(block.session_id);
+  }
+  return mixed;
+}
+
 function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, reference?: (key: string) => string): HeadCoachEvidence["history"] {
   const exerciseNames = new Map(tables.movements!.map((row) => [text(row.slug), text(row.display_name)]));
   const rules = watchRulesFromIntake(intake);
   const marks = marksFromExport(raw);
   const timeZone = profileTimeZone(raw);
+  const mixed = mixedSessions(tables);
   const out: HeadCoachEvidence["history"] = [];
   for (const source of fusedSessionsWithSources(raw, rules)) {
-    const { day, modality, activity, session } = source;
+    const { day, activity, session } = source;
     if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
+    const modality = !session || !mixed.has(session.id) ? source.modality : activity
+      ? classifyActivity(text(activity.sport), text(activity.started_at), rules, timeZone, activity.garmin_activity_id, "hyrox")
+      : "hyrox";
     // A lift the watch filed under another sport still has its logged sets.
     const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" }, true)?.exercises ?? [] : []).flatMap(exercise =>
       exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => ({
@@ -243,6 +282,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
       : undefined;
     const minutes = Math.round(source.minutes);
+    const watch = activity && watchConditions(activity, modality);
     const effort = statedEffort(source, marks)?.rpe;
     const refs = reference ? [
       ...(activity?.garmin_activity_id ? [reference(`watch:${activity.garmin_activity_id}`)] : []),
@@ -251,6 +291,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
     const start = text(activity?.started_at) || text(session?.performed_at);
     out.push({
       date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
+      ...(watch && { watch }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...(effort !== undefined ? { effort } : {}), ...(sets.length ? { sets } : {}),
     });

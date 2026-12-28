@@ -11,6 +11,7 @@ const PAGE_SIZE = 1000;
 /** Ids named in one request, to keep its address within limits. */
 const IDS_PER_READ = 100;
 const MOVEMENT = "movement:movements(id, slug, display_name, is_compound)";
+const WATCH_FIELDS = ["directWorkoutRpe", "movingDuration", "poolLength", "elevationGain", "avgPower", "averagePower"];
 
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 
@@ -54,9 +55,10 @@ export async function readHeadCoachRecord(
   });
 
   const [sessions, activities, maxes, limitations, events, plans, observations] = await Promise.all([
-    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe")
+    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat")
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
-    all("garmin_activities", "garmin_activity_id, started_at, sport, duration_s, distance_m, directWorkoutRpe:summary->directWorkoutRpe", ["started_at", "garmin_activity_id"]),
+    all("garmin_activities", ["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
+      ...WATCH_FIELDS.map(key => `${key}:summary->${key}`)].join(", "), ["started_at", "garmin_activity_id"]),
     all("training_maxes", "movement_id, one_rm_kg, source, updated_at", ["id"]),
     all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at", ["id"]),
     all("priority_events", "name, event_date, modality, completed", ["id"]),
@@ -113,8 +115,10 @@ export async function readHeadCoachRecord(
     priority_events: events,
     swim_plans: plans,
     swim_workouts: swims,
-    garmin_activities: activities.map(({ directWorkoutRpe, ...row }) => ({
-      ...row, garmin_activity_id: Number(row.garmin_activity_id), summary: { directWorkoutRpe },
+    garmin_activities: activities.map(row => ({
+      garmin_activity_id: Number(row.garmin_activity_id), started_at: row.started_at, sport: row.sport,
+      duration_s: row.duration_s, distance_m: row.distance_m,
+      summary: Object.fromEntries(WATCH_FIELDS.map(key => [key, row[key]])),
     })),
     coach_memory: observations,
   }, key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));

@@ -9,12 +9,18 @@ const duration = z.number().int().positive();
 export const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const external = z.strictObject({ sport: text, days: z.array(z.enum(days)), minutes: duration.nullable() });
 const set = z.object({ exercise: text, reps: z.number().positive(), kg: z.number().nonnegative().optional() });
-const recordedSet = set.partial({ reps: true }).extend({
+export const recordedSet = set.partial({ reps: true }).extend({
   seconds: z.number().positive().optional(), metres: z.number().positive().optional(),
   rpe: z.number().min(0).max(10).optional(),
 }).refine(s => s.reps !== undefined || s.seconds !== undefined || s.metres !== undefined || s.kg !== undefined);
+export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
+  watch: z.strictObject({
+    recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
+    poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
+    averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
+  }).optional(),
   effort: z.number().optional(), sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
@@ -92,7 +98,7 @@ export const reply = z.strictObject({ message: text, proposal: plan.nullable(), 
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
-  feedback: z.string().trim().max(1200), sets: z.array(set),
+  feedback: z.string().trim().max(1200), sets: z.array(recordedSet),
   checked: z.array(z.number().int().nonnegative()).optional(),
 });
 export type Result = z.infer<typeof result>;
