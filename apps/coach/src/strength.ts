@@ -15,9 +15,15 @@ export type Lift = z.infer<typeof lift>;
 
 type Max = { exercise: string; kg: number; loadable?: true | undefined };
 
-/** Only saved maxes marked as plain external-load lifts can be turned into a bar weight. */
+/** Only a plain external-load max whose name picks out one saved lift can be turned into a bar weight. */
 export function loadableMaxes(maxes: Max[]) {
-  return maxes.filter(m => m.loadable);
+  return maxes.filter(m => m.loadable && maxes.filter(o => o.exercise === m.exercise).length === 1);
+}
+
+/** At least the fewest prescribed sets, each with the reps and weight asked for. Unknown values don't count. */
+export function liftDone(item: Lift, sets: { exercise: string; reps?: number | undefined; kg?: number | undefined }[]) {
+  return sets.filter(s => s.exercise === item.exercise && (s.reps ?? 0) >= item.repsMin && (s.kg ?? 0) >= item.kg)
+    .length >= item.setsMin;
 }
 
 export function prescribeLifts(maxes: Max[], names: string[], { week, recovery }: Loading): Lift[] {

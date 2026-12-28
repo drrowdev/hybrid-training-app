@@ -59,6 +59,10 @@ the owner. Remove the binding after the trial.
 The model names main lifts from the maxes marked loadable (external-load
 compound movements with a saved max in kilograms) and may mark a lighter
 week. Code sets sets, reps, percent and weight from the saved max; nothing
-tests a max. A wave week is used up only when its lifts were trained, so a
-missed or lighter week leaves it next. `lifts` and `loading` are optional,
+tests a max. A wave week is used up only when one record (a logged result or
+an observed workout) holds, for each prescribed lift, at least the fewest sets
+at the prescribed reps and weight or more. A session on the same day, a
+confirmed link or sets without reps or weight say nothing, so missed, partial
+and lighter weeks leave the wave week next. A name shared by two saved maxes is
+not loaded. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.

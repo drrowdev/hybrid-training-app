@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example, walkthrough } from "./sample";
-import { decide, journal, planningState, recordResult, respond, type Evidence, type Journal } from "./training";
+import { decide, journal, planningState, recordResult, respond, sessionDate, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, maxes: [
   { exercise: "Back squat", kg: 142.5, loadable: true },
@@ -29,8 +29,10 @@ async function propose(state: Journal, action: "plan" | "adjust" | "next", outpu
 }
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const squat = (state: Journal) => (state.pending ?? state.accepted)!.sessions[0]!.lifts![0]!;
-const train = (state: Journal, minutes = 40) =>
-  recordResult(state, { session: state.accepted!.sessions[0]!, minutes, effort: null, feedback: "", sets: [] });
+const asPrescribed = (state: Journal) => state.accepted!.sessions[0]!.lifts!.flatMap(l =>
+  Array.from({ length: l.setsMin }, () => ({ exercise: l.exercise, reps: l.repsMin, kg: l.kg })));
+const train = (state: Journal, minutes = 40, sets = minutes ? asPrescribed(state) : []) =>
+  recordResult(state, { session: state.accepted!.sessions[0]!, minutes, effort: null, feedback: "", sets });
 const first = async (recovery = false) => reload(decide(await propose(
   { ...walkthrough(), accepted: null }, "plan", reply(["Back squat"], recovery)), true));
 const following = async (state: Journal, recovery = false) =>
@@ -66,8 +68,13 @@ describe("main lift loading", () => {
     const held = { ...athlete, maxes: [{ exercise: "Trap bar deadlift", kg: 181, loadable: true as const }] };
     const state = await propose({ ...walkthrough(), accepted: null }, "plan", reply(["Trap bar deadlift"], false, "hyrox"), held);
     expect(squat(state)).toMatchObject({ exercise: "Trap bar deadlift", percent: 75, kg: 135, maxKg: 181 });
-    const run = await propose({ ...walkthrough(), accepted: null }, "plan", reply(["Trap bar deadlift"], false, "run"), held);
-    expect(run.pending!.sessions[0]!.lifts).toBeUndefined();
+    await expect(propose({ ...walkthrough(), accepted: null }, "plan", reply(["Trap bar deadlift"], false, "run"), held))
+      .rejects.toThrow("Name lifts only for strength or HYROX");
+  });
+
+  it("does not load a name that two saved maxes share", async () => {
+    const shared = { ...athlete, maxes: [...athlete.maxes, { exercise: "Back squat", kg: 100 }] };
+    await expect(propose({ ...walkthrough(), accepted: null }, "plan", reply(["Back squat"]), shared)).rejects.toThrow();
   });
 
   it("moves to the next wave week only after the lifts were trained, and keeps it through adjustments", async () => {
@@ -80,14 +87,34 @@ describe("main lift loading", () => {
     expect(planningState(second, "next").week).not.toBe(second.week);
   });
 
-  it("counts a lift found in the training record, not another lift", async () => {
+  it("needs the logged sets of the lift, not a session on that day or a link to it", async () => {
     const week = await first();
-    const logged = (exercise: string) => ({ ...athlete, live: true as const, asOf: week.week, history: [...athlete.history,
-      { date: week.week, sport: "run" as const, minutes: 30, sets: [{ exercise, reps: 5, kg: 100 }] }] });
-    const percent = async (exercise: string) =>
-      squat(await propose(week, "next", reply(["Back squat"], false, "strength", true), logged(exercise))).percent;
-    expect(await percent("Back squat")).toBe(80);
-    expect(await percent("Bench press")).toBe(75);
+    const planned = week.accepted!.sessions[0]!;
+    const date = sessionDate(week.week, planned.day);
+    const set = { exercise: "Back squat", reps: 5, kg: 107.5 };
+    const linked = { ...week, links: [{ sessionId: planned.id!, refs: ["watch"] }] };
+    const percent = async (...records: (typeof set | { exercise: string; reps: number })[][]) => {
+      const data = { ...athlete, live: true as const, asOf: sessionDate(week.week, "Sun"), history: [...athlete.history,
+        ...records.map(sets => ({ date, sport: "strength", minutes: 40, refs: ["watch"], sets }))] };
+      return squat(await propose(linked, "next", reply(["Back squat"], false, "strength", true), data)).percent;
+    };
+    expect(await percent([])).toBe(75);
+    expect(await percent([set, set, { ...set, kg: 60 }])).toBe(75);
+    expect(await percent([set, set, { ...set, reps: 2 }])).toBe(75);
+    expect(await percent([set, set, { exercise: "Back squat", reps: 5 }])).toBe(75);
+    expect(await percent(Array(3).fill({ ...set, exercise: "Front squat" }))).toBe(75);
+    expect(await percent([set, set], [set, set])).toBe(75);
+    expect(await percent([set, set, set])).toBe(80);
+  });
+
+  it("holds the week when only one of two prescribed lifts was logged", async () => {
+    const data = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 92, loadable: true as const }] };
+    const week = reload(decide(await propose(
+      { ...walkthrough(), accepted: null }, "plan", reply(["Back squat", "Bench press"]), data), true));
+    const percent = async (sets: ReturnType<typeof asPrescribed>) => squat(await propose(
+      train(week, 40, sets), "next", reply(["Back squat"], false, "strength", true), data)).percent;
+    expect(await percent(asPrescribed(week).filter(s => s.exercise === "Back squat"))).toBe(75);
+    expect(await percent(asPrescribed(week))).toBe(80);
   });
 
   it("does not spend a wave week on a recovery week, and restarts the wave instead of testing a max", async () => {

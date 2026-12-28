@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
-import { lift, loading, prescribeLifts, sameLifts } from "./strength";
+import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
 import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
 
 const date = z.iso.date();
@@ -213,19 +213,20 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   return { minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0), unknown: held.some(b => b.minutes === null) };
 }
 
-/** A wave week is used up only when its lifts were trained, so missed and lighter weeks leave it next. */
+/**
+ * A wave week is used up only when the logged sets show each of its lifts done at that weight, so
+ * missed, partial and lighter weeks leave it next. A matching day, sport or link says nothing about sets.
+ */
 export function liftWeek(athlete: Evidence, state: Journal) {
   if (state.accepted?.loading) return state.accepted.loading.week;
   const last = state.archive.findLast(w => w.plan.loading);
   if (!last?.plan.loading) return 1;
   const { week } = last.plan.loading;
   const { percent } = submaximalWeek(week, false);
-  const observed = observations(athlete, last.week);
-  const trained = last.plan.sessions.some(s => s.lifts?.some(l => l.percent === percent) && (
-    last.results.some(r => r.minutes > 0 && sameSession(r.session, s)) ||
-    linkedWorkout(athlete, state, last.week, s) ||
-    observed.some(o => (o.sport === s.sport && o.date === sessionDate(last.week, s.day)) ||
-      o.sets?.some(set => set.reps !== undefined && s.lifts!.some(l => l.exercise === set.exercise)))));
+  const prescribed = last.plan.sessions.flatMap(s => s.lifts ?? []).filter(l => l.percent === percent);
+  // Each record is counted on its own: a logged result and its watch copy must not add up.
+  const records = [...last.results.filter(r => r.minutes > 0), ...observations(athlete, last.week)];
+  const trained = prescribed.length > 0 && prescribed.every(l => records.some(r => liftDone(l, r.sets ?? [])));
   return trained ? week % 6 + 1 : week;
 }
 

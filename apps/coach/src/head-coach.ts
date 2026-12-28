@@ -73,8 +73,7 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];
     const base = session.omit({ day: true, title: true, stepMinutes: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
-    const lifting = base.extend({ lifts: z.array(z.enum(lifts as [string, ...string[]])).max(4).nullish() });
-    const workouts = z.array(lifts.length ? lifting : base as unknown as typeof lifting);
+    const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(z.enum(lifts)).max(4).nullish() }) : base);
     return [[day, athlete.allowsDoubles === false ? workouts.max(1) : workouts] as const];
   });
   const week = z.strictObject(Object.fromEntries(slots));
@@ -89,10 +88,13 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
   return schema.transform(value => {
     const change = "revision" in value ? value.revision : null;
     const loading = { week: liftWeek(athlete, state), recovery: "recoveryWeek" in value && value.recoveryWeek === true };
-    const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ lifts: names, ...s }) => ({
-      ...s, day, title: labels[s.sport],
-      ...(names?.length && (s.sport === "strength" || s.sport === "hyrox") && { lifts: prescribeLifts(athlete.maxes, names, loading) }),
-    })));
+    const sessions = slots.flatMap(([day]) => value.week[day]!.map(workout => {
+      const named: typeof workout & { lifts?: string[] | null | undefined } = workout;
+      const { lifts: names, ...s } = named;
+      if (names?.length && s.sport !== "strength" && s.sport !== "hyrox")
+        throw Error(`Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
+      return { ...s, day, title: labels[s.sport], ...(names?.length && { lifts: prescribeLifts(athlete.maxes, names, loading) }) };
+    }));
     return plan.parse({
       phases: change?.scope === "season" ? change.milestones : "milestones" in value ? value.milestones : carry,
       ...(change && { revision: { scope: change.scope, reason: change.reason, weeks: change.weeks, blockThrough: change.blockThrough } }),

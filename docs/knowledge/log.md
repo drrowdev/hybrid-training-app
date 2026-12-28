@@ -7765,5 +7765,5 @@ their schedules are not a controlled comparison of coaching quality.
 
 ADR 0126, DC-K4. The submaximal wave already used by the in-app Coach now
 sets the Head Coach's main lift sets, reps and weight from the saved 1RM.
-The wave moves on only after its lifts were trained. No migration.
+The wave moves on only when logged sets show the lifts done. No migration.
 Evidence is synthetic tests; no live model run.
