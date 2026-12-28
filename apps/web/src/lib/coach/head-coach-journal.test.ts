@@ -5,7 +5,7 @@ import type { Command } from "../../../../coach/src/live";
 import { handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 
-const record = liveRecord(example, "fixture");
+const record = liveRecord(example, "fixture", true);
 type Storage = Parameters<typeof handleJournal>[0];
 function fixture() {
   const state = walkthrough();

@@ -4,7 +4,7 @@ import { actions, evidence, journal } from "./training";
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
   athlete: evidence.extend({ live: z.literal(true) }),
-  state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(),
+  state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(), canConsult: z.boolean(),
 });
 export type Live = z.infer<typeof liveSnapshot>;
 

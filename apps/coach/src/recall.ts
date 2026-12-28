@@ -62,33 +62,49 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   };
 }
 
+const historyWeeks = 12;
+const recentSessions = 14;
+const comparisonsPerSport = 2;
+
 export function performance(athlete: Evidence, state: Journal, question: string) {
-  const history = [
+  const history: Evidence["history"] = [
     ...athlete.history.filter(s => s.date <= athlete.asOf),
     ...state.archive.flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
       date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),
   ].sort((a, b) => a.date.localeCompare(b.date));
-  const weekly = new Map<string, Map<string, number>>();
+  const weekly = new Map<string, Evidence["history"]>();
+  const since = addDaysISO(state.week, -historyWeeks * 7);
   for (const item of history) {
-    if (item.minutes === null) continue;
+    if (item.date < since || item.date >= state.week) continue;
     const monday = addDaysISO(item.date, -((weekdayOfISO(item.date) + 6) % 7));
-    const week = weekly.get(monday) ?? new Map<string, number>();
-    week.set(item.sport, (week.get(item.sport) ?? 0) + item.minutes);
+    const week = weekly.get(monday) ?? [];
+    const { date, sport, minutes, metres, effort } = item;
+    week.push({ date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) });
     weekly.set(monday, week);
   }
-  const recent = Array.from({ length: 12 }, (_, i) => {
-    const week = addDaysISO(state.week, (i - 12) * 7);
-    const totals = weekly.get(week);
-    return { week, minutes: totals ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
+  const recent = Array.from({ length: historyWeeks }, (_, i) => {
+    const week = addDaysISO(state.week, (i - historyWeeks) * 7);
+    const sessions = weekly.get(week) ?? [];
+    const totals = new Map<string, number>();
+    for (const s of sessions) {
+      if (s.minutes !== null) totals.set(s.sport, (totals.get(s.sport) ?? 0) + s.minutes);
+    }
+    return { week, sessions, minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
   });
-  const last = history.slice(-14);
+  // Keep comparable efforts even when a more frequent sport fills the recent window.
+  const selected = new Set(history.slice(-recentSessions));
   for (const sport of new Set(history.map(s => s.sport))) {
-    const latest = history.findLast(s => s.sport === sport && s.sets?.length);
-    if (latest && !last.includes(latest)) last.unshift(latest);
+    const entries = history.filter(s => s.sport === sport);
+    const active = entries.filter(s => s.date >= since);
+    const latestSets = entries.findLast(s => s.sets?.length);
+    if (latestSets) selected.add(latestSets);
+    for (const s of active.slice(-comparisonsPerSport)) selected.add(s);
+    for (const s of active.filter(s => s.sets?.length).slice(-comparisonsPerSport)) selected.add(s);
   }
-  const earlier = related(history.filter(s => !last.includes(s)), question,
+  const last = history.filter(s => selected.has(s));
+  const earlier = related(history.filter(s => !selected.has(s)), question,
     s => `${s.date} ${s.sport} ${s.sets?.map(set => set.exercise).join(" ") ?? ""} ${"feedback" in s ? s.feedback : ""}`, 4);
   const previous = state.archive.at(-1);
   const trends = state.archive.slice(-4).map(w => {

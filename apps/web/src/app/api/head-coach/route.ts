@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod/v4";
 import { coachStore } from "@/lib/coach/coach-store";
-import { liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
-import { handleJournal, journalStore, JournalConflict, snapshot } from "@/lib/coach/head-coach-journal";
+import { headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
+import { CoachingDisabled, handleJournal, journalStore, JournalConflict, snapshot } from "@/lib/coach/head-coach-journal";
 import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
@@ -28,7 +28,7 @@ async function handle(req?: Request) {
     const state = await store.state();
     if (!state?.shared) return json({ error: "Enable Coach sharing before using Head Coach." }, 403);
     const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
-    const record = liveRecord(athlete, user.id);
+    const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
     const storage = journalStore(own, createAdmin, user.id);
     if (!req) return json(snapshot(record, await storage.read(), Date.now()));
     const body = await req.text();
@@ -39,13 +39,13 @@ async function handle(req?: Request) {
         replies: { keepCost: amount => replyStore(own, createAdmin(), user.id).keepCost(amount) },
       }, { revision: record.revision, state: journal, action: command.action, question: command.question,
         available: command.available, mode: command.mode });
-      if ("disabled" in result) throw new AzureDisabled();
+      if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
       return result.reply;
     }, deadline));
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
-    if (error instanceof AzureDisabled) return json({ error: "Azure coaching is not enabled." }, 503);
+    if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);
     if (error instanceof ZodError || error instanceof SyntaxError) return json({ error: "The record or response was incomplete. Try again." }, 422);
     if (error instanceof CoachProviderError && error.code === "over_budget")
       return json({ error: "This request would exceed the Coach monthly budget." }, 429);
@@ -53,8 +53,6 @@ async function handle(req?: Request) {
     return json({ error: "Couldn’t complete the Coach request. Try again." }, 503);
   }
 }
-
-class AzureDisabled extends Error {}
 
 export function GET() { return handle(); }
 export function POST(req: Request) { return handle(req); }

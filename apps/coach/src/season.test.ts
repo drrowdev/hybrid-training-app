@@ -234,6 +234,48 @@ describe("season continuity", () => {
 });
 
 describe("durable recall", () => {
+  it("keeps comparable sessions across sports when a busy fortnight crowds out a less frequent sport", () => {
+    const pool = [
+      { date: "2027-01-05", sport: "swim", minutes: 30, metres: 1200, effort: 4 },
+      { date: "2027-01-12", sport: "swim", minutes: 30, metres: 1350, effort: 6 },
+    ];
+    const recent = Array.from({ length: 15 }, (_, i) => ({
+      date: `2027-01-${16 + i}`, sport: "bike", minutes: 45,
+    }));
+    const state = walkthrough();
+    const athlete = { ...example, history: [...pool, ...recent] };
+    const data = context(athlete, state);
+    expect(data.last.filter(s => s.sport === "swim")).toEqual(pool);
+    expect(data.last.filter(s => s.sport === "bike")).toHaveLength(14);
+    const changed = context({ ...athlete, history: [pool[0]!, { ...pool[1]!, effort: 8 }, ...recent] }, state);
+    expect(changed.last[1]?.effort).toBe(8);
+    expect(changed.last.slice(2)).toEqual(data.last.slice(2));
+  });
+
+  it("preserves missing durations and older effort and distance without counting the same sport twice", () => {
+    const history = [
+      { date: "2027-01-04", sport: "row", minutes: null, metres: 800, effort: 7 },
+      { date: "2027-01-05", sport: "row", minutes: 25, metres: 5200 },
+      ...Array.from({ length: 16 }, (_, i) => ({ date: `2027-01-${12 + i}`, sport: "row", minutes: 30 })),
+    ];
+    const data = context({ ...example, history }, walkthrough());
+    const week = data.recent.find(w => w.week === "2027-01-04");
+    expect(week?.minutes).toEqual({ row: 25 });
+    expect(week?.sessions).toEqual(history.slice(0, 2));
+    expect(data.last).toHaveLength(14);
+  });
+
+  it("uses the open question to retrieve older evidence even when the answer is just yes", async () => {
+    const older = { date: "2025-12-01", sport: "strength", minutes: 20, sets: [{ exercise: "Landmine press", reps: 6 }] };
+    const athlete = { ...example, history: [older, ...example.history, ...Array.from({ length: 15 },
+      () => ({ date: example.asOf, sport: "run", minutes: 20 }))] };
+    const state = { ...walkthrough(), question: { action: "adjust" as const, week: walkthrough().week, text: "Is the landmine available?" } };
+    await consult({ athlete, state, action: "adjust", mode: "answer", question: "Yes" }, async (_, raw) => {
+      expect(JSON.parse(raw).earlier).toContainEqual(older);
+      return { decision: "keep", message: "Keep the plan.", followUp: null, proposal: null };
+    });
+  });
+
   it("recalls a relevant older discussion and exercise but not a withdrawn instruction or a discarded proposal", () => {
     const old = "I use the red hills route for gravel climbs.";
     const corrected = "Use the canal path instead.";

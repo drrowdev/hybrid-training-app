@@ -19,3 +19,14 @@ Read through the signed-in client under RLS. Server writes are scoped to the
 verified owner and accept commands, not client-authored journals. A model
 response is a proposal, never approval. Neither accepting nor declining a
 proposal writes S×C's schedule. Local simulator history is not promoted.
+
+Record access is independent of model availability. The server reports
+whether consultations are configured; when they are off it still syncs
+records and preserves due reviews without claiming a model request.
+The shared brief includes the prior twelve weeks of dated session summaries
+and the latest fourteen workouts in detail, supplemented by the last two
+recent sessions and set records per sport where available. They are views
+of the same work, not additional load. The most recent set record per sport
+remains available even outside that window. Follow-up retrieval uses both
+the open question and the answer. The combined watch and manual brief uses
+the Garmin sharing tier under ADR 0096.

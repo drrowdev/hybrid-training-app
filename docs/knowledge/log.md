@@ -7728,3 +7728,12 @@ Local acceptance evidence: the full web suite in a disposable Linux checkout
 with LF line endings passed (13,062 passed, 50 skipped). The opt-in journal
 rehearsal ran separately on local Postgres. Both app builds and the 25
 standalone Coach tests passed. This is not hosted CI or a live Azure trial.
+
+## [2026-12-27] acceptance | Separate Head Coach record access from model calls
+
+Migration 0181 passed guarded production application and the independent
+drift check. Owner-only record access was verified with model calls off.
+The first-plan audit found that a busy sport could displace less frequent
+training from detailed recall. ADR 0126 describes the revised selection and
+the distinction between weekly summaries and individual sessions. Synthetic
+provider and browser checks keep the live journal usable without inference.

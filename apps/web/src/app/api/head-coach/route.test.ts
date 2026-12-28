@@ -52,9 +52,26 @@ describe("Head Coach access", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(mocks.read).toHaveBeenCalledWith({ role: "signed-in" }, owner, {}, expect.any(Date));
     const data = await response.json();
+    expect(data.canConsult).toBe(false);
     expect(data.athlete).toEqual({ ...example, live: true });
     expect(JSON.stringify(data)).not.toContain("Private name");
     expect(JSON.stringify(data)).not.toContain(owner);
     expect(mocks.admin).not.toHaveBeenCalled();
+  });
+
+  it("rejects consultations before claiming a journal when coaching is off, even for an older client", async () => {
+    const { version, revision, state } = await (await GET()).json();
+    const response = await post({ version, revision, command: {
+      kind: "consult", mode: "manual", action: "discuss", question: "Review", available: state.available,
+    } });
+    expect(response.status).toBe(503);
+    expect(mocks.admin).not.toHaveBeenCalled();
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    const enabled = await (await GET()).json();
+    expect(enabled.canConsult).toBe(true);
+    expect(JSON.stringify(enabled)).not.toContain("synthetic-only");
   });
 });
