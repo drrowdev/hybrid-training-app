@@ -52,6 +52,12 @@ the next proposal must address that conflict. The prior approval stays in
 place until the athlete decides. Earlier plans without these estimates
 still load and retain their original rationale.
 
+An ordinary week need not propose the current block again. Read its
+original purpose, checkpoint, evidence weeks and end from the latest
+accepted revision within the same remaining season. Do not carry it past
+its end or a replacement season. A declined adjustment does not replace
+the accepted block.
+
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
 current scope, record revision and non-null journal version. The authenticated

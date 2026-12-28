@@ -198,6 +198,41 @@ describe("evidence-backed revisions", () => {
     await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
   });
 
+  it("DC-K4: remembers the approved block across ordinary weeks without re-proposing or extending it", async () => {
+    const approved = { ...basis, scope: "block", blockThrough: "2027-03-14" };
+    const open = await propose(approved);
+    const next = async (state: Journal) => {
+      let input = "";
+      const answer = await consult({ athlete: example, state, action: "next", question: "Review" }, async (_, raw) => {
+        input = raw;
+        return nextReply(25);
+      });
+      const draft = respond(example, state, "Review", answer, "next");
+      expect(draft.pending?.revision).toBeUndefined();
+      return { brief: JSON.parse(input), accepted: reload(decide(draft, true)) };
+    };
+    expect((await next(decide(open, false))).brief.approvedBlock).toBeUndefined();
+    let state = reload(decide(open, true));
+    for (const week of ["2027-02-22", "2027-03-01", "2027-03-08"]) {
+      const { brief, accepted } = await next(state);
+      expect(brief.weekStartingMonday).toBe(week);
+      expect(brief.approvedBlock).toMatchObject({ ...approved, week: "2027-02-15" });
+      state = accepted;
+    }
+    expect((await next(state)).brief.approvedBlock).toBeUndefined();
+  });
+
+  it("does not revive a longer block after an earlier end or a replacement season", async () => {
+    const state = decide(await propose({ ...basis, scope: "block", blockThrough: "2027-04-01" }), true);
+    const replace = (proposal: NonNullable<Journal["accepted"]>) =>
+      decide(respond(example, state, "Change course", { message: "New direction", proposal }, "adjust"), true);
+    const shorter = replace({ ...state.accepted!, revision: { ...basis, scope: "block", blockThrough: "2027-02-16" } });
+    expect(context(example, planningState(shorter, "next")).approvedBlock).toBeUndefined();
+    const season = replace({ ...state.accepted!, revision: undefined,
+      phases: state.accepted!.phases.map(p => ({ ...p, focus: "New objective" })) });
+    expect(context(example, planningState(season, "next")).approvedBlock).toBeUndefined();
+  });
+
   it("DC-K4: reconsiders an approved phase only when its example exceeds a changed standing time limit", async () => {
     const state = walkthrough();
     const request = { state, action: "next" as const, question: "Review my week", athlete: { ...example, weeklyLimit: 195 } };

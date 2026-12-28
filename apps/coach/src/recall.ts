@@ -65,6 +65,23 @@ export function conversation(state: Journal, question: string) {
   };
 }
 
+/** Ordinary weeks carry the season, not a second copy of the decision that changed the block. */
+export function approvedBlock(athlete: Evidence, state: Journal, current = state.accepted ?? state.archive.at(-1)?.plan) {
+  if (!current) return;
+  const remaining = (p: Plan) => JSON.stringify(p.phases.filter(phase => phase.through >= state.week));
+  const season = remaining(current);
+  for (let i = state.decisions.length - 1; i >= 0; i--) {
+    const { outcome, proposal, week } = state.decisions[i]!;
+    if (outcome !== "accepted") continue;
+    if (remaining(proposal) !== season) return;
+    const { revision } = proposal;
+    if (!revision) continue;
+    if (revision.blockThrough < state.week || (athlete.live && revision.blockThrough < athlete.asOf)) return;
+    return { ...revision, week, block: proposal.block, reassess: proposal.reassess };
+  }
+  return undefined;
+}
+
 export function prescribedMinutes(plan: Plan) {
   return plan.sessions.reduce((sum, s) => sum + s.minutes, 0);
 }

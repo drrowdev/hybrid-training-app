@@ -7898,3 +7898,10 @@ a different workout. The note can be edited or removed with coaching off.
 DC-K4, ADR 0126. A review could retain a ride on an unavailable day
 even though a new proposal could not put it there. Both paths now check
 the same scheduling constraints. Elapsed and reported work is preserved.
+
+## [2026-12-28] fix | Keep the approved block in view across weeks
+
+ADR 0126, DC-K4. The next review used to lose the block's end and
+evidence even while the season stayed intact. Read them from the
+accepted decision for planning and Training. An ordinary week is not a
+new block decision, and an expired block does not become active again.

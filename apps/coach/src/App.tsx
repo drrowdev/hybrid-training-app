@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
-import { prescribedMinutes, previousSets, weekReview } from "./recall";
+import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
 import type { Request } from "./head-coach";
@@ -274,6 +274,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : "Review how this week went and plan next week. What should change and why?";
   const nextLabel = resuming ? "Plan this week" : "Plan next week";
   const conflict = current && seasonConflict(athlete, preview.week, current.phases);
+  const block = plan && !plan.revision && approvedBlock(athlete, preview, plan);
   const prior = upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
   const unlogged = current?.sessions.filter(s => !completed(state, s) && !skipped(state, s) && !linkedWorkout(athlete, state, state.week, s)).length ?? 0;
@@ -550,6 +551,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {page === "Training" && (plan ? <div className="spread training">
         <section><div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
           {summary?.overrun && <p role="status">You logged {summary.logged} min, above your {athlete.weeklyLimit} min weekly limit.</p>}
+          {block && <details className="review-summary">
+            <summary>Block through {fullDate(block.blockThrough)}</summary>
+            <p>{block.reason}</p><p>Based on weeks starting {block.weeks.map(stamp).join(", ")}</p>
+          </details>}
           {plan.revision && <section className="review-summary"><h3>Block through {stamp(plan.revision.blockThrough)}</h3>
             <p>{plan.revision.reason}</p><p>Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p>
             {draft && current && <details><summary>Compare with current plan</summary><p>{current.block}</p>
