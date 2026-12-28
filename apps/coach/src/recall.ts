@@ -1,5 +1,5 @@
-import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
-import { booked, days, linkedWorkout, observations, sameSession, sessionDate, sports, type Evidence, type Journal, type Plan } from "./training";
+import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { booked, days, linkedWorkout, observations, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -106,7 +106,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const since = addDaysISO(state.week, -historyWeeks * 7);
   for (const item of history) {
     if (item.date < since || item.date >= state.week) continue;
-    const monday = addDaysISO(item.date, -((weekdayOfISO(item.date) + 6) % 7));
+    const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
     week.push(summary(item));
     weekly.set(monday, week);
@@ -134,13 +134,21 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const earlier = related(history.filter(s => !selected.has(s)), question,
     s => `${s.date} ${s.sport} ${s.sets?.map(set => set.exercise).join(" ") ?? ""} ${"feedback" in s ? s.feedback : ""}`, 4);
   const previous = state.archive.at(-1);
+  // The detailed history and the matched result point to the same recorded sets.
+  const shownSets = new Set([...last, ...earlier].map(s => s.sets));
   const trends = state.archive.slice(-4).map(w => {
     const sessions = weekReview(w, athlete, state).sessions;
+    const unreportedSessions = sessions.filter(s => s.status === "unknown").map(({ sport, day }) => ({ sport, day }));
     return {
       week: w.week,
-      outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({ sport: s.sport, day: s.day,
-        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort })),
-      unreported: sessions.filter(s => s.status === "unknown").length,
+      outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
+        sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
+        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, metres: s.metres,
+        ...(s.feedback && { feedback: s.feedback }),
+        ...(w !== previous && s.lifts && { prescribedLifts: s.lifts }),
+        ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),
+      })),
+      unreported: unreportedSessions.length, unreportedSessions,
     };
   });
   return {

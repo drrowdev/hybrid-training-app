@@ -35,7 +35,7 @@ export const evidence = z.strictObject({
   limits: z.array(z.object({ modality: text, maxMinutes: z.number().positive(), days: z.array(z.enum(days)).optional(), from: date.optional(), until: date.optional() })),
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
-  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable() })),
+  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional() })),
   maxes: z.array(z.object({ exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional() })),
   history: z.array(history),
 });
@@ -122,8 +122,12 @@ export const sameSession = (a: Session, b: Session) => a.day === b.day && a.spor
 export const completed = (state: Journal, item: Session) => state.results.find(r => sameSession(r.session, item));
 export const order = (a: Session, b: Session) => days.indexOf(a.day) - days.indexOf(b.day);
 
+export function weekOf(date: string) {
+  return addDaysISO(date, -((weekdayOfISO(date) + 6) % 7));
+}
+
 export function start(athlete: Evidence): Journal {
-  const week = addDaysISO(athlete.asOf, 7 - ((weekdayOfISO(athlete.asOf) + 6) % 7));
+  const week = addDaysISO(weekOf(athlete.asOf), 7);
   return { week, accepted: null, pending: null, available: [...days], reminders: [], delegated: [], results: [], messages: [], archive: [], decisions: [], answers: [], links: [] };
 }
 
@@ -205,9 +209,13 @@ export function refreshRecord(state: Journal, newResults: boolean): Journal {
   return newResults ? { ...next, reviewDue: true } : next;
 }
 
+export function pastDay(athlete: Evidence, week: string, day: Session["day"]) {
+  return !!athlete.live && sessionDate(week, day) < athlete.asOf;
+}
+
 export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
   const date = sessionDate(state.week, day);
-  if (athlete.live && date < athlete.asOf) return [];
+  if (pastDay(athlete, state.week, day)) return [];
   const observed = observations(athlete, state.week).filter(s => s.date === date);
   const held = athlete.bookings.filter(b => b.date === date);
   const other = outside(athlete, state);
@@ -278,7 +286,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     const recorded = new Set([...state.archive.filter(w => w.results.length).map(w => w.week),
       ...(state.results.length ? [state.week] : [])]);
     for (const s of athlete.history) {
-      if (s.date <= athlete.asOf) recorded.add(addDaysISO(s.date, -((weekdayOfISO(s.date) + 6) % 7)));
+      if (s.date <= athlete.asOf) recorded.add(weekOf(s.date));
     }
     if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
@@ -322,25 +330,28 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   return next;
 }
 
-export function nextWeek(state: Journal) {
-  return addDaysISO(state.week, 7);
+/** A returning athlete needs the remaining days of this week, not a chain of empty approvals. */
+export function nextWeek(state: Journal, athlete?: Evidence) {
+  const following = addDaysISO(state.week, 7);
+  return athlete?.live && athlete.asOf >= following ? weekOf(athlete.asOf) : following;
 }
 
-export function isNextDraft(state: Journal) {
-  return !!state.pending && state.draft?.week === nextWeek(state);
+export function isNextDraft(state: Journal, athlete?: Evidence) {
+  return !!state.pending && state.draft?.week === nextWeek(state, athlete);
 }
 
 /** Preview a new week without replacing the approved one. Commit this same transition only on acceptance. */
-export function planningState(state: Journal, action: Action, available?: Journal["available"]): Journal {
+export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence): Journal {
   if (action === "discuss") return state;
   const revise = action === "adjust";
-  const target = action === "next" || (revise && isNextDraft(state));
+  const target = action === "next" || (revise && isNextDraft(state, athlete)) ||
+    (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const chosen = available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
   if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
   if (!state.accepted) throw Error("Accept a plan before starting another week.");
   return {
-    ...state, week: nextWeek(state), available: chosen, regularDays,
+    ...state, week: nextWeek(state, athlete), available: chosen, regularDays,
     archive: [...state.archive, { week: state.week, plan: state.accepted, results: state.results }],
     accepted: null, results: [], pending: revise ? state.pending : null,
   };
@@ -362,11 +373,11 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
   return state.accepted.sessions.every(s => completed(state, s)) ? "next" : "adjust";
 }
 
-export function answerAction(state: Journal): Action {
+export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (!state.question) throw Error("That question is no longer open.");
   if (state.question.action === "discuss") return "discuss";
   if (state.pending && state.question.week === state.draft?.week) return "adjust";
-  if (state.question.week === nextWeek(state)) return "next";
+  if (state.question.week === nextWeek(state, athlete)) return "next";
   if (state.accepted) return "adjust";
   return state.question.action === "plan" ? "plan" : "discuss";
 }
@@ -375,7 +386,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
   if (mode === "automatic" && !state.reviewDue) throw Error("This workout has already been reviewed.");
-  const target = planningState(state, action, available);
+  const target = planningState(state, action, available, athlete);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
     next.pending = checkProposal(athlete, target, response.proposal);
@@ -396,12 +407,13 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   return { ...next, messages };
 }
 
-export function decide(state: Journal, accept: boolean): Journal {
+export function decide(state: Journal, accept: boolean, athlete?: Evidence): Journal {
   if (!state.pending) throw Error("This proposal is no longer open.");
   const week = state.draft?.week ?? state.week;
-  if (week !== state.week && !isNextDraft(state)) throw Error("This proposal belongs to a different week.");
+  if ((week !== state.week && !isNextDraft(state, athlete)) || (athlete?.live && week < weekOf(athlete.asOf)))
+    throw Error("This proposal belongs to a different week.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
-  const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available) : closed;
+  const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
   return { ...next, accepted: accept ? state.pending : state.accepted,
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
 }

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftWeek, linkedWorkout, missingGoalDate, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftWeek, linkedWorkout, missingGoalDate, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -45,7 +45,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
     })),
     externallyProgrammed: outside(athlete, state), delegatedToCoach: state.delegated,
     remainingMinutes: athlete.weeklyLimit === null || used.unknown ? null : athlete.weeklyLimit - used.minutes,
-    accepted: remaining(state.accepted), proposedNotAccepted: isNextDraft(state) ? state.pending : remaining(state.pending),
+    accepted: remaining(state.accepted), proposedNotAccepted: isNextDraft(state, athlete) ? state.pending : remaining(state.pending),
     proposalWeek: state.draft?.week,
     recorded: state.results, standingInstructions: state.reminders,
     observedThisWeek: observations(athlete, state.week),
@@ -54,7 +54,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
       return actual ? [{ prescription: s, actual }] : [];
     }),
     openQuestion: state.question,
-    availableDays: state.available,
+    availableDays: state.available.filter(day => !pastDay(athlete, state.week, day)),
   };
 }
 
@@ -113,8 +113,8 @@ export async function consult(input: Request, model: Model) {
   const { athlete, question, action } = input;
   const automatic = input.mode === "automatic";
   if (automatic && (!input.state.reviewDue || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
-  if (input.mode === "answer" && action !== answerAction(input.state)) throw Error("That question is no longer open.");
-  const state = planningState(input.state, action, input.available);
+  if (input.mode === "answer" && action !== answerAction(input.state, athlete)) throw Error("That question is no longer open.");
+  const state = planningState(input.state, action, input.available, athlete);
   const advancing = state.week !== input.state.week;
   const approved = advancing ? state.archive.at(-1)?.plan : state.accepted;
   const carry = advancing || automatic || input.mode === "answer" || (action === "adjust" && input.mode === "manual")
@@ -151,7 +151,7 @@ export async function consult(input: Request, model: Model) {
   }).transform(({ proposal, message, followUp }) => ({ proposal, message, followUp }))
     : z.strictObject({ proposal: format, ...fields.shape });
   const schema = z.toJSONSchema(proposed, { io: "input" });
-  const review = advancing ? "Review previousWeek against its reassess criterion. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
+  const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
   const horizon = changedDates ? `The approved phases omit a current goal date. Rebuild the season around the current goals, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Follow approvedPhases unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite the relevant observed week-start dates, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
   const decision = reviewing ? "Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. Choose keep only if no change is needed; explain why without prescribing changes. Choose revise for any change, with the complete proposed week. Use null for unused fields." : "";

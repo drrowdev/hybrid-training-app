@@ -245,17 +245,35 @@ completed training.
 
 ### Future Garmin delivery access
 
-The owner confirmed there is **no approved Garmin Connect Developer Program /
-Training API access**. The current repository has external-cardio labels and a
-planned activity-file import, not a Garmin calendar connector.
+**Access checked 2026-12-28.** There is no confirmed Training API grant.
+The [Personal API](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+used by [ADR 0090](../adr/0090-garmin-connect-personal-sync.md) reads completed
+activities. Reading an activity's workout is not permission to write a plan.
+The [developer program](https://developer.garmin.com/gc-developer-program/)
+lists Training separately under Starter access. Its updated
+[FAQ](https://developer.garmin.com/gc-developer-program/enterprise/program-faq/)
+includes individual developers and describes an application, developer
+portal and OAuth 2.0. Confirm eligibility, terms and the specific grant
+before committing to a connector.
 
-Garmin's [Training API overview](https://developer.garmin.com/gc-developer-program/training-api/)
-describes publishing workouts/training plans to Connect's calendar, followed by
-device synchronization through Garmin Connect. Its
-[program FAQ](https://developer.garmin.com/gc-developer-program/program-faq/)
-requires business use and application approval; it states no program licensing
-or maintenance fees, while some other metrics can have additional conditions.
-Do not promise access, approval dates or private endpoint behavior.
+The signed-in Head Coach links each booked swim to its existing workout.
+On an active plan, **Copy workout** copies the issued, scheduled swim as
+plain text for manual entry. It does not create an import file or send
+anything to Garmin. Drafts and recorded outcomes are not exported.
+
+The [Training API](https://developer.garmin.com/gc-developer-program/enterprise/training-api/)
+can publish a workout to the Connect calendar. Connect then handles device
+sync. For manual transfer, create the workout in Connect under Training &
+Planning → Workouts, then choose [Send to Device](https://www8.garmin.com/manuals/webhelp/GUID-025D75CF-3445-49E1-8D81-1AA74AB4E00F/EN-US/GUID-D6E80F0C-F319-47D1-AF95-0884F3386635.html).
+
+An alternative for investigation is a [FIT workout](https://developer.garmin.com/fit/articles/file-types/workout.html)
+and a separate [Connect IQ app](https://developer.garmin.com/connect-iq/articles/core-topics/Downloading_Content.html)
+that imports it on the device. This is not calendar sync. Before using an
+SDK, review its licensing. Before promising delivery, check a real device
+with a synthetic workout: match pool units, lengths, repeat order, equipment,
+rest versus send-off, and any pace targets against the approved prescription.
+Unsupported steps must not be silently changed. A free-text workout cannot
+be assumed to encode these fields exactly.
 
 The Forerunner 970 manual documents
 [custom workouts and editing](https://www8.garmin.com/manuals/webhelp/GUID-025D75CF-3445-49E1-8D81-1AA74AB4E00F/EN-US/GUID-54A017B7-95D1-4C96-A39F-AEA91B7ACE29.html)
