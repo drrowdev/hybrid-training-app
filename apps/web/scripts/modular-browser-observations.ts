@@ -75,15 +75,29 @@ export const nativeUiFailureSchema = z.discriminatedUnion("case", [
     request: nativeRequest,
     record: z.enum(["present", "absent", "unavailable"]),
   }).strict(),
+  z.object({
+    case: z.literal("m19"),
+    page: z.enum(["history", "auth", "not-found", "error", "offline", "other", "unavailable"]),
+    control: z.enum(["row-absent", "row-multiple", "badge-absent", "badge-active", "badge-archived", "badge-completed", "unavailable"]),
+    trigger: z.enum(["enabled", "disabled", "absent", "unavailable"]),
+    // "pending" until the response body has finished, not only its headers.
+    request: nativeRequest,
+    refresh: nativeRequest,
+    refreshes: z.enum(["none", "one", "multiple", "unavailable"]),
+    script: z.enum(["none", "error", "unavailable"]),
+    record: z.enum(["active", "archived", "completed", "absent", "unavailable"]),
+  }).strict(),
 ]);
 export type NativeUiFailure = z.infer<typeof nativeUiFailureSchema>;
 
 export function unavailableNativeUi(caseId: NativeUiFailure["case"]): NativeUiFailure {
   if (caseId === "m8") return { case: caseId, page: "unavailable", control: "unavailable", request: "unavailable", record: "unavailable" };
+  if (caseId === "m19") return { case: caseId, page: "unavailable", control: "unavailable", trigger: "unavailable",
+    request: "unavailable", refresh: "unavailable", refreshes: "unavailable", script: "unavailable", record: "unavailable" };
   return { case: caseId, control: "unavailable", request: "unavailable", record: "unavailable" };
 }
 
-export const NATIVE_UI_CASES = Object.freeze(["m8", "m9", "m11", "m13", "m14"] as const);
+export const NATIVE_UI_CASES = Object.freeze(["m8", "m9", "m11", "m13", "m14", "m19"] as const);
 
 export function readNativeUiFailure(value: unknown, id: string): NativeUiFailure | undefined {
   const caseId = NATIVE_UI_CASES.find((candidate) => candidate === id);
