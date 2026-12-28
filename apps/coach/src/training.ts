@@ -524,7 +524,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   }
   if (response.followUp && !next.question) {
     next.question = { text: response.followUp, week: target.week, action,
-      ...(!response.proposal && target.week !== state.week && { available: target.available }) };
+      ...(!response.proposal && (target.week !== state.week || (action === "plan" && !state.accepted)) && { available: target.available }) };
   }
   if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];

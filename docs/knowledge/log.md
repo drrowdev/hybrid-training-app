@@ -7941,3 +7941,10 @@ ADR 0126, DC-K4. Swapping the priorities of two events previously left
 the planning brief unchanged. Preserve reported priorities and expected
 time separately from saved event targets. Planner defaults are not
 reported preferences, and a target is not a result.
+
+## [2026-12-28] fix | Ask before writing the first week
+
+ADR 0126, DC-K4. An interactive planning question can precede the
+first proposal. The answer carries that week's availability without
+changing regular days or accepting anything. The bound trial remains
+proposal-only.

@@ -151,7 +151,7 @@ function countedSets(sets: NonNullable<Evidence["history"][number]["sets"]>) {
   return rows;
 }
 
-export async function consult(input: Request, model: Model) {
+export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive") {
   const { athlete, question, action } = input;
   const automatic = input.mode === "automatic";
   if (automatic && (!reviewReady(input.state) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
@@ -184,7 +184,8 @@ export async function consult(input: Request, model: Model) {
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);
-  const canClarify = advancing && input.mode === "manual" && !input.state.question && !input.state.pending;
+  const newWeek = advancing || (action === "plan" && !input.state.accepted);
+  const canClarify = interaction === "interactive" && newWeek && input.mode === "manual" && !input.state.question && !input.state.pending;
   const proposed = reviewing ? z.strictObject({
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
   }).superRefine((value, ctx) => {

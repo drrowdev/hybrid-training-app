@@ -212,3 +212,8 @@ priority and structured targets, kept separate from the intake and from
 results. Match by date, name and compatible sport. When the sources
 conflict, the Coach can ask rather than treating a default as a decision.
 No event notes, result details or arbitrary lift names are selected.
+
+Interactive first planning can ask a question instead of inventing a
+priority or forcing a week. The question retains the selected days for
+that week only. The one-shot trial still requires a proposal, since
+there is no follow-up consultation under that authorization.

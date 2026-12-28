@@ -101,6 +101,6 @@ export async function liveConsult(deps: {
       }
     }
   });
-  const reply = await consult({ ...data, athlete }, model);
+  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive");
   return { reply, trial: meter?.summary() } as const;
 }
