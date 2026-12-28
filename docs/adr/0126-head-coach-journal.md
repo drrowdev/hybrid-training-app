@@ -119,7 +119,9 @@ An automatic review waits for an open question or proposal to be resolved,
 before claiming the journal or contacting the provider. A review can keep
 an existing week, including a proposal awaiting the athlete's decision.
 It cannot keep a missing week, an outdated season or remaining work over
-the athlete's weekly limit. Ask for the missing information or propose
+the athlete's weekly limit. The same availability, booking and dated
+session limits apply to keeping remaining work as to proposing it.
+Ask for the missing information or propose
 the week instead. Elapsed prescriptions without confirmed results remain
 available for comparison, separate from work that can still be done.
 

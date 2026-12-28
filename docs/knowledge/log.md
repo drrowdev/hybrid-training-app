@@ -7892,3 +7892,9 @@ ADR 0126, DC-K4. An optional workout note can now qualify a matched
 result in the current review and in later weekly comparisons. Feedback
 is withheld when the match becomes ambiguous and does not transfer to
 a different workout. The note can be edited or removed with coaching off.
+
+## [2026-12-28] fix | Recheck remaining sessions before recommending no change
+
+DC-K4, ADR 0126. A review could retain a ride on an unavailable day
+even though a new proposal could not put it there. Both paths now check
+the same scheduling constraints. Elapsed and reported work is preserved.

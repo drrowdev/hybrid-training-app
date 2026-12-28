@@ -662,6 +662,23 @@ describe("durable recall", () => {
   });
 
   describe("automatic review and follow-up", () => {
+    it("DC-K4: keeps a week only if the remaining work still fits the athlete's days and session limits", async () => {
+      const state = { ...walkthrough(), reviewDue: true };
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10" };
+      const review = (changes: Partial<Evidence>) => consult({
+        state, athlete: { ...athlete, ...changes }, action: "adjust", mode: "automatic", question: "Review",
+      }, async () => ({ decision: "keep", message: "Stay with the plan", proposal: null, followUp: null }));
+      const away = { from: "2027-02-13", until: "2027-02-14" };
+      await expect(review({ absences: [{ ...away, modality: "swim" }] })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ absences: [{ ...away, modality: "bike" }] })).rejects.toThrow();
+      await expect(review({ limits: [{ modality: "run", maxMinutes: 30 }] })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ limits: [{ modality: "run", maxMinutes: 29 }] })).rejects.toThrow();
+      const bookings = [{ date: "2027-02-11", sport: "swim", title: "Pool", minutes: 25 }];
+      await expect(review({ bookings, allowsDoubles: true })).resolves.toMatchObject({ proposal: null });
+      await expect(review({ bookings, allowsDoubles: false })).rejects.toThrow();
+      expect(state.accepted).toEqual(walkthrough().accepted);
+    });
+
     it("DC-K4: asks or proposes when there is no week to keep, including after clarification", async () => {
       const athlete = { ...example, live: true as const, asOf: "2027-02-17" };
       const state = { ...walkthrough(), reviewDue: true };

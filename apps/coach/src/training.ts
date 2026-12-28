@@ -284,6 +284,13 @@ export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], 
   return logged.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
 }
 
+/** Reserve same-sport observations without claiming they completed the prescription. */
+function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evidence["history"]) {
+  const date = sessionDate(state.week, s.day);
+  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s) ||
+    observed.some(r => r.date === date && r.sport === s.sport);
+}
+
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
@@ -291,9 +298,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     return { minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
   })];
   const minutes = draft.sessions.reduce((sum, s) => {
-    const when = sessionDate(state.week, s.day);
-    if (athlete.live && (when < athlete.asOf || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ||
-      observed.some(r => r.date === when && r.sport === s.sport))) return sum;
+    if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
     return sum + (completed(state, s)?.minutes ?? s.minutes);
   }, 0);
   const logged = loggedMinutes(athlete, observed, state.results);
@@ -348,6 +353,32 @@ export function liftProgress(athlete: Evidence, state: Journal): {
   };
 }
 
+function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
+  const occupied = new Set<string>();
+  for (const s of sessions) {
+    const when = sessionDate(state.week, s.day);
+    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
+      return `${s.day} is unavailable for another ${labels[s.sport]} workout.`;
+    if (athlete.allowsDoubles === false && occupied.has(when)) return `Only one workout is allowed on ${s.day}.`;
+    occupied.add(when);
+    for (const l of athlete.limits) {
+      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
+        return `${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`;
+    }
+  }
+  return null;
+}
+
+export function canKeepWeek(athlete: Evidence, state: Journal) {
+  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
+  if (!existing || seasonConflict(athlete, state.week, existing.phases)) return false;
+  const scheduled = total(athlete, state, existing);
+  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged) return false;
+  const observed = observations(athlete, state.week);
+  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
+  return !scheduleConflict(athlete, state, remaining);
+}
+
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
   if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
@@ -367,24 +398,15 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
   }
-  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s =>
-    sessionDate(state.week, s.day) < athlete.asOf || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ||
-    observations(athlete, state.week).some(r => r.date === sessionDate(state.week, s.day) && r.sport === s.sport))
+  const observed = observations(athlete, state.week);
+  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s, observed))
     : state.results.map(r => r.session);
-  const occupied = new Set<string>();
+  const conflict = scheduleConflict(athlete, state, candidate.sessions);
+  if (conflict) throw Error(conflict);
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
     if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
       throw Error("The step times do not match the workout duration.");
-    const when = sessionDate(state.week, s.day);
-    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      throw Error(`${s.day} is unavailable for another ${labels[s.sport]} workout.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) throw Error(`Only one workout is allowed on ${s.day}.`);
-    occupied.add(when);
-    for (const l of athlete.limits) {
-      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
-        throw Error(`${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`);
-    }
     const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
     if (seen.has(key)) throw Error("The draft repeats a workout.");
     seen.add(key);

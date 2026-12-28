@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -180,10 +180,7 @@ export async function consult(input: Request, model: Model) {
   const conflict = carry.length ? seasonConflict(athlete, state.week, carry) : null;
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
-  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  const scheduled = existing && total(athlete, state, existing);
-  const canKeep = existing && scheduled && (!scheduled.aboveLimit || scheduled.minutes === scheduled.logged) &&
-    !seasonConflict(athlete, state.week, existing.phases);
+  const canKeep = reviewing && canKeepWeek(athlete, state);
   const canClarify = advancing && input.mode === "manual" && !input.state.question && !input.state.pending;
   const proposed = reviewing ? z.strictObject({
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
