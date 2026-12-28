@@ -42,9 +42,9 @@ async function readFor(table: string, ids: readonly string[], page: (some: strin
 export async function readHeadCoachRecord(
   own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date,
 ): Promise<{ athlete: HeadCoachEvidence; identity: string[] }> {
-  const profile = await own.from("profiles").select("display_name, timezone, ai_notes").eq("id", userId).maybeSingle();
+  const profile = await own.from("profiles").select("display_name, timezone, ai_notes, swim_profile").eq("id", userId).maybeSingle();
   if (profile.error || !profile.data) throw new EvidenceError("read_profiles");
-  const { display_name: name, timezone, ai_notes } = profile.data as Row;
+  const { display_name: name, timezone, ai_notes, swim_profile } = profile.data as Row;
   const capturedAt = now.toISOString();
   const today = localDate(capturedAt, profileTimeZone({ profile: { timezone } }));
   const all = (table: string, columns: string, order: readonly string[]) => readAll(table, (from, to) => {
@@ -102,7 +102,7 @@ export async function readHeadCoachRecord(
   }
 
   const athlete = projectEvidence(capturedAt, intake, {
-    profiles: [{ timezone, ai_notes }],
+    profiles: [{ timezone, ai_notes, swim_profile }],
     movements: [...movements.values()],
     sessions,
     set_logs: sets,

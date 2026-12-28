@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
+import { context } from "../../../../coach/src/head-coach";
+import { start } from "../../../../coach/src/training";
+import { liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
 import { watchSessionIdOf } from "./workout-id";
@@ -260,6 +263,51 @@ describe("head coach live record", () => {
     } };
     return rows;
   }
+
+  it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.goals = { events: [reported({ kind: "triathlon", name: "Sprint fitness", triDistance: "sprint",
+      goal: true, horizon: true, from: "2026-12-07", date: "2027-03-14" })] };
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const goals = context(athlete, start(athlete)).goals;
+    expect(goals[0]).toMatchObject({ date: null, startsOn: "2026-12-07", blockThrough: "2027-03-14",
+      course: { swimMetres: 750, rideKm: 20, runKm: 5 } });
+    expect(goals.flatMap(g => g.date ?? [])).toEqual(["2027-02-01"]);
+  });
+
+  it("uses the latest effective swim facts, keeping continuous distance separate from workout distance", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.swimming = {
+      pool: reported({ lengthM: 25, reportedOn: "2026-12-30" }),
+      continuousDistance: reported({ value: "old estimate" }),
+      typicalDistance: reported({ value: "1400 m per visit" }),
+      equipment: reported({ value: "none", reportedOn: "2027-01-09" }),
+    };
+    rows.profiles![0]!.swim_profile = {
+      version: 1, comfortableMetres: { value: 425, on: "2027-01-05" },
+      pool: { unit: "m", numerator: 50, denominator: 1, on: "2027-01-04" },
+      equipment: { value: ["paddles"], on: "2027-01-04" },
+      strokes: { value: ["backstroke"], on: "2027-01-05" },
+      experience: { value: "trained", on: "2027-02-01" },
+      notes: "PRIVATE HISTORY",
+    };
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const brief = context(athlete, start(athlete)).preferences.join("\n");
+    expect(brief).toMatch(/425 m.*2027-01-05/);
+    expect(brief).toMatch(/50 m/);
+    expect(brief).toMatch(/backstroke/i);
+    expect(brief).toContain("1400 m per visit");
+    expect(brief).not.toMatch(/old estimate|paddles|experienced|PRIVATE HISTORY|Pool length: 25 m/i);
+    expect(brief).toMatch(/equipment: none/i);
+    expect(athlete.preferences).toEqual(readEvidence(capture(rows)).preferences);
+    const profile = rows.profiles![0]!.swim_profile as Row;
+    profile.comfortableMetres = { value: 550, on: "2027-02-01" };
+    const before = (await read(rows).record).athlete.preferences.join("\n");
+    expect(before).toContain("old estimate");
+    expect(before).not.toContain("550 m");
+  });
 
   it("is the same evidence as a capture of the same records, with the name apart", async () => {
     const rows = record();
