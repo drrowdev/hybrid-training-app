@@ -129,7 +129,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
           // An open first question stays as it was, so a new one is kept as a message.
           if (state.question && next.question) added.push({ ...added.at(-1)!, text: next.question.text });
           next = { ...state, pending: next.pending, draft: next.draft, question: state.question ?? next.question,
-            messages: [...state.messages, ...added] };
+            reviewDue: next.reviewDue, messages: [...state.messages, ...added] };
         }
       } catch (error) {
         await store.replace(claim.version, content);
