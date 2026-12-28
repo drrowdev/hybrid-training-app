@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { nodeSend, type AzureConfig, type Send } from "./provider";
 
+export function isHeadCoachTarget(config: AzureConfig) {
+  return config.deployment === "gpt-6-2-sol" && (
+    config.baseUrl === "https://hta-coach-eu.openai.azure.com/openai/v1" ||
+    config.baseUrl === "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1"
+  );
+}
+
 // This is a selector for one version of an authenticated journal, not a credential.
 export function trialBinding(scope: string, revision: string, version: string) {
   return createHash("sha256").update(JSON.stringify([scope, revision, version])).digest("hex");
@@ -36,8 +43,8 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
     // Bound text tokens by the full UTF-8 wire size plus framing, not a typical tokens/byte ratio.
     const input = Buffer.byteLength(request.body) + 1024;
     const output = body.max_output_tokens;
-    if (request.url !== "https://hta-coach-eu.openai.azure.com/openai/v1/responses" ||
-      body.model !== "gpt-6-2-sol" || body.store !== false || typeof body.input !== "string" ||
+    if (!isHeadCoachTarget(config) || request.url !== `${config.baseUrl}/responses` ||
+      body.model !== config.deployment || body.store !== false || typeof body.input !== "string" ||
       typeof body.instructions !== "string" || !Number.isSafeInteger(output) || output <= 0 ||
       input > 120_000 || spent + cost(input, output) > limit) stop();
     attempts++;
@@ -45,7 +52,7 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
     if (response.status < 200 || response.status >= 300) return response;
     const result = JSON.parse(response.text);
     const measured = usage.safeParse(result?.usage);
-    if (result?.model === "gpt-6-2-sol" && measured.success &&
+    if (result?.model === config.deployment && measured.success &&
       measured.data.input_tokens <= input && measured.data.output_tokens <= output) {
       spent += cost(measured.data.input_tokens, measured.data.output_tokens);
       blocked = false;

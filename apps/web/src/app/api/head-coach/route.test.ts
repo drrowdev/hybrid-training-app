@@ -90,7 +90,7 @@ describe("Head Coach access", () => {
   it("issues a metered pending proposal only for the exact authorized snapshot while chat stays off", async () => {
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
     vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
-    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1/");
     const { scope, revision, version } = await (await GET()).json();
     mocks.replace.mockImplementation(async (_, value) => {
       const row = { version: crypto.randomUUID(), definition: value };

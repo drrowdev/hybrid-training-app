@@ -7744,3 +7744,10 @@ ADR 0126, DC-K4. The trial is tied to one owner journal and training
 revision. The first send and any correction share one transport-level
 limit in addition to the monthly ledger. No ongoing coaching, approval
 or calendar write is authorized by the trial.
+
+## [2026-12-28] fix | Recognize both endpoints of the same EU Coach resource
+
+The initial trial stopped before the journal claim or model call. The
+configured Cognitive Services URL was absent from the OpenAI-only check.
+Configuration and metering now share the same two exact resource URLs and
+Sol deployment. Each request must use its configured endpoint.
