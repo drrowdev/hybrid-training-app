@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -69,7 +69,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
     observedThisWeek: observations(athlete, state.week),
     confirmedResults: state.accepted?.sessions.flatMap(s => {
       const actual = linkedWorkout(athlete, state, state.week, s);
-      return actual ? [{ prescription: s, actual }] : [];
+      return actual ? [{ prescription: s, actual, feedback: workoutLink(state, s)?.feedback }] : [];
     }),
     openQuestion: state.question,
     availableDays: state.available.filter(day => !pastDay(athlete, state.week, day)),

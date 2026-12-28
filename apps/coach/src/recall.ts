@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
+import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -79,7 +79,8 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
       status: actual ? "linked" : missed || entry?.minutes === 0 ? "skipped" : entry ? "completed" : "unknown",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
-      effort: actual?.effort ?? entry?.effort ?? null, feedback: missed?.reason ?? entry?.feedback,
+      effort: actual?.effort ?? entry?.effort ?? null,
+      feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres,
     };
   });

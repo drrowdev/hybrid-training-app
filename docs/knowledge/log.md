@@ -7885,3 +7885,10 @@ ADR 0126, DC-K4. Only an explicit skip distinguishes a missed workout
 from an unreported one. The optional reason travels with the prescription
 through review. The report does not create a workout, spend training
 time, or change the calendar. An unrelated log remains separate.
+
+## [2026-12-28] feat | Keep athlete feedback with a matched workout
+
+ADR 0126, DC-K4. An optional workout note can now qualify a matched
+result in the current review and in later weekly comparisons. Feedback
+is withheld when the match becomes ambiguous and does not transfer to
+a different workout. The note can be edited or removed with coaching off.

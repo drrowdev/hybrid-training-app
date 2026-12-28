@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
-import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
+import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
   rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
@@ -94,6 +94,27 @@ describe("confirmed training", () => {
       expect(linkedWorkout({ ...record, history }, result, state.week, one)).toBeUndefined();
     }
     expect(() => matchWorkout(record, state, first, "foreign")).toThrow();
+  });
+
+  it("DC-K4: keeps subjective feedback with its confirmed workout, never with a different result", () => {
+    const { state } = setup();
+    const note = "Breathing was easy but my legs felt heavy.";
+    expect(() => noteWorkout(record, state, first, note)).toThrow();
+    const linked = matchWorkout(record, state, first, "log-ref");
+    const noted = reload(noteWorkout(record, linked, first, note));
+    const weekly = (s: Journal, athlete = record) => context(athlete, planningState(s, "next")).previousWeek!;
+    expect(weekly(noted).sessions[0]).toMatchObject({ feedback: note, actualMinutes: 26, effort: null });
+    const split = { ...record, history: [{ ...work, refs: ["log-ref"] }, { ...work, refs: ["watch-ref"] }] };
+    expect(() => noteWorkout(split, noted, first, "Correction")).toThrow();
+    expect(JSON.stringify(weekly(noted, split))).not.toContain(note);
+    const corrected = noteWorkout(record, noted, first, "My shoes were too tight.");
+    expect(JSON.stringify(weekly(corrected))).not.toContain(note);
+    const removed = noteWorkout(record, corrected, first, null);
+    expect(weekly(removed).sessions[0]?.feedback).toBeUndefined();
+    expect(weekly(removed).recordedMinutes).toBe(37);
+    const relinked = matchWorkout(record, matchWorkout(record, noted, first, null), first, "other");
+    expect(weekly(relinked).sessions[0]?.actualMinutes).toBe(11);
+    expect(weekly(relinked).sessions[0]?.feedback).toBeUndefined();
   });
 
   it("carries partial evidence into the next review without turning a match into a completed prescription", () => {

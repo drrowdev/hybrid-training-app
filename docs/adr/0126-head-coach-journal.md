@@ -150,3 +150,10 @@ plan but reserves no time. Marking or undoing a skip supersedes any
 open proposal after confirmation and leaves the training due for review.
 Undo before matching a late result; unlink before reporting a skip.
 The model sees the prescription and reason, not the reference.
+
+A confirmed link can hold an athlete's workout note. It accompanies the
+measured results only while the link resolves to one workout. If a later
+sync splits the sources, the note remains visible to the athlete for
+review, but is not presented as feedback on either result. Unlinking
+removes the note after confirmation. It does not edit any underlying
+measurement, imply an effort rating or start a model call.

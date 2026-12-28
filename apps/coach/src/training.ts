@@ -122,7 +122,7 @@ export const journal = z.strictObject({
   answers: z.array(question.extend({ answer: text })).default([]),
   reviewDue: z.boolean().optional(),
   skips: z.array(skippedWorkout).optional(),
-  links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1) })).default([]),
+  links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1), feedback: result.shape.feedback.optional() })).default([]),
 });
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
@@ -184,9 +184,13 @@ function sharesSource(work: Observation, link: Journal["links"][number]) {
   return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
 }
 
+export function workoutLink(state: Journal, item: Session) {
+  return state.links.find(l => l.sessionId === item.id);
+}
+
 /** A later watch sync may fuse or split sources. A confirmation is usable only while one-to-one. */
 export function linkedWorkout(athlete: Evidence, state: Journal, week: string, item: Session) {
-  const link = state.links.find(l => l.sessionId === item.id);
+  const link = workoutLink(state, item);
   if (!link) return;
   const matches = observations(athlete, week).filter(s => s.sport === item.sport && sharesSource(s, link));
   const hit = matches[0];
@@ -213,18 +217,28 @@ export function skipped(state: Journal, item: Session) {
 }
 
 export function canReportSkip(athlete: Evidence, state: Journal, week: string, item: Session) {
-  return !!athlete.live && !!item.id && sessionDate(week, item.day) <= athlete.asOf &&
-    !state.links.some(link => link.sessionId === item.id);
+  return !!athlete.live && !!item.id && sessionDate(week, item.day) <= athlete.asOf && !workoutLink(state, item);
 }
 
 /** A missed prescription is a statement, never an activity or a simulated result. */
 export function reportSkip(athlete: Evidence, state: Journal, sessionId: string, reason: string | null): Journal {
   const { week, item } = approvedWorkout(athlete, state, sessionId);
-  if (!canReportSkip(athlete, state, week, item) || !!skipped(state, item) !== (reason === null))
+  const undo = reason === null;
+  if (!canReportSkip(athlete, state, week, item) || !!skipped(state, item) !== undo)
     throw Error("This workout is no longer available to mark as skipped.");
   const skips = (state.skips ?? []).filter(s => s.sessionId !== sessionId);
   if (reason !== null) skips.push(skippedWorkout.parse({ sessionId, reason }));
   return { ...refreshRecord(state, true), skips };
+}
+
+export function noteWorkout(athlete: Evidence, state: Journal, sessionId: string, value: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  const link = workoutLink(state, item);
+  if (!link || !linkedWorkout(athlete, state, week, item)) throw Error("Check the workout match before adding a note.");
+  const feedback = value === null ? undefined : result.shape.feedback.min(1).parse(value);
+  if (feedback === link.feedback) return state;
+  const updated = { sessionId, refs: link.refs, ...(feedback && { feedback }) };
+  return { ...refreshRecord(state, true), links: state.links.map(l => l === link ? updated : l) };
 }
 
 export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {

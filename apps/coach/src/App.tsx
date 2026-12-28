@@ -2,7 +2,7 @@ import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
-  reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
+  reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
@@ -57,6 +57,21 @@ function Lifts({ lifts, prior }: { lifts: Session["lifts"]; prior?: { athlete: S
       </details>}
     </li>;
   })}</ul>;
+}
+
+function WorkoutNote({ saved, busy, save }: { saved: string | undefined; busy: boolean; save: (value: string | null) => void }) {
+  const [value, setValue] = useState(saved ?? "");
+  const note = value.trim();
+  return <details>
+    <summary>{saved ? "Edit workout note" : "Add workout note"}</summary>
+    <form onSubmit={event => { event.preventDefault(); save(note); }}>
+      <label>How did it feel?<textarea rows={2} maxLength={1200} value={value} onChange={e => setValue(e.target.value)} required disabled={busy} /></label>
+      <div className="line">
+        <button disabled={busy || !note || note === saved}>Save note</button>
+        {saved && <button type="button" disabled={busy} onClick={() => save(null)}>Remove note</button>}
+      </div>
+    </form>
+  </details>;
 }
 
 function Workout({ item, logged, save, discuss, busy, live, matched, date }: {
@@ -372,11 +387,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     if (!live || !sessionId) return null;
     const actual = linkedWorkout(athlete, state, week, item);
     const choices = matchChoices(athlete, state, week, item);
-    const linked = state.links.some(link => link.sessionId === sessionId);
+    const linked = workoutLink(state, item);
     const comparisonText = actual && page !== "Today" && `Logged: ${time(actual.minutes)} · Planned: ${time(item.minutes)}`;
     const confirmMatch = (ref: string | null) => {
-      if (draft && !confirm("Discard the proposal and update the workout match?")) return;
+      if (linked?.feedback) {
+        if (!confirm(draft ? "Unlink this workout, remove its note and discard the proposal?" : "Unlink this workout and remove its note?")) return;
+      } else if (draft && !confirm("Discard the proposal and update the workout match?")) return;
       void change({ kind: "match", sessionId, ref });
+    };
+    const note = (feedback: string | null) => {
+      if (draft && !confirm("Discard the proposal and update the workout note?")) return;
+      void change({ kind: "feedback", sessionId, feedback });
     };
     if (linked) return <div className="matched">
       <div className="line">
@@ -389,6 +410,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         {actual.effort !== undefined && <p>Workout effort · {actual.effort}/10</p>}
         {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {setDetails(set)}</p>)}
       </details> : comparisonText && <p>{comparisonText}</p>)}
+      {linked.feedback && <p>{linked.feedback}</p>}
+      {actual && <WorkoutNote key={`${sessionId}:${linked.feedback ?? ""}`} saved={linked.feedback} busy={busy} save={note} />}
     </div>;
     const mark = (reason: string | null) => {
       if (draft && !confirm("Discard the proposal and update the workout?")) return;
