@@ -50,7 +50,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
     const entry = week.results.find(r => sameSession(r.session, s));
     const actual = linkedWorkout(athlete, state, week.week, s);
     return {
-      day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps,
+      day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
       status: actual ? "linked" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? null,
       effort: actual?.effort ?? entry?.effort ?? null, feedback: entry?.feedback,

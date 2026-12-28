@@ -7769,6 +7769,14 @@ training minutes, checks the longest outing against frequency and time,
 and respects a stated weekly limit. Examples never create workouts.
 Existing approved phases remain readable without invented estimates.
 
+## [2026-12-28] decision | Give the Head Coach's main lifts a weight
+
+ADR 0126, DC-K4. The submaximal wave already used by the in-app Coach now
+sets the Head Coach's main lift sets, reps and weight from the saved 1RM.
+The wave moves on only when every prescribed lifting session has its own
+logged or confirmed sets. No migration.
+Evidence is synthetic tests; no live model run.
+
 ## [2026-12-28] fix | Compare measured work with the prescription
 
 DC-K4. A confirmed link identifies the workout, not the completion of each

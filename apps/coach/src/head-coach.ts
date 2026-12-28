@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { conversation, performance } from "./recall";
-import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, linkedWorkout, missingGoalDate, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
+import { loadableMaxes, prescribeLifts } from "./strength";
+import { actions, answerAction, booked, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftWeek, linkedWorkout, missingGoalDate, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, plan, planningState, reviewAction, session, sessionDate, total, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -72,15 +73,17 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
       const { buildUp, ...end } = entries[through]!;
       return [...buildUp, { ...end, through }];
     })) : z.array(phase).min(1);
+  const lifts = loadableMaxes(athlete.maxes).map(m => m.exercise);
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];
-    const workout = session.omit({ day: true, title: true, stepMinutes: true, id: true }).extend({ sport: z.enum(choices) });
-    const workouts = z.array(workout);
+    const base = session.omit({ day: true, title: true, stepMinutes: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
+    const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(z.enum(lifts)).max(4).nullish() }) : base);
     return [[day, athlete.allowsDoubles === false ? workouts.max(1) : workouts] as const];
   });
   const week = z.strictObject(Object.fromEntries(slots));
-  const fields = { progression: plan.shape.block.max(320), reassess: plan.shape.reassess, week };
+  const fields = { progression: plan.shape.block.max(320), reassess: plan.shape.reassess, week,
+    ...(lifts.length ? { recoveryWeek: z.boolean() } : {}) };
   const details = plan.shape.revision.unwrap().omit({ scope: true });
   const revision = z.discriminatedUnion("scope", [
     details.extend({ scope: z.literal("block") }),
@@ -89,11 +92,19 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
   const schema = carry.length ? z.strictObject({ revision: revision.nullish(), ...fields }) : z.strictObject({ milestones, ...fields });
   return schema.transform(value => {
     const change = "revision" in value ? value.revision : null;
+    const loading = { week: liftWeek(athlete, state), recovery: "recoveryWeek" in value && value.recoveryWeek === true };
+    const sessions = slots.flatMap(([day]) => value.week[day]!.map(workout => {
+      const named: typeof workout & { lifts?: string[] | null | undefined } = workout;
+      const { lifts: names, ...s } = named;
+      if (names?.length && s.sport !== "strength" && s.sport !== "hyrox")
+        throw Error(`Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
+      return { ...s, day, title: labels[s.sport], ...(names?.length && { lifts: prescribeLifts(athlete.maxes, names, loading) }) };
+    }));
     return plan.parse({
       phases: change?.scope === "season" ? change.milestones : "milestones" in value ? value.milestones : carry,
       ...(change && { revision: { scope: change.scope, reason: change.reason, weeks: change.weeks, blockThrough: change.blockThrough } }),
-      block: value.progression, reassess: value.reassess,
-      sessions: slots.flatMap(([day]) => value.week[day]!.map(s => ({ ...s, day, title: labels[s.sport] }))),
+      block: value.progression, reassess: value.reassess, sessions,
+      ...(sessions.some(s => "lifts" in s) && { loading }),
     });
   });
 }
@@ -144,7 +155,9 @@ export async function consult(input: Request, model: Model) {
   const horizon = changedDates ? `The approved phases omit a current goal date. Rebuild the season around the current goals, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Follow approvedPhases unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite the relevant observed week-start dates, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
   const decision = reviewing ? "Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. Choose keep only if no change is needed; explain why without prescribing changes. Choose revise for any change, with the complete proposed week. Use null for unused fields." : "";
-  const prompt = `${instructions}\n${horizon}\n${planning}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${decision}`;
+  const lifting = loadableMaxes(athlete.maxes).length
+    ? "For strength, name the main compound lifts in lifts, chosen from loadable maxes. Their sets, reps and weight are set for you: give no numbers for them in steps. Set recoveryWeek true only for a lighter week." : "";
+  const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${decision}`;
   const output = await model(prompt, data, schema);
   try {
     const answer = proposed.parse(output);

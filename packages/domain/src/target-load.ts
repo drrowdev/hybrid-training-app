@@ -12,6 +12,9 @@ import { addedLoadFromSystemLoad } from "./system-load";
 import { readProgramLoadBasis, resolveProgramWorkingMax } from "./program-load-basis";
 import { isRehabItem } from "./rehab-section";
 
+/** The plate step every load in the app is rounded to (plan §6.9). */
+export const DEFAULT_ROUNDING_KG = 2.5;
+
 export type TargetLoadInput = {
   /** Percentage of the working max (40 = 40%), when the item is %-anchored. */
   percentTm?: number | null;

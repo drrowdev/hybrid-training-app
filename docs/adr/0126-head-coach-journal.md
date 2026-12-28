@@ -61,3 +61,18 @@ checks the serialized request size and full output allowance before each
 send, at conservative EU Sol rates, with no network retries. At most one
 correction can follow confirmed usage. The proposal remains pending for
 the owner. Remove the binding after the trial.
+
+## Main lift weights
+
+The model names main lifts from the maxes marked loadable (external-load
+compound movements with a saved max in kilograms) and may mark a lighter
+week. Code sets sets, reps, percent and weight from the saved max; nothing
+tests a max. A wave week is used up only when every session that prescribed
+it has its own record (its logged result, or the workout the athlete
+confirmed for it) holding, for each of its lifts, at least the fewest sets
+at the prescribed reps and weight or more. One record never counts for two
+sessions. A session on the same day, a link without sets, or sets without
+reps or weight say nothing, so missed, partial and lighter weeks leave the
+wave week next. A name shared by two saved maxes is not loaded, nor is a max
+so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
+so earlier journals read unchanged. Other work stays prescribed by effort.
