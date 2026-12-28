@@ -1,4 +1,4 @@
-import { formatSwimDistance, type SwimWorkout } from "@hta/domain";
+import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, type SwimWorkout } from "@hta/domain";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
 import { localDate, profileTimeZone } from "./effort-facts";
@@ -32,7 +32,7 @@ export type HeadCoachEvidence = {
   limitations: string[];
   history: { date: string; sport: string; minutes: number | null; refs?: string[]; time?: string; metres?: number; effort?: number; sets?: { exercise: string; reps: number; kg?: number }[] }[];
   bookings: { date: string; sport: string; title: string; minutes: number | null }[];
-  maxes: { exercise: string; kg: number }[];
+  maxes: { exercise: string; kg: number; loadable?: true }[];
 };
 
 /** The message is a fixed code and never holds any of the athlete's data. */
@@ -236,6 +236,9 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
   const availability = isRow(intake.availability) && intake.availability.provenance === "reported";
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   const movements = new Map(tables.movements!.map((row) => [row.id, text(row.display_name) || text(row.slug)]));
+  // A bar weight can only be worked out for an external-load compound lift with a weight max.
+  const loadable = new Set(tables.movements!.filter((row) => row.is_compound === true &&
+    !isRepMaxMovementSlug(text(row.slug)) && !isSystemLoadMovementSlug(text(row.slug))).map((row) => row.id));
   const raw = recordOf(profile, tables, capturedAt);
   return {
     asOf,
@@ -251,7 +254,10 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
     bookings: bookingsOf(intake, raw, tables, asOf),
     maxes: tables.training_maxes!.flatMap((row) => {
       const kg = positive(row.one_rm_kg);
-      return kg === null ? [] : [{ exercise: scrub(movements.get(row.movement_id)!), kg }];
+      return kg === null ? [] : [{
+        exercise: scrub(movements.get(row.movement_id)!), kg,
+        ...(loadable.has(row.movement_id) && kg <= 1000 && { loadable: true as const }),
+      }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),
   };
 }

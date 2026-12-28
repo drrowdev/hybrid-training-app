@@ -85,6 +85,15 @@ describe("head coach evidence", () => {
     expect(JSON.stringify(readEvidence(capture()))).not.toMatch(/PRIVATE|1111|60\.12|averageHR/);
   });
 
+  it("marks only an external-load compound lift's max as usable for weights", () => {
+    const rows = tables();
+    const lifts = [["back-squat", true], ["biceps-curl", false], ["weighted-pull-up", true], ["pull-up-overhand", true]] as const;
+    rows.movements = lifts.map(([slug, compound]) => ({ id: slug, user_id: null, slug, display_name: slug, is_compound: compound }));
+    rows.set_logs = [];
+    rows.training_maxes = lifts.map(([slug]) => owned({ id: slug, movement_id: slug, one_rm_kg: 100 }));
+    expect(readEvidence(capture(rows)).maxes.filter(m => m.loadable).map(m => m.exercise)).toEqual(["back-squat"]);
+  });
+
   it("lists active and unconfirmed restrictions", () => {
     const rows = tables();
     rows.limitations = [

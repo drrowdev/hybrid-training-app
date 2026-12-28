@@ -63,6 +63,12 @@ p { margin: 12px 0; max-width: 68ch; }
 .segments { display: flex; gap: 4px; margin: 24px 0 12px; }
 .segments i { height: 7px; flex-basis: 0; border: 1px solid var(--cp-accent); background: var(--cp-accent-soft); border-radius: 2px; }
 .segments i[data-done=true] { background: var(--cp-accent); }
+.lifts { padding: 4px 16px; list-style: none; margin: 16px 0; border-radius: .625rem; background: var(--cp-accent-soft); }
+.lifts li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 10px 0; }
+.lifts li + li { border-top: 1px solid var(--cp-border); }
+.lifts span { text-align: right; margin-left: auto; }
+.lifts b { display: block; font-weight: 600; }
+.lifts small { color: var(--cp-text-muted); }
 .steps { padding: 0; list-style: none; margin: 0; }
 .steps li, .steps label, label.check { display: flex; align-items: center; gap: 16px; }
 .steps li, .goal { padding: 14px 0; border-bottom: 1px solid var(--cp-border); }

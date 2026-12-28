@@ -4,6 +4,7 @@ import { actions, answerAction, booked, changePreferences, completed, days, deci
   linkedWorkout, matchChoices, observations, openTrainingFile, outside, planningState, recordResult, rememberMessage, reply, respond,
   reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
+import { liftDose } from "./strength";
 import type { Request } from "./head-coach";
 import type { Command, Live } from "./live";
 import { example, walkthrough } from "./sample";
@@ -33,6 +34,13 @@ function Availability({ available, change, disabled }: {
       onClick={() => change(available.includes(day) ? available.filter(d => d !== day) : [...available, day])}>{day}</button>)}</div>;
 }
 
+function Lifts({ lifts }: { lifts: Session["lifts"] }) {
+  return lifts && <ul className="lifts" aria-label="Lifts">{lifts.map(l => <li key={l.exercise}>
+    <strong>{l.exercise}</strong>
+    <span><b>{liftDose(l)} · {l.kg} kg</b><small>{l.percent}% of {l.maxKg} kg 1RM</small></span>
+  </li>)}</ul>;
+}
+
 function Workout({ item, logged, save, discuss, busy, live, matched }: {
   item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: boolean; matched: boolean;
 }) {
@@ -50,6 +58,7 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
     <div className="segments" aria-hidden="true">{item.steps.map((_, i) =>
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
         data-done={logged ? logged.checked?.includes(i) : active && !skipping && done.includes(i)} />)}</div>
+    <Lifts lifts={item.lifts} />
     <ol className="steps">{item.steps.map((step, i) => <li key={i}>
       {active && !skipping ? <label><input type="checkbox" checked={done.includes(i)}
         onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(n => n !== i))} />{step}</label>
@@ -352,7 +361,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, view.week, s);
           const title = `${s.title} · ${time(actual ? actual.minutes : result?.minutes ?? s.minutes)}${actual ? " · Done" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
-          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><ol>{s.steps.map((step, n) => <li key={n}>{step}</li>)}</ol></details>
+          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} /><ol>{s.steps.map((step, n) => <li key={n}>{step}</li>)}</ol></details>
             {!draft && match(view.week, s)}</div>
             : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
         })}</div>

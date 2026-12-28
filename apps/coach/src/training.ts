@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
 import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { lift, loading, prescribeLifts, sameLifts } from "./strength";
+import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
 
 const date = z.iso.date();
 const text = z.string().trim().min(1);
@@ -24,7 +26,7 @@ export const evidence = z.strictObject({
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
   bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable() })),
-  maxes: z.array(z.object({ exercise: text, kg: z.number().positive() })),
+  maxes: z.array(z.object({ exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional() })),
   history: z.array(history),
 });
 export type Evidence = z.infer<typeof evidence>;
@@ -35,11 +37,13 @@ export const session = z.strictObject({
   day: z.enum(days), sport: z.enum(sports), title: text, minutes: duration,
   purpose: text, steps: z.array(text).min(1),
   stepMinutes: z.array(duration).optional(),
+  lifts: z.array(lift).min(1).optional(),
 });
 export type Session = z.infer<typeof session>;
 export const plan = z.strictObject({
   phases: z.array(z.strictObject({ through: date, focus: text, rationale: text })).min(1),
   block: text, reassess: text, sessions: z.array(session),
+  loading: loading.optional(),
   revision: z.strictObject({
     scope: z.enum(["block", "season"]), reason: text, weeks: z.array(date).min(1), blockThrough: date,
   }).optional(),
@@ -83,7 +87,7 @@ export const journal = z.strictObject({
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
 export const sameSession = (a: Session, b: Session) => a.day === b.day && a.sport === b.sport &&
-  a.title === b.title && a.minutes === b.minutes && a.purpose === b.purpose &&
+  a.title === b.title && a.minutes === b.minutes && a.purpose === b.purpose && sameLifts(a.lifts, b.lifts) &&
   a.steps.length === b.steps.length && a.steps.every((step, i) => step === b.steps[i] && a.stepMinutes?.[i] === b.stepMinutes?.[i]);
 export const completed = (state: Journal, item: Session) => state.results.find(r => sameSession(r.session, item));
 export const order = (a: Session, b: Session) => days.indexOf(a.day) - days.indexOf(b.day);
@@ -203,6 +207,22 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   return { minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0), unknown: held.some(b => b.minutes === null) };
 }
 
+/** A wave week is used up only when its lifts were trained, so missed and lighter weeks leave it next. */
+export function liftWeek(athlete: Evidence, state: Journal) {
+  if (state.accepted?.loading) return state.accepted.loading.week;
+  const last = state.archive.findLast(w => w.plan.loading);
+  if (!last?.plan.loading) return 1;
+  const { week } = last.plan.loading;
+  const { percent } = submaximalWeek(week, false);
+  const observed = observations(athlete, last.week);
+  const trained = last.plan.sessions.some(s => s.lifts?.some(l => l.percent === percent) && (
+    last.results.some(r => r.minutes > 0 && sameSession(r.session, s)) ||
+    linkedWorkout(athlete, state, last.week, s) ||
+    observed.some(o => (o.sport === s.sport && o.date === sessionDate(last.week, s.day)) ||
+      o.sets?.some(set => set.reps !== undefined && s.lifts!.some(l => l.exercise === set.exercise)))));
+  return trained ? week % 6 + 1 : week;
+}
+
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
   if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
@@ -246,7 +266,16 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (seen.has(key)) throw Error("The draft repeats a workout.");
     seen.add(key);
   }
-  const next = { ...candidate, sessions: [...protectedWork, ...candidate.sessions].sort(order) };
+  const position = { week: liftWeek(athlete, state), recovery: candidate.loading?.recovery ?? false };
+  // Loads always come from the saved maxes, never from the reply or an imported file.
+  const added = candidate.sessions.map(s => {
+    if (!s.lifts) return s;
+    if (s.sport !== "strength" && s.sport !== "hyrox") throw Error("Only strength and HYROX workouts can include lifts.");
+    return { ...s, lifts: prescribeLifts(athlete.maxes, s.lifts.map(l => l.exercise), position) };
+  });
+  const { loading: _, ...rest } = candidate;
+  const sessions = [...protectedWork, ...added].sort(order);
+  const next: Plan = { ...rest, sessions, ...(sessions.some(s => s.lifts) && { loading: position }) };
   const time = total(athlete, state, next);
   if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
   if (athlete.weeklyLimit !== null && time.minutes > athlete.weeklyLimit)

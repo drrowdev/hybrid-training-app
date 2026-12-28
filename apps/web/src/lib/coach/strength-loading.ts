@@ -1,5 +1,5 @@
 import { isRepMaxMovementSlug, isSystemLoadMovementSlug, resolveTargetLoadKg } from "@hta/domain";
-import { getTbTemplate, roundToIncrement, TB_RECOVERY_WEEK } from "@hta/tacticalbarbell";
+import { roundToIncrement, submaximalWeek } from "@hta/tacticalbarbell";
 import { DEFAULT_ROUNDING_KG } from "../platform/rounding";
 import { storedMaxesByMovement } from "./program-facts";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -16,16 +16,7 @@ export type StrengthLoading = {
 export function strengthLoadingOf(
   raw: Record<string, unknown>, catalog: readonly CatalogMovement[], kind: SkeletonKind, blockWeek: number,
 ): StrengthLoading | undefined {
-  const template = getTbTemplate("operator");
-  const wave = template?.waves.find((entry) => entry.id === "main");
-  if (!template || !wave) throw new Error("Missing standard strength progression");
-  const peak = wave.percents.findIndex((percent) => percent >= 1);
-  const index = Math.min(blockWeek - 1, (peak < 0 ? wave.percents.length : peak) - 1);
-  const workPercent = wave.percents[index];
-  const workReps = template.setsReps[index]?.reps;
-  if (workPercent === undefined || workReps === undefined) throw new Error("Missing strength progression week");
-  const percent = kind === "build" ? Math.round(workPercent * 100) : TB_RECOVERY_WEEK.topPercent;
-  const referenceReps = kind === "build" ? workReps : TB_RECOVERY_WEEK.repsMax ?? TB_RECOVERY_WEEK.reps;
+  const { percent, repsMax: referenceReps } = submaximalWeek(blockWeek, kind !== "build");
   const profile = raw["profile"];
   const bodyweightKg = profile && typeof profile === "object" && "bodyweight_kg" in profile
     ? Number(profile.bodyweight_kg) : 0;
