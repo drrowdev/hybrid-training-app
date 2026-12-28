@@ -27,6 +27,7 @@ export {
   type TbMovement,
 } from "./templates";
 export { roundToIncrement } from "./rounding";
+export { submaximalWeek, type SubmaximalWeek } from "./loading";
 export {
   tacticalBarbellEngine,
   tbTemplateSeries,

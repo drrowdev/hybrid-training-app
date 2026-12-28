@@ -10,7 +10,7 @@ type Row = Record<string, unknown>;
 const PAGE_SIZE = 1000;
 /** Ids named in one request, to keep its address within limits. */
 const IDS_PER_READ = 100;
-const MOVEMENT = "movement:movements(id, slug, display_name)";
+const MOVEMENT = "movement:movements(id, slug, display_name, is_compound)";
 
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 
@@ -95,7 +95,7 @@ export async function readHeadCoachRecord(
     ...limitations.flatMap((row) => [row.affected_movement_ids, row.allowed_movement_ids].flatMap((ids) => (Array.isArray(ids) ? ids : []))),
   ].filter((id): id is string => typeof id === "string" && !movements.has(id)));
   for (const row of await readFor("movements", [...named], (some, from, to) => own.from("movements")
-    .select("id, slug, display_name").in("id", some).order("id").range(from, to))) movements.set(row.id, row);
+    .select("id, slug, display_name, is_compound").in("id", some).order("id").range(from, to))) movements.set(row.id, row);
   // A limitation may name a movement since removed, which is said as unresolved; a lift or a max without its movement cannot be read.
   if (sets.some((row) => !movements.has(row.movement_id)) || maxes.some((row) => !movements.has(row.movement_id))) {
     throw new EvidenceError("read_movements");
