@@ -91,12 +91,15 @@ describe("live Head Coach provider boundary", () => {
 
   it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {
     const { deps, body, send } = fixture();
+    const pastRide = { date: "2026-08-15", sport: "bike", minutes: 205, metres: 69000 };
     const history = [
       { date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5, refs: ["private-watch-ref"] },
       ...Array.from({ length: 16 }, (_, i) => ({ date: `2027-01-${10 + i}`, sport: "run", minutes: 25 })),
       ...example.history,
     ];
-    const record = liveRecord({ ...example, history, external: [{ sport: "run", days: ["Tue"], minutes: null }] }, "synthetic", true);
+    const goals = [...example.goals, { title: "Base fitness", sport: "bike", date: null, startsOn: "2027-01-11", blockThrough: "2027-03-28" }];
+    const record = liveRecord({ ...example, goals, history: [{ ...pastRide, refs: ["old-watch-ref"] }, ...history],
+      external: [{ sport: "run", days: ["Tue"], minutes: null }] }, "synthetic", true);
     const state = { ...body.state, accepted: null };
     const plan = { ...body, action: "plan", revision: record.revision, question: "Plan the season", state };
     await expect(liveConsult({ ...deps, record }, plan)).rejects.toThrow();
@@ -115,9 +118,10 @@ describe("live Head Coach provider boundary", () => {
     const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
     expect(brief.last).toContainEqual({ date: "2027-01-03", sport: "swim", minutes: 35, metres: 1250, effort: 5 });
     expect(brief.recent.flatMap((w: { sessions: unknown[] }) => w.sessions)).toHaveLength(history.length);
-    expect(brief.goals).toEqual(example.goals);
+    expect(brief.goals).toEqual(goals);
+    expect(brief.pastEndurance).toEqual([pastRide]);
     expect(brief.externallyProgrammed).toEqual([]);
-    expect(input).not.toContain("private-watch-ref");
+    expect(input).not.toMatch(/private-watch-ref|old-watch-ref/);
   });
 
   it("sends server training only, scrubs identity and records the cost once", async () => {

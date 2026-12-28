@@ -65,6 +65,27 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
 const historyWeeks = 12;
 const recentSessions = 14;
 const comparisonsPerSport = 2;
+const pastSeasonWeeks = 52;
+
+type TrainingEntry = Evidence["history"][number];
+function summary({ date, sport, minutes, metres, effort }: TrainingEntry) {
+  return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) };
+}
+
+/** Keep older experience separate from recent load, including a more recent season than a lifetime best. */
+function enduranceHistory(history: TrainingEntry[], since: string, week: string) {
+  const year = addDaysISO(week, -7 * pastSeasonWeeks);
+  const longest = new Map<string, TrainingEntry>();
+  for (const entry of history) {
+    if (entry.date >= since || !["run", "bike", "swim", "row"].includes(entry.sport)) continue;
+    for (const field of ["minutes", "metres"] as const) {
+      const key = `${entry.sport}:${entry.date >= year}:${field}`;
+      const value = entry[field];
+      if (value && value >= (longest.get(key)?.[field] ?? 0)) longest.set(key, entry);
+    }
+  }
+  return [...new Set(longest.values())].sort((a, b) => a.date.localeCompare(b.date)).map(summary);
+}
 
 export function performance(athlete: Evidence, state: Journal, question: string) {
   const history: Evidence["history"] = [
@@ -80,8 +101,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     if (item.date < since || item.date >= state.week) continue;
     const monday = addDaysISO(item.date, -((weekdayOfISO(item.date) + 6) % 7));
     const week = weekly.get(monday) ?? [];
-    const { date, sport, minutes, metres, effort } = item;
-    week.push({ date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) });
+    week.push(summary(item));
     weekly.set(monday, week);
   }
   const recent = Array.from({ length: historyWeeks }, (_, i) => {
@@ -117,7 +137,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     };
   });
   return {
-    recent, last, earlier, trends,
+    recent, last, earlier, trends, pastEndurance: enduranceHistory(history, since, state.week),
     previousWeek: previous ? weekReview(previous, athlete, state) : null,
     thisWeek: days.map(day => ({ day, date: sessionDate(state.week, day) })),
   };

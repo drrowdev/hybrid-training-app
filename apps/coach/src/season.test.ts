@@ -234,6 +234,20 @@ describe("season continuity", () => {
 });
 
 describe("durable recall", () => {
+  it("keeps dated endurance history beyond the recent window, without inflating current training", () => {
+    const older = { date: "2025-02-01", sport: "bike", minutes: 280, metres: 82000 };
+    const past = { date: "2026-08-11", sport: "bike", minutes: 170, metres: 60000 };
+    const heldOut = { date: "2026-09-01", sport: "swim", minutes: 61, metres: 2200 };
+    const future = { date: "2027-02-10", sport: "bike", minutes: 400, metres: 120000 };
+    const recent = Array.from({ length: 16 }, (_, i) => ({ date: `2027-01-${12 + i}`, sport: "bike", minutes: 35 }));
+    const before = context({ ...example, history: recent }, walkthrough());
+    const after = context({ ...example, history: [older, past, heldOut, ...recent, future] }, walkthrough());
+    expect(after.pastEndurance).toEqual([older, past, heldOut]);
+    expect(after.last).toEqual(before.last);
+    expect(after.recent).toEqual(before.recent);
+    expect(after.remainingMinutes).toEqual(before.remainingMinutes);
+  });
+
   it("keeps comparable sessions across sports when a busy fortnight crowds out a less frequent sport", () => {
     const pool = [
       { date: "2027-01-05", sport: "swim", minutes: 30, metres: 1200, effort: 4 },

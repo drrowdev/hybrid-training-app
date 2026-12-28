@@ -31,6 +31,16 @@ remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
 the Garmin sharing tier under ADR 0096.
 
+Ongoing goals retain their original block dates without adding a race.
+Course distances carry their stated or standard basis. The signed-in
+reader uses dated swim profile facts alongside reported intake, keeping
+continuous distance separate from total session distance. For endurance
+history before the twelve-week window, include the longest duration and
+distance per sport in the rest of the last 52 weeks and in earlier years.
+These dated examples are background, not current capacity or extra load.
+Season proposals should explain how the sports progress together and give
+conditional checkpoints, not infer readiness from the event date.
+
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
 current scope, record revision and non-null journal version. The authenticated
