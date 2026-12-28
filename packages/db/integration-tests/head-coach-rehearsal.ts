@@ -18,7 +18,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
   const intake = {
     availability: { provenance: "reported", maxWeeklyMinutes: 240 },
     restrictions: { provenance: "reported", none: true, reportedOn: "2027-01-01" },
-    goals: { events: [{ provenance: "reported", name: "Spring run", date: "2027-04-01", kind: "run" }] },
+    goals: { events: [{ provenance: "reported", name: "Spring run", date: "2027-04-01", kind: "run", priority: "B" }] },
   };
   const up = readFileSync(new URL("../drizzle/0181_head_coach_journals.sql", import.meta.url), "utf8");
   const down = readFileSync(new URL("../rollbacks/0181_head_coach_journals.down.sql", import.meta.url), "utf8");
@@ -26,6 +26,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     await sql`INSERT INTO auth.users(id) VALUES (${owner}), (${other})`;
     await sql`INSERT INTO public.profiles(id,timezone) VALUES (${owner},'UTC') ON CONFLICT (id) DO UPDATE SET timezone='UTC'`;
     await sql`INSERT INTO public.coach_state(user_id,intake,shared) VALUES (${owner},${JSON.stringify(intake)}::text::jsonb,true), (${other},'{}',false)`;
+    await sql`INSERT INTO public.priority_events(user_id,name,event_date,modality,priority,target_performance)
+      VALUES (${owner},'Spring run','2027-04-01','run','B','{"targetDistanceKm":10,"paceSecPerKm":300}'::jsonb)`;
     const admin = () => asClient(sql, null, { service: true });
     const device = () => journalStore(asClient(sql, owner), admin, owner);
     const load = async (date: string) => {
@@ -36,6 +38,9 @@ export async function rehearseHeadCoach(url: string, directory: string) {
       return liveRecord(athlete, owner, true);
     };
     let record = await load("2027-01-03");
+    assert.equal(record.athlete.goals.length, 1);
+    assert.equal(record.athlete.goals[0]?.statedPriority, "B");
+    assert.deepEqual(record.athlete.goals[0]?.eventRecord, { priority: "B", targetDistanceKm: 10, paceSecPerKm: 300 });
     const reopen = async () => snapshot(record, await device().read(), Date.now());
     let requests = 0;
     async function submit(view: Live, command: Command, response?: unknown) {

@@ -202,3 +202,13 @@ value has no source flag. If those inputs are present, keep the fallback
 value as `unverifiedLogRpe` and leave workout effort unknown. A separate
 watch rating or athlete response still supplies workout effort. Individual
 working-set ratings remain attached to the sets.
+
+## Event priority and targets
+
+Carry only priorities and expected durations explicitly reported in the
+intake. The previous planner's date-order priorities and assumed cycling
+speed are not athlete statements. A saved event can contribute its own
+priority and structured targets, kept separate from the intake and from
+results. Match by date, name and compatible sport. When the sources
+conflict, the Coach can ask rather than treating a default as a decision.
+No event notes, result details or arbitrary lift names are selected.

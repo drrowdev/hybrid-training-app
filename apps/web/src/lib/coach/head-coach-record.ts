@@ -12,6 +12,8 @@ const PAGE_SIZE = 1000;
 const IDS_PER_READ = 100;
 const MOVEMENT = "movement:movements(id, slug, display_name, is_compound)";
 const WATCH_FIELDS = ["directWorkoutRpe", "movingDuration", "poolLength", "elevationGain", "avgPower", "averagePower"];
+const EVENT_TARGETS = ["targetDistanceKm", "targetTime", "paceSecPerKm", "avgPowerW", "targetTotal"];
+const EVENT_LIFTS = ["squat", "bench", "deadlift"];
 
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 
@@ -61,7 +63,9 @@ export async function readHeadCoachRecord(
       ...WATCH_FIELDS.map(key => `${key}:summary->${key}`)].join(", "), ["started_at", "garmin_activity_id"]),
     all("training_maxes", "movement_id, one_rm_kg, source, updated_at", ["id"]),
     all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at", ["id"]),
-    all("priority_events", "name, event_date, modality, completed", ["id"]),
+    all("priority_events", ["name", "event_date", "modality", "priority", "completed",
+      ...EVENT_TARGETS.map(key => `${key}:target_performance->${key}`),
+      ...EVENT_LIFTS.map(key => `${key}:target_performance->lifts->${key}`)].join(", "), ["id"]),
     all("swim_plans", "id, status, started_on, ends_on", ["id"]),
     readAll("coach_memory", (from, to) => own.from("coach_memory").select("kind, topic, recorded_at, data")
       .eq("user_id", userId).eq("kind", "observation").in("topic", [EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC])
@@ -112,7 +116,12 @@ export async function readHeadCoachRecord(
     planned_sessions: linked,
     training_maxes: maxes,
     limitations,
-    priority_events: events,
+    priority_events: events.map(row => ({
+      ...row, target_performance: {
+        ...Object.fromEntries(EVENT_TARGETS.map(key => [key, row[key]])),
+        lifts: Object.fromEntries(EVENT_LIFTS.map(key => [key, row[key]])),
+      },
+    })),
     swim_plans: plans,
     swim_workouts: swims,
     garmin_activities: activities.map(row => ({

@@ -172,6 +172,8 @@ export function asClient(database: postgres.Sql, userId: string | null, options:
           .replace("movement:movements(id, slug, display_name)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
           .replace("movement:movements(id, slug, display_name, is_compound)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name, 'is_compound', m.is_compound) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
           .replace(/\b([a-zA-Z]+):summary->\1\b/g, `summary->'$1' AS "$1"`)
+          .replace(/\b([a-zA-Z]+):target_performance->\1\b/g, `target_performance->'$1' AS "$1"`)
+          .replace(/\b([a-zA-Z]+):target_performance->lifts->\1\b/g, `target_performance->'lifts'->'$1' AS "$1"`)
           .replace("quickFormat:prescription->meta->hyroxQuickFormat", `prescription->'meta'->'hyroxQuickFormat' AS "quickFormat"`);
         query = `SELECT ${selected} FROM public.${table}${movementJoin ? " base" : ""}${filter}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}${limit}${offset}`;
       }

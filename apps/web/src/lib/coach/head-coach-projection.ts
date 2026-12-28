@@ -1,11 +1,12 @@
 import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, type SwimWorkout } from "@hta/domain";
 import { historyWeeks, maxSource, type Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { performanceSchema } from "../events/schema";
 import { swimProfileOfRow } from "../settings/swim-profile";
 import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
-import { eventBrief, eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
+import { eventBrief, eventName, eventsWithSources, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
 import { describeFocus, focusFromIntake } from "./focus";
 import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
@@ -63,10 +64,33 @@ const scrub = (value: string): string => value
   .replace(/\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b/g, "[removed]")
   .trim();
 
+function eventTargets(row: Row): Pick<Evidence["goals"][number], "eventRecord"> {
+  const target = isRow(row.target_performance) ? row.target_performance : {};
+  const fields = performanceSchema.shape;
+  const cardio = ["run", "bike", "swim", "row", "ski"].includes(text(row.modality));
+  const distance = cardio && fields.targetDistanceKm.safeParse(target.targetDistanceKm).data;
+  const time = cardio && fields.targetTime.safeParse(target.targetTime).data;
+  const pace = cardio && fields.paceSecPerKm.safeParse(target.paceSecPerKm).data;
+  const watts = row.modality === "bike" && fields.avgPowerW.safeParse(target.avgPowerW).data;
+  const total = row.modality === "strength" && fields.targetTotal.safeParse(target.targetTotal).data;
+  const lifts = row.modality === "strength" && isRow(target.lifts) ? target.lifts : {};
+  const targetLiftsKg = Object.fromEntries(["squat", "bench", "deadlift"].flatMap(name => {
+    const kg = fields.targetTotal.safeParse(lifts[name]).data;
+    return kg ? [[name, kg]] : [];
+  }));
+  const eventRecord: NonNullable<Evidence["goals"][number]["eventRecord"]> = {
+    ...((row.priority === "A" || row.priority === "B" || row.priority === "C") && { priority: row.priority }),
+    ...(distance && { targetDistanceKm: distance }), ...(time && { targetTime: scrub(time) }),
+    ...(pace && { paceSecPerKm: pace }), ...(watts && { avgPowerW: watts }), ...(total && { targetTotalKg: total }),
+    ...(Object.keys(targetLiftsKg).length && { targetLiftsKg }),
+  };
+  return Object.keys(eventRecord).length ? { eventRecord } : {};
+}
+
 function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): Pick<HeadCoachEvidence, "goals" | "recentEvents"> {
   const sportOf = (kind: string) => (kind === "ride" ? "bike" : kind);
   const key = (date: string, name: string) => `${date}|${name.toLowerCase()}`;
-  const events = eventsFromIntake(intake);
+  const events = eventsWithSources(intake);
   const since = addDaysToYmd(mondayOfYmd(asOf), -historyWeeks * 7);
   const recent = new Map<string, NonNullable<Evidence["recentEvents"]>[number]>();
   for (const row of tables.priority_events!) {
@@ -78,31 +102,38 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): Pick<HeadCo
     recent.set(id, { title: scrub(name), date, sport: sportOf(text(row.modality) || "general"),
       completion: row.completed === true ? "marked complete" : "unknown" });
   }
-  for (const event of events) {
+  for (const { event } of events) {
     const name = eventName(event);
     const id = key(event.date, name);
     if (event.goal || event.date < since || event.date >= asOf || recent.has(id)) continue;
     recent.set(id, { title: scrub(name), date: event.date, sport: sportOf(event.kind), completion: "unknown" });
   }
-  const goals: HeadCoachEvidence["goals"] = events.filter(event => relevantFrom(event, asOf) &&
-    (event.goal || !recent.has(key(event.date, eventName(event))))).map(event => {
+  const planned = events.filter(({ event }) => relevantFrom(event, asOf) &&
+    (event.goal || !recent.has(key(event.date, eventName(event)))));
+  const goals: HeadCoachEvidence["goals"] = planned.map(({ event, statedPriority }) => {
     const { startsOn, course } = eventBrief(event);
     const ongoing = isOngoingGoal(event);
     return {
       title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
       date: ongoing ? null : event.date, sport: sportOf(event.kind),
+      ...(statedPriority && { statedPriority }),
+      ...(event.minutesBasis === "stated" && event.minutes && Number.isFinite(event.minutes) && { statedExpectedMinutes: event.minutes }),
       ...(ongoing && { blockThrough: event.date }),
       ...(event.goal && !ongoing && { targetOnly: true as const }),
       ...(startsOn && { startsOn }),
       ...(course && course !== "not known" && { course }),
     };
   });
-  const seen = new Set(events.map(event => key(event.date, eventName(event))));
   for (const row of tables.priority_events!) {
     const name = text(row.name);
     const date = text(row.event_date).slice(0, 10);
-    if (!name || row.completed === true || date < asOf || seen.has(key(date, name)) || recent.has(key(date, name))) continue;
-    goals.push({ title: scrub(name), date, sport: sportOf(text(row.modality) || "general") });
+    if (!name || row.completed === true || date < asOf || recent.has(key(date, name))) continue;
+    const sport = sportOf(text(row.modality) || "general");
+    const match = planned.findIndex(({ event }) => key(event.date, eventName(event)) === key(date, name) &&
+      (sport === "general" || sport === "other" || event.kind === "general" || sportOf(event.kind) === sport));
+    const goal = goals[match];
+    if (goal && !goal.eventRecord) Object.assign(goal, eventTargets(row));
+    else goals.push({ title: scrub(name), date, sport, ...eventTargets(row) });
   }
   const freeText = isRow(intake.goals) ? intake.goals : {};
   const said = text(freeText.reportedOn);

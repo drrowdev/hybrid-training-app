@@ -7934,3 +7934,10 @@ ADR 0126, DC-A2. A disposable database rehearsal returned a whole-workout
 rating even though only one set was rated. Head Coach keeps the value
 separate when it could have been computed from sets, preserving individual
 set ratings and explicit workout ratings.
+
+## [2026-12-28] fix | Preserve competing event priorities and stated targets
+
+ADR 0126, DC-K4. Swapping the priorities of two events previously left
+the planning brief unchanged. Preserve reported priorities and expected
+time separately from saved event targets. Planner defaults are not
+reported preferences, and a target is not a result.

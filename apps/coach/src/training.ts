@@ -27,11 +27,20 @@ const history = z.object({
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
 export const historyWeeks = 12;
+const priority = z.enum(["A", "B", "C"]);
 export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
   goals: z.array(z.object({
     title: text, date: date.nullable(), sport: text,
+    statedPriority: priority.optional(), statedExpectedMinutes: duration.optional(),
+    eventRecord: z.strictObject({
+      priority: priority.optional(), targetDistanceKm: z.number().positive().optional(), targetTime: text.optional(),
+      paceSecPerKm: duration.optional(), avgPowerW: duration.optional(), targetTotalKg: z.number().positive().optional(),
+      targetLiftsKg: z.strictObject({
+        squat: z.number().positive().optional(), bench: z.number().positive().optional(), deadlift: z.number().positive().optional(),
+      }).optional(),
+    }).optional(),
     startsOn: date.optional(), blockThrough: date.optional(), targetOnly: z.literal(true).optional(),
     course: z.object({
       distance: text, swimMetres: z.number().positive(), rideKm: z.number().positive(), runKm: z.number().positive(), from: text,

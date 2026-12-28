@@ -336,6 +336,50 @@ describe("head coach live record", () => {
     expect(lift).toMatchObject({ unverifiedLogRpe: 7 });
   });
 
+  it("distinguishes competing priorities and an athlete's time estimate from the planner's defaults", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    const priorities = async (first: string, second: string) => {
+      intake.goals = { events: [
+        reported({ kind: "ride", name: "Lake loop", date: "2027-06-20", priority: second, distanceKm: 160, expectedHours: 6.5 }),
+        reported({ kind: "ride", name: "Spring ride", date: "2027-02-27", distanceKm: 50 }),
+        reported({ kind: "run", name: "City run", date: "2027-06-13", priority: first }),
+      ] };
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).goals;
+    };
+    const run = await priorities("A", "C"), ride = await priorities("C", "A");
+    expect(run).not.toEqual(ride);
+    expect(ride.filter(g => g.sport === "bike")).toMatchObject([
+      { date: "2027-02-27" }, { date: "2027-06-20", statedPriority: "A", statedExpectedMinutes: 390 },
+    ]);
+    const spring = ride.find(g => g.date === "2027-02-27");
+    expect(spring).not.toHaveProperty("statedPriority");
+    expect(spring).not.toHaveProperty("statedExpectedMinutes");
+    expect(ride.find(g => g.sport === "run")).toMatchObject({ statedPriority: "C" });
+  });
+
+  it("keeps event targets separate from results and preserves both sources on a shared milestone", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.goals = { events: [reported({ kind: "ride", name: "Bay ride", date: "2027-02-20", priority: "B" })] };
+    rows.priority_events = [
+      owned({ id: "race", name: "Bay ride", event_date: "2027-02-20", modality: "bike", priority: "A",
+        target_performance: { targetDistanceKm: 155, targetTime: "06:30:00", avgPowerW: 165, description: "PRIVATE" },
+        notes: "PRIVATE", result: { targetTime: "PRIVATE" } }),
+      owned({ id: "meet", name: "Club meet", event_date: "2027-02-20", modality: "strength", priority: "C",
+        target_performance: { targetTotal: 325, targetDistanceKm: 99, lifts: { squat: 120, bench: 80, PRIVATE: 999 } } }),
+    ];
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const brief = context(athlete, start(athlete));
+    expect(brief.goals).toEqual(readEvidence(capture(rows)).goals);
+    expect(brief.goals).toHaveLength(2);
+    expect(brief.goals[0]).toMatchObject({ statedPriority: "B",
+      eventRecord: { priority: "A", targetDistanceKm: 155, targetTime: "06:30:00", avgPowerW: 165 } });
+    expect(brief.goals[1]).toMatchObject({ eventRecord: { priority: "C", targetTotalKg: 325, targetLiftsKg: { squat: 120, bench: 80 } } });
+    expect(JSON.stringify(brief)).not.toMatch(/PRIVATE|\"targetDistanceKm\":99/);
+  });
+
   it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;
@@ -495,6 +539,15 @@ describe("head coach live record", () => {
     expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->)/);
     for (const { columns } of asked.filter(q => q.table === "sessions")) {
       expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat"]);
+    }
+    const eventReads = asked.filter(q => q.table === "priority_events");
+    expect(eventReads.length).toBeGreaterThan(0);
+    for (const { columns } of eventReads) {
+      expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["name", "event_date", "modality", "priority", "completed",
+        "targetDistanceKm:target_performance->targetDistanceKm", "targetTime:target_performance->targetTime",
+        "paceSecPerKm:target_performance->paceSecPerKm", "avgPowerW:target_performance->avgPowerW",
+        "targetTotal:target_performance->targetTotal", "squat:target_performance->lifts->squat",
+        "bench:target_performance->lifts->bench", "deadlift:target_performance->lifts->deadlift"]));
     }
     const watch = asked.filter(q => q.table === "garmin_activities");
     expect(watch.length).toBeGreaterThan(0);
