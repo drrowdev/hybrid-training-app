@@ -7761,9 +7761,18 @@ separates them from race deadlines, total workout distance and recent
 load. The two saved planners had different running responsibilities, so
 their schedules are not a controlled comparison of coaching quality.
 
+## [2026-12-28] decision | Show how the sports fit together through the season
+
+ADR 0126, DC-K4. New phase proposals include an example training week
+and a conditional checkpoint. The Coach keeps the event separate from
+training minutes, checks the longest outing against frequency and time,
+and respects a stated weekly limit. Examples never create workouts.
+Existing approved phases remain readable without invented estimates.
+
 ## [2026-12-28] decision | Give the Head Coach's main lifts a weight
 
 ADR 0126, DC-K4. The submaximal wave already used by the in-app Coach now
 sets the Head Coach's main lift sets, reps and weight from the saved 1RM.
-The wave moves on only when logged sets show the lifts done. No migration.
+The wave moves on only when every prescribed lifting session has its own
+logged or confirmed sets. No migration.
 Evidence is synthetic tests; no live model run.

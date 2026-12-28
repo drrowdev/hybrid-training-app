@@ -85,6 +85,13 @@ aside .line { margin-bottom: 12px; }
 .focus { margin: 20px 0; }
 .phase { margin-top: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--cp-border); }
 .phase h3 { margin-top: 4px; }
+.outlook summary { color: var(--cp-accent); }
+.outlook dl { margin: 16px 0; }
+.outlook dl div { padding-block: 10px; border-top: 1px solid var(--cp-border); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.outlook dt { font-weight: 600; }
+.outlook dd { margin: 0; }
+.outlook dd:last-child { grid-column: 1 / -1; color: var(--cp-text-muted); }
+.outlook .checkpoint { color: var(--cp-text); }
 summary { padding: 12px 0; }
 .training .primary { margin-bottom: 8px; }
 .chat { display: flex; flex-direction: column; height: calc(100dvh - 156px); min-height: 440px; }

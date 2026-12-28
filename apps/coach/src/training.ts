@@ -46,8 +46,28 @@ export const session = z.strictObject({
   lifts: z.array(lift).min(1).optional(),
 });
 export type Session = z.infer<typeof session>;
+const phaseSport = z.strictObject({
+  sport: z.enum(sports), sessions: duration, minutes: duration, longestMinutes: duration, intensity: text,
+});
+export const outlook = z.strictObject({
+  sports: z.array(phaseSport), checkpoint: text,
+}).superRefine(({ sports }, ctx) => {
+  const seen = new Set<string>();
+  for (const [i, row] of sports.entries()) {
+    const { sport, minutes, sessions, longestMinutes } = row;
+    if (seen.has(sport)) ctx.addIssue({ code: "custom", path: ["sports", i], message: `Combine the ${sport} sessions into one row.` });
+    seen.add(sport);
+    if (longestMinutes + sessions - 1 > minutes || longestMinutes * sessions < minutes) {
+      ctx.addIssue({ code: "custom", path: ["sports", i, "longestMinutes"], message: "The longest workout must fit the weekly total and session count." });
+    }
+  }
+});
+export type Outlook = z.infer<typeof outlook>;
+export const outlookMinutes = (value: Outlook) => value.sports.reduce((total, row) => total + row.minutes, 0);
+
 export const plan = z.strictObject({
-  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text })).min(1),
+  // Previous approvals may predate the phase outlook. Only newly generated phases require it.
+  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text, outlook: outlook.optional() })).min(1),
   block: text, reassess: text, sessions: z.array(session),
   loading: loading.optional(),
   revision: z.strictObject({
@@ -214,8 +234,9 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
 }
 
 /**
- * A wave week is used up only when the logged sets show each of its lifts done at that weight, so
- * missed, partial and lighter weeks leave it next. A matching day, sport or link says nothing about sets.
+ * A wave week is used up only when every session that prescribed it has its own sets showing its
+ * lifts done, so missed, partial and lighter weeks leave it next. A session's sets come from its
+ * logged result or its confirmed workout, never both added together.
  */
 export function liftWeek(athlete: Evidence, state: Journal) {
   if (state.accepted?.loading) return state.accepted.loading.week;
@@ -223,10 +244,17 @@ export function liftWeek(athlete: Evidence, state: Journal) {
   if (!last?.plan.loading) return 1;
   const { week } = last.plan.loading;
   const { percent } = submaximalWeek(week, false);
-  const prescribed = last.plan.sessions.flatMap(s => s.lifts ?? []).filter(l => l.percent === percent);
-  // Each record is counted on its own: a logged result and its watch copy must not add up.
-  const records = [...last.results.filter(r => r.minutes > 0), ...observations(athlete, last.week)];
-  const trained = prescribed.length > 0 && prescribed.every(l => records.some(r => liftDone(l, r.sets ?? [])));
+  const exposures = last.plan.sessions.flatMap(item => {
+    const lifts = item.lifts?.filter(l => l.percent === percent) ?? [];
+    const logged = last.results.find(r => r.minutes > 0 && sameSession(r.session, item));
+    return lifts.length ? [{ item, lifts, logged }] : [];
+  });
+  const trained = exposures.length > 0 && exposures.every(({ item, lifts, logged }) => {
+    const linked = linkedWorkout(athlete, state, last.week, item);
+    // A watch workout from a day whose session was logged by hand is that workout again, not a second one.
+    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(last.week, o.item.day) === linked.date);
+    return [logged, copy ? undefined : linked].some(r => r && lifts.every(l => liftDone(l, r.sets ?? [])));
+  });
   return trained ? week % 6 + 1 : week;
 }
 

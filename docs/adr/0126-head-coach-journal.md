@@ -41,6 +41,14 @@ These dated examples are background, not current capacity or extra load.
 Season proposals should explain how the sports progress together and give
 conditional checkpoints, not infer readiness from the event date.
 
+For each new phase the Coach proposes a representative training week
+toward its end, separately from the actual workouts and the event itself.
+Per-sport frequency, minutes, longest outing and intensity share one
+weekly time budget. A checkpoint explains what to observe and when to
+change course. These are conditional estimates, never a second schedule.
+An approved phase carries through ordinary weekly updates. Earlier plans
+without these estimates still load and retain their original rationale.
+
 For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
 `0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
 current scope, record revision and non-null journal version. The authenticated
@@ -59,10 +67,12 @@ the owner. Remove the binding after the trial.
 The model names main lifts from the maxes marked loadable (external-load
 compound movements with a saved max in kilograms) and may mark a lighter
 week. Code sets sets, reps, percent and weight from the saved max; nothing
-tests a max. A wave week is used up only when one record (a logged result or
-an observed workout) holds, for each prescribed lift, at least the fewest sets
-at the prescribed reps and weight or more. A session on the same day, a
-confirmed link or sets without reps or weight say nothing, so missed, partial
-and lighter weeks leave the wave week next. A name shared by two saved maxes is
-not loaded. `lifts` and `loading` are optional,
+tests a max. A wave week is used up only when every session that prescribed
+it has its own record (its logged result, or the workout the athlete
+confirmed for it) holding, for each of its lifts, at least the fewest sets
+at the prescribed reps and weight or more. One record never counts for two
+sessions. A session on the same day, a link without sets, or sets without
+reps or weight say nothing, so missed, partial and lighter weeks leave the
+wave week next. A name shared by two saved maxes is not loaded, nor is a max
+so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.

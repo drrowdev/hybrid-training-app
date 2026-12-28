@@ -9,21 +9,28 @@ export const loading = z.strictObject({ week: z.number().int().min(1).max(6), re
 export type Loading = z.infer<typeof loading>;
 export const lift = z.strictObject({
   exercise: z.string().min(1), setsMin: count, setsMax: count, repsMin: count, repsMax: count,
-  percent: z.number().positive(), kg: z.number().nonnegative(), maxKg: z.number().positive(),
+  percent: z.number().positive(), kg: z.number().positive(), maxKg: z.number().positive(),
 });
 export type Lift = z.infer<typeof lift>;
 
 type Max = { exercise: string; kg: number; loadable?: true | undefined };
 
-/** Only a plain external-load max whose name picks out one saved lift can be turned into a bar weight. */
+const plate = (kg: number) => roundToIncrement(kg, DEFAULT_ROUNDING_KG);
+
+/**
+ * Only a plain external-load max whose name picks out one saved lift can be turned into a bar weight,
+ * and only if even the lighter week's share of it does not round to nothing.
+ */
 export function loadableMaxes(maxes: Max[]) {
-  return maxes.filter(m => m.loadable && maxes.filter(o => o.exercise === m.exercise).length === 1);
+  const { percent } = submaximalWeek(1, true);
+  return maxes.filter(m => m.loadable && plate(m.kg * percent / 100) > 0 &&
+    maxes.filter(o => o.exercise === m.exercise).length === 1);
 }
 
 /** At least the fewest prescribed sets, each with the reps and weight asked for. Unknown values don't count. */
 export function liftDone(item: Lift, sets: { exercise: string; reps?: number | undefined; kg?: number | undefined }[]) {
-  return sets.filter(s => s.exercise === item.exercise && (s.reps ?? 0) >= item.repsMin && (s.kg ?? 0) >= item.kg)
-    .length >= item.setsMin;
+  return sets.filter(s => s.exercise === item.exercise && s.reps !== undefined && s.reps >= item.repsMin &&
+    s.kg !== undefined && s.kg >= item.kg).length >= item.setsMin;
 }
 
 export function prescribeLifts(maxes: Max[], names: string[], { week, recovery }: Loading): Lift[] {
@@ -31,7 +38,7 @@ export function prescribeLifts(maxes: Max[], names: string[], { week, recovery }
   return [...new Set(names)].map(name => {
     const max = loadableMaxes(maxes).find(m => m.exercise === name);
     const kg = max && resolveTargetLoadKg({ percentTm: percent }, {
-      tmKg: max.kg, isSystemLoad: false, bodyweightKg: null, roundKg: load => roundToIncrement(load, DEFAULT_ROUNDING_KG),
+      tmKg: max.kg, isSystemLoad: false, bodyweightKg: null, roundKg: plate,
     });
     if (!max || kg === null || kg === undefined) throw Error(`There is no usable saved max for ${name}.`);
     return { exercise: max.exercise, ...dose, percent, kg, maxKg: max.kg };

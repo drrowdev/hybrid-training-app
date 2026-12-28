@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { consult } from "./head-coach";
-import { example, walkthrough } from "./sample";
+import { example, sampleOutlook, walkthrough } from "./sample";
 import { decide, journal, planningState, recordResult, respond, sessionDate, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, maxes: [
@@ -12,8 +12,8 @@ const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength",
   message: "Proposed week",
   proposal: {
     ...(carry ? {} : { milestones: {
-      "2027-04-18": { focus: "Run", rationale: "First race", buildUp: [phases[0]] },
-      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", buildUp: [] },
+      "2027-04-18": { focus: "Run", rationale: "First race", outlook: sampleOutlook, buildUp: [phases[0]] },
+      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", outlook: sampleOutlook, buildUp: [] },
     } }),
     progression: "Build", reassess: "Compare effort",
     ...(recoveryWeek === null ? {} : { recoveryWeek }),
@@ -33,8 +33,13 @@ const asPrescribed = (state: Journal) => state.accepted!.sessions[0]!.lifts!.fla
   Array.from({ length: l.setsMin }, () => ({ exercise: l.exercise, reps: l.repsMin, kg: l.kg })));
 const train = (state: Journal, minutes = 40, sets = minutes ? asPrescribed(state) : []) =>
   recordResult(state, { session: state.accepted!.sessions[0]!, minutes, effort: null, feedback: "", sets });
-const first = async (recovery = false) => reload(decide(await propose(
-  { ...walkthrough(), accepted: null }, "plan", reply(["Back squat"], recovery)), true));
+// The stored journal gives every session an id; links are made to those.
+const identified = (state: Journal) => {
+  state.accepted!.sessions.forEach(item => { item.id ??= crypto.randomUUID(); });
+  return state;
+};
+const first = async (recovery = false) => identified(reload(decide(await propose(
+  { ...walkthrough(), accepted: null }, "plan", reply(["Back squat"], recovery)), true)));
 const following = async (state: Journal, recovery = false) =>
   reload(decide(await propose(state, "next", reply(["Back squat"], recovery, "strength", true)), true));
 
@@ -105,6 +110,40 @@ describe("main lift loading", () => {
     expect(await percent(Array(3).fill({ ...set, exercise: "Front squat" }))).toBe(75);
     expect(await percent([set, set], [set, set])).toBe(75);
     expect(await percent([set, set, set])).toBe(80);
+  });
+
+  it("needs each prescribed session's own sets before the wave moves on", async () => {
+    const output = reply(["Back squat"]);
+    const properties: Record<string, unknown[]> = output.proposal.week;
+    properties.Thu = [{ ...(properties.Tue![0] as object), purpose: "Second squat day" }];
+    const week = identified(reload(decide(await propose({ ...walkthrough(), accepted: null }, "plan", output), true)));
+    const [tue, thu] = week.accepted!.sessions;
+    const sets = asPrescribed(week);
+    const next = async (state: Journal, data = athlete) =>
+      squat(await propose(state, "next", reply(["Back squat"], false, "strength", true), data)).percent;
+    const log = (state: Journal, item: typeof tue) =>
+      recordResult(state, { session: item!, minutes: 40, effort: null, feedback: "", sets });
+    expect(await next(log(week, tue))).toBe(75);
+    expect(await next(log(log(week, tue), thu))).toBe(80);
+
+    const watch = (day: "Tue" | "Thu", ref: string) =>
+      ({ date: sessionDate(week.week, day), sport: "strength", minutes: 40, refs: [ref], sets });
+    const live = (...records: ReturnType<typeof watch>[]) => ({ ...athlete, live: true as const,
+      asOf: sessionDate(week.week, "Sun"), history: [...athlete.history, ...records] });
+    const link = (state: Journal, item: typeof tue, ref: string) =>
+      ({ ...state, links: [...state.links, { sessionId: item!.id!, refs: [ref] }] });
+    const both = live(watch("Tue", "a"), watch("Thu", "b"));
+    expect(await next(week, both)).toBe(75);
+    expect(await next(link(week, tue, "a"), both)).toBe(75);
+    expect(await next(link(link(week, tue, "a"), thu, "b"), both)).toBe(80);
+    expect(await next(link(log(week, tue), tue, "a"), live(watch("Tue", "a")))).toBe(75);
+    expect(await next(link(log(week, tue), thu, "a"), live(watch("Tue", "a")))).toBe(75);
+    expect(await next(link(log(week, tue), thu, "b"), live(watch("Thu", "b")))).toBe(80);
+  });
+
+  it("does not load a max so small that a lighter week rounds to nothing", async () => {
+    const tiny = { ...athlete, maxes: [{ exercise: "Back squat", kg: 1.5, loadable: true as const }] };
+    await expect(propose({ ...walkthrough(), accepted: null }, "plan", reply(["Back squat"]), tiny)).rejects.toThrow();
   });
 
   it("holds the week when only one of two prescribed lifts was logged", async () => {
