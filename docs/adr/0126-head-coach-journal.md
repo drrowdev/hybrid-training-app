@@ -30,3 +30,16 @@ of the same work, not additional load. The most recent set record per sport
 remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
 the Garmin sharing tier under ADR 0096.
+
+For a single owner-authorized trial, `HEAD_COACH_AZURE_ENABLED` must be
+`0`. `HEAD_COACH_TRIAL_BINDING` is the SHA-256 of the JSON array of the
+current scope, record revision and non-null journal version. The authenticated
+`trial` command takes no text, plan or budget. Only an unchanged first-plan
+journal can claim that version. The claim consumes the authorization before
+inference, including on failure. A stale binding cannot start another call.
+
+The provider still enforces the monthly ledger. A separate $0.50 guard
+checks the serialized request size and full output allowance before each
+send, at conservative EU Sol rates, with no network retries. At most one
+correction can follow confirmed usage. The proposal remains pending for
+the owner. Remove the binding after the trial.

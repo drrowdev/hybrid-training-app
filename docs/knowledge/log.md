@@ -7737,3 +7737,10 @@ The first-plan audit found that a busy sport could displace less frequent
 training from detailed recall. ADR 0126 describes the revised selection and
 the distinction between weekly summaries and individual sessions. Synthetic
 provider and browser checks keep the live journal usable without inference.
+
+## [2026-12-28] decision | Bound a single Head Coach proposal
+
+ADR 0126, DC-K4. The trial is tied to one owner journal and training
+revision. The first send and any correction share one transport-level
+limit in addition to the monthly ledger. No ongoing coaching, approval
+or calendar write is authorized by the trial.

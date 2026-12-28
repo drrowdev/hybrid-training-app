@@ -1,19 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { example } from "../../../../../coach/src/sample";
+import { trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET, POST } from "./route";
 
 const owner = "11111111-1111-4111-8111-111111111111";
 const mocks = vi.hoisted(() => ({
-  user: vi.fn(), state: vi.fn(), read: vi.fn(), admin: vi.fn(),
+  user: vi.fn(), state: vi.fn(), read: vi.fn(), admin: vi.fn(), send: vi.fn(),
+  journal: vi.fn(), replace: vi.fn(), keepCost: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   getAuthUser: mocks.user, createClient: async () => ({ role: "signed-in" }), createAdmin: mocks.admin,
 }));
-vi.mock("@/lib/coach/coach-store", () => ({ coachStore: () => ({ state: mocks.state }) }));
+vi.mock("@/lib/coach/coach-store", async load => ({
+  ...await load<typeof import("@/lib/coach/coach-store")>(),
+  coachStore: () => ({ state: mocks.state, spentInMonth: async () => 0 }),
+}));
+vi.mock("@/lib/coach/provider", async load => ({
+  ...await load<typeof import("@/lib/coach/provider")>(), nodeSend: mocks.send,
+}));
+vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ keepCost: mocks.keepCost }) }));
 vi.mock("@/lib/coach/head-coach-record", () => ({ readHeadCoachRecord: mocks.read }));
 vi.mock("@/lib/coach/head-coach-journal", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/coach/head-coach-journal")>(),
-  journalStore: () => ({ read: async () => null }),
+  journalStore: () => ({ read: mocks.journal, replace: mocks.replace }),
 }));
 
 const post = (body: unknown, origin = "https://example.test") => POST(new Request("https://example.test/api/head-coach", {
@@ -24,10 +33,12 @@ describe("Head Coach access", () => {
   beforeEach(() => {
     vi.stubEnv("HEAD_COACH_ENABLED", "1");
     vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "0");
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", undefined);
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", owner);
     mocks.user.mockResolvedValue({ data: { user: { id: owner } } });
     mocks.state.mockResolvedValue({ shared: true, intake: {} });
     mocks.read.mockResolvedValue({ athlete: example, identity: ["Private name"] });
+    mocks.journal.mockResolvedValue(null);
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
@@ -65,6 +76,7 @@ describe("Head Coach access", () => {
       kind: "consult", mode: "manual", action: "discuss", question: "Review", available: state.available,
     } });
     expect(response.status).toBe(503);
+    expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.admin).not.toHaveBeenCalled();
     vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
@@ -73,5 +85,39 @@ describe("Head Coach access", () => {
     const enabled = await (await GET()).json();
     expect(enabled.canConsult).toBe(true);
     expect(JSON.stringify(enabled)).not.toContain("synthetic-only");
+  });
+
+  it("issues a metered pending proposal only for the exact authorized snapshot while chat stays off", async () => {
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    const { scope, revision, version } = await (await GET()).json();
+    mocks.replace.mockImplementation(async (_, value) => {
+      const row = { version: crypto.randomUUID(), definition: value };
+      mocks.journal.mockResolvedValue(row);
+      return row;
+    });
+    const view = await (await post({ version, revision, command: { kind: "sync" } })).json();
+    const trial = { version: view.version, revision, command: { kind: "trial" } };
+    expect((await post(trial)).status).toBe(503);
+    expect(mocks.send).not.toHaveBeenCalled();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", trialBinding(scope, revision, view.version));
+    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Goal", buildUp: [] }]] : []));
+    const week = Object.fromEntries(view.state.available.map((day: string) => [day, []]));
+    const proposal = { milestones, progression: "Steady", reassess: "Review", week };
+    mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
+      model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Review", followUp: null, proposal }) }] }],
+    }) });
+    const result = await post(trial);
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.headers.get("X-Head-Coach-Trial")!)).toEqual({ attempts: 1, upperMicros: 9000 });
+    const draft = await result.json();
+    expect(draft.canConsult).toBe(false);
+    expect(draft.state.pending).not.toBeNull();
+    expect(draft.state.accepted).toBeNull();
+    expect((await post(trial)).status).toBe(409);
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.keepCost).toHaveBeenCalledOnce();
   });
 });
