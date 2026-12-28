@@ -7751,3 +7751,10 @@ The initial trial stopped before the journal claim or model call. The
 configured Cognitive Services URL was absent from the OpenAI-only check.
 Configuration and metering now share the same two exact resource URLs and
 Sol deployment. Each request must use its configured endpoint.
+
+## [2026-12-28] decision | Allow one comparison of the first Head Coach proposal
+
+ADR 0126, DC-K4. A changed record superseded the first proposal. The owner
+authorized one second proposal on the same journal, under a separate
+binding, without the first advice as evidence. A journal is compared once,
+including when the attempt fails. No paid call has been made with it.

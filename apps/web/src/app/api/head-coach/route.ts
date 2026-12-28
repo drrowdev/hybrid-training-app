@@ -45,7 +45,8 @@ async function handle(req?: Request) {
       if ("stale" in result) throw new JournalConflict();
       if (result.trial) usage = JSON.stringify(result.trial);
       return result.reply;
-    }, deadline, headCoachConfig(process.env, true) ? process.env.HEAD_COACH_TRIAL_BINDING : undefined);
+    }, deadline, ...(headCoachConfig(process.env, true)
+      ? [process.env.HEAD_COACH_TRIAL_BINDING, process.env.HEAD_COACH_COMPARISON_BINDING] as const : []));
     const response = json(next);
     if (usage) response.headers.set("X-Head-Coach-Trial", usage);
     return response;

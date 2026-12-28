@@ -43,3 +43,18 @@ checks the serialized request size and full output allowance before each
 send, at conservative EU Sol rates, with no network retries. At most one
 correction can follow confirmed usage. The proposal remains pending for
 the owner. Remove the binding after the trial.
+
+**Comparison (2026-12-28).** The owner authorized one second proposal after
+a changed record superseded the first. The same `trial` command accepts
+`HEAD_COACH_COMPARISON_BINDING`, the SHA-256 of the JSON array of
+`comparison:` followed by the scope, the record revision and the journal
+version. Coaching stays off. The journal must hold only the first request,
+its reply and that one superseded proposal, and the planned week must not
+have started. The model gets the same question with the current record,
+days, delegated sports and standing instructions, without the first reply,
+proposal or follow-up question. Success adds the new proposal and its
+messages and changes nothing else. The claim writes `comparison` into
+`definition` and every later write keeps it, so a journal is compared once,
+whether or not that attempt succeeded. The $0.50 guard and monthly ledger
+apply unchanged. Code from before this change cannot read a journal that
+carries the field.
