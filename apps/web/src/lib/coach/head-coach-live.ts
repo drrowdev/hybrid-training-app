@@ -7,6 +7,7 @@ import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
+import { TrialLimit, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { askUntil, type ProviderDeps } from "./provider";
@@ -46,8 +47,11 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
   }, { granted: true, garmin: true });
 }
 
-export function headCoachConfig(env: Record<string, string | undefined>) {
-  if (env.HEAD_COACH_AZURE_ENABLED !== "1" || !env.COACH_MONTHLY_CAP_USD?.trim()) return null;
+export function headCoachConfig(env: Record<string, string | undefined>, trial = false) {
+  if (!env.COACH_MONTHLY_CAP_USD?.trim()) return null;
+  if (trial) {
+    if (env.HEAD_COACH_AZURE_ENABLED !== "0" || !env.HEAD_COACH_TRIAL_BINDING) return null;
+  } else if (env.HEAD_COACH_AZURE_ENABLED !== "1") return null;
   try {
     const config = coachConfigForProposal(env);
     if (config.deployment === "gpt-6-2-sol" && config.baseUrl === "https://hta-coach-eu.openai.azure.com/openai/v1") return config;
@@ -61,7 +65,7 @@ export function headCoachConfig(env: Record<string, string | undefined>) {
 export async function liveConsult(deps: {
   record: ReturnType<typeof liveRecord>; identity: string[]; intake: Record<string, unknown>; env: Record<string, string | undefined>;
   store: Pick<CoachStore, "spentInMonth">; replies: Pick<ReplyStore, "keepCost">;
-  deadline: number; send?: ProviderDeps["send"];
+  deadline: number; send?: ProviderDeps["send"]; trial?: boolean;
 }, body: unknown) {
   const { record, identity, env, deadline } = deps;
   const { athlete } = record;
@@ -71,8 +75,11 @@ export async function liveConsult(deps: {
   if (data.state.results.length || data.state.archive.some(w => w.results.length)) {
     throw Error("Simulation results are not live training.");
   }
-  const config = headCoachConfig(env);
+  if (deps.trial && (data.action !== "plan" || data.mode !== "manual")) return { disabled: true } as const;
+  const config = headCoachConfig(env, deps.trial);
   if (!config) return { disabled: true } as const;
+  const meter = deps.trial ? trialMeter(config, deps.send) : undefined;
+  const send = meter?.send ?? deps.send;
   const model = textModel(async (system, content) => {
     const prepared = briefing(athlete, identity, deps.intake, content);
     let billed = 0;
@@ -81,8 +88,12 @@ export async function liveConsult(deps: {
       const result = await askUntil(deadline)({ ...config, maxOutputTokens: 12000 }, {
         system, task: "Use the Head Coach training brief for this decision.", prepared,
         day: athlete.asOf, stage: "programme",
-      }, { ledger, ...(deps.send && { send: deps.send }) });
+      }, { ledger, ...(send && { send }) });
       return result.text;
+    } catch (error) {
+      // The shared provider wraps transport refusals as connection errors.
+      if (meter?.refused()) throw new TrialLimit();
+      throw error;
     } finally {
       if (billed > 0) {
         await deps.replies.keepCost(billed);
@@ -90,5 +101,6 @@ export async function liveConsult(deps: {
       }
     }
   });
-  return { reply: await consult({ ...data, athlete }, model) } as const;
+  const reply = await consult({ ...data, athlete }, model);
+  return { reply, trial: meter?.summary() } as const;
 }

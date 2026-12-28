@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import { liveConsult, liveRecord } from "./head-coach-live";
+import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
+import { trialMeter, TrialLimit } from "./head-coach-trial";
 import type { Send } from "./provider";
 
 function fixture() {
@@ -23,6 +24,54 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("holds the full output and input byte bound for the correction against the same $0.50", async () => {
+    const { deps } = fixture();
+    const config = headCoachConfig(deps.env)!;
+    const transport = vi.fn<Send>(async () => ({
+      status: 200, headers: {}, text: JSON.stringify({ model: config.deployment, usage: { input_tokens: 10000, output_tokens: 10000 } }),
+    }));
+    const request = (length: number) => ({
+      url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
+      body: JSON.stringify({ model: config.deployment, store: false, instructions: "Plan", input: "x".repeat(length), max_output_tokens: 12000 }),
+    });
+    const capped = trialMeter(config, transport);
+    await capped.send(request(40000));
+    await expect(capped.send(request(70000))).rejects.toThrow(TrialLimit);
+    expect(transport).toHaveBeenCalledOnce();
+    const fitting = trialMeter(config, transport);
+    await fitting.send(request(40000));
+    await fitting.send(request(50000));
+    expect(fitting.summary()).toEqual({ attempts: 2, upperMicros: 300000 });
+    await expect(fitting.send(request(100))).rejects.toThrow(TrialLimit);
+    const unknown = trialMeter(config, transport);
+    transport.mockResolvedValueOnce({ status: 200, headers: {}, text: "{}" });
+    await unknown.send(request(40000));
+    await expect(unknown.send(request(100))).rejects.toThrow(TrialLimit);
+    expect(transport).toHaveBeenCalledTimes(4);
+  });
+
+  it("meters a one-time plan and the model's correction without turning on routine coaching", async () => {
+    const { deps, body, send, keepCost } = fixture();
+    const env = { ...deps.env, HEAD_COACH_AZURE_ENABLED: "0", HEAD_COACH_TRIAL_BINDING: "fixture" };
+    expect(headCoachConfig(env)).toBeNull();
+    const plan = { ...body, state: { ...body.state, accepted: null }, action: "plan" };
+    expect(await liveConsult({ ...deps, env }, plan)).toEqual({ disabled: true });
+    expect(await liveConsult({ ...deps, env, trial: true }, body)).toEqual({ disabled: true });
+    expect(send).not.toHaveBeenCalled();
+    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", buildUp: [] }]] : []));
+    const proposal = { milestones, progression: "Steady", reassess: "Compare", week: { Mon: [], Tue: [], Thu: [], Sat: [] } };
+    for (const output of [{}, { proposal, message: "Review", followUp: null }]) {
+      send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+        model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
+      }) });
+    }
+    const result = await liveConsult({ ...deps, env, trial: true }, plan);
+    expect(result.trial).toEqual({ attempts: 2, upperMicros: 18000 });
+    expect(keepCost).toHaveBeenCalledTimes(2);
+    for (const [request] of send.mock.calls) expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
+  });
+
   it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {
     const { deps, body, send } = fixture();
     const history = [

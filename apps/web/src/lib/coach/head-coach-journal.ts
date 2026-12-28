@@ -5,6 +5,7 @@ import { liveRequest, type Live } from "../../../../coach/src/live";
 import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, sessionDate, start,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
+import { trialBinding } from "./head-coach-trial";
 
 type RecordData = ReturnType<typeof liveRecord>;
 const definition = z.strictObject({
@@ -50,10 +51,11 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
     state, sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
 
-type Consult = (state: Journal, request: Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>) => Promise<Reply>;
+type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
+type Consult = (state: Journal, request: Consultation, trial: boolean) => Promise<Reply>;
 
 export async function handleJournal(store: ReturnType<typeof journalStore>, record: RecordData,
-  body: unknown, consult: Consult, deadline: number): Promise<Live> {
+  body: unknown, consult: Consult, deadline: number, approvedTrial?: string): Promise<Live> {
   const { version, revision, command } = liveRequest.parse(body);
   const current = snapshot(record, await store.read(), Date.now());
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
@@ -74,14 +76,24 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
       return commit(changePreferences(state, { available, delegated, reminders }));
     }
     case "match": return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
+    case "trial":
     case "consult": {
-      if (!current.canConsult) throw new CoachingDisabled();
+      const trial = command.kind === "trial";
+      if (trial) {
+        if (current.canConsult || current.sync || !version || approvedTrial !== trialBinding(record.scope, revision, version)
+          || state.accepted || state.pending || state.decisions.length || state.question || state.messages.length)
+          throw new CoachingDisabled();
+      } else if (!current.canConsult) throw new CoachingDisabled();
+      const intent: Consultation = trial ? {
+        kind: "consult", action: "plan", mode: "manual", available: state.available,
+        question: "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.",
+      } : command;
       // Claim before inference. Concurrent devices cannot both pay for the same review.
       const claim = await store.replace(version, { ...content, leaseUntil: deadline });
       let next: Journal;
       try {
-        const answer = await consult(state, command);
-        next = respond(athlete, state, command.question, answer, command.action, command.available, command.mode);
+        const answer = await consult(state, intent, trial);
+        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode);
         for (const session of answer.proposal ? next.pending?.sessions ?? [] : []) {
           session.id ??= randomUUID();
         }

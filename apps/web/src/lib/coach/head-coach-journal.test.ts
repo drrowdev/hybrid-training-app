@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import type { Command } from "../../../../coach/src/live";
-import { handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
+import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
+import { trialBinding } from "./head-coach-trial";
 
 const record = liveRecord(example, "fixture", true);
 type Storage = Parameters<typeof handleJournal>[0];
@@ -25,6 +26,47 @@ function fixture() {
 }
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: binds a single first proposal to the owner, evidence and journal without enabling chat or approval", async () => {
+    const { store, submit, state } = fixture();
+    const proposal = state.accepted!;
+    state.accepted = state.pending = null;
+    delete state.draft;
+    const off = liveRecord(example, "fixture");
+    const body = submit({ kind: "trial" });
+    const approved = trialBinding(off.scope, off.revision, body.version);
+    const model = vi.fn(async () => ({ message: "Draft", proposal }));
+    const deadline = Date.now() + 10000;
+    for (const binding of [undefined, trialBinding("different", off.revision, body.version),
+      trialBinding(off.scope, "older", body.version)]) {
+      await expect(handleJournal(store, off, body, model, deadline, binding)).rejects.toThrow(CoachingDisabled);
+    }
+    const chat = submit({ kind: "consult", action: "discuss", mode: "manual", question: "Why?", available: state.available });
+    await expect(handleJournal(store, off, chat, model, deadline, approved)).rejects.toThrow(CoachingDisabled);
+    expect(model).not.toHaveBeenCalled();
+    const attempts = await Promise.allSettled([0, 1].map(() => handleJournal(store, off, body, model, deadline, approved)));
+    expect(attempts.filter(a => a.status === "fulfilled")).toHaveLength(1);
+    expect(model).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: "plan", mode: "manual" }), true);
+    const view = snapshot(off, await store.read(), Date.now());
+    expect(view.state.pending?.sessions).toHaveLength(proposal.sessions.length);
+    expect(view.state.accepted).toBeNull();
+    expect(view.canConsult).toBe(false);
+  });
+
+  it("does not rearm a consumed trial when the provider fails and the journal reopens", async () => {
+    const { store, submit, state } = fixture();
+    state.accepted = state.pending = null;
+    delete state.draft;
+    const off = liveRecord(example, "fixture");
+    const body = submit({ kind: "trial" });
+    const approved = trialBinding(off.scope, off.revision, body.version);
+    const failed = vi.fn(async () => { throw Error("timeout"); });
+    const deadline = Date.now() + 10000;
+    await expect(handleJournal(store, off, body, failed, deadline, approved)).rejects.toThrow("timeout");
+    await expect(handleJournal(store, off, submit({ kind: "trial" }), failed, deadline, approved)).rejects.toThrow(CoachingDisabled);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
   it("rejects client-authored state and approvals based on older training without calling the model", async () => {
     const { store, submit, state } = fixture();
     const approve = submit({ kind: "decide", accept: true });

@@ -4,6 +4,7 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
 import { CoachingDisabled, handleJournal, journalStore, JournalConflict, snapshot } from "@/lib/coach/head-coach-journal";
 import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
+import { TrialLimit } from "@/lib/coach/head-coach-trial";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore } from "@/lib/coach/reply-store";
@@ -33,19 +34,25 @@ async function handle(req?: Request) {
     if (!req) return json(snapshot(record, await storage.read(), Date.now()));
     const body = await req.text();
     if (body.length > 2_000_000) return json({ error: "The training journal is too large." }, 413);
-    return json(await handleJournal(storage, record, JSON.parse(body), async (journal, command) => {
+    let usage: string | undefined;
+    const next = await handleJournal(storage, record, JSON.parse(body), async (journal, command, trial) => {
       const result = await liveConsult({
-        record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
+        record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline, trial,
         replies: { keepCost: amount => replyStore(own, createAdmin(), user.id).keepCost(amount) },
       }, { revision: record.revision, state: journal, action: command.action, question: command.question,
         available: command.available, mode: command.mode });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
+      if (result.trial) usage = JSON.stringify(result.trial);
       return result.reply;
-    }, deadline));
+    }, deadline, headCoachConfig(process.env, true) ? process.env.HEAD_COACH_TRIAL_BINDING : undefined);
+    const response = json(next);
+    if (usage) response.headers.set("X-Head-Coach-Trial", usage);
+    return response;
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);
+    if (error instanceof TrialLimit) return json({ error: "Couldn’t verify the proposal would stay within the trial budget." }, 429);
     if (error instanceof ZodError || error instanceof SyntaxError) return json({ error: "The record or response was incomplete. Try again." }, 422);
     if (error instanceof CoachProviderError && error.code === "over_budget")
       return json({ error: "This request would exceed the Coach monthly budget." }, 429);
