@@ -7878,3 +7878,10 @@ ADR 0126. Synthetic provider requests with repeated sets became smaller
 without losing repetitions, order or effort changes. Workouts with no
 repeats gained only the instruction explaining the count. No live spend
 or improvement in model judgment is inferred from request size.
+
+## [2026-12-28] feat | Report and undo a missed Head Coach workout
+
+ADR 0126, DC-K4. Only an explicit skip distinguishes a missed workout
+from an unreported one. The optional reason travels with the prescription
+through review. The report does not create a workout, spend training
+time, or change the calendar. An unrelated log remains separate.

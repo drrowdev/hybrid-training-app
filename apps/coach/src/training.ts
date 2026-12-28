@@ -108,6 +108,7 @@ const message = z.strictObject({
   withdrawn: z.boolean().optional(),
 });
 const question = z.strictObject({ text, week: date, action: z.enum(actions) });
+export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   available: availability, regularDays: availability.optional(), reminders: z.array(text),
@@ -120,6 +121,7 @@ export const journal = z.strictObject({
   question: question.extend({ available: availability.optional() }).optional(),
   answers: z.array(question.extend({ answer: text })).default([]),
   reviewDue: z.boolean().optional(),
+  skips: z.array(skippedWorkout).optional(),
   links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1) })).default([]),
 });
 export type Journal = z.infer<typeof journal>;
@@ -193,20 +195,45 @@ export function linkedWorkout(athlete: Evidence, state: Journal, week: string, i
 }
 
 export function matchChoices(athlete: Evidence, state: Journal, week: string, item: Session) {
+  if (skipped(state, item)) return [];
   return observations(athlete, week).filter(s => s.sport === item.sport && s.refs?.length &&
     !state.links.some(l => sharesSource(s, l)));
 }
 
-export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {
+function approvedWorkout(athlete: Evidence, state: Journal, sessionId: string) {
   const weeks = [...state.archive, { week: state.week, plan: state.accepted }];
   const week = weeks.find(w => w.plan?.sessions.some(s => s.id === sessionId));
   const item = week?.plan?.sessions.find(s => s.id === sessionId);
   if (!athlete.live || !week || !item) throw Error("This workout is no longer in the plan.");
+  return { week: week.week, item };
+}
+
+export function skipped(state: Journal, item: Session) {
+  return state.skips?.find(s => s.sessionId === item.id);
+}
+
+export function canReportSkip(athlete: Evidence, state: Journal, week: string, item: Session) {
+  return !!athlete.live && !!item.id && sessionDate(week, item.day) <= athlete.asOf &&
+    !state.links.some(link => link.sessionId === item.id);
+}
+
+/** A missed prescription is a statement, never an activity or a simulated result. */
+export function reportSkip(athlete: Evidence, state: Journal, sessionId: string, reason: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  if (!canReportSkip(athlete, state, week, item) || !!skipped(state, item) !== (reason === null))
+    throw Error("This workout is no longer available to mark as skipped.");
+  const skips = (state.skips ?? []).filter(s => s.sessionId !== sessionId);
+  if (reason !== null) skips.push(skippedWorkout.parse({ sessionId, reason }));
+  return { ...refreshRecord(state, true), skips };
+}
+
+export function matchWorkout(athlete: Evidence, state: Journal, sessionId: string, ref: string | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
   const links = state.links.filter(l => l.sessionId !== sessionId);
   if (ref === null) {
     if (links.length === state.links.length) throw Error("This workout has no confirmed result.");
   } else {
-    const selected = matchChoices(athlete, state, week.week, item).filter(s => s.refs?.includes(ref));
+    const selected = matchChoices(athlete, state, week, item).filter(s => s.refs?.includes(ref));
     if (links.length !== state.links.length || selected.length !== 1 || !selected[0]?.refs)
       throw Error("Choose an unmatched result for this workout.");
     links.push({ sessionId, refs: selected[0].refs });
@@ -233,7 +260,7 @@ export function optionsForDay(athlete: Evidence, state: Journal, day: Session["d
   if (!state.available.includes(day)) return [];
   if (athlete.allowsDoubles === false && (observed.length || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
-    !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && linkedWorkout(athlete, state, state.week, s)) &&
+    !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && (skipped(state, s) || linkedWorkout(athlete, state, state.week, s))) &&
     !observed.some(s => s.sport === sport) && !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
 }
@@ -251,7 +278,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   })];
   const minutes = draft.sessions.reduce((sum, s) => {
     const when = sessionDate(state.week, s.day);
-    if (athlete.live && (when < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
+    if (athlete.live && (when < athlete.asOf || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ||
       observed.some(r => r.date === when && r.sport === s.sport))) return sum;
     return sum + (completed(state, s)?.minutes ?? s.minutes);
   }, 0);
@@ -327,7 +354,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
   }
   const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s =>
-    sessionDate(state.week, s.day) < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
+    sessionDate(state.week, s.day) < athlete.asOf || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ||
     observations(athlete, state.week).some(r => r.date === sessionDate(state.week, s.day) && r.sport === s.sport))
     : state.results.map(r => r.session);
   const occupied = new Set<string>();

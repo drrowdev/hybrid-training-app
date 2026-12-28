@@ -90,7 +90,14 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert(observed.state.reviewDue);
     assert.equal(observed.state.links.length, 0);
     const ref = observed.athlete.history[0]!.refs![0]!;
-    const matched = await submit(observed, { kind: "match", sessionId: accepted.state.accepted!.sessions[0]!.id!, ref });
+    const sessionId = accepted.state.accepted!.sessions[0]!.id!;
+    const skipped = await submit(observed, { kind: "skip", sessionId, reason: "Changed plans" });
+    assert.deepEqual((await reopen()).state.skips, [{ sessionId, reason: "Changed plans" }]);
+    assert.equal(skipped.state.results.length, 0);
+    assert.equal(requests, 1);
+    await assert.rejects(submit(observed, { kind: "match", sessionId, ref }), JournalConflict);
+    const undone = await submit(skipped, { kind: "skip", sessionId, reason: null });
+    const matched = await submit(undone, { kind: "match", sessionId, ref });
     const prompt: Command = { kind: "consult", action: "adjust", mode: "automatic", question: "Review results", available: [...days] };
     const pair = await Promise.allSettled([0, 1].map(() => submit(matched, prompt, {
       decision: "ask", followUp: "How did it feel?", proposal: null, message: "You stopped early.",

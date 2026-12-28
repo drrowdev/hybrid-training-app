@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
+import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -78,6 +78,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
       return commit(changePreferences(state, { available, delegated, reminders }));
     }
     case "match": return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
+    case "skip": return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "trial":
     case "consult": {
       const trial = command.kind === "trial";

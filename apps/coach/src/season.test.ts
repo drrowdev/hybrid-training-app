@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
-  rememberMessage, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+  rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -26,6 +26,49 @@ describe("confirmed training", () => {
     two!.id = second;
     return { state, one: one!, two: two! };
   }
+
+  it("DC-K4: a missed session is neither a match nor a log, even with a different workout that day", async () => {
+    const { state, one } = setup();
+    expect(() => reportSkip(record, state, second, "Not yet")).toThrow();
+    const missed = reload(reportSkip(record, state, first, "Travel"));
+    expect(matchChoices(record, missed, state.week, one)).toEqual([]);
+    expect(() => matchWorkout(record, missed, first, "log-ref")).toThrow();
+    await consult({ athlete: record, state: missed, action: "discuss", question: "Review" }, async (_, raw) => {
+      const data = JSON.parse(raw);
+      expect(data.skippedThisWeek).toMatchObject([{ prescription: { title: one.title }, reason: "Travel" }]);
+      expect(data.elapsedWithoutConfirmedResult).toBeUndefined();
+      expect(data.remainingMinutes).toBe(323);
+      expect(data.observedThisWeek).toHaveLength(2);
+      expect(raw).not.toContain(first);
+      return { message: "Reviewed" };
+    });
+    const next = planningState(missed, "next");
+    const previous = context(record, next).previousWeek!;
+    expect(previous.sessions[0]).toMatchObject({ status: "skipped", feedback: "Travel", actualMinutes: 0, effort: null });
+    expect(previous.sessions[2]?.status).toBe("unknown");
+    expect(previous.recordedMinutes).toBe(37);
+    const corrected = reportSkip(record, next, first, null);
+    expect(context(record, corrected).previousWeek?.sessions[0]?.status).toBe("unknown");
+    const matched = matchWorkout(record, corrected, first, "log-ref");
+    expect(() => reportSkip(record, matched, first, "")).toThrow();
+    expect(context(record, matched).previousWeek?.sessions[0]).toMatchObject({ status: "linked", actualMinutes: 26 });
+  });
+
+  it("DC-K4: removing a skipped workout's minutes does not remove its original prescription", () => {
+    const { state, one } = setup();
+    const today = { ...record, asOf: state.week, history: [] };
+    const missed = reportSkip(today, state, first, "");
+    expect(total(today, missed, state.accepted!).minutes).toBe(155);
+    const change = respond(today, missed, "Shorter", {
+      message: "Remove the remaining work", proposal: { ...state.accepted!, sessions: [] },
+    }, "adjust");
+    expect(change.pending?.sessions).toEqual([one]);
+    expect(change.accepted).toEqual(state.accepted);
+    expect(total(today, change, change.pending!).minutes).toBe(0);
+    const restored = reportSkip(today, change, first, null);
+    expect(restored.pending).toBeNull();
+    expect(total(today, restored, restored.accepted!).minutes).toBe(195);
+  });
 
   it("never guesses from proximity, matches only once and resolves a later correction by source", () => {
     const { state, one, two } = setup();

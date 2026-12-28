@@ -139,3 +139,14 @@ Only the model brief counts consecutive identical sets together (`n`).
 Different exercise, reps, load, effort, time, distance or missing values
 start a new row. The journal, load progression and workout display still
 use the individual observations.
+
+## Missed workouts
+
+An athlete can mark an approved workout as skipped on or after its
+local day, including in a past week. The optional journal entry holds
+the workout reference and an optional reason. It is not a result, a
+watch match or evidence of effort. The workout stays in the approved
+plan but reserves no time. Marking or undoing a skip supersedes any
+open proposal after confirmation and leaves the training due for review.
+Undo before matching a late result; unlink before reporting a skip.
+The model sees the prescription and reason, not the reference.
