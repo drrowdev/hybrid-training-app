@@ -1,9 +1,11 @@
 import { formatSwimDistance, type SwimWorkout } from "@hta/domain";
+import type { Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { swimProfileOfRow } from "../settings/swim-profile";
 import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
-import { eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
+import { eventBrief, eventName, eventsFromIntake, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
 import { describeFocus, focusFromIntake } from "./focus";
 import { isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
@@ -15,6 +17,7 @@ import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake
 import { fusedSessionsWithSources } from "./load-fusion";
 import { statedPoolFromIntake } from "./swim-facts";
 import { swimPlanWeek } from "./swim-plan";
+import { effectivePool, kitWords, levelWords, statedPoolFromProfile, strokesWords } from "./swim-profile-facts";
 import { watchSessionIdOf } from "./workout-id";
 
 type Row = Record<string, unknown>;
@@ -22,7 +25,7 @@ export type EvidenceTables = Record<string, Row[]>;
 
 export type HeadCoachEvidence = {
   asOf: string;
-  goals: { title: string; date: string | null; sport: string }[];
+  goals: Evidence["goals"];
   weeklyLimit: number | null;
   preferences: string[];
   external: { sport: string; days: string[]; minutes: number | null }[];
@@ -61,12 +64,19 @@ const scrub = (value: string): string => value
 
 function goalsOf(intake: Row, tables: EvidenceTables, asOf: string): HeadCoachEvidence["goals"] {
   const sportOf = (kind: string) => (kind === "ride" ? "bike" : kind);
-  const goals: HeadCoachEvidence["goals"] = eventsFromIntake(intake).filter((event) => relevantFrom(event, asOf)).map((event) => ({
-    title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
-    date: isOngoingGoal(event) ? null : event.date,
-    sport: sportOf(event.kind),
-  }));
-  const seen = new Set(eventsFromIntake(intake).map((event) => `${event.date}|${eventName(event).toLowerCase()}`));
+  const events = eventsFromIntake(intake);
+  const goals: HeadCoachEvidence["goals"] = events.filter(event => relevantFrom(event, asOf)).map(event => {
+    const { startsOn, course } = eventBrief(event);
+    const ongoing = isOngoingGoal(event);
+    return {
+      title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
+      date: ongoing ? null : event.date, sport: sportOf(event.kind),
+      ...(ongoing && { blockThrough: event.date }),
+      ...(startsOn && { startsOn }),
+      ...(course && course !== "not known" && { course }),
+    };
+  });
+  const seen = new Set(events.map(event => `${event.date}|${eventName(event).toLowerCase()}`));
   for (const row of tables.priority_events!) {
     const name = text(row.name);
     const date = text(row.event_date).slice(0, 10);
@@ -98,12 +108,27 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   if (typeof sameDay.allowsTwoADays === "boolean") out.push(sameDay.allowsTwoADays ? "Two sessions a day are fine" : "No two sessions a day");
   if (text(sameDay.athleteStatement)) out.push(text(sameDay.athleteStatement));
-  const pool = statedPoolFromIntake(intake);
+  const swim = swimProfileOfRow(profile);
+  const pool = effectivePool([statedPoolFromProfile(swim), statedPoolFromIntake(intake)], asOf);
   if (pool) out.push(`Pool length: ${pool.poolM} m`);
   const swimGoal = swimSessionGoalFromIntake(intake);
   if (swimGoal) out.push(`Target distance for one swim workout: ${swimGoal.metres} m`);
-  for (const [key, value] of Object.entries(isRow(intake.swimming) ? intake.swimming : {})) {
+  const swimming = isRow(intake.swimming) ? intake.swimming : {};
+  const saved = new Set<string>();
+  function include(key: string, on: string, label: string, value: string) {
+    const reported = swimming[key];
+    const date = isRow(reported) && reported.provenance === "reported" ? text(reported.reportedOn) : "";
+    if (!value || on > asOf || (date > on && date <= asOf)) return;
+    saved.add(key);
+    out.push(`${label}: ${value} (${on})`);
+  }
+  if (swim?.comfortableMetres) include("continuousDistance", swim.comfortableMetres.on, "Comfortable continuous swim", `${swim.comfortableMetres.value} m`);
+  if (swim?.experience) include("experience", swim.experience.on, "Swim experience", levelWords(swim.experience.value));
+  if (swim?.strokes) include("strokes", swim.strokes.on, "Swim strokes", strokesWords(swim.strokes.value));
+  if (swim?.equipment) include("equipment", swim.equipment.on, "Swim equipment", kitWords(swim.equipment.value));
+  for (const [key, value] of Object.entries(swimming)) {
     if (key === "pool" || key === "longestSessionGoalMetres" || !isRow(value) || value.provenance !== "reported") continue;
+    if (saved.has(key) || text(value.reportedOn) > asOf) continue;
     const said = Array.isArray(value.value) ? value.value.join(", ") : String(value.value ?? "");
     if (said) out.push(`Swimming ${key}: ${said}`);
   }
