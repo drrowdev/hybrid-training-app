@@ -615,6 +615,17 @@ describe("DC-SW8 modular acceptance report membership", () => {
     expect(source).toContain("await expect(hybridHistory).toHaveCount(0, { timeout: test.info().timeout });");
     expect(source).toContain('await createRehabInLibrary(page, selected, "Shared rehab", actor, test.info().timeout)');
     expect(source).not.toMatch(/test\.setTimeout|test\.slow|waitForTimeout/);
+    const m19 = source.slice(source.indexOf('ownedTest("M19 '), source.indexOf('ownedTest("M12 '));
+    const resumed = [
+      "await expect(dialog).toHaveCount(0);",
+      "expect(await planned(actor)).toEqual(rows);",
+      'expect(block.data).toEqual({ status: "active", ended_at: null, archived_at: null });',
+      'expect(instance.data?.status).toBe("active");',
+      'await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active", { timeout: test.info().timeout });',
+      'await page.goto("/app/programs");',
+    ].map((line) => m19.indexOf(line));
+    expect(resumed).not.toContain(-1);
+    expect(resumed).toEqual([...resumed].sort((a, b) => a - b));
     const helper = source.slice(source.indexOf("function clearNativeUiObservation("), source.indexOf("async function draftPair("));
     const annotations = [{ type: "modular-stage", description: "m8-07" }, { type: "native-ui-failure", description: "old-tab" }];
     runInNewContext(transpileModule(`${helper}\nclearNativeUiObservation();`, {

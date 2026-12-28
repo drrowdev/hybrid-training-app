@@ -1407,13 +1407,14 @@ test.describe("Modular program builder", () => {
       await dialog.getByRole("checkbox", { name: "Keep both workouts on these dates", exact: true }).check();
       await dialog.getByRole("button", { name: "Resume program", exact: true }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active");
       expect(await planned(actor)).toEqual(rows);
       const block = await actor.from("training_blocks").select("status,ended_at,archived_at").eq("id", program.block_id).single();
       expect(block.error).toBeNull();
       expect(block.data).toEqual({ status: "active", ended_at: null, archived_at: null });
       const instance = await actor.from("program_instances").select("status").eq("block_id", program.block_id).single();
       expect(instance.error).toBeNull(); expect(instance.data?.status).toBe("active");
+      // The dialog closes before the refreshed History row arrives.
+      await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active", { timeout: test.info().timeout });
       await page.goto("/app/programs");
       await expect(page.getByRole("region", { name: "Programs", exact: true }).getByText("Finish this week", { exact: true })).toBeVisible();
       await page.goto("/app");
