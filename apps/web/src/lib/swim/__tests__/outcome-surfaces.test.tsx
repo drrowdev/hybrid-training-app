@@ -101,6 +101,8 @@ describe("DC-SW5/SW6/SW7 canonical outcome surfaces", () => {
     const detail = renderToStaticMarkup(<WorkoutScreen workout={workout!} />);
     expect(detail).toContain(`>${label}</p>`);
     expect(detail.includes(">Skip swim</button>")).toBe(value === null);
+    expect(detail.includes(">Copy workout</button>")).toBe(value === null);
+    expect(renderToStaticMarkup(<WorkoutScreen workout={{ ...workout!, provisional: true }} />)).not.toContain(">Copy workout</button>");
     expect(transport.mock.calls.every(([url]) => !String(url).includes("/sessions") && !String(url).includes("/cardio_logs"))).toBe(true);
   });
 

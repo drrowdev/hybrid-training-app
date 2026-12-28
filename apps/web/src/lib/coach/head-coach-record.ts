@@ -71,7 +71,7 @@ export async function readHeadCoachRecord(
   const activePlans = plans.filter((plan) => plan.status === "active").map((plan) => String(plan.id));
   const [sets, cardio, linked, swims] = await Promise.all([
     readFor("set_logs", done, (some, from, to) => own.from("set_logs")
-      .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, prescription_item_index, ${MOVEMENT}`)
+      .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, rpe, prescription_item_index, ${MOVEMENT}`)
       .in("session_id", some).order("created_at").order("set_index").order("id").range(from, to)),
     readFor("cardio_logs", done, (some, from, to) => own.from("cardio_logs")
       .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, strava_activity_id, external_source, ${MOVEMENT}`)

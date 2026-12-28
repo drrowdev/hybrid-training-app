@@ -7776,3 +7776,48 @@ sets the Head Coach's main lift sets, reps and weight from the saved 1RM.
 The wave moves on only when every prescribed lifting session has its own
 logged or confirmed sets. No migration.
 Evidence is synthetic tests; no live model run.
+
+## [2026-12-28] fix | Compare measured work with the prescription
+
+DC-K4. A confirmed link identifies the workout, not the completion of each
+step. Head Coach retains timed sets, measured distances, loads and set RPE
+separately from overall effort. A linked workout without a measured time
+stays untimed. Week totals distinguish timed work from missing durations.
+The regression case varies the paired cardio distance for a loaded station;
+the target copied to the set never supplies its measured distance.
+
+A follow-up stays in its original conversation. An answer about an open
+proposal uses that proposal's week and availability. Discussing a separate
+question or keeping the draft does not approve it or erase it.
+
+## [2026-12-28] fix | Revisit the season when a goal date is missing
+
+DC-K4. A newly added or moved event cannot slip past a weekly update just
+because it falls before the season ends. The Coach must propose the
+remaining season with that date included or ask for clarification. The
+athlete still decides. Older relevant answers retain the original question
+and week, including short replies given during planning.
+
+## [2026-12-28] decision | Open a booked swim and copy its instructions
+
+DC-SW1, DC-SW3, DC-SW5, ADR 0090. The signed-in Head Coach links to the
+scheduled workout without including its ID in the model request or an
+offline capture. Copying uses the poolside view's units, rounds, guidance,
+rest and send-offs. Manual entry is distinct from a Garmin Training API
+grant or device delivery. See [pool swimming](pool-swimming.md#future-garmin-delivery-access).
+
+## [2026-12-28] fix | Resume training without filling in past weeks
+
+DC-K4. After a gap the signed-in Coach proposes the remaining days of
+the athlete's current local week. The last approved week stays in place
+until acceptance. Intervening activities count on their actual dates;
+unreported work stays unknown. An expired first proposal, including an
+empty one, is superseded rather than offered for a week already over.
+
+## [2026-12-28] fix | Distinguish matched training trends beyond the latest workouts
+
+DC-K4. A synthetic pair of opposite load histories produced the same
+brief once frequent activities displaced older sets. The four approved
+weeks in the comparison now retain linked measurements missing from the
+detail window, reasons for skipped sessions, and which sessions remain
+unreported. This distinguishes the evidence, not the quality of the advice.

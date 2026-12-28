@@ -1,5 +1,5 @@
-import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
-import { booked, days, linkedWorkout, observations, sameSession, sessionDate, sports, type Evidence, type Journal, type Plan } from "./training";
+import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { booked, days, linkedWorkout, observations, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -25,8 +25,13 @@ export function conversation(state: Journal, question: string) {
     !state.reminders.includes(m.text));
   const decisions = state.decisions.filter(d => d.outcome !== "superseded");
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
+  const recentAnswers = state.answers.slice(-4);
+  const latest = new Map(state.answers.map(a => [a.text, a]));
+  const olderAnswers = state.answers.slice(0, -4).filter(a => latest.get(a.text) === a);
   return {
     conversation: recent,
+    recentAnswers,
+    historicalAnswers: related(olderAnswers, question, a => `${a.week} ${a.text} ${a.answer}`, 3),
     historicalStatements: related(older, question, m => `${m.week} ${m.text}`, 3),
     decisions: [...relevant, ...decisions.slice(-3)].map(d => ({
       week: d.week, outcome: d.outcome, block: d.proposal.block, reason: d.reason,
@@ -40,12 +45,13 @@ export function prescribedMinutes(plan: Plan) {
 }
 
 export function weekReview(week: Journal["archive"][number], athlete: Evidence, state: Journal) {
+  const observed = observations(athlete, week.week);
   const sessions = week.plan.sessions.map(s => {
     const entry = week.results.find(r => sameSession(r.session, s));
     const actual = linkedWorkout(athlete, state, week.week, s);
     return {
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
-      status: actual ? "completed" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
+      status: actual ? "linked" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? null,
       effort: actual?.effort ?? entry?.effort ?? null, feedback: entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres,
@@ -53,10 +59,11 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   });
   return {
     week: week.week, block: week.plan.block, reassess: week.plan.reassess, sessions,
-    observed: observations(athlete, week.week),
+    observed,
     events: athlete.goals.filter(g => g.date && g.date >= week.week && g.date <= addDaysISO(week.week, 6)),
     prescribedMinutes: prescribedMinutes(week.plan),
-    recordedMinutes: athlete.live ? observations(athlete, week.week).reduce((sum, s) => sum + (s.minutes ?? 0), 0)
+    untimed: observed.filter(s => s.minutes === null).length,
+    recordedMinutes: athlete.live ? observed.reduce((sum, s) => sum + (s.minutes ?? 0), 0)
       : week.results.reduce((sum, r) => sum + r.minutes, 0),
     unreportedBookings: booked(athlete, week.week),
   };
@@ -99,7 +106,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const since = addDaysISO(state.week, -historyWeeks * 7);
   for (const item of history) {
     if (item.date < since || item.date >= state.week) continue;
-    const monday = addDaysISO(item.date, -((weekdayOfISO(item.date) + 6) % 7));
+    const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
     week.push(summary(item));
     weekly.set(monday, week);
@@ -127,13 +134,21 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const earlier = related(history.filter(s => !selected.has(s)), question,
     s => `${s.date} ${s.sport} ${s.sets?.map(set => set.exercise).join(" ") ?? ""} ${"feedback" in s ? s.feedback : ""}`, 4);
   const previous = state.archive.at(-1);
+  // The detailed history and the matched result point to the same recorded sets.
+  const shownSets = new Set([...last, ...earlier].map(s => s.sets));
   const trends = state.archive.slice(-4).map(w => {
     const sessions = weekReview(w, athlete, state).sessions;
+    const unreportedSessions = sessions.filter(s => s.status === "unknown").map(({ sport, day }) => ({ sport, day }));
     return {
       week: w.week,
-      outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({ sport: s.sport, day: s.day,
-        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort })),
-      unreported: sessions.filter(s => s.status === "unknown").length,
+      outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
+        sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
+        minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, metres: s.metres,
+        ...(s.feedback && { feedback: s.feedback }),
+        ...(w !== previous && s.lifts && { prescribedLifts: s.lifts }),
+        ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),
+      })),
+      unreported: unreportedSessions.length, unreportedSessions,
     };
   });
   return {

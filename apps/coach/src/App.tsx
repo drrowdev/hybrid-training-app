@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, planningState, recordResult, rememberMessage, reply, respond,
+  linkedWorkout, matchChoices, missingGoalDate, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reply, respond,
   reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -20,16 +20,21 @@ const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: tru
 const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
 const time = (n: number | null) => n === null ? "Time unknown" : `${n} min`;
+function loggedTime(review: ReturnType<typeof weekReview>) {
+  if (!review.observed.length && review.sessions.length && review.sessions.every(s => s.status === "unknown")) return "Unreported";
+  if (!review.untimed) return time(review.recordedMinutes);
+  return review.recordedMinutes ? `${time(review.recordedMinutes)} + ${review.untimed} untimed` : time(null);
+}
 const requestPlan = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
-const requestNext = "Review how this week went and plan next week. What should change and why?";
 const actionNames = { discuss: "Discuss", plan: "Plan season", adjust: "Adjust plan", next: "Next week" };
 const lines = (value: string) => value.split("\n").map(r => r.trim()).filter(Boolean);
 
-function Availability({ available, change, disabled }: {
+function Availability({ available, change, disabled, elapsed = [] }: {
   available: Journal["available"]; change: (days: Journal["available"]) => void; disabled?: boolean;
+  elapsed?: Journal["available"];
 }) {
   return <div className="choices availability" role="group" aria-label="Available days">{days.map(day =>
-    <button type="button" key={day} disabled={disabled} aria-pressed={available.includes(day)}
+    <button type="button" key={day} disabled={disabled || elapsed.includes(day)} aria-pressed={!elapsed.includes(day) && available.includes(day)}
       onClick={() => change(available.includes(day) ? available.filter(d => d !== day) : [...available, day])}>{day}</button>)}</div>;
 }
 
@@ -41,7 +46,8 @@ function Lifts({ lifts }: { lifts: Session["lifts"] }) {
 }
 
 function Workout({ item, logged, save, discuss, busy, live, matched }: {
-  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: boolean; matched: boolean;
+  item: Session; logged: Result | undefined; save: (entry: Result) => void; discuss: (() => void) | undefined; busy: boolean; live: boolean;
+  matched: ReturnType<typeof linkedWorkout>;
 }) {
   const [active, setActive] = useState(false);
   const [done, setDone] = useState<number[]>([]);
@@ -50,9 +56,11 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
   return <article className="workout">
     <h1>{item.title}</h1>
     <div className="line">
-      <div className="duration">{logged?.minutes ?? item.minutes}<small> min{item.title !== labels[item.sport] && ` · ${labels[item.sport]}`}</small></div>
-      <span>{matched ? "Completed" : logged ? (logged.minutes ? "Completed" : "Skipped") : active && !skipping ? `${done.length} of ${item.steps.length} steps` : "Planned"}</span>
+      <div className="duration">{matched?.minutes === null ? <small>Time unknown</small> :
+        <>{matched?.minutes ?? logged?.minutes ?? item.minutes}<small> min{item.title !== labels[item.sport] && ` · ${labels[item.sport]}`}</small></>}</div>
+      <span>{matched ? "Logged" : logged ? (logged.minutes ? "Completed" : "Skipped") : active && !skipping ? `${done.length} of ${item.steps.length} steps` : "Planned"}</span>
     </div>
+    {matched && <strong>Planned workout · {time(item.minutes)}</strong>}
     <p>{item.purpose}</p>
     <div className="segments" aria-hidden="true">{item.steps.map((_, i) =>
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
@@ -226,8 +234,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const current = state.accepted;
   const draft = state.pending;
   const plan = draft ?? current;
-  const upcoming = isNextDraft(state);
-  const preview = upcoming ? planningState(state, "adjust") : state;
+  const upcoming = isNextDraft(state, athlete);
+  const preview = upcoming ? planningState(state, "adjust", undefined, athlete) : state;
+  const resuming = !!current && !!live && nextWeek(state) <= athlete.asOf;
+  const messageWeek = action === "next" && !current ? state.week : planningState(state, action, undefined, athlete).week;
+  const requestNext = resuming ? "Review my training since the last plan and plan the rest of this week."
+    : "Review how this week went and plan next week. What should change and why?";
+  const nextLabel = resuming ? "Plan this week" : "Plan next week";
+  const newMilestones = draft && current && missingGoalDate(athlete, preview.week, current.phases);
   const prior = upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
   const unlogged = current?.sessions.filter(s => !completed(state, s)).length ?? 0;
@@ -235,6 +249,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const previous = useRef(initial.source);
   const liveWork = observations(athlete, state.week);
   const held = booked(athlete, state.week);
+  const bookingTitle = (b: (typeof held)[number]) => live && b.sport === "swim" && b.id
+    ? <a href={`/app/swim/${b.id}`}>{b.title}</a> : b.title;
   const external = outside(athlete, state);
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
   const summary = plan && total(athlete, preview, plan);
@@ -280,7 +296,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   function selectMode(mode: Request["action"]) {
     setAnswering(false);
     setAction(mode);
-    setAvailable(planningState(state, mode).available);
+    setAvailable(planningState(state, mode, undefined, athlete).available);
   }
   function ask(mode: Request["action"], prompt: string) {
     selectMode(mode);
@@ -295,8 +311,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     setError("");
     try {
       const active = record.state;
-      const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active) : action;
-      const selected = mode === "manual" ? available : planningState(active, target).available;
+      const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active, record.athlete) : action;
+      const selected = mode === "manual" ? available : planningState(active, target, undefined, record.athlete).available;
       const intent = { available: selected, question: line, action: target, mode };
       if (live) await live.commit({ kind: "consult", ...intent });
       else {
@@ -340,13 +356,26 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const actual = linkedWorkout(athlete, state, week, item);
     const choices = matchChoices(athlete, state, week, item);
     const linked = state.links.some(link => link.sessionId === sessionId);
+    const comparisonText = actual && page !== "Today" && `Logged: ${time(actual.minutes)} · Planned: ${time(item.minutes)}`;
     const confirmMatch = (ref: string | null) => {
       if (draft && !confirm("Discard the proposal and update the workout match?")) return;
       void change({ kind: "match", sessionId, ref });
     };
-    if (linked) return <div className="line">
-      <span>{actual ? `Matched · ${stamp(actual.date)} · ${time(actual.minutes)}` : "Match needs review"}</span>
-      <button disabled={busy} onClick={() => confirmMatch(null)}>Unlink</button>
+    if (linked) return <div className="matched">
+      <div className="line">
+        <span>{actual ? `Matched · ${stamp(actual.date)}${actual.time ? ` · ${actual.time}` : ""}` : "Match needs review"}</span>
+        <button disabled={busy} onClick={() => confirmMatch(null)}>Unlink</button>
+      </div>
+      {actual && (actual.metres !== undefined || actual.effort !== undefined || actual.sets?.length ? <details>
+        <summary>{comparisonText || "Logged details"}</summary>
+        {actual.metres !== undefined && <p>{actual.metres} m</p>}
+        {actual.effort !== undefined && <p>Workout effort · {actual.effort}/10</p>}
+        {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {[
+          set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
+          set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
+          set.rpe !== undefined && `RPE ${set.rpe}`,
+        ].filter(Boolean).join(" · ")}</p>)}
+      </details> : comparisonText && <p>{comparisonText}</p>)}
     </div>;
     if (!choices.length) return null;
     return <details className="match"><summary>Match a logged workout</summary>
@@ -364,16 +393,18 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const additional = unmatched(view.week, items).filter(w => w.date === sessionDate(view.week, d));
     const fixed = booked(athlete, view.week).filter(b => b.date === sessionDate(view.week, d));
     const elsewhere = external.filter(p => p.days.includes(d));
+    if (!details && !current && !additional.length && !fixed.length && !elsewhere.length) return null;
     return <section className="row" key={d}>
       <strong>{d}<small>{stamp(sessionDate(view.week, d))}</small></strong>
-      <div>{!sessions.length && !additional.length && !fixed.length && !elsewhere.length && <span>Rest</span>}
+      <div>{!sessions.length && !additional.length && !fixed.length && !elsewhere.length &&
+        <span>{pastDay(athlete, view.week, d) ? "No log" : "Rest"}</span>}
         {additional.map((s, i) => <p key={i}>{sportName(s.sport)} · {time(s.minutes)} · Logged</p>)}
         {elsewhere.map(p => <p key={p.sport}>{sportName(p.sport)} · Planned elsewhere</p>)}
-        {fixed.map((b, i) => <p key={i}>{b.title} · {b.minutes ? `~${time(b.minutes)}` : time(null)} · Booked</p>)}
+        {fixed.map((b, i) => <p key={i}>{bookingTitle(b)} · {b.minutes ? `~${time(b.minutes)}` : time(null)} · Booked</p>)}
         {sessions.map((s, i) => {
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, view.week, s);
-          const title = `${s.title} · ${time(actual ? actual.minutes : result?.minutes ?? s.minutes)}${actual ? " · Done" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
+          const title = `${s.title} · ${time(actual ? actual.minutes : result?.minutes ?? s.minutes)}${actual ? " · Logged" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
           return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} /><ol>{s.steps.map((step, n) => <li key={n}>{step}</li>)}</ol></details>
             {!draft && match(view.week, s)}</div>
             : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
@@ -405,26 +436,27 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                 {(held.some(b => b.date === sessionDate(state.week, d)) || external.some(p => p.days.includes(d))) && <i />}</span>
             </button>)}</div>
           {review}
-          {!current && !draft && intro}
           {unmatched(state.week, current?.sessions ?? []).filter(w => w.date === date).map((w, i) =>
             <p key={i}>Logged · {sportName(w.sport)} · {time(w.minutes)}{w.time && ` · ${w.time}`}</p>)}
           {external.filter(p => p.days.includes(day)).map(p => <article key={p.sport} className="workout"><h2>{sportName(p.sport)}</h2><p>Planned elsewhere</p></article>)}
-          {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h1>{b.title}</h1><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
+          {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h2>{bookingTitle(b)}</h2><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
+          {!current && !draft && intro}
           {current?.sessions.map(s =>
             <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={!!live}
-              save={log} matched={!!linkedWorkout(athlete, state, state.week, s)}
+              save={log} matched={linkedWorkout(athlete, state, state.week, s)}
               discuss={canConsult ? () => ask("discuss", completed(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`) : undefined} />{match(state.week, s)}</Activity>)}
           {current && !current.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&
-            <article className="workout"><h1>Rest day</h1>{canConsult && <button onClick={() => ask("adjust", "")}>Adjust the week</button>}</article>}
-          {canConsult && current && !draft && !unlogged && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
+            <article className="workout"><h1>{pastDay(athlete, state.week, day) ? "No log" : "Rest day"}</h1>
+              {canConsult && !resuming && <button onClick={() => ask("adjust", "")}>Adjust the week</button>}</article>}
+          {canConsult && current && !draft && (resuming || !unlogged) && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
         </section>
-        <aside><div className="line"><h2>This week</h2><button onClick={() => navigate("Training")}>View plan</button></div>
-          {current ? schedule(current.sessions, false) : <p>No approved workouts.</p>}
+        <aside><div className="line"><h2>{resuming ? `Week of ${stamp(state.week)}` : "This week"}</h2><button onClick={() => navigate("Training")}>View plan</button></div>
+          {current || held.length ? schedule(current?.sessions ?? [], false) : <p>No approved workouts.</p>}
           {current && <p className="focus">{current.block}</p>}
         </aside>
       </div></Activity>
       {page === "Coach" && <section className="narrow chat">
-        <div className="line"><h2>Coach</h2><span>{canConsult && (live ? "Azure · " : "Local model · ")}Week of {stamp(action === "next" || (action === "adjust" && upcoming) ? nextWeek(state) : state.week)}</span></div>
+        <div className="line"><h2>Coach</h2><span>Week of {stamp(messageWeek)}</span></div>
         <div className="messages" aria-live="polite">
           {!state.messages.length && !canConsult && <p>No messages yet.</p>}
           {!state.messages.length && canConsult && <><h1>What should we work on?</h1>
@@ -453,15 +485,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </form> : <form className="composer" onSubmit={e => { e.preventDefault(); void send(); }}>
           <div className="choices">{actions.filter(a => a !== "next" || current).map(a =>
             <button type="button" key={a} disabled={busy || (a === "adjust" && !plan)} aria-pressed={a === action}
-              onClick={() => selectMode(a)}>{actionNames[a]}</button>)}</div>
+              onClick={() => selectMode(a)}>{resuming && a === "next" ? "This week" : actionNames[a]}</button>)}</div>
           {action !== "discuss" && <><strong>Available days</strong>
-            <Availability available={available} change={setAvailable} disabled={busy} /></>}
+            <Availability available={available} change={setAvailable} disabled={busy} elapsed={days.filter(d => pastDay(athlete, messageWeek, d))} /></>}
           <textarea aria-label="Message" rows={3} placeholder="Message your coach" disabled={busy} maxLength={1600} value={question} onChange={e => setQuestion(e.target.value)} />
           <button className="primary" disabled={busy || !question.trim()}>Send</button>
         </form>)}
       </section>}
       {page === "Training" && (plan ? <div className="spread training">
-        <section><div className="line"><h2>{draft ? `Proposed ${plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
+        <section><div className="line"><h2>{draft ? `Proposed ${newMilestones ? "season" : plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary?.minutes} min{summary?.unknown && " + untimed"}</span></div>
           {plan.revision && <section className="review-summary"><h3>Block through {stamp(plan.revision.blockThrough)}</h3>
             <p>{plan.revision.reason}</p><p>Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p>
             {draft && current && <details><summary>Compare with current plan</summary><p>{current.block}</p>
@@ -472,21 +504,21 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <p>{state.draft?.reason}</p>
             <table><caption>{live ? "Training time" : "Coach workouts"}</caption>
               <tbody><tr><th scope="row">Previous plan</th><td>{time(comparison.prescribedMinutes)}</td></tr>
-                <tr><th scope="row">Logged</th><td>{time(comparison.recordedMinutes)}</td></tr>
+                <tr><th scope="row">Logged</th><td>{loggedTime(comparison)}</td></tr>
                 <tr><th scope="row">Proposed</th><td>{time(prescribedMinutes(plan))}</td></tr></tbody></table>
           </details>}
           {draft && state.delegated.length > 0 && <p>Coach plans: {state.delegated.map(sportName).join(", ")}</p>}
           <p className="focus">{plan.block}</p>{schedule(plan.sessions, true)}
           {draft && <><button className="primary" disabled={busy} onClick={async () => {
             if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
-            const next = await change({ kind: "decide", accept: true }, { ...data, state: decide(state, true) });
+            const next = await change({ kind: "decide", accept: true }, { ...data, state: decide(state, true, athlete) });
             if (next) { setDay(plan.sessions.find(s => !completed(next, s))?.day ?? "Mon"); setAvailable(next.available); setAction("discuss"); navigate("Today"); }
-          }}>{live ? "Accept plan" : "Accept in simulation"}</button><button disabled={busy} onClick={() => void change({ kind: "decide", accept: false }, { ...data, state: decide(state, false) })}>Decline</button></>}
+          }}>{live ? "Accept plan" : "Accept in simulation"}</button><button disabled={busy} onClick={() => void change({ kind: "decide", accept: false }, { ...data, state: decide(state, false, athlete) })}>Decline</button></>}
           {canConsult && <button disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
-          {canConsult && current && !draft && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>Plan next week</button>}
+          {canConsult && current && !draft && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
           {state.archive.length > 0 && <><h3>Past weeks</h3>{state.archive.slice().reverse().map(w => {
             const review = weekReview(w, athlete, state);
-            return <details key={w.week}><summary>{stamp(w.week)} {w.week.slice(0, 4)} · {time(review.recordedMinutes)} logged</summary>
+            return <details key={w.week}><summary>{stamp(w.week)} {w.week.slice(0, 4)} · Logged: {loggedTime(review)}</summary>
               <p>{w.plan.block}</p>{live ? review.observed.map((s, i) => <p key={i}>{stamp(s.date)} · {sportName(s.sport)} · {time(s.minutes)}</p>) :
                 review.sessions.map((s, i) => <p key={i}>{s.day} · {labels[s.sport]} · {s.status === "unknown" ? "Unreported" : s.status === "skipped" ? "Skipped" : time(s.actualMinutes)}{s.effort && ` · Effort ${s.effort}/10`}{s.feedback && ` · ${s.feedback}`}</p>)}
               {live && w.plan.sessions.map(s => <div key={s.id}>{s.day} · {s.title}{match(w.week, s)}</div>)}

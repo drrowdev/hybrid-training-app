@@ -36,7 +36,7 @@ function tables(): Record<string, Row[]> {
     priority_events: [],
     swim_plans: [owned({ id: "plan", status: "active", started_on: "2027-01-01", ends_on: "2027-03-01" })],
     swim_workouts: [
-      owned({ id: "w1", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-12", definition: { title: "PRIVATE SETS" } }),
+      owned({ id: "00000000-0000-4000-8000-000000000021", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-12", definition: { title: "PRIVATE SETS" } }),
       owned({ id: "w2", plan_id: "plan", status: "scheduled", scheduled_date: "2027-01-01" }),
     ],
     garmin_activities: [
@@ -318,7 +318,9 @@ describe("head coach live record", () => {
 
     expect(athlete.history.every(s => s.refs?.length && s.refs.every(ref => /^[a-f0-9]{64}$/.test(ref)))).toBe(true);
     expect(athlete.history.map(s => s.refs)).toEqual((await read(stored).record).athlete.history.map(s => s.refs));
-    expect({ ...athlete, history: athlete.history.map(s => {
+    expect(athlete.bookings[0]?.id).toBe(rows.swim_workouts![0]!.id);
+    expect(captured.bookings[0]).not.toHaveProperty("id");
+    expect({ ...athlete, bookings: athlete.bookings.map(({ date, sport, title, minutes }) => ({ date, sport, title, minutes })), history: athlete.history.map(s => {
       const row = { ...s };
       delete row.refs;
       delete row.time;
@@ -335,6 +337,30 @@ describe("head coach live record", () => {
     await result;
     expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
     expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->directWorkoutRpe)/);
+  });
+
+  it("DC-K4: preserves timed holds and measured station distance, never a distance copied from the prescription", async () => {
+    const rows = record();
+    rows.movements!.push({ id: "hold", slug: "plank", display_name: "Plank" }, { id: "sled", slug: "sled-pull", display_name: "Sled pull" });
+    rows.set_logs = [
+      { id: "a", session_id: "done", movement_id: "hold", duration_sec: 45, rpe: "6.5", notes: "PRIVATE" },
+      { id: "b", session_id: "done", movement_id: "hold", duration_sec: 45, skipped: true },
+      { id: "c", session_id: "done", movement_id: "sled", weight_kg: 75, prescription_item_index: 1, distance_m: 30 },
+      { id: "d", session_id: "done", movement_id: "squat", reps: 4, weight_kg: 80, rpe: 8 },
+    ];
+    const block = { session_id: "done", movement_id: "sled", block_index: 2, duration_sec: 1, distance_km: null as number | null };
+    rows.cardio_logs = [block];
+    const recorded = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).last.find(s => s.sport === "hyrox")?.sets;
+    };
+    expect(await recorded()).toEqual([
+      { exercise: "Plank", seconds: 45, rpe: 6.5 },
+      { exercise: "Sled pull", kg: 75 },
+      { exercise: "Back squat", reps: 4, kg: 80, rpe: 8 },
+    ]);
+    block.distance_km = 0.018;
+    expect((await recorded())?.[1]).toEqual({ exercise: "Sled pull", kg: 75, metres: 18 });
   });
 
   it("reads every page of a long record", async () => {

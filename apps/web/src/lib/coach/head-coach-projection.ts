@@ -33,8 +33,8 @@ export type HeadCoachEvidence = {
   absences: ReturnType<typeof unavailableFromIntake>;
   allowsDoubles: boolean | null;
   limitations: string[];
-  history: { date: string; sport: string; minutes: number | null; refs?: string[]; time?: string; metres?: number; effort?: number; sets?: { exercise: string; reps: number; kg?: number }[] }[];
-  bookings: { date: string; sport: string; title: string; minutes: number | null }[];
+  history: Evidence["history"];
+  bookings: Evidence["bookings"];
   maxes: { exercise: string; kg: number; loadable?: true }[];
 };
 
@@ -212,9 +212,11 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
     const { day, modality, activity, session } = source;
     if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
     // A lift the watch filed under another sport still has its logged sets.
-    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" })?.exercises ?? [] : []).flatMap((exercise) =>
-      exercise.sets.flatMap((set) => set.reps === undefined ? [] : Array.from({ length: set.n ?? 1 }, () => ({
-        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug), reps: set.reps!, ...(set.kg !== undefined ? { kg: set.kg } : {}),
+    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" }, true)?.exercises ?? [] : []).flatMap(exercise =>
+      exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => ({
+        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug),
+        ...(reps !== undefined && { reps }), ...(kg !== undefined && { kg }), ...(seconds !== undefined && { seconds }),
+        ...(metres !== undefined && { metres }), ...(rpe !== undefined && { rpe }),
       }))));
     const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
@@ -235,8 +237,8 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Date, time and distance only: the earlier plan's title and sets are not carried over. */
-function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string): HeadCoachEvidence["bookings"] {
+/** Only the signed-in view links to the source. Never copy the earlier plan's title or sets. */
+function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, live: boolean): HeadCoachEvidence["bookings"] {
   const active = new Map(tables.swim_plans!.filter((plan) => plan.status === "active").map((plan) => [plan.id, text(plan.ends_on)]));
   return tables.swim_workouts!.filter((row) => {
     const date = text(row.scheduled_date);
@@ -248,6 +250,7 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string)
     const workout = swim && (row.definition as { issued: SwimWorkout }).issued;
     return {
       date, sport: "swim",
+      ...(live && workout && { id: text(row.id) }),
       title: workout ? `Pool swim · ${formatSwimDistance(workout.totalLengths, workout.snapshot.course)}` : "Pool swim",
       minutes: swim?.minutes ?? null,
     };
@@ -276,7 +279,7 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
     preferences: preferencesOf(intake, profile, asOf),
     limitations: limitationsOf(intake, tables, asOf, capturedAt),
     history: historyOf(intake, raw, tables, asOf, reference),
-    bookings: bookingsOf(intake, raw, tables, asOf),
+    bookings: bookingsOf(intake, raw, tables, asOf, !!reference),
     maxes: tables.training_maxes!.flatMap((row) => {
       const kg = positive(row.one_rm_kg);
       return kg === null ? [] : [{

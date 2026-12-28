@@ -83,8 +83,10 @@ export function unavailableNativeUi(caseId: NativeUiFailure["case"]): NativeUiFa
   return { case: caseId, control: "unavailable", request: "unavailable", record: "unavailable" };
 }
 
-export function readNativeUiFailure(value: unknown, caseIndex: number): NativeUiFailure | undefined {
-  const caseId = caseIndex === 7 ? "m8" : caseIndex === 8 ? "m9" : caseIndex === 10 ? "m11" : caseIndex === 12 ? "m13" : caseIndex === 13 ? "m14" : null;
+export const NATIVE_UI_CASES = Object.freeze(["m8", "m9", "m11", "m13", "m14"] as const);
+
+export function readNativeUiFailure(value: unknown, id: string): NativeUiFailure | undefined {
+  const caseId = NATIVE_UI_CASES.find((candidate) => candidate === id);
   if (!caseId) return undefined;
   const fallback = unavailableNativeUi(caseId);
   if (!Array.isArray(value) || value.length > 128) return fallback;
@@ -173,10 +175,8 @@ export function readModularAnnotations(value: unknown): ModularObservation {
   return { stage, loggedIndices };
 }
 
-export function projectModularObservation(caseIndex: number, value: ModularObservation): ModularObservation {
-  const prefix = caseIndex === 2 ? "m3-" : caseIndex === 3 ? "m4-" : caseIndex === 7 ? "m8-"
-    : caseIndex === 11 ? "m12-" : caseIndex === 12 ? "m13-" : null;
-  return prefix && value.stage.startsWith(prefix)
-    ? { stage: value.stage, loggedIndices: caseIndex === 2 ? value.loggedIndices : "unavailable" }
+export function projectModularObservation(caseId: string, value: ModularObservation): ModularObservation {
+  return Object.hasOwn(MODULAR_STAGE_CODES, caseId) && value.stage.startsWith(`${caseId}-`)
+    ? { stage: value.stage, loggedIndices: caseId === "m3" ? value.loggedIndices : "unavailable" }
     : { stage: "unavailable", loggedIndices: "unavailable" };
 }
