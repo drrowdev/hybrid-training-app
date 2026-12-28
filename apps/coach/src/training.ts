@@ -43,8 +43,28 @@ export const session = z.strictObject({
   stepMinutes: z.array(duration).optional(),
 });
 export type Session = z.infer<typeof session>;
+const phaseSport = z.strictObject({
+  sport: z.enum(sports), sessions: duration, minutes: duration, longestMinutes: duration, intensity: text,
+});
+export const outlook = z.strictObject({
+  sports: z.array(phaseSport), checkpoint: text,
+}).superRefine(({ sports }, ctx) => {
+  const seen = new Set<string>();
+  for (const [i, row] of sports.entries()) {
+    const { sport, minutes, sessions, longestMinutes } = row;
+    if (seen.has(sport)) ctx.addIssue({ code: "custom", path: ["sports", i], message: `Combine the ${sport} sessions into one row.` });
+    seen.add(sport);
+    if (longestMinutes + sessions - 1 > minutes || longestMinutes * sessions < minutes) {
+      ctx.addIssue({ code: "custom", path: ["sports", i, "longestMinutes"], message: "The longest workout must fit the weekly total and session count." });
+    }
+  }
+});
+export type Outlook = z.infer<typeof outlook>;
+export const outlookMinutes = (value: Outlook) => value.sports.reduce((total, row) => total + row.minutes, 0);
+
 export const plan = z.strictObject({
-  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text })).min(1),
+  // Previous approvals may predate the phase outlook. Only newly generated phases require it.
+  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text, outlook: outlook.optional() })).min(1),
   block: text, reassess: text, sessions: z.array(session),
   revision: z.strictObject({
     scope: z.enum(["block", "season"]), reason: text, weeks: z.array(date).min(1), blockThrough: date,

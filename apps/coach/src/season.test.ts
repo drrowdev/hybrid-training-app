@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { consult, context, type Model } from "./head-coach";
-import { example, walkthrough } from "./sample";
+import { example, sampleOutlook, walkthrough } from "./sample";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, planningState, recordResult, refreshRecord,
   rememberMessage, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
@@ -55,8 +55,8 @@ describe("confirmed training", () => {
 
 describe("evidence-backed revisions", () => {
   const milestones = {
-    "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", buildUp: [] },
-    "2027-06-20": { focus: "Cycling", rationale: "Shift priority", buildUp: [] },
+    "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", outlook: sampleOutlook, buildUp: [] },
+    "2027-06-20": { focus: "Cycling", rationale: "Shift priority", outlook: sampleOutlook, buildUp: [] },
   };
   const basis = { reason: "Rising effort for the same duration", weeks: ["2027-01-25", "2027-02-01"], blockThrough: "2027-03-01" };
   async function propose(revision: unknown) {
@@ -172,7 +172,8 @@ describe("season continuity", () => {
     state.available = [...days];
     const phases = ["2027-02-07", "2027-04-16", "2027-04-25", "2027-06-27", "2027-07-09"]
       .map((through, i) => ({ through, focus: `Phase ${i}`, rationale: `Goal ${i}` }));
-    const after = { through: "2027-07-18", focus: "Recovery", rationale: "Check the outcome before rebuilding" };
+    const after = { through: "2027-07-18", focus: "Recovery", rationale: "Check the outcome before rebuilding",
+      outlook: { sports: [], checkpoint: "Reassess after rest" } };
     state.accepted = { ...state.accepted!, phases };
     const seenWeeks = new Set<string>();
     let previousTotal = 0;

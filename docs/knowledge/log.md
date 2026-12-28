@@ -7760,3 +7760,11 @@ profile facts and earlier endurance efforts in the model brief. ADR 0126
 separates them from race deadlines, total workout distance and recent
 load. The two saved planners had different running responsibilities, so
 their schedules are not a controlled comparison of coaching quality.
+
+## [2026-12-28] decision | Show how the sports fit together through the season
+
+ADR 0126, DC-K4. New phase proposals include an example training week
+and a conditional checkpoint. The Coach keeps the event separate from
+training minutes, checks the longest outing against frequency and time,
+and respects a stated weekly limit. Examples never create workouts.
+Existing approved phases remain readable without invented estimates.

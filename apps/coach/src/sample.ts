@@ -1,4 +1,4 @@
-import { start, type Evidence, type Journal } from "./training";
+import { start, type Evidence, type Journal, type Outlook } from "./training";
 
 /** Invented data for the local walkthrough. No S×C decisions or athlete export. */
 export const example: Evidence = {
@@ -22,12 +22,21 @@ export const example: Evidence = {
   ],
 };
 
+export const sampleOutlook: Outlook = {
+  sports: [
+    { sport: "run", sessions: 2, minutes: 70, longestMinutes: 40, intensity: "Easy, with controlled intervals" },
+    { sport: "strength", sessions: 1, minutes: 40, longestMinutes: 40, intensity: "Leave two reps in reserve" },
+    { sport: "bike", sessions: 1, minutes: 85, longestMinutes: 85, intensity: "Conversational" },
+  ],
+  checkpoint: "If both runs feel as easy as last week, extend the shorter one by five minutes. Otherwise repeat the week.",
+};
+
 export function walkthrough(): Journal {
   return {
     ...start(example), available: ["Mon", "Tue", "Thu", "Sat"],
     accepted: {
       phases: [
-        { through: "2027-03-07", focus: "Run consistently", rationale: "Keep the two running days you managed last week. Hold Saturday’s ride steady while it still feels demanding." },
+        { through: "2027-03-07", focus: "Run consistently", rationale: "Keep the two running days you managed last week. Hold Saturday’s ride steady while it still feels demanding.", outlook: sampleOutlook },
         { through: "2027-04-18", focus: "Prepare for the 10 km", rationale: "Introduce controlled race-pace work, then reduce volume before the race." },
         { through: "2027-06-20", focus: "Build riding endurance", rationale: "Give the longer sessions to the bike after the run, keeping strength in the week." },
       ],

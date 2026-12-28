@@ -71,7 +71,10 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     await assert.rejects(sql.unsafe(down), /Preserve and clear/);
     const plan = { kind: "consult", action: "plan", question: "Plan my season", available: [...days], mode: "manual" } as const;
     const draft = await submit(init, { ...plan, available: [...days] }, { message: "Plan", followUp: null, proposal: {
-      milestones: { "2027-04-01": { focus: "Run", rationale: "Race", buildUp: [] } },
+      milestones: { "2027-04-01": { focus: "Run", rationale: "Race", buildUp: [], outlook: {
+        sports: [{ sport: "run", sessions: 2, minutes: 70, longestMinutes: 40, intensity: "Easy" }],
+        checkpoint: "Repeat if effort rises",
+      } } },
       progression: "Establish a baseline", reassess: "Compare effort",
       week: { Mon: [{ sport: "run", minutes: 40, purpose: "Easy", steps: ["Run easily"] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
     } });
