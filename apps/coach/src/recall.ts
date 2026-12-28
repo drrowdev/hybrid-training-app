@@ -25,8 +25,13 @@ export function conversation(state: Journal, question: string) {
     !state.reminders.includes(m.text));
   const decisions = state.decisions.filter(d => d.outcome !== "superseded");
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
+  const recentAnswers = state.answers.slice(-4);
+  const latest = new Map(state.answers.map(a => [a.text, a]));
+  const olderAnswers = state.answers.slice(0, -4).filter(a => latest.get(a.text) === a);
   return {
     conversation: recent,
+    recentAnswers,
+    historicalAnswers: related(olderAnswers, question, a => `${a.week} ${a.text} ${a.answer}`, 3),
     historicalStatements: related(older, question, m => `${m.week} ${m.text}`, 3),
     decisions: [...relevant, ...decisions.slice(-3)].map(d => ({
       week: d.week, outcome: d.outcome, block: d.proposal.block, reason: d.reason,
@@ -40,12 +45,13 @@ export function prescribedMinutes(plan: Plan) {
 }
 
 export function weekReview(week: Journal["archive"][number], athlete: Evidence, state: Journal) {
+  const observed = observations(athlete, week.week);
   const sessions = week.plan.sessions.map(s => {
     const entry = week.results.find(r => sameSession(r.session, s));
     const actual = linkedWorkout(athlete, state, week.week, s);
     return {
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps,
-      status: actual ? "completed" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
+      status: actual ? "linked" : !entry ? "unknown" : entry.minutes === 0 ? "skipped" : "completed",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? null,
       effort: actual?.effort ?? entry?.effort ?? null, feedback: entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres,
@@ -53,10 +59,11 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
   });
   return {
     week: week.week, block: week.plan.block, reassess: week.plan.reassess, sessions,
-    observed: observations(athlete, week.week),
+    observed,
     events: athlete.goals.filter(g => g.date && g.date >= week.week && g.date <= addDaysISO(week.week, 6)),
     prescribedMinutes: prescribedMinutes(week.plan),
-    recordedMinutes: athlete.live ? observations(athlete, week.week).reduce((sum, s) => sum + (s.minutes ?? 0), 0)
+    untimed: observed.filter(s => s.minutes === null).length,
+    recordedMinutes: athlete.live ? observed.reduce((sum, s) => sum + (s.minutes ?? 0), 0)
       : week.results.reduce((sum, r) => sum + r.minutes, 0),
     unreportedBookings: booked(athlete, week.week),
   };

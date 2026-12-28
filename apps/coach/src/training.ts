@@ -7,9 +7,13 @@ const duration = z.number().int().positive();
 export const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const external = z.strictObject({ sport: text, days: z.array(z.enum(days)), minutes: duration.nullable() });
 const set = z.object({ exercise: text, reps: z.number().positive(), kg: z.number().nonnegative().optional() });
+const recordedSet = set.partial({ reps: true }).extend({
+  seconds: z.number().positive().optional(), metres: z.number().positive().optional(),
+  rpe: z.number().min(0).max(10).optional(),
+}).refine(s => s.reps !== undefined || s.seconds !== undefined || s.metres !== undefined || s.kg !== undefined);
 const history = z.object({
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
-  effort: z.number().optional(), sets: z.array(set).optional(),
+  effort: z.number().optional(), sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const evidence = z.strictObject({
@@ -134,8 +138,6 @@ export function openTrainingFile(value: unknown) {
   if (week !== state.week) throw Error("This proposal belongs to a different week.");
   if (delegated.some(sport => !athlete.external.some(p => p.sport === sport)))
     throw Error("The outside workouts don’t match this record.");
-  if (athlete.goals.some(g => g.date && g.date >= week && !proposal.phases.some(p => p.through === g.date)))
-    throw Error("A goal date is missing from the proposed season.");
   state.delegated = delegated;
   state.pending = checkProposal(athlete, state, proposal);
   state.draft = { week, available: state.available, reason: message };
@@ -229,6 +231,10 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   return { minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0), unknown: held.some(b => b.minutes === null) };
 }
 
+export function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]) {
+  return athlete.goals.some(g => g.date && g.date >= week && !phases.some(p => p.through === g.date));
+}
+
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
   if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
@@ -237,7 +243,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (phase.through < from) throw Error("The proposed phases are out of order.");
     from = addDaysISO(phase.through, 1);
   }
-  if (athlete.goals.some(g => g.date && g.date >= from)) throw Error("The season ends before the last event.");
+  if (missingGoalDate(athlete, state.week, candidate.phases)) throw Error("The proposal is missing a goal date.");
   if (candidate.revision) {
     const revision = candidate.revision;
     const recorded = new Set([...state.archive.filter(w => w.results.length).map(w => w.week),
@@ -247,8 +253,6 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     }
     if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
-    if (athlete.goals.some(g => g.date && g.date >= state.week && !candidate.phases.some(p => p.through === g.date)))
-      throw Error("The proposal is missing a goal date.");
   }
   const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s =>
     sessionDate(state.week, s.day) < athlete.asOf || linkedWorkout(athlete, state, state.week, s) ||
@@ -322,6 +326,8 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 
 export function answerAction(state: Journal): Action {
   if (!state.question) throw Error("That question is no longer open.");
+  if (state.question.action === "discuss") return "discuss";
+  if (state.pending && state.question.week === state.draft?.week) return "adjust";
   if (state.question.week === nextWeek(state)) return "next";
   if (state.accepted) return "adjust";
   return state.question.action === "plan" ? "plan" : "discuss";
@@ -332,7 +338,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
   if (mode === "automatic" && !state.reviewDue) throw Error("This workout has already been reviewed.");
   const target = planningState(state, action, available);
-  const next = response.proposal || mode === "answer" ? { ...closeDraft(state, "superseded") } : { ...state };
+  const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
     next.pending = checkProposal(athlete, target, response.proposal);
     next.draft = { week: target.week, available: target.available, reason: response.message };
@@ -344,7 +350,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   if (response.followUp && !next.question) {
     next.question = { text: response.followUp, week: target.week, action };
   }
-  if (mode !== "manual" || response.proposal) delete next.reviewDue;
+  if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];
   if (mode === "answer" && state.question) messages.push({ role: "coach", text: state.question.text, week: state.question.week, action });
   if (mode !== "automatic") messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });
@@ -372,8 +378,11 @@ export function recordResult(state: Journal, entry: Result): Journal {
 }
 
 function withdraw(state: Journal, lines: string[]) {
+  // Removing a correction must not make its superseded answer current again.
+  const retired = new Map<string, number>();
+  state.answers.forEach((a, i) => { if (lines.includes(a.answer)) retired.set(a.text, i); });
   return {
-    answers: state.answers.filter(a => !lines.includes(a.answer)),
+    answers: state.answers.filter((a, i) => i > (retired.get(a.text) ?? -1)),
     messages: state.messages.map(m => m.role === "athlete" && lines.includes(m.text) ? { ...m, withdrawn: true } : m),
   };
 }

@@ -328,6 +328,30 @@ describe("head coach live record", () => {
     expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->directWorkoutRpe)/);
   });
 
+  it("DC-K4: preserves timed holds and measured station distance, never a distance copied from the prescription", async () => {
+    const rows = record();
+    rows.movements!.push({ id: "hold", slug: "plank", display_name: "Plank" }, { id: "sled", slug: "sled-pull", display_name: "Sled pull" });
+    rows.set_logs = [
+      { id: "a", session_id: "done", movement_id: "hold", duration_sec: 45, rpe: "6.5", notes: "PRIVATE" },
+      { id: "b", session_id: "done", movement_id: "hold", duration_sec: 45, skipped: true },
+      { id: "c", session_id: "done", movement_id: "sled", weight_kg: 75, prescription_item_index: 1, distance_m: 30 },
+      { id: "d", session_id: "done", movement_id: "squat", reps: 4, weight_kg: 80, rpe: 8 },
+    ];
+    const block = { session_id: "done", movement_id: "sled", block_index: 2, duration_sec: 1, distance_km: null as number | null };
+    rows.cardio_logs = [block];
+    const recorded = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).last.find(s => s.sport === "hyrox")?.sets;
+    };
+    expect(await recorded()).toEqual([
+      { exercise: "Plank", seconds: 45, rpe: 6.5 },
+      { exercise: "Sled pull", kg: 75 },
+      { exercise: "Back squat", reps: 4, kg: 80, rpe: 8 },
+    ]);
+    block.distance_km = 0.018;
+    expect((await recorded())?.[1]).toEqual({ exercise: "Sled pull", kg: 75, metres: 18 });
+  });
+
   it("reads every page of a long record", async () => {
     const rows = tables();
     for (let index = 0; index < 1100; index++) rows.set_logs!.push({ id: `more-${index}`, session_id: "done", movement_id: "squat", reps: 1 });

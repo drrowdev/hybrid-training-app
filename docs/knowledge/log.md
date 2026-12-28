@@ -7768,3 +7768,24 @@ and a conditional checkpoint. The Coach keeps the event separate from
 training minutes, checks the longest outing against frequency and time,
 and respects a stated weekly limit. Examples never create workouts.
 Existing approved phases remain readable without invented estimates.
+
+## [2026-12-28] fix | Compare measured work with the prescription
+
+DC-K4. A confirmed link identifies the workout, not the completion of each
+step. Head Coach retains timed sets, measured distances, loads and set RPE
+separately from overall effort. A linked workout without a measured time
+stays untimed. Week totals distinguish timed work from missing durations.
+The regression case varies the paired cardio distance for a loaded station;
+the target copied to the set never supplies its measured distance.
+
+A follow-up stays in its original conversation. An answer about an open
+proposal uses that proposal's week and availability. Discussing a separate
+question or keeping the draft does not approve it or erase it.
+
+## [2026-12-28] fix | Revisit the season when a goal date is missing
+
+DC-K4. A newly added or moved event cannot slip past a weekly update just
+because it falls before the season ends. The Coach must propose the
+remaining season with that date included or ask for clarification. The
+athlete still decides. Older relevant answers retain the original question
+and week, including short replies given during planning.
