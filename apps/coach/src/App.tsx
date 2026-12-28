@@ -4,7 +4,8 @@ import { actions, answerAction, booked, changePreferences, completed, days, deci
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, planningState, recordResult, rememberMessage, reply, respond,
   reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
-import { liftDose } from "./strength";
+import { liftDose, loadableMaxes } from "./strength";
+import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
 import type { Request } from "./head-coach";
 import type { Command, Live } from "./live";
 import { example, walkthrough } from "./sample";
@@ -18,9 +19,7 @@ type Connection = Live & { commit: (command: Command) => Promise<Live> };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
 const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
-const stamp = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 const time = (n: number | null) => n === null ? "Time unknown" : `${n} min`;
-const sportName = (sport: string) => Object.entries(labels).find(([key]) => key === sport)?.[1] ?? sport.replaceAll("_", " ");
 const requestPlan = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
 const requestNext = "Review how this week went and plan next week. What should change and why?";
 const actionNames = { discuss: "Discuss", plan: "Plan season", adjust: "Adjust plan", next: "Next week" };
@@ -101,6 +100,10 @@ function Workout({ item, logged, save, discuss, busy, live, matched }: {
   </article>;
 }
 
+function Goals({ goals }: { goals: Saved["athlete"]["goals"] }) {
+  return <>{goals.map((g, i) => <div className="goal" key={i}><strong>{g.title}</strong><span>{goalDates(g)}</span></div>)}</>;
+}
+
 function Profile({ data, canConsult, close, change }: { data: Saved; canConsult: boolean; close: () => void; change: (data: Saved) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
@@ -111,9 +114,10 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
   const [preferences, setPreferences] = useState(athlete.preferences.join("\n"));
   const [available, setAvailable] = useState(state.regularDays ?? state.available);
   useEffect(() => { dialog.current?.showModal(); }, []);
+  const maxes = loadableMaxes(athlete.maxes);
   return <dialog ref={dialog} onCancel={close} aria-label="Training record">
     <div className="line"><h2>Training record</h2><button onClick={close}>Close</button></div>
-    <p>{!athlete.live && (data.sample ? "Sample athlete · " : "Imported snapshot · ")}{athlete.history.length} sessions through {stamp(athlete.asOf)} {athlete.asOf.slice(0, 4)}</p>
+    <p>{!athlete.live && (data.sample ? "Sample athlete · " : "Imported snapshot · ")}{athlete.history.length} sessions through {fullDate(athlete.asOf)}</p>
     <p>{!athlete.live ? "Stored in this browser. New messages go to the local model."
       : canConsult ? "Azure reviews your training and messages." : "Coaching is off."}</p>
     {!athlete.live && <label>Import record or proposal
@@ -133,7 +137,16 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
     </label>}
     {error && <p role="alert">{error}</p>}
     <h3>Goals</h3>
-    {athlete.goals.map((g, i) => <p key={i}>{g.title} · {g.date ?? "Ongoing"}</p>)}
+    <Goals goals={athlete.goals} />
+    {(athlete.limits.length > 0 || athlete.absences.length > 0) && <details><summary>Session limits and absences</summary>
+      {athlete.limits.map((l, i) => <p key={`limit-${i}`}>{limitText(l)}</p>)}
+      {athlete.absences.map((a, i) => <p key={`absence-${i}`}>Unavailable: {absenceText(a)}</p>)}
+    </details>}
+    {(maxes.length > 0 || athlete.live) && <details><summary>Barbell 1RMs</summary>
+      {maxes.length > 0 ? <ul className="lifts">{maxes.map(m => <li key={m.exercise}><b>{m.exercise}</b><span>{m.kg} kg</span></li>)}</ul>
+        : <p>No usable saved 1RM</p>}
+      {athlete.live && <a href="/app/settings/training-maxes">Edit training maxes</a>}
+    </details>}
     {athlete.external.length > 0 && <h3>Planned elsewhere</h3>}
     {athlete.external.map((p, i) => <div key={p.sport}>
       <label className="check"><input type="checkbox" checked={delegated.includes(p.sport)}
@@ -312,7 +325,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const intro = <section className="workout">
     <h1>{canConsult ? "Plan your first week" : "Training goals"}</h1>
     <p>{athlete.history.length} recorded sessions through {stamp(athlete.asOf)} {athlete.asOf.slice(0, 4)}</p>
-    {athlete.goals.map((g, i) => <div className="goal" key={i}><strong>{g.title}</strong><span>{g.date ? stamp(g.date) : "Ongoing"}</span></div>)}
+    <Goals goals={athlete.goals} />
     {needsTime ? <button className="primary" onClick={() => setProfile(true)}>Review training time</button>
       : canConsult && <button className="primary" onClick={() => ask("plan", requestPlan)}>Plan with Coach</button>}
   </section>;

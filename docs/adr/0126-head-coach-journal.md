@@ -76,3 +76,12 @@ reps or weight say nothing, so missed, partial and lighter weeks leave the
 wave week next. A name shared by two saved maxes is not loaded, nor is a max
 so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.
+
+## The training record view
+
+My record and the first-plan card label a goal's `blockThrough` as a fitness
+block and its `date` as an event; a goal with neither shows no date. My record
+lists the stated session limits and absences, and the maxes `loadableMaxes`
+returns, so it shows exactly the maxes that can be loaded. It reads only the
+evidence already in the record and edits nothing; the live view links to the
+training maxes settings.
