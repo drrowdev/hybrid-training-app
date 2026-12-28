@@ -7871,3 +7871,10 @@ ADR 0126. Two opposite changes in working weight produced the same
 brief after unrelated strength and HYROX sessions filled recent history.
 The Coach now retains the last two sessions for each loadable lift.
 Today shows the earlier dated sets on request, separate from the target.
+
+## [2026-12-28] perf | Count consecutive identical sets in the Head Coach brief
+
+ADR 0126. Synthetic provider requests with repeated sets became smaller
+without losing repetitions, order or effort changes. Workouts with no
+repeats gained only the instruction explaining the count. No live spend
+or improvement in model judgment is inferred from request size.

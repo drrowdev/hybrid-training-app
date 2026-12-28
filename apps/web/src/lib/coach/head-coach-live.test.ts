@@ -124,6 +124,24 @@ describe("live Head Coach provider boundary", () => {
     expect(input).not.toMatch(/private-watch-ref|old-watch-ref/);
   });
 
+  it("counts only identical consecutive sets in the outbound brief without changing the underlying work", async () => {
+    const { deps, body, send } = fixture();
+    const set = { exercise: "Front squat", kg: 65, reps: 5, rpe: 7 };
+    const hold = { exercise: "Carry", seconds: 45, metres: 20, kg: 30 };
+    const sets = [set, set, set, { ...set, rpe: 8 }, set, { exercise: set.exercise, reps: 5 }, hold, hold, { ...hold, metres: 15 }];
+    const record = liveRecord({ ...example, history: [
+      { date: example.asOf, sport: "hyrox", minutes: 35, sets, refs: ["private-workout"] },
+    ] }, "synthetic", true);
+    await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(data.last[0].sets).toEqual([
+      { ...set, n: 3 }, { ...set, rpe: 8 }, set, { exercise: set.exercise, reps: 5 }, { ...hold, n: 2 }, { ...hold, metres: 15 },
+    ]);
+    expect(record.athlete.history[0]?.sets).toEqual(sets);
+    expect(input).not.toContain("private-workout");
+  });
+
   it("sends server training only, scrubs identity and records the cost once", async () => {
     const { deps, body, send, keepCost } = fixture();
     const id = "00000000-0000-4000-8000-000000000021";

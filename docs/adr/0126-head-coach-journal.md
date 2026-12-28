@@ -134,3 +134,8 @@ the detailed history appears there only once. Before an unmatched lift,
 Today can show the sets from its most recent earlier training date.
 These are dated measurements, not substitutes for a missing load or
 proof that the athlete can progress.
+
+Only the model brief counts consecutive identical sets together (`n`).
+Different exercise, reps, load, effort, time, distance or missing values
+start a new row. The journal, load progression and workout display still
+use the individual observations.
