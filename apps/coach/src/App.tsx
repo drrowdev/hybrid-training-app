@@ -2,7 +2,7 @@ import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
-  reviewAction, seasonConflict, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
+  reviewAction, reviewReady, seasonConflict, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, limitText, sportName, stamp } from "./record";
@@ -333,7 +333,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   }
   function log(entry: Result) {
     const next = recordResult(state, entry);
-    if (saveLocal(next) && !next.question) void send("automatic", { ...data, state: next });
+    if (saveLocal(next) && reviewReady(next)) void send("automatic", { ...data, state: next });
   }
   function answerPrompt() {
     setAnswering(true);
@@ -423,7 +423,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-      {canConsult && !busy && state.reviewDue && !state.question && <button onClick={() => void send("automatic")}>Review training</button>}
+      {canConsult && !busy && reviewReady(state) && <button onClick={() => void send("automatic")}>Review training</button>}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}

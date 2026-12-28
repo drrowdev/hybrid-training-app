@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, sessionDate, start, weekOf,
+import { changePreferences, decide, journal, matchWorkout, refreshRecord, rememberMessage, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -86,6 +86,8 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
           || state.accepted || state.pending || state.decisions.length || state.question || state.messages.length)
           throw new CoachingDisabled();
       } else if (!current.canConsult) throw new CoachingDisabled();
+      else if (command.mode === "automatic" && (!reviewReady(state) || command.action !== reviewAction(state, athlete)))
+        throw new JournalConflict();
       const intent: Consultation = trial ? {
         kind: "consult", action: "plan", mode: "manual", available: state.available,
         question: "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.",

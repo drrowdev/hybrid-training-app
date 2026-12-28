@@ -19,10 +19,17 @@ function related<T>(rows: T[], question: string, describe: (row: T) => string, c
 
 export function conversation(state: Journal, question: string) {
   const keys = reminderLines(state);
+  const { answers, hidden } = recalledAnswers(state, keys);
+  const omitted = (i: number) => {
+    const m = state.messages[i];
+    return m?.role === "athlete" && (m.withdrawn || (keys[i] !== m.text && hidden.has(keys[i]!)));
+  };
+  const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
-    const hidden = m.withdrawn || (m.role === "coach" && (state.messages[i - 1]?.withdrawn ||
-      (state.messages[i + 1]?.withdrawn && keys[i + 1] !== state.messages[i + 1]?.text)));
-    return hidden ? [] : [{ m, i }];
+    if (m.role === "coach" && omitted(i - 1)) withheld.add(`${m.week}:${m.text}`);
+    if (m.withdrawn || omitted(i) || (m.role === "coach" && (omitted(i - 1) ||
+      (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
+    return [{ m, i }];
   });
   const recent = messages.slice(-12).map(({ m }) => m);
   const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
@@ -37,9 +44,10 @@ export function conversation(state: Journal, question: string) {
     const matches = state.decisions.filter(d => d.week === m.week && d.reason === reply.text);
     return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
-  const decisions = state.decisions.filter(d => d.outcome !== "superseded");
+  // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
+  const decisions = state.decisions.filter(d => d.outcome !== "superseded").map(d =>
+    d.reason && withheld.has(`${d.week}:${d.reason}`) ? { ...d, reason: undefined } : d);
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
-  const answers = recalledAnswers(state, keys);
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);

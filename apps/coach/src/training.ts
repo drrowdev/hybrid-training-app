@@ -256,8 +256,9 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     return sum + (completed(state, s)?.minutes ?? s.minutes);
   }, 0);
   const logged = loggedMinutes(athlete, observed, state.results);
+  const scheduled = minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   return {
-    minutes: minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0),
+    minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
     unknown: held.some(b => b.minutes === null),
     logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
@@ -364,7 +365,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const time = total(athlete, state, next);
   if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
-  if (athlete.weeklyLimit !== null && time.minutes > athlete.weeklyLimit && (added.length || time.minutes > time.logged))
+  if (time.aboveLimit && (added.length || time.minutes > time.logged))
     throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
   return next;
 }
@@ -414,6 +415,10 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
   return state.accepted.sessions.every(s => completed(state, s)) ? "next" : "adjust";
 }
 
+export function reviewReady(state: Journal) {
+  return !!state.reviewDue && !state.question && !state.pending;
+}
+
 export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (!state.question) throw Error("That question is no longer open.");
   if (state.question.action === "discuss") return "discuss";
@@ -426,7 +431,7 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
-  if (mode === "automatic" && !state.reviewDue) throw Error("This workout has already been reviewed.");
+  if (mode === "automatic" && !reviewReady(state)) throw Error("This review is no longer current.");
   const target = planningState(state, action, available, athlete, mode);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
@@ -497,7 +502,12 @@ export function recalledAnswers(state: Journal, keys: string[]) {
   const hidden = new Set(state.messages.flatMap((m, i) => m.role === "athlete" && m.withdrawn ? [keys[i]] : []));
   const retired = new Map<string, number>();
   state.answers.forEach((a, i) => { if (hidden.has(answerLine(a.week, a.text, a.answer))) retired.set(a.text, i); });
-  return state.answers.filter((a, i) => i > (retired.get(a.text) ?? -1));
+  const answers = state.answers.filter((a, i) => {
+    if (i > (retired.get(a.text) ?? -1)) return true;
+    hidden.add(answerLine(a.week, a.text, a.answer));
+    return false;
+  });
+  return { answers, hidden };
 }
 
 export function changePreferences(state: Journal, updates: Pick<Journal, "available" | "reminders" | "delegated">): Journal {

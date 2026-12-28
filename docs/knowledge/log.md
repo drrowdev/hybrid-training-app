@@ -7855,3 +7855,12 @@ minute, hiding untimed work or ignoring a future booking is still refused.
 A change in the athlete's standing limit also prompts a new season proposal
 if a remaining example week no longer fits. Expired examples and temporary
 changes to available days do not trigger that revision.
+
+## [2026-12-28] fix | Keep only an existing week and respect withdrawn answers
+
+ADR 0126, DC-K4. A review cannot keep a week that has not been planned
+or retain additional work over the stated limit. Open questions and
+proposals take precedence over automatic reviews. Elapsed, unmatched
+work remains unconfirmed. The brief omits withdrawn replies copied into
+decision reasons and does not restore older answers through recent chat.
+The original decisions remain in the journal.
