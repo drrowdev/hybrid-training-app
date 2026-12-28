@@ -24,7 +24,7 @@ import {
   requireNoEnvFiles, requirePrivateBrowserPaths, sealSwimBrowserReport, SWIM_BROWSER_CASES, validateSwimBrowserReport, waitForBrowserReady,
   type BrowserPaths,
 } from "../../../../scripts/swim-browser-acceptance";
-import { MODULAR_BROWSER_CASES, type BrowserCase } from "../../../../scripts/modular-browser-profile";
+import { MODULAR_BROWSER_CASES, modularCaseId, type BrowserCase } from "../../../../scripts/modular-browser-profile";
 import {
   MODULAR_STAGE_CODES, projectModularObservation, readModularAnnotations, readModularFailurePhase,
   classifyHistoryDeleteFailure, readHistoryDeleteFailure,
@@ -117,14 +117,21 @@ function report(location = paths, cases: readonly BrowserCase[] = SWIM_BROWSER_C
   };
 }
 
+function modularIndex(label: string) {
+  const index = MODULAR_BROWSER_CASES.findIndex((item) => item.title.startsWith(`${label} `));
+  expect(index, label).toBeGreaterThanOrEqual(0);
+  return index;
+}
+
 describe("DC-SW8 modular acceptance report membership", () => {
   it("projects only current-case failure checkpoints and bounded synthetic indices", () => {
     const fixture = report(paths, MODULAR_BROWSER_CASES);
-    for (const index of [2, 3]) {
+    const [m3, m3b, m4] = [modularIndex("M3"), modularIndex("M3b"), modularIndex("M4")];
+    for (const [index, stage] of [[m3, "m3-08"], [m3b, "m3-08"], [m4, "m4-12"]] as const) {
       const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
       test.results[0]!.status = "timedOut";
       test.results[0]!.annotations = [
-        { type: "modular-stage", description: index === 2 ? "m3-08" : "m4-12" },
+        { type: "modular-stage", description: stage },
         { type: "modular-set-indices", description: "[1,3,2,4]" },
         { type: "private-type", description: "private-value" },
       ];
@@ -134,9 +141,10 @@ describe("DC-SW8 modular acceptance report membership", () => {
     catch (error) { caught = error; }
     const result = projectBrowserFailure(caught);
     expect(result.success).toBe(false);
-    expect(result.cases?.[2]?.modularObservation).toEqual({ stage: "m3-08", loggedIndices: [1, 3, 2, 4] });
-    expect(result.cases?.[3]?.modularObservation).toEqual({ stage: "m4-12", loggedIndices: "unavailable" });
-    expect(result.cases?.[0]).not.toHaveProperty("modularObservation");
+    expect(result.cases?.[m3]?.modularObservation).toEqual({ stage: "m3-08", loggedIndices: [1, 3, 2, 4] });
+    expect(result.cases?.[m4]?.modularObservation).toEqual({ stage: "m4-12", loggedIndices: "unavailable" });
+    expect(result.cases?.[m3b]).not.toHaveProperty("modularObservation");
+    expect(result.cases?.[modularIndex("M1")]).not.toHaveProperty("modularObservation");
     expect(JSON.stringify(result)).not.toContain("private-");
     fixture.suites[0]!.suites[0]!.specs.forEach((spec) => { spec.tests[0]!.results[0]!.status = "passed"; });
     expect(JSON.stringify(validateSwimBrowserReport(JSON.stringify(fixture), paths, webRoot, MODULAR_BROWSER_CASES)))
@@ -144,13 +152,14 @@ describe("DC-SW8 modular acceptance report membership", () => {
   });
 
   it("accepts the closed checkpoint codebook only for its own case", () => {
-    const indices: Record<string, number> = { m3: 2, m4: 3, m8: 7, m12: 11, m13: 12 };
     for (const [kind, codes] of Object.entries(MODULAR_STAGE_CODES)) {
       for (const code of codes) {
         const observation = readModularAnnotations([{ type: "modular-stage", description: code }]);
-        expect(projectModularObservation(indices[kind]!, observation).stage).toBe(code);
-        for (const index of MODULAR_BROWSER_CASES.map((_, index) => index).filter((index) => index !== indices[kind])) {
-          expect(projectModularObservation(index, observation)).toEqual({
+        expect(projectModularObservation(kind, observation).stage).toBe(code);
+        const others = MODULAR_BROWSER_CASES.map((item) => modularCaseId(item.title)).filter((id) => id !== kind);
+        expect(others).toHaveLength(MODULAR_BROWSER_CASES.length - 1);
+        for (const other of others) {
+          expect(projectModularObservation(other, observation)).toEqual({
             stage: "unavailable", loggedIndices: "unavailable",
           });
         }
@@ -160,7 +169,9 @@ describe("DC-SW8 modular acceptance report membership", () => {
 
   it("retains timeout checkpoints without callers and distinguishes test from teardown without exposing errors", () => {
     const fixture = report(paths, MODULAR_BROWSER_CASES);
-    for (const [index, stage, phase] of [[7, "m8-04", "test"], [11, "m12-05", "test-and-teardown"], [12, "m13-03", "teardown"]] as const) {
+    const timeouts = [[modularIndex("M8"), "m8-04", "test"], [modularIndex("M12"), "m12-05", "test-and-teardown"],
+      [modularIndex("M13"), "m13-03", "teardown"]] as const;
+    for (const [index, stage, phase] of timeouts) {
       const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
       test.status = "unexpected";
       test.results[0]!.status = "timedOut";
@@ -174,13 +185,13 @@ describe("DC-SW8 modular acceptance report membership", () => {
     catch (error) { caught = error; }
     const projected = projectBrowserFailure(caught);
     expect(projected.code).toBe("browser-failed");
-    for (const [index, stage, phase] of [[7, "m8-04", "test"], [11, "m12-05", "test-and-teardown"], [12, "m13-03", "teardown"]] as const) {
+    for (const [index, stage, phase] of timeouts) {
       expect(projected.cases?.[index]).toMatchObject({
         failurePhase: phase, failureDetails: { callers: "unavailable" },
         modularObservation: { stage, loggedIndices: "unavailable" },
       });
     }
-    expect(projected.cases?.[0]).not.toHaveProperty("failurePhase");
+    expect(projected.cases?.[modularIndex("M1")]).not.toHaveProperty("failurePhase");
     const valid = { type: "modular-failure-phase", description: "test" };
     for (const input of [null, [valid, valid], Array(129).fill(valid),
       [{ ...valid, description: "private-value" }], [{ ...valid, description: ["test"] }]]) {
@@ -201,7 +212,7 @@ describe("DC-SW8 modular acceptance report membership", () => {
     for (const [text, classification] of samples) {
       expect(classifyHistoryDeleteFailure(text)).toBe(classification);
       const fixture = report(paths, MODULAR_BROWSER_CASES);
-      for (const index of [0, 10]) {
+      for (const index of [modularIndex("M1"), modularIndex("M11")]) {
         const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
         test.status = "unexpected"; test.results[0]!.status = "failed";
         test.results[0]!.annotations = [{ type: "history-delete-failure", description: classification }];
@@ -211,8 +222,8 @@ describe("DC-SW8 modular acceptance report membership", () => {
       try { validateSwimBrowserReport(JSON.stringify(fixture), paths, webRoot, MODULAR_BROWSER_CASES); }
       catch (error) { caught = error; }
       const projected = projectBrowserFailure(caught);
-      expect(projected.cases?.[10]?.historyDeleteFailure).toBe(classification);
-      expect(projected.cases?.[0]).not.toHaveProperty("historyDeleteFailure");
+      expect(projected.cases?.[modularIndex("M11")]?.historyDeleteFailure).toBe(classification);
+      expect(projected.cases?.filter((item) => "historyDeleteFailure" in item)).toHaveLength(1);
       expect(JSON.stringify(projected)).not.toContain("private-");
       fixture.suites[0]!.suites[0]!.specs.forEach((spec) => {
         spec.tests[0]!.status = "expected"; spec.tests[0]!.results[0]!.status = "passed";
@@ -236,13 +247,13 @@ describe("DC-SW8 modular acceptance report membership", () => {
       { case: "m13", control: "pending", request: "pending", record: "present" },
       { case: "m14", control: "error", request: "http-success", record: "absent" },
     ] as const;
-    const indices = [7, 8, 10, 12, 13];
+    const indices = ["M8", "M9", "M11", "M13", "M14"].map(modularIndex);
     const fixture = report(paths, MODULAR_BROWSER_CASES);
     for (const [position, sample] of samples.entries()) {
       const index = indices[position]!;
       const annotation = { type: "native-ui-failure", description: JSON.stringify(sample) };
-      expect(readNativeUiFailure([annotation], index)).toEqual(sample);
-      expect(readNativeUiFailure([annotation], 0)).toBeUndefined();
+      expect(readNativeUiFailure([annotation], sample.case)).toEqual(sample);
+      expect(readNativeUiFailure([annotation], "m1")).toBeUndefined();
       const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
       test.status = "unexpected"; test.results[0]!.status = "failed";
       test.results[0]!.annotations = [annotation];
@@ -252,7 +263,7 @@ describe("DC-SW8 modular acceptance report membership", () => {
         [{ ...annotation, description: JSON.stringify({ ...sample, control: "private-value" }) }],
         [{ ...annotation, description: JSON.stringify({ ...sample, extra: "private-value" }) }],
         [{ ...annotation, description: JSON.stringify(samples[(position + 1) % samples.length]) }]]) {
-        const projected = readNativeUiFailure(value, index);
+        const projected = readNativeUiFailure(value, sample.case);
         expect(projected).toEqual(unavailableNativeUi(sample.case));
         expect(nativeUiFailureSchema.safeParse(projected).success).toBe(true);
         expect(JSON.stringify(projected)).not.toContain("private-value");
@@ -266,7 +277,15 @@ describe("DC-SW8 modular acceptance report membership", () => {
     for (const [position, sample] of samples.entries()) {
       expect(projected.cases?.[indices[position]!]?.nativeUiFailure).toEqual(sample);
     }
-    expect(projected.cases?.[0]).not.toHaveProperty("nativeUiFailure");
+    expect(projected.cases?.filter((item) => "nativeUiFailure" in item)).toHaveLength(samples.length);
+    expect(projected.cases?.[modularIndex("M3b")]).not.toHaveProperty("nativeUiFailure");
+    const m9 = fixture.suites[0]!.suites[0]!.specs[modularIndex("M9")]!.tests[0]!;
+    m9.results[0]!.annotations = [{ type: "native-ui-failure", description: JSON.stringify(samples[0]) }];
+    let wrongCase: unknown;
+    try { validateSwimBrowserReport(JSON.stringify(fixture), paths, webRoot, MODULAR_BROWSER_CASES); }
+    catch (error) { wrongCase = error; }
+    expect(projectBrowserFailure(wrongCase).cases?.[modularIndex("M9")]?.nativeUiFailure)
+      .toEqual(unavailableNativeUi("m9"));
     for (const index of indices) {
       const test = fixture.suites[0]!.suites[0]!.specs[index]!.tests[0]!;
       test.status = "expected"; test.results[0]!.status = "passed";
@@ -451,15 +470,14 @@ describe("DC-SW8 modular acceptance report membership", () => {
     await observer.recordFailure();
     const count = (value: number) => !value ? "none" : value === 1 ? "one" : "multiple";
     const caseId = counts.caseId === "m9" ? "m9" : "m11";
-    const caseIndex = caseId === "m9" ? 8 : 10;
     const expected = { case: caseId, control: counts.week ? "schedule" : "schedule-absent",
       request: "not-observed", record: "retained", calendar: {
         day: count(counts.days), weekLink: count(counts.weekLinks), dayLink: count(counts.dayLinks),
       } };
     const annotation = { type: "native-ui-failure", description: annotations.at(-1)! };
-    expect(readNativeUiFailure([annotation], caseIndex)).toEqual(expected);
+    expect(readNativeUiFailure([annotation], caseId)).toEqual(expected);
     for (const calendar of [{ ...expected.calendar, day: "private-id" }, { ...expected.calendar, date: "2026-09-24" }]) {
-      expect(readNativeUiFailure([{ ...annotation, description: JSON.stringify({ ...expected, calendar }) }], caseIndex))
+      expect(readNativeUiFailure([{ ...annotation, description: JSON.stringify({ ...expected, calendar }) }], caseId))
         .toEqual(unavailableNativeUi(caseId));
     }
     expect(annotations.join("")).not.toMatch(/private-id|2026-09-24/);

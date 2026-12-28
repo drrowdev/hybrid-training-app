@@ -33,7 +33,7 @@ export type HeadCoachEvidence = {
   absences: ReturnType<typeof unavailableFromIntake>;
   allowsDoubles: boolean | null;
   limitations: string[];
-  history: { date: string; sport: string; minutes: number | null; refs?: string[]; time?: string; metres?: number; effort?: number; sets?: { exercise: string; reps: number; kg?: number }[] }[];
+  history: Evidence["history"];
   bookings: { date: string; sport: string; title: string; minutes: number | null }[];
   maxes: { exercise: string; kg: number; loadable?: true }[];
 };
@@ -212,9 +212,11 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
     const { day, modality, activity, session } = source;
     if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
     // A lift the watch filed under another sport still has its logged sets.
-    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" })?.exercises ?? [] : []).flatMap((exercise) =>
-      exercise.sets.flatMap((set) => set.reps === undefined ? [] : Array.from({ length: set.n ?? 1 }, () => ({
-        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug), reps: set.reps!, ...(set.kg !== undefined ? { kg: set.kg } : {}),
+    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" }, true)?.exercises ?? [] : []).flatMap(exercise =>
+      exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => ({
+        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug),
+        ...(reps !== undefined && { reps }), ...(kg !== undefined && { kg }), ...(seconds !== undefined && { seconds }),
+        ...(metres !== undefined && { metres }), ...(rpe !== undefined && { rpe }),
       }))));
     const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
