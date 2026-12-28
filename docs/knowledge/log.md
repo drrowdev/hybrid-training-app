@@ -7864,3 +7864,10 @@ proposals take precedence over automatic reviews. Elapsed, unmatched
 work remains unconfirmed. The brief omits withdrawn replies copied into
 decision reasons and does not restore older answers through recent chat.
 The original decisions remain in the journal.
+
+## [2026-12-28] fix | Compare the lift, not just the sport
+
+ADR 0126. Two opposite changes in working weight produced the same
+brief after unrelated strength and HYROX sessions filled recent history.
+The Coach now retains the last two sessions for each loadable lift.
+Today shows the earlier dated sets on request, separate from the target.

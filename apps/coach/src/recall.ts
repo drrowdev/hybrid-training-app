@@ -1,4 +1,5 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { loadableMaxes } from "./strength";
 import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, sports, weekOf, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
@@ -94,10 +95,24 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
 }
 
 const recentSessions = 14;
-const comparisonsPerSport = 2;
+const comparisonSessions = 2;
 const pastSeasonWeeks = 52;
 
 type TrainingEntry = Evidence["history"][number];
+
+function liftSessions(history: TrainingEntry[], exercise: string) {
+  return history.filter(s => s.sets?.some(set => set.exercise === exercise));
+}
+
+export function previousSets(athlete: Evidence, date: string, exercise: string) {
+  if (!loadableMaxes(athlete.maxes).some(max => max.exercise === exercise)) return;
+  const entries = liftSessions(athlete.history, exercise).filter(s => s.date <= athlete.asOf && s.date < date);
+  const latest = entries.reduce((day, s) => s.date > day ? s.date : day, "");
+  if (!latest) return;
+  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(s =>
+    s.sets?.filter(set => set.exercise === exercise) ?? []) };
+}
+
 function summary({ date, sport, minutes, metres, effort }: TrainingEntry) {
   return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }) };
 }
@@ -150,8 +165,12 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     const active = entries.filter(s => s.date >= since);
     const latestSets = entries.findLast(s => s.sets?.length);
     if (latestSets) selected.add(latestSets);
-    for (const s of active.slice(-comparisonsPerSport)) selected.add(s);
-    for (const s of active.filter(s => s.sets?.length).slice(-comparisonsPerSport)) selected.add(s);
+    for (const s of active.slice(-comparisonSessions)) selected.add(s);
+    for (const s of active.filter(s => s.sets?.length).slice(-comparisonSessions)) selected.add(s);
+  }
+  // A recent strength session may not include the lift under consideration.
+  for (const { exercise } of loadableMaxes(athlete.maxes)) {
+    for (const s of liftSessions(history, exercise).slice(-comparisonSessions)) selected.add(s);
   }
   const last = history.filter(s => selected.has(s));
   const earlier = related(history.filter(s => !selected.has(s)), question,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { consult } from "./head-coach";
+import { consult, context } from "./head-coach";
+import { previousSets } from "./recall";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { decide, journal, planningState, recordResult, respond, sessionDate, type Evidence, type Journal } from "./training";
 
@@ -44,6 +45,37 @@ const following = async (state: Journal, recovery = false) =>
   reload(decide(await propose(state, "next", reply(["Back squat"], recovery, "strength", true)), true));
 
 describe("main lift loading", () => {
+  it("keeps two exposures of the named lift across sports even when more recent workouts contain other lifts", () => {
+    const training = (kg: number): Evidence => ({ ...athlete, history: [
+      { date: "2027-01-03", sport: "strength", minutes: 40, sets: [{ exercise: "Back squat", reps: 5, kg: 90 }] },
+      { date: "2027-01-07", sport: "hyrox", minutes: 50, sets: [{ exercise: "Back squat", reps: 5, kg, rpe: 8 }] },
+      ...Array.from({ length: 18 }, (_, i) => ({
+        date: `2027-01-${10 + i}`, sport: i % 2 ? "strength" : "hyrox", minutes: 30,
+        sets: [{ exercise: "Front squat", reps: 5, kg: 60 }],
+      })),
+    ] });
+    const brief = (kg: number) => context(training(kg), walkthrough(), "Plan next week");
+    const up = brief(100), down = brief(80);
+    expect(up.recent).toEqual(down.recent);
+    for (const data of [up, down]) {
+      const sets = data.last.flatMap(s => s.sets?.filter(set => set.exercise === "Back squat") ?? []);
+      expect(sets.map(s => s.kg)).toEqual([90, data === up ? 100 : 80]);
+    }
+  });
+
+  it("shows only the previous day's measured sets for the exact lift, never today's or a future result", () => {
+    const sets = [{ exercise: "Back squat", reps: 4, kg: 95, rpe: 7 }, { exercise: "Back squat", reps: 3 }];
+    const read: Evidence = { ...athlete, history: [
+      { date: "2027-02-06", sport: "strength", minutes: 40, sets: [...sets, { exercise: "Front squat", kg: 55 }] },
+      { date: "2027-02-07", sport: "strength", minutes: 30, sets: [{ exercise: "Back squat", reps: 5, kg: 100 }] },
+      { date: "2027-02-08", sport: "strength", minutes: 10, sets: [{ exercise: "Back squat", reps: 2, kg: 120 }] },
+    ] };
+    expect(previousSets(read, "2027-02-07", "Back squat")).toEqual({ date: "2027-02-06", sets });
+    expect(previousSets(read, "2027-02-09", "Back squat")?.date).toBe("2027-02-07");
+    expect(previousSets(read, "2027-02-06", "Back squat")).toBeUndefined();
+    expect(previousSets({ ...read, maxes: [...read.maxes, ...read.maxes] }, "2027-02-09", "Back squat")).toBeUndefined();
+  });
+
   it("turns a named lift into sets, reps and weight from the saved max, lighter in a recovery week", async () => {
     expect(squat(await first())).toEqual({
       exercise: "Back squat", setsMin: 3, setsMax: 5, repsMin: 5, repsMax: 5, percent: 75, kg: 107.5, maxKg: 142.5,

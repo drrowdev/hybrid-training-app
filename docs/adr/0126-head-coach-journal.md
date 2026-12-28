@@ -127,3 +127,10 @@ Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier
 answers to that question stay out of recent chat as well as answer recall.
+
+For each eligible main lift the brief also keeps the last two sessions
+that contain that exact exercise, across sports. A session already in
+the detailed history appears there only once. Before an unmatched lift,
+Today can show the sets from its most recent earlier training date.
+These are dated measurements, not substitutes for a missing load or
+proof that the athlete can progress.
