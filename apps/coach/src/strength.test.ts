@@ -112,6 +112,38 @@ describe("main lift loading", () => {
     expect(await percent([set, set, set])).toBe(80);
   });
 
+  it("DC-K4: after a gap, offers the previous, earned and lighter doses without silently advancing", async () => {
+    const trained = await first();
+    const session = trained.accepted!.sessions[0]!;
+    trained.links = [{ sessionId: session.id!, refs: ["record"] }];
+    const output = reply(["Back squat"], false, "strength", true);
+    const later = { ...athlete, live: true as const, asOf: "2027-03-01", history: [{
+      date: sessionDate(trained.week, session.day), sport: "strength", minutes: 40, refs: ["record"], sets: asPrescribed(trained),
+    }] };
+    const input = { athlete: later, state: trained, action: "next" as const, question: "Resume" };
+    await expect(consult(input, async () => output)).rejects.toThrow();
+    const { recoveryWeek: _, ...base } = output.proposal;
+    for (const [returnToLifting, target] of [["repeat", 107.5], ["continue", 115], ["lighter", 92.5]] as const) {
+      const answer = await consult(input, async (_, raw) => {
+        const brief = JSON.parse(raw);
+        expect(brief.strengthChoices).toMatchObject({
+          lastPlannedWeek: trained.week,
+          repeat: [{ exercise: "Back squat", kg: 107.5 }],
+          continue: [{ exercise: "Back squat", kg: 115 }],
+          lighter: [{ exercise: "Back squat", kg: 92.5 }],
+        });
+        return { message: "Review after the break", proposal: { ...base, returnToLifting } };
+      });
+      const draft = reload(respond(later, trained, input.question, answer, "next"));
+      expect(squat(draft).kg).toBe(target);
+      expect(draft.accepted).toEqual(trained.accepted);
+      expect(squat(decide(draft, true, later)).kg).toBe(target);
+    }
+    const continuous = { ...later, asOf: "2027-02-15" };
+    const next = await consult({ ...input, athlete: continuous }, async () => output);
+    expect(next.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(115);
+  });
+
   it("needs each prescribed session's own sets before the wave moves on", async () => {
     const output = reply(["Back squat"]);
     const properties: Record<string, unknown[]> = output.proposal.week;

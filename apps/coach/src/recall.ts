@@ -25,8 +25,18 @@ export function conversation(state: Journal, question: string) {
     return hidden ? [] : [{ m, i }];
   });
   const recent = messages.slice(-12).map(({ m }) => m);
-  const older = messages.slice(0, -12).flatMap(({ m, i }) => m.role === "athlete" && m.action === "discuss" &&
-    !state.reminders.includes(m.text) && keys[i] === m.text ? [m] : []);
+  const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
+    !state.reminders.includes(m.text) && keys[i] === m.text);
+  const older = earlier.flatMap(({ m }) => m.action === "discuss" ? [m] : []);
+  const since = addDaysISO(state.week, -historyWeeks * 7);
+  // A planning request can explain a result. Do not recover it from ambiguous or discarded advice.
+  const planningNotes = earlier.flatMap(({ m, i }) => {
+    if (!m.week || m.week < since || !m.action || m.action === "discuss") return [];
+    const reply = state.messages[i + 1];
+    if (reply?.role !== "coach" || reply.withdrawn) return [];
+    const matches = state.decisions.filter(d => d.week === m.week && d.reason === reply.text);
+    return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
+  }).slice(-historyWeeks);
   const decisions = state.decisions.filter(d => d.outcome !== "superseded");
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
   const answers = recalledAnswers(state, keys);
@@ -35,6 +45,7 @@ export function conversation(state: Journal, question: string) {
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
   return {
     conversation: recent,
+    planningNotes,
     recentAnswers,
     historicalAnswers: related(olderAnswers, question, a => `${a.week} ${a.text} ${a.answer}`, 3),
     historicalStatements: related(older, question, m => `${m.week} ${m.text}`, 3),
@@ -150,7 +161,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, metres: s.metres,
         ...(s.feedback && { feedback: s.feedback }),
-        ...(w !== previous && s.lifts && { prescribedLifts: s.lifts }),
+        ...(w !== previous && { purpose: s.purpose, steps: s.steps, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),
       })),
       unreported: unreportedSessions.length, unreportedSessions,

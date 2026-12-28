@@ -276,6 +276,17 @@ describe("head coach live record", () => {
     expect(goals.flatMap(g => g.date ?? [])).toEqual(["2027-02-01"]);
   });
 
+  it("distinguishes a max update from a test date and omits future or unrecognised provenance", async () => {
+    const rows = record();
+    Object.assign(rows.training_maxes![0]!, { source: "scheduled_progression", updated_at: "2027-01-08T23:00:00Z" });
+    Object.assign(rows.training_maxes![1]!, { source: "PRIVATE", updated_at: "2027-01-20T10:00:00Z" });
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    expect(athlete.maxes.find(m => m.exercise === "Back squat")).toMatchObject({
+      source: "scheduled_progression", updatedOn: "2027-01-09",
+    });
+    expect(athlete.maxes.find(m => m.exercise === "Press")).toEqual({ exercise: "Press", kg: 80 });
+  });
+
   it("uses the latest effective swim facts, keeping continuous distance separate from workout distance", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;

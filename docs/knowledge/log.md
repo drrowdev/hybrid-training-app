@@ -7828,3 +7828,12 @@ ADR 0126, DC-K4. Saving a follow-up keeps the question, week and reply
 together. Forgetting it in chat or removing it in My record excludes that
 answer from future advice without withdrawing an identical reply about
 another subject. The original exchange remains in the journal for review.
+
+## [2026-12-28] fix | Compare results with intent and revisit loads after a break
+
+ADR 0126, DC-K4. Equal durations and effort ratings did not distinguish
+earlier easy swims from interval sessions. The brief now preserves those
+targets and recent feedback from accepted adjustments. A break between
+prescribed lifting weeks requires an explicit choice of load instead of
+advancing on an old completion alone. The Coach may ask about intervening
+training without proposing a week or discarding one-off availability.

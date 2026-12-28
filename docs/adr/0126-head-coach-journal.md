@@ -85,3 +85,20 @@ lists the stated session limits and absences, and the maxes `loadableMaxes`
 returns, so it shows exactly the maxes that can be loaded. It reads only the
 evidence already in the record and edits nothing; the live view links to the
 training maxes settings.
+
+## Reviewing a return to training
+
+Older outcomes in the four-week review keep their prescribed purpose and
+steps. The last twelve planning notes within the training history window
+are historical context, not instructions. Only unambiguous requests tied
+to accepted decisions qualify; withdrawn replies stay out.
+
+When the last loading week was completed but the next prescription is
+not for the following week, its completion alone no longer selects the
+next dose. The Coach sees the calculated loads and must choose whether
+to continue the wave, repeat the previous week or propose a lighter week.
+A gap between prescriptions is not proof of inactivity. A max's source
+and local record update date, when known, are not proof of a recent test.
+For a new week the Coach can ask for missing information before proposing
+any workouts. A question can carry that week's availability until the
+athlete answers. It does not change the approved week or regular days.

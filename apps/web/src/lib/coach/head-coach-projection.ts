@@ -1,5 +1,5 @@
 import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, type SwimWorkout } from "@hta/domain";
-import type { Evidence } from "../../../../coach/src/training";
+import { maxSource, type Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { swimProfileOfRow } from "../settings/swim-profile";
 import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
@@ -35,7 +35,7 @@ export type HeadCoachEvidence = {
   limitations: string[];
   history: Evidence["history"];
   bookings: Evidence["bookings"];
-  maxes: { exercise: string; kg: number; loadable?: true }[];
+  maxes: Evidence["maxes"];
 };
 
 /** The message is a fixed code and never holds any of the athlete's data. */
@@ -260,7 +260,8 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
 /** The evidence of one athlete's records, from a capture or a live read. `tables.profiles` holds their one profile. */
 export function projectEvidence(capturedAt: string, intake: Row, tables: EvidenceTables, reference?: (key: string) => string): HeadCoachEvidence {
   const profile = tables.profiles![0]!;
-  const asOf = localDate(capturedAt, profileTimeZone({ profile }));
+  const timeZone = profileTimeZone({ profile });
+  const asOf = localDate(capturedAt, timeZone);
   const availability = isRow(intake.availability) && intake.availability.provenance === "reported";
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   const movements = new Map(tables.movements!.map((row) => [row.id, text(row.display_name) || text(row.slug)]));
@@ -282,8 +283,12 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
     bookings: bookingsOf(intake, raw, tables, asOf, !!reference),
     maxes: tables.training_maxes!.flatMap((row) => {
       const kg = positive(row.one_rm_kg);
+      const source = maxSource.safeParse(row.source);
+      const updated = text(row.updated_at);
       return kg === null ? [] : [{
         exercise: scrub(movements.get(row.movement_id)!), kg,
+        ...(source.success && { source: source.data }),
+        ...(Date.parse(updated) <= Date.parse(capturedAt) && { updatedOn: localDate(updated, timeZone) }),
         ...(loadable.has(row.movement_id) && kg <= 1000 && { loadable: true as const }),
       }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),

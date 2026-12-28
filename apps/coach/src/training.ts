@@ -18,6 +18,7 @@ const history = z.object({
   effort: z.number().optional(), sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
+export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
 export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
@@ -36,7 +37,10 @@ export const evidence = z.strictObject({
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
   bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional() })),
-  maxes: z.array(z.object({ exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional() })),
+  maxes: z.array(z.object({
+    exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional(),
+    source: maxSource.optional(), updatedOn: date.optional(),
+  })),
   history: z.array(history),
 });
 export type Evidence = z.infer<typeof evidence>;
@@ -109,7 +113,7 @@ export const journal = z.strictObject({
   messages: z.array(message),
   archive: z.array(closedWeek).default([]),
   decisions: z.array(decision).default([]),
-  question: question.optional(),
+  question: question.extend({ available: availability.optional() }).optional(),
   answers: z.array(question.extend({ answer: text })).default([]),
   reviewDue: z.boolean().optional(),
   links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1) })).default([]),
@@ -252,10 +256,12 @@ export function missingGoalDate(athlete: Evidence, week: string, phases: Plan["p
  * lifts done, so missed, partial and lighter weeks leave it next. A session's sets come from its
  * logged result or its confirmed workout, never both added together.
  */
-export function liftWeek(athlete: Evidence, state: Journal) {
-  if (state.accepted?.loading) return state.accepted.loading.week;
+export function liftProgress(athlete: Evidence, state: Journal): {
+  week: number; lastPlannedWeek?: string; repeatWeek?: number;
+} {
+  if (state.accepted?.loading) return { week: state.accepted.loading.week, lastPlannedWeek: state.week };
   const last = state.archive.findLast(w => w.plan.loading);
-  if (!last?.plan.loading) return 1;
+  if (!last?.plan.loading) return { week: 1 };
   const { week } = last.plan.loading;
   const { percent } = submaximalWeek(week, false);
   const exposures = last.plan.sessions.flatMap(item => {
@@ -269,7 +275,11 @@ export function liftWeek(athlete: Evidence, state: Journal) {
     const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(last.week, o.item.day) === linked.date);
     return [logged, copy ? undefined : linked].some(r => r && lifts.every(l => liftDone(l, r.sets ?? [])));
   });
-  return trained ? week % 6 + 1 : week;
+  return {
+    week: trained ? week % 6 + 1 : week, lastPlannedWeek: last.week,
+    // A gap in prescriptions says nothing about whether the athlete trained independently.
+    ...(trained && addDaysISO(last.week, 7) < state.week && { repeatWeek: week }),
+  };
 }
 
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
@@ -313,7 +323,11 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (seen.has(key)) throw Error("The draft repeats a workout.");
     seen.add(key);
   }
-  const position = { week: liftWeek(athlete, state), recovery: candidate.loading?.recovery ?? false };
+  const progress = liftProgress(athlete, state);
+  const position = {
+    week: progress.repeatWeek && candidate.loading?.week === progress.repeatWeek ? progress.repeatWeek : progress.week,
+    recovery: candidate.loading?.recovery ?? false,
+  };
   // Loads always come from the saved maxes, never from the reply or an imported file.
   const added = candidate.sessions.map(s => {
     if (!s.lifts) return s;
@@ -341,17 +355,19 @@ export function isNextDraft(state: Journal, athlete?: Evidence) {
 }
 
 /** Preview a new week without replacing the approved one. Commit this same transition only on acceptance. */
-export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence): Journal {
+export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence, mode?: ReviewMode): Journal {
   if (action === "discuss") return state;
   const revise = action === "adjust";
   const target = action === "next" || (revise && isNextDraft(state, athlete)) ||
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
-  const chosen = available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
+  const week = target ? nextWeek(state, athlete) : state.week;
+  const askedDays = mode === "answer" && state.question?.week === week ? state.question.available : undefined;
+  const chosen = askedDays ?? available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
   if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
   if (!state.accepted) throw Error("Accept a plan before starting another week.");
   return {
-    ...state, week: nextWeek(state, athlete), available: chosen, regularDays,
+    ...state, week, available: chosen, regularDays,
     archive: [...state.archive, { week: state.week, plan: state.accepted, results: state.results }],
     accepted: null, results: [], pending: revise ? state.pending : null,
   };
@@ -386,18 +402,20 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
   if (mode === "automatic" && !state.reviewDue) throw Error("This workout has already been reviewed.");
-  const target = planningState(state, action, available, athlete);
+  const target = planningState(state, action, available, athlete, mode);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
     next.pending = checkProposal(athlete, target, response.proposal);
     next.draft = { week: target.week, available: target.available, reason: response.message };
   }
   if (mode === "answer" && state.question) {
-    next.answers = [...state.answers, { ...state.question, answer: text.parse(question) }];
+    const { text: prompt, week, action: asked } = state.question;
+    next.answers = [...state.answers, { text: prompt, week, action: asked, answer: text.parse(question) }];
     delete next.question;
   }
   if (response.followUp && !next.question) {
-    next.question = { text: response.followUp, week: target.week, action };
+    next.question = { text: response.followUp, week: target.week, action,
+      ...(!response.proposal && target.week !== state.week && { available: target.available }) };
   }
   if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];

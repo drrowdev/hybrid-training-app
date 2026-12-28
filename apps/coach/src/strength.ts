@@ -35,8 +35,9 @@ export function liftDone(item: Lift, sets: { exercise: string; reps?: number | u
 
 export function prescribeLifts(maxes: Max[], names: string[], { week, recovery }: Loading): Lift[] {
   const { percent, ...dose } = submaximalWeek(week, recovery);
+  const available = loadableMaxes(maxes);
   return [...new Set(names)].map(name => {
-    const max = loadableMaxes(maxes).find(m => m.exercise === name);
+    const max = available.find(m => m.exercise === name);
     const kg = max && resolveTargetLoadKg({ percentTm: percent }, {
       tmKg: max.kg, isSystemLoad: false, bodyweightKg: null, roundKg: plate,
     });

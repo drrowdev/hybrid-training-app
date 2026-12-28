@@ -57,7 +57,7 @@ export async function readHeadCoachRecord(
     readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe")
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
     all("garmin_activities", "garmin_activity_id, started_at, sport, duration_s, distance_m, directWorkoutRpe:summary->directWorkoutRpe", ["started_at", "garmin_activity_id"]),
-    all("training_maxes", "movement_id, one_rm_kg", ["id"]),
+    all("training_maxes", "movement_id, one_rm_kg, source, updated_at", ["id"]),
     all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at", ["id"]),
     all("priority_events", "name, event_date, modality, completed", ["id"]),
     all("swim_plans", "id, status, started_on, ends_on", ["id"]),
