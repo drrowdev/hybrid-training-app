@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, missingGoalDate, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reply, respond,
+  linkedWorkout, matchChoices, missingGoalDate, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
   reviewAction, sessionDate, total, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { prescribedMinutes, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -150,7 +150,7 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
       {athlete.limits.map((l, i) => <p key={`limit-${i}`}>{limitText(l)}</p>)}
       {athlete.absences.map((a, i) => <p key={`absence-${i}`}>Unavailable: {absenceText(a)}</p>)}
     </details>}
-    {(maxes.length > 0 || athlete.live) && <details><summary>Barbell 1RMs</summary>
+    {(maxes.length > 0 || athlete.live) && <details><summary>Main lift 1RMs</summary>
       {maxes.length > 0 ? <ul className="lifts">{maxes.map(m => <li key={m.exercise}><b>{m.exercise}</b><span>{m.kg} kg</span></li>)}</ul>
         : <p>No usable saved 1RM</p>}
       {athlete.live && <a href="/app/settings/training-maxes">Edit training maxes</a>}
@@ -169,7 +169,7 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
         bookings: athlete.bookings.map((entry, n) => n === i ? { ...entry, minutes: Number(e.target.value) || null } : entry) })} /></label>)}
     <h3>Usual training days</h3>
     <Availability available={available} change={setAvailable} />
-    <label>Remember for future plans<textarea rows={3} value={reminders} onChange={e => setReminders(e.target.value)} /></label>
+    <label>Remember for future plans<textarea rows={reminders.includes("\n") ? 5 : 3} value={reminders} onChange={e => setReminders(e.target.value)} /></label>
     <button className="primary" disabled={!available.length} onClick={() => {
       if (!evidence.safeParse(athlete).success) return setError("Enter whole minutes greater than zero.");
       if (athlete.weeklyLimit && athlete.external.some(p => !delegated.includes(p.sport) && !p.minutes))
@@ -217,6 +217,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [local, setData] = useState<Saved>(initial.record);
   const data: Saved = live ? { athlete: live.athlete, state: live.state, sample: false } : local;
   const { state, athlete, sample } = data;
+  const memory = reminderLines(state);
   const [page, setPage] = useState<Page>("Today");
   const [day, setDay] = useState<Session["day"]>(() => days.find(d => sessionDate(state.week, d) === live?.athlete.asOf) ?? "Mon");
   const [profile, setProfile] = useState(false);
@@ -468,9 +469,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {m.week && <span>Week of {stamp(m.week)}</span>}
               <button disabled={busy} onClick={() => {
                 if (draft && !confirm("Discard the proposal and update what Coach remembers?")) return;
-                const keep = !state.reminders.includes(m.text);
+                const keep = !state.reminders.includes(memory[i]!);
                 void change({ kind: "remember", index: i, keep }, { ...data, state: rememberMessage(state, i, keep) });
-              }}>{state.reminders.includes(m.text) ? "Forget" : "Remember"}</button>
+              }}>{state.reminders.includes(memory[i]!) ? "Forget" : "Remember"}</button>
             </div>}
           </div>)}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}

@@ -410,6 +410,34 @@ describe("durable recall", () => {
     });
   });
 
+  it("keeps the question with a saved reply and forgets only that answer, even when two replies were identical", () => {
+    const pool = "Will you have pool access?", commute = "Can you cycle to work?";
+    const reply = (state: Journal, followUp: string) => {
+      const asked = respond(example, state, "Check", { message: "One detail", followUp, proposal: null });
+      return respond(example, asked, "Yes", { message: "Understood", proposal: null }, "discuss", undefined, "answer");
+    };
+    const state = reply(reply(walkthrough(), pool), commute);
+    const first = state.messages.findIndex(m => m.text === "Yes");
+    const second = state.messages.findLastIndex(m => m.text === "Yes");
+    const legacy = changePreferences({ ...state, reminders: ["Yes"] }, {
+      available: state.available, delegated: [], reminders: [],
+    });
+    expect(context(example, legacy).recentAnswers).toEqual([]);
+    const saved = reload(rememberMessage(rememberMessage(state, first, true), second, true));
+    const [poolLine, commuteLine] = context(example, saved).standingInstructions;
+    expect(poolLine).toContain(pool);
+    expect(commuteLine).toContain(commute);
+    const edited = changePreferences(saved, { available: state.available, delegated: [], reminders: [commuteLine!] });
+    for (const next of [edited, rememberMessage(saved, first, false)]) {
+      const data = context(example, reload(next), "pool access");
+      expect(data.recentAnswers).toMatchObject([{ text: commute, answer: "Yes" }]);
+      expect(data.standingInstructions).toEqual([commuteLine]);
+      expect(JSON.stringify(data)).not.toContain(pool);
+      expect(data.conversation.filter(m => m.text === "Yes")).toHaveLength(1);
+      expect(rememberMessage(next, first, true).reminders).toContain(poolLine);
+    }
+  });
+
   it("recalls an older planning answer together with its question after unrelated follow-ups", () => {
     const prompt = "How long can you use the velodrome on Fridays?";
     let state = walkthrough();

@@ -7821,3 +7821,10 @@ brief once frequent activities displaced older sets. The four approved
 weeks in the comparison now retain linked measurements missing from the
 detail window, reasons for skipped sessions, and which sessions remain
 unreported. This distinguishes the evidence, not the quality of the advice.
+
+## [2026-12-28] fix | Remember the question a short answer belongs to
+
+ADR 0126, DC-K4. Saving a follow-up keeps the question, week and reply
+together. Forgetting it in chat or removing it in My record excludes that
+answer from future advice without withdrawing an identical reply about
+another subject. The original exchange remains in the journal for review.

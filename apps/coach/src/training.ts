@@ -427,14 +427,34 @@ export function recordResult(state: Journal, entry: Result): Journal {
   return { ...closeDraft(state, "superseded"), results: [...state.results, actual], reviewDue: true };
 }
 
-function withdraw(state: Journal, lines: string[]) {
-  // Removing a correction must not make its superseded answer current again.
+const answerLine = (week: string, prompt: string, reply: string) =>
+  `${week} · ${prompt} — ${reply}`.replace(/[\r\n]+/g, " ");
+
+/** respond records the original question immediately before its answer, even when the reply comes later. */
+export function reminderLines(state: Journal) {
+  const answers = new Set(state.answers.map(a => answerLine(a.week, a.text, a.answer)));
+  return state.messages.map((item, i) => {
+    const prompt = state.messages[i - 1];
+    if (item.role !== "athlete" || prompt?.role !== "coach" || !prompt.week) return item.text;
+    const line = answerLine(prompt.week, prompt.text, item.text);
+    return answers.has(line) ? line : item.text;
+  });
+}
+
+function withdraw(state: Journal, lines: string[], keys = reminderLines(state)) {
+  if (!lines.length) return {};
+  // Older journals pinned just the reply text. Retiring such a line must still remove it from recall.
+  const legacy = lines.filter(line => !keys.includes(line));
+  return { messages: state.messages.map((m, i) => m.role === "athlete" && (lines.includes(keys[i]!) || legacy.includes(m.text))
+    ? { ...m, withdrawn: true } : m) };
+}
+
+/** The journal keeps the exchange for display. A withdrawn correction must not revive a superseded answer. */
+export function recalledAnswers(state: Journal, keys: string[]) {
+  const hidden = new Set(state.messages.flatMap((m, i) => m.role === "athlete" && m.withdrawn ? [keys[i]] : []));
   const retired = new Map<string, number>();
-  state.answers.forEach((a, i) => { if (lines.includes(a.answer)) retired.set(a.text, i); });
-  return {
-    answers: state.answers.filter((a, i) => i > (retired.get(a.text) ?? -1)),
-    messages: state.messages.map(m => m.role === "athlete" && lines.includes(m.text) ? { ...m, withdrawn: true } : m),
-  };
+  state.answers.forEach((a, i) => { if (hidden.has(answerLine(a.week, a.text, a.answer))) retired.set(a.text, i); });
+  return state.answers.filter((a, i) => i > (retired.get(a.text) ?? -1));
 }
 
 export function changePreferences(state: Journal, updates: Pick<Journal, "available" | "reminders" | "delegated">): Journal {
@@ -449,9 +469,11 @@ export function changePreferences(state: Journal, updates: Pick<Journal, "availa
 export function rememberMessage(state: Journal, index: number, keep: boolean): Journal {
   const item = state.messages[index];
   if (!item || item.role !== "athlete") throw Error("Choose a message you wrote.");
-  const reminders = state.reminders.filter(line => line !== item.text);
+  const keys = reminderLines(state);
+  const line = keys[index]!;
+  const reminders = state.reminders.filter(r => r !== line && (r !== item.text || keys.includes(r)));
   const next = closeDraft(state, "superseded");
-  if (!keep) return { ...next, reminders, ...withdraw(state, [item.text]) };
-  return { ...next, reminders: [...reminders, item.text],
-    messages: state.messages.map(m => m.role === "athlete" && m.text === item.text ? { ...m, withdrawn: false } : m) };
+  if (!keep) return { ...next, reminders, ...withdraw(state, [line], keys) };
+  return { ...next, reminders: [...reminders, line],
+    messages: state.messages.map((m, i) => m.role === "athlete" && keys[i] === line ? { ...m, withdrawn: false } : m) };
 }
