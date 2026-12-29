@@ -65,7 +65,7 @@ async function readSplits(own: SupabaseClient, userId: string) {
 
 /**
  * The athlete's training evidence, read live with their own client. It reads only, and only what the evidence is made from: no wellness,
- * no heart rate, nothing from Strava and no plan the coach wrote, beyond which workout it was and how long a booked swim takes.
+ * no heart rate, nothing from Strava and no prior prescriptions beyond the workout link and a booked swim's time and planned demand.
  * `intake` is the coach intake the caller read with the athlete's consent. `identity` holds their names, for scrubbing what leaves.
  */
 export async function readHeadCoachRecord(

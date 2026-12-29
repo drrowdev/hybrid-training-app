@@ -8072,3 +8072,9 @@ before applying the report. Its times do not add a second workout.
 ADR 0126. Identical duration and distance can hide repeated work.
 Use the existing split criteria and carry measured work totals into
 the weekly evidence and matched review without classifying effort.
+
+## [2026-12-29] fix | Distinguish the demand of booked swims
+
+ADR 0126. Equally long bookings can prescribe very different work.
+Carry main-set distance by planned effort without changing the time
+reservation or adding a result.

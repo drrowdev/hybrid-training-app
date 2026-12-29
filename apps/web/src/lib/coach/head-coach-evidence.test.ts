@@ -553,6 +553,37 @@ describe("head coach live record", () => {
     expect(before).not.toContain("550 m");
   });
 
+  it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {
+    const rows = record();
+    const swim = rows.swim_workouts![0]!;
+    const definition = swim.definition as Row;
+    const issued = definition.issued as Row;
+    const readSwim = async (effort: string) => {
+      const item = { repeats: 2, lengths: 5, stroke: "freestyle", equipment: [], effort, drill: "PRIVATE" };
+      issued.sections = [
+        { kind: "warmup", label: "PRIVATE", rounds: 1, items: [{ ...item, effort: "brisk", lengths: 10 }] },
+        { kind: "main", label: "PRIVATE", rounds: 2, items: [item, { ...item, effort: "easy", lengths: 10 }] },
+      ];
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const brief = context(athlete, start(athlete));
+      expect(brief.remainingMinutes).toBe(430);
+      expect(brief.recent.flatMap(w => w.sessions).filter(s => s.sport === "swim")).toHaveLength(1);
+      expect(JSON.stringify(brief.fixedBookings)).not.toMatch(/PRIVATE|brisk|freestyle/);
+      return brief.fixedBookings[0];
+    };
+    const easy = await readSwim("easy");
+    const hard = await readSwim("threshold");
+    expect(hard).not.toEqual(easy);
+    expect(hard).toMatchObject({ plannedMain: [{ effort: "easy", distance: expect.stringMatching(/^1[,\s]?000 m$/) }, { effort: "threshold", distance: "500 m" }] });
+    expect(easy).toMatchObject({ plannedMain: [{ effort: "easy", distance: expect.stringMatching(/^1[,\s]?500 m$/) }] });
+    expect(await readSwim("unknown")).not.toHaveProperty("plannedMain");
+    issued.snapshot = { course: { unit: "yd", numerator: 25, denominator: 1 }, versions: { generator: "test" } };
+    issued.estimatedMs = 50 * 60_000;
+    expect((await readSwim("sprint"))?.plannedMain?.[1]).toEqual({ effort: "sprint", distance: "500 yd" });
+    issued.totalLengths = 81;
+    expect(await readSwim("sprint")).not.toHaveProperty("plannedMain");
+  });
+
   it("DC-K4: starting today's swim keeps its time and place until it is finished or skipped", async () => {
     const rows = record();
     const swim = rows.swim_workouts![0]!;
@@ -593,7 +624,11 @@ describe("head coach live record", () => {
     expect(athlete.history.map(s => s.refs)).toEqual((await read(stored).record).athlete.history.map(s => s.refs));
     expect(athlete.bookings[0]?.id).toBe(rows.swim_workouts![0]!.id);
     expect(captured.bookings[0]).not.toHaveProperty("id");
-    expect({ ...athlete, bookings: athlete.bookings.map(({ date, sport, title, minutes }) => ({ date, sport, title, minutes })), history: athlete.history.map(s => {
+    expect({ ...athlete, bookings: athlete.bookings.map(b => {
+      const row = { ...b };
+      delete row.id;
+      return row;
+    }), history: athlete.history.map(s => {
       const row = { ...s };
       delete row.refs;
       delete row.time;

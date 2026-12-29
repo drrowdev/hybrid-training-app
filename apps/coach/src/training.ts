@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
 import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
@@ -66,7 +66,10 @@ export const evidence = z.strictObject({
   limits: z.array(z.object({ modality: text, maxMinutes: z.number().positive(), days: z.array(z.enum(days)).optional(), from: date.optional(), until: date.optional() })),
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
-  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional() })),
+  bookings: z.array(z.object({
+    date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional(),
+    plannedMain: z.array(z.strictObject({ effort: z.enum(SWIM_EFFORTS), distance: text })).optional(),
+  })),
   maxes: z.array(z.object({
     exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional(),
     source: maxSource.optional(), updatedOn: date.optional(),

@@ -111,6 +111,12 @@ the plan is active. Do not count it as performed training. Drop the
 reservation when the workout is skipped or the session is completed
 or deleted. The session link stays out of the model brief.
 
+For a booked swim, group main-set distance by prescribed effort in
+the pool's own unit. This describes the work already inside the time
+reservation. It is not measured effort. Omit the breakdown when the
+lengths disagree or the main effort is unknown. Keep the original
+title, drills and set instructions out of the brief.
+
 ## Counting reserved time
 
 Use the same weekly calculation as the existing planner. For each

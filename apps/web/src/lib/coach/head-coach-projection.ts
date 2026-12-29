@@ -1,4 +1,4 @@
-import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, type SwimWorkout } from "@hta/domain";
+import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
 import { historyWeeks, maxSource, type Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { performanceSchema } from "../events/schema";
@@ -374,6 +374,19 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+function plannedMainOf(workout: SwimWorkout) {
+  const main = workout.sections.filter(section => section.kind === "main");
+  if (swimWorkoutLengths(workout) !== workout.totalLengths ||
+    main.some(section => section.items.some(item => !SWIM_EFFORTS.includes(item.effort)))) return [];
+  return SWIM_EFFORTS.flatMap(effort => {
+    const lengths = main.reduce((sum, section) => sum + swimSectionLengths({
+      ...section, items: section.items.filter(item => item.effort === effort),
+    }), 0);
+    const distance = swimDistanceLabel(lengths, workout.snapshot.course);
+    return lengths > 0 && distance.ok ? [{ effort, distance: distance.value }] : [];
+  });
+}
+
 /** Only the signed-in view links to the source. Never copy the earlier plan's title or sets. */
 function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, live: boolean): HeadCoachEvidence["bookings"] {
   const active = new Map(tables.swim_plans!.filter((plan) => plan.status === "active").map((plan) => [plan.id, text(plan.ends_on)]));
@@ -387,8 +400,10 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
     // One row at a time, so the estimate is this booking's; a workout the reader cannot read has none.
     const swim = swimPlanWeek({ ...raw, swim_workouts: [row] }, mondayOfYmd(date), asOf, intake)?.sessions[0];
     const workout = swim && (row.definition as { issued: SwimWorkout }).issued;
+    const plannedMain = workout ? plannedMainOf(workout) : [];
     return {
       date, sport: "swim",
+      ...(plannedMain.length && { plannedMain }),
       ...(live && workout && { id: text(row.id) }),
       title: workout ? `Pool swim · ${formatSwimDistance(workout.totalLengths, workout.snapshot.course)}` : "Pool swim",
       minutes: swim?.minutes ?? null,
