@@ -5,7 +5,7 @@ import { actions, answerAction, booked, canReportSkip, changedGoals, changePrefe
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, thisWeeksApproval, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions } from "./record";
+import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions, workoutSteps } from "./record";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
@@ -96,10 +96,11 @@ function Workout({ item, logged, save, discuss, busy, live, matched, date, draft
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
         data-done={logged ? logged.checked?.includes(i) : logging && done.includes(i)} />)}</div>
     <Lifts lifts={item.lifts} prior={live && !matched && !missed ? { athlete: live.athlete, date } : undefined} />
-    <ol className="steps">{item.steps.map((step, i) => <li key={i}>
+    <ol className="steps" data-timed={!logging && !!item.stepMinutes}>{workoutSteps(item).map(({ step, range }, i) => <li key={i}>
       {logging ? <label><input type="checkbox" checked={done.includes(i)} disabled={frozen}
-        onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />{step}</label>
-        : <><span>{String(i + 1).padStart(2, "0")}</span>{step}</>}
+        onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />
+        {range ? `${range} · ${step}` : step}</label>
+        : <><span>{range ?? String(i + 1).padStart(2, "0")}</span>{step}</>}
     </li>)}</ol>
     {live ? ((!matched && !missed) || discuss) && <div className="line workout-actions"
       onFocus={e => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" }); }}>
@@ -494,7 +495,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, week, s);
           const title = `${s.title} · ${actual ? observedTime(actual) : time(result?.minutes ?? s.minutes)}${actual ? " · Logged" : skipped(state, s) ? " · Skipped" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
-          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} /><ol>{s.steps.map((step, n) => <li key={n}>{step}</li>)}</ol></details>
+          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} />
+            <ol className={s.stepMinutes ? "timed-review" : undefined}>
+              {workoutSteps(s).map(({ step, range }, n) => <li key={n}>{range && <span>{range} · </span>}{step}</li>)}
+            </ol></details>
             {!draft && match(week, s)}</div>
             : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
         })}</div>

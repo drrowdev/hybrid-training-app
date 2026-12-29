@@ -389,6 +389,13 @@ or skipped session, or when limitations need review. A denied clipboard
 write exposes the same selectable text as the scheduled swim control.
 This is a manual handoff, not an upload to a watch or calendar.
 
+The planner can provide `stepMinutes` for a fully timed session.
+Each step needs one positive whole-minute duration, including any
+repeats and rests. Reject mismatched counts or totals before approval.
+Review, Today and manual transfer share the same elapsed ranges.
+Keep the timing with the prescription in later reviews. Never infer
+durations from prose or divide the session evenly when they are absent.
+
 ## Returning after a gap
 
 When the approved week is past, Today shows the current local week’s
