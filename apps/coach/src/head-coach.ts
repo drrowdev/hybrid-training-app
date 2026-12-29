@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookTime, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -93,8 +93,8 @@ const discussion = z.strictObject({ message: z.string().trim().min(1), followUp:
 function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]) {
   const dates = [...new Set(athlete.goals.flatMap(g => g.date && g.date >= state.week ? [g.date] : []))].sort();
   const phase = plan.shape.phases.element.extend({
-    outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookMinutes(value) <= athlete.weeklyLimit,
-      { message: `Keep the combined training week within the stated ${athlete.weeklyLimit} minutes.` }),
+    outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookTime(athlete, state, value).minutes <= athlete.weeklyLimit,
+      { message: `Keep the week including fixed and outside commitments within the stated ${athlete.weeklyLimit} minutes.` }),
   });
   // Supply immutable calendar coordinates instead of asking a model to reconstruct them.
   const milestone = phase.omit({ through: true }).extend({ buildUp: z.array(phase) });
@@ -190,7 +190,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
     const output = await model(`${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`, data, z.toJSONSchema(fields));
     return { ...fields.parse(output), proposal: null };
   }
-  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state.week, carry, previousGoals) : null;
+  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);

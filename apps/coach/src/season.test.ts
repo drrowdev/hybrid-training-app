@@ -369,6 +369,29 @@ describe("evidence-backed revisions", () => {
     expect(context(example, planningState(season, "next")).approvedBlock).toBeUndefined();
   });
 
+  it("DC-K4: a phase cannot spend a standing commitment on another sport or count it twice", async () => {
+    const state = { ...walkthrough(), accepted: null };
+    const athlete = { ...example, weeklyLimit: 205, fixedMinutes: { bike: 95 } };
+    const request = { state, action: "plan" as const, question: "Plan", athlete };
+    const proposal = { ...nextReply(20).proposal, milestones };
+    const plan = async () => ({ message: "Season", proposal });
+    expect((await consult(request, plan)).proposal?.phases).toHaveLength(2);
+    await expect(consult({ ...request, athlete: { ...athlete, weeklyLimit: 204 } }, plan)).rejects.toThrow();
+    const oneOff = { ...example, weeklyLimit: 205,
+      bookings: [{ date: "2027-02-10", sport: "swim", title: "Class", minutes: 40 }] };
+    expect((await consult({ ...request, athlete: oneOff }, plan)).proposal?.phases).toHaveLength(2);
+  });
+
+  it("DC-K4: revisits an outlook for outside work only while that sport is planned elsewhere", async () => {
+    const athlete = { ...example, weeklyLimit: 210, external: [{ sport: "swim", days: [], minutes: 30 }] };
+    const state = walkthrough();
+    const request = { state, athlete, action: "next" as const, question: "Review" };
+    await expect(consult(request, async () => nextReply(20))).rejects.toThrow();
+    const delegated = { ...state, delegated: ["swim"] };
+    expect((await consult({ ...request, state: delegated }, async () => nextReply(20))).proposal?.phases)
+      .toEqual(state.accepted!.phases);
+  });
+
   it("DC-K4: reconsiders an approved phase only when its example exceeds a changed standing time limit", async () => {
     const state = walkthrough();
     const request = { state, action: "next" as const, question: "Review my week", athlete: { ...example, weeklyLimit: 195 } };

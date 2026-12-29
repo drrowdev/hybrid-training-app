@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState, type ComponentType } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
+  linkedWorkout, matchChoices, observations, openTrainingFile, outlookTime, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, thisWeeksApproval, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -24,6 +24,9 @@ const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
 const time = (n: number | null, estimated = false) => n === null ? "Time unknown" : `${estimated ? "~" : ""}${n} min`;
 const observedTime = (s: Saved["athlete"]["history"][number]) => time(s.minutes, s.mayBeSetSpan);
+function reservedTime(reserved: ReturnType<typeof total>["reserved"]) {
+  return reserved.length > 0 && <p>Reserved: {reserved.map(r => `${sportName(r.sport)} ${time(r.minutes)}`).join(" · ")}</p>;
+}
 function loggedTime(review: ReturnType<typeof weekReview>) {
   if (!review.observed.length && review.sessions.length && review.sessions.every(s => s.status === "unknown")) return "Unreported";
   const logged = time(review.recordedMinutes, review.observed.some(s => s.mayBeSetSpan));
@@ -272,7 +275,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const requestNext = resuming ? "Review my training since the last plan and plan the rest of this week."
     : "Review how this week went and plan next week. What should change and why?";
   const nextLabel = resuming ? "Plan this week" : "Plan next week";
-  const conflict = current && seasonConflict(athlete, preview.week, current.phases, changedGoals(athlete, state, preview.week));
+  const conflict = current && seasonConflict(athlete, preview, current.phases, changedGoals(athlete, state, preview.week));
   const block = plan && !plan.revision && approvedBlock(athlete, preview, plan);
   const prior = upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
@@ -603,8 +606,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {page === "Training" && (plan ? <div className="spread training">
         <section><div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : resuming ? "Previous plan" : "Training"}</h2><span>{stamp(preview.week)} · {summary && time(summary.minutes, summary.estimated)}{summary?.unknown && " + untimed"}</span></div>
           {summary?.overrun && <p role="status">You logged {time(summary.logged, summary.estimated)}, above your {athlete.weeklyLimit} min weekly limit.</p>}
-          {summary && !summary.unknown && summary.reserved.length > 0 &&
-            <p>Reserved: {summary.reserved.map(r => `${sportName(r.sport)} ${time(r.minutes)}`).join(" · ")}</p>}
+          {summary && !summary.unknown && reservedTime(summary.reserved)}
           {block && <details className="review-summary">
             <summary>Block through {fullDate(block.blockThrough)}</summary>
             <p>{block.reason}</p><p>Based on weeks starting {block.weeks.map(stamp).join(", ")}</p>
@@ -646,20 +648,24 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {review.unreportedBookings.map((b, i) => <p key={i}>{stamp(b.date)} · {b.title} · Unreported</p>)}</details>;
           })}</>}
         </section>
-        <section><h2>Season</h2>{!draft && conflict && <p role="status">{conflict}</p>}{plan.phases.map((phase, i) => <article className="phase" key={i}>
-          <span>Through {stamp(phase.through)} {phase.through.slice(0, 4)}</span><h3>{phase.focus}</h3>
-          {phase.outlook ? <details className="outlook">
-            <summary>Example week · {time(outlookMinutes(phase.outlook))}</summary>
-            <p>{phase.rationale}</p>
-            <dl>{phase.outlook.sports.map(row => <div key={row.sport}>
-              <dt>{labels[row.sport]}</dt>
-              <dd>{row.sessions === 1 ? "1 session" : `${row.sessions} sessions`} · {time(row.minutes)}</dd>
-              <dd>{row.sessions > 1 && `Longest: ${time(row.longestMinutes)} · `}{row.intensity}</dd>
-            </div>)}</dl>
-            <p className="checkpoint">{phase.outlook.checkpoint}</p>
-          </details> : upcoming || state.archive.length > 0
-            ? <details><summary>Why this phase was chosen</summary><p>{phase.rationale}</p></details> : <p>{phase.rationale}</p>}
-        </article>)}<h3>Next review</h3><p>{plan.reassess}</p></section>
+        <section><h2>Season</h2>{!draft && conflict && <p role="status">{conflict}</p>}{plan.phases.map((phase, i) => {
+          const estimate = phase.outlook && outlookTime(athlete, preview, phase.outlook, phase.through);
+          return <article className="phase" key={i}>
+            <span>Through {stamp(phase.through)} {phase.through.slice(0, 4)}</span><h3>{phase.focus}</h3>
+            {phase.outlook && estimate ? <details className="outlook">
+              <summary>Example week · {time(estimate.minutes)}{estimate.unknown && " + untimed"}</summary>
+              <p>{phase.rationale}</p>
+              {reservedTime(estimate.reserved)}
+              <dl>{phase.outlook.sports.map(row => <div key={row.sport}>
+                <dt>{labels[row.sport]}</dt>
+                <dd>{row.sessions === 1 ? "1 session" : `${row.sessions} sessions`} · {time(row.minutes)}</dd>
+                <dd>{row.sessions > 1 && `Longest: ${time(row.longestMinutes)} · `}{row.intensity}</dd>
+              </div>)}</dl>
+              <p className="checkpoint">{phase.outlook.checkpoint}</p>
+            </details> : upcoming || state.archive.length > 0
+              ? <details><summary>Why this phase was chosen</summary><p>{phase.rationale}</p></details> : <p>{phase.rationale}</p>}
+          </article>;
+        })}<h3>Next review</h3><p>{plan.reassess}</p></section>
       </div> : <div className="narrow">{intro}</div>)}
     </main>
     {profile && <Profile key={live?.version} data={data} canConsult={canConsult} close={() => setProfile(false)} change={async next => {

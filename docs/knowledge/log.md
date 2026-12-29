@@ -8084,3 +8084,9 @@ reservation or adding a result.
 ADR 0126, DC-K4. Opening Today after approving next week no longer
 loses the weekend's prescription. Keep actions with the selected
 week's workout and advance with the athlete's local date.
+
+## [2026-12-29] fix | Count standing commitments in season examples
+
+ADR 0126, DC-K4. A phase could fit on paper only by omitting time
+already committed to another sport. Check new and retained outlooks
+against the same weekly limit without repeating one-off bookings.

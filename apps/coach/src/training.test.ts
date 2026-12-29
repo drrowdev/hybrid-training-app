@@ -149,15 +149,15 @@ describe("athlete constraints", () => {
   });
 
   it("DC-K4: checks the unavoidable week before a call but allows a proposal at the exact limit", async () => {
-    const athlete: Evidence = { ...example, weeklyLimit: 200, fixedMinutes: { bike: 140 },
-      bookings: [{ date: "2027-02-09", sport: "swim", minutes: 61, title: "Pool" }] };
+    const athlete: Evidence = { ...example, weeklyLimit: 249, fixedMinutes: { bike: 140 },
+      bookings: [{ date: "2027-02-09", sport: "swim", minutes: 110, title: "Pool" }] };
     const input = { athlete, state: start(athlete), action: "plan" as const, question: "Plan" };
     const model = vi.fn(async () => answer([ride]));
     const error = reviewBlocker({ ...walkthrough(), reviewDue: true }, athlete);
-    expect(error?.message).toMatch(/201.*200/);
+    expect(error?.message).toMatch(/250.*249/);
     await expect(consult(input, model)).rejects.toThrow(error!.message);
     expect(model).not.toHaveBeenCalled();
-    const fits = { ...athlete, weeklyLimit: 201 };
+    const fits = { ...athlete, weeklyLimit: 250 };
     const reply = await consult({ ...input, athlete: fits }, model);
     expect(reply.proposal?.sessions).toMatchObject([{ sport: "bike", minutes: 85 }]);
     expect(model).toHaveBeenCalledOnce();

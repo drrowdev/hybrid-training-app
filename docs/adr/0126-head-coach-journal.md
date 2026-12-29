@@ -52,6 +52,10 @@ toward its end, separately from the actual workouts and the event itself.
 Per-sport frequency, minutes, longest outing and intensity share one
 weekly time budget. A checkpoint explains what to observe and when to
 change course. These are conditional estimates, never a second schedule.
+Use the same per-sport maximum for standing commitments and outside
+programmes in remaining example weeks. Show only the uncovered portion
+as reserved, and respect delegation. A dated booking or a recorded
+session is not a standing commitment.
 An approved phase carries through ordinary weekly updates. If a remaining
 phase exceeds a changed standing time limit or misses a current milestone,
 the next proposal must address that conflict. The prior approval stays in
