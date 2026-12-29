@@ -4,7 +4,7 @@ import { days, start } from "../../../../../coach/src/training";
 import { headOf } from "@/lib/coach/accepted-roadmap";
 import { JournalConflict, trialQuestion } from "@/lib/coach/head-coach-journal";
 import { projectEvidence } from "@/lib/coach/head-coach-projection";
-import { AS_OF, intake, raw, roadmap } from "@/lib/coach/reply-fixtures";
+import { AS_OF, events, intake, intakeOf, raw, roadmap } from "@/lib/coach/reply-fixtures";
 import { swimPlanRows } from "@/lib/coach/swim-plan-fixtures";
 import { forecastBinding, trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET as getRoute, POST } from "./route";
@@ -46,12 +46,12 @@ const compare = (body: unknown = {}, origin = "https://example.test") => POST(ne
   method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
 }));
 
-function comparison() {
+function comparison(goals = intake) {
   vi.stubEnv("COACH_MONTHLY_CAP_USD", "3");
   vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
   vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
   const week = "2027-01-18";
-  const original = { ...intake, availability: { provenance: "reported", maxWeeklyMinutes: 420 },
+  const original = { ...goals, availability: { provenance: "reported", maxWeeklyMinutes: 420 },
     runSchedule: { provenance: "reported", source: "Private club", days: ["Wed", "Fri"] },
     restrictions: { provenance: "reported", none: true, reportedOn: AS_OF } };
   const sets = (raw.set_logs as { movement: { slug: string } }[]).map(s => ({ ...s, movement_id: s.movement.slug }));
@@ -160,6 +160,18 @@ describe("Head Coach access", () => {
     expect(JSON.stringify(requests)).not.toMatch(/Private (advice|name|club|roadmap)|private:|synthetic-only/);
     expect((await compare()).status).toBe(503);
     expect(mocks.send).toHaveBeenCalledTimes(requests.length);
+  });
+
+  it("DC-K4: keeps a past race in history without requiring the prospective season to cover it", async () => {
+    const past = { name: "Winter 5 km", date: "2026-12-12", kind: "run", priority: "B", provenance: "reported" };
+    const { week } = comparison(intakeOf([past, ...events]));
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await ready()).json()).selector);
+    const result = await (await compare()).json();
+    expect(result).toMatchObject({ status: "complete", legacy: { proposal: { layout: { weekStart: week } } } });
+    const briefs = mocks.send.mock.calls.map(([r]) => JSON.parse(JSON.parse(r.body).input.split("Athlete context:\n")[1]).brief);
+    expect(briefs.find(b => b.kind === "head-coach").garmin.recentEvents).toMatchObject([{ date: past.date }]);
+    expect(briefs.find(b => b.training?.week).training.week.events.map((e: { date: string }) => e.date))
+      .toEqual(events.map(e => e.date));
   });
 
   it("DC-D5, DC-K4: refuses unmatched inputs, accepted plans and stale comparison claims before spending", async () => {

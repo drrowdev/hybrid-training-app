@@ -4,7 +4,7 @@ import { booked, days, planningBlocker, relevantGoals, type Evidence } from "../
 import { addDaysToYmd } from "../dates";
 import { startFromCandidateOrBaseline } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
-import { isOngoingGoal } from "./events";
+import { isOngoingGoal, relevantFrom } from "./events";
 import { prospectiveWeek, type snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { recordOf } from "./head-coach-projection";
@@ -75,7 +75,8 @@ export function comparisonInputs(current: ReturnType<typeof snapshot>, source: S
   const visit = (s: { date: string; minutes: number | null }) => `${s.date}:${s.minutes}`;
   if (swims.some(s => s.retainedSwim || !s.minutes) || !same(swims.map(visit).sort(), booked(athlete, week).map(visit).sort())) return;
 
-  const facts = roadmapFactsOf(built);
+  // Audit the same horizon as the redraw, without removing earlier races from the athlete's history.
+  const facts = roadmapFactsOf({ ...built, events: built.events.filter(event => relevantFrom(event, week)) });
   const { ongoing, dated } = layoutGoals(facts.events, week);
   const key = (date: string | undefined, sport: string, ongoing: boolean) => `${date}:${sport === "ride" ? "bike" : sport}:${ongoing}`;
   const goals = relevantGoals(athlete.goals, week);
