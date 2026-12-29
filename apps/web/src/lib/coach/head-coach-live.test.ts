@@ -15,7 +15,7 @@ function fixture() {
     }),
   }));
   const keepCost = vi.fn<(amount: number) => Promise<void>>(async () => {});
-  const deps = { record, env, send, identity: ["Synthetic Name"], deadline: Date.now() + 30000,
+  const deps = { record, env, send, identity: ["Synthetic Name"], deadline: Date.now() + 285_000,
     intake: { restrictions: { provenance: "reported", none: true, reportedOn: "2027-01-31" } },
     store: { spentInMonth: async () => 0 }, replies: { keepCost } };
   const body = { revision: record.revision, state: walkthrough(), action: "discuss", mode: "manual",
@@ -24,6 +24,52 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("does not start a full rewrite with only seconds left, but accounts for the initial response", async () => {
+    const { deps, body, send, keepCost } = fixture();
+    await expect(liveConsult({ ...deps, deadline: Date.now() + 10_000 }, { ...body, action: "adjust" }))
+      .rejects.toMatchObject({ code: "timeout" });
+    expect(send).toHaveBeenCalledOnce();
+    expect(keepCost).toHaveBeenCalledOnce();
+  });
+
+  it("fits a full-evidence correction after a large rejected draft without resending the draft", async () => {
+    const { deps, body, send, keepCost } = fixture();
+    const env = { ...deps.env, HEAD_COACH_AZURE_ENABLED: "0", HEAD_COACH_TRIAL_BINDING: "fixture" };
+    const maxes = Array.from({ length: 13 }, (_, i) => ({ exercise: `Développé variation ${i + 1}`, kg: 100, loadable: true }));
+    const record = liveRecord({ ...example, maxes, history: Array.from({ length: 14 }, (_, i) => ({
+      date: example.asOf, sport: "strength", minutes: 15, sets: Array.from({ length: 24 }, (_, j) => ({
+        exercise: `Développé ${i + 1} variation ${j + 1}`, reps: 5, kg: 75, rpe: 8,
+      })),
+    })) }, "synthetic");
+    const plan = { ...body, revision: record.revision, state: { ...body.state, accepted: null,
+      available: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] }, action: "plan" };
+    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date,
+      { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : []));
+    const valid = { message: "Review", followUp: null, proposal: { milestones, progression: "Build", reassess: "Review",
+      recoveryWeek: false, week: Object.fromEntries(plan.state.available.map(day => [day, []])) } };
+    const invalid = { ...valid, proposal: { ...valid.proposal, week: {
+      ...valid.proposal.week, Tue: [{ sport: "bike", minutes: 30, purpose: "Endurance",
+        steps: Array(13).fill("DO NOT ECHO".repeat(210)), stepMinutes: [50] }],
+    } } };
+    for (const output of [invalid, valid]) send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 16109, output_tokens: 10172 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
+    }) });
+    const result = await liveConsult({ ...deps, env, trial: true, record }, plan);
+    expect(result.reply?.proposal?.sessions).toEqual([]);
+    expect(result.trial).toEqual({ attempts: 2, upperMicros: 340782 });
+    expect(keepCost).toHaveBeenCalledTimes(2);
+    const [first, second] = send.mock.calls.map(([r]) => r.body);
+    const brief = (wire: string) => JSON.parse(JSON.parse(wire).input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(second).not.toMatch(/DO NOT ECHO|Synthetic Name|example@example\.com/);
+    const { problem, ...retained } = brief(second!);
+    expect(problem).toBeTruthy();
+    expect(retained).toEqual(brief(first!));
+    expect(retained.strengthChoices.continue).toHaveLength(maxes.length);
+    expect(retained.last.at(-1).sets).toHaveLength(24);
+    expect(Buffer.byteLength(second!) - Buffer.byteLength(first!)).toBeLessThanOrEqual(1024);
+  });
+
   it("holds the full UTF-8 request and correction against each share of the $1.50 pair", async () => {
     const config = headCoachConfig(fixture().deps.env)!;
     const transport = vi.fn<Send>(async () => ({ status: 200, headers: {}, text: JSON.stringify({
@@ -149,9 +195,8 @@ describe("live Head Coach provider boundary", () => {
     send.mockImplementation(async request => {
       const { input } = JSON.parse(request.body);
       const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
-      const brief = data.request ?? data;
-      const label = brief.strengthChoices.continue[0].exercise;
-      const step = { exercise: data.request ? label : "Unavailable lift", cue: "Rest fully.", addSetIf: "depth stays consistent." };
+      const label = data.strengthChoices.continue[0].exercise;
+      const step = { exercise: data.problem ? label : "Unavailable lift", cue: "Rest fully.", addSetIf: "depth stays consistent." };
       const proposal = { progression: "Build", reassess: "Check the sets", recoveryWeek: false,
         week: { Mon: [], Tue: [{ ...workout, steps: [step] }], Thu: [], Sat: [] } };
       return { status: 200, headers: {}, text: JSON.stringify({

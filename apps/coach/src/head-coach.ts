@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
 import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookTime, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
@@ -152,9 +153,9 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
     const sessions = slots.flatMap(([day]) => value.week[day]!.map(s => {
       const names = s.steps.flatMap(step => typeof step === "string" ? [] : [step.exercise]);
       if (names.length && s.sport !== "strength" && s.sport !== "hyrox")
-        throw Error(`Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
+        throw new ProposalError("lift_sport", `Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
       if (names.length > 4 || new Set(names).size !== names.length)
-        throw Error("Use at most four main lifts per workout, one step per lift.");
+        throw new ProposalError("lift_selection", "Use at most four main lifts per workout, one step per lift.");
       const prescribed = names.length ? prescribeLifts(athlete.maxes, names, loading) : [];
       // Keep one step per time slot. Only the model sees structured cues.
       const steps = s.steps.map(step => {
@@ -162,10 +163,10 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
         const { setsMin, setsMax } = prescribed.find(lift => lift.exercise === step.exercise)!;
         const cue = `${step.exercise}: ${step.cue}`;
         if (setsMin === setsMax) {
-          if (step.addSetIf) throw Error("Use null for addSetIf when the set count is fixed.");
+          if (step.addSetIf) throw new ProposalError("set_condition", "Use null for addSetIf when the set count is fixed.");
           return cue;
         }
-        if (!step.addSetIf) throw Error("Give an observable addSetIf condition for each main lift with a set range.");
+        if (!step.addSetIf) throw new ProposalError("set_condition", "Give an observable addSetIf condition for each main lift with a set range.");
         return `${cue} · After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if ${step.addSetIf}`;
       });
       return { ...s, day, title: labels[s.sport], steps, ...(prescribed.length && { lifts: prescribed }) };
@@ -194,7 +195,7 @@ function countedSets(sets: NonNullable<Evidence["history"][number]["sets"]>) {
 }
 
 export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive",
-  shareName?: (name: string) => string) {
+  shareName?: (name: string) => string, onRejection?: (issue: Rejection) => void) {
   const { athlete, question, action } = input;
   const automatic = input.mode === "automatic";
   if (automatic && (!reviewReady(input.state, athlete) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
@@ -236,14 +237,15 @@ export async function consult(input: Request, model: Model, interaction: "intera
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
   }).superRefine((value, ctx) => {
     if ((value.decision === "ask") !== !!value.followUp)
-      ctx.addIssue({ code: "custom", message: "Ask requires a direct follow-up; keep and revise do not." });
+      ctx.addIssue({ code: "custom", path: ["followUp"], message: "Ask requires a direct follow-up; keep and revise do not." });
     if ((value.decision === "revise") !== !!value.proposal)
-      ctx.addIssue({ code: "custom", message: "Only revise requires a complete proposal." });
+      ctx.addIssue({ code: "custom", path: ["decision"], message: "Only revise requires a complete proposal." });
   }).transform(({ proposal, message, followUp }) => ({ proposal, message, followUp }))
     : canClarify ? discussion.extend({ proposal: format.nullable(), followUp })
-      .refine(value => value.proposal !== null || !!value.followUp, { message: "Ask a direct question or provide the week." })
+      .refine(value => value.proposal !== null || !!value.followUp, { path: ["followUp"], message: "Ask a direct question or provide the week." })
     : z.strictObject({ proposal: format, ...fields.shape });
-  const schema = z.toJSONSchema(proposed, { io: "input" });
+  // Share repeated lift and phase definitions. The local grammar applies array limits to inline properties.
+  const schema = z.toJSONSchema(proposed, { io: "input", reused: model === localModel ? "inline" : "ref" });
   const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
   const horizon = conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Follow approvedPhases and the current approvedBlock through its end unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite week-start dates with relevant recorded training or explicit skips, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
@@ -255,19 +257,25 @@ For a set range, complete "add another set only if ..." in addSetIf with a speci
       ? "After a gap in planned lifts, compare intervening training before choosing returnToLifting: continue, repeat or lighter. Explain the choice. If unsure, ask and omit the affected lifts."
       : "Set recoveryWeek true only for a lighter week."}` : "";
   const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${decision}`;
-  const output = await model(prompt, data, schema);
-  try {
-    const answer = proposed.parse(output);
-    if (answer.proposal) checkProposal(athlete, state, answer.proposal);
-    return answer;
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    const problem = error instanceof z.ZodError ? error.issues.map(i => `${i.path.join(".")}: ${i.message}`) : error.message;
-    const correction = JSON.stringify({ request: JSON.parse(data), previous: output, problem });
-    const fixed = proposed.parse(await model(`${prompt}\nCorrect the problem. Return a complete replacement.`, correction, schema));
-    if (fixed.proposal) checkProposal(athlete, state, fixed.proposal);
-    return fixed;
+  async function generate(problem?: string): Promise<z.output<typeof proposed>> {
+    const attempt = problem === undefined ? 1 : 2;
+    let received = false;
+    try {
+      const output = await model(problem === undefined ? prompt : `${prompt}\nAddress problem. Return a complete replacement.`,
+        problem === undefined ? data : JSON.stringify({ ...JSON.parse(data), problem }), schema);
+      received = true;
+      const answer = proposed.parse(output);
+      if (answer.proposal) checkProposal(athlete, state, answer.proposal);
+      return answer;
+    } catch (error) {
+      if (!(error instanceof ProposalError) && !(received && error instanceof z.ZodError)) throw error;
+      const failure = explainRejection(error, attempt);
+      onRejection?.(failure.rejection);
+      if (attempt === 2) throw error;
+      return generate(failure.problem);
+    }
   }
+  return generate();
 }
 
 export const localModel: Model = async (instructions, input, schema) => {
@@ -294,5 +302,5 @@ export const localModel: Model = async (instructions, input, schema) => {
     message: z.object({ content: z.string() }), finish_reason: z.string(),
   })) }).parse(await response.json());
   if (choices[0]?.finish_reason !== "stop") throw Error("The model did not finish the answer. Try a shorter request.");
-  return JSON.parse(choices[0].message.content);
+  return parseModelText(choices[0].message.content);
 };

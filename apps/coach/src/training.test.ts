@@ -154,6 +154,36 @@ describe("athlete constraints", () => {
     await expect(consult(request, async () => timed([5, 36]))).rejects.toThrow();
   });
 
+  it("regenerates malformed model JSON once, but never retries an interrupted provider call", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    const complete = (text: string) => ({ status: "completed", usage: { input_tokens: 100, output_tokens: 40 },
+      output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+    const provider = vi.fn().mockResolvedValueOnce(complete('{"bad":"untrusted"'))
+      .mockResolvedValueOnce(complete(JSON.stringify(answer([ride]))));
+    expect((await consult(request, responsesModel(provider))).proposal?.sessions).toEqual([ride]);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(provider.mock.calls[1])).not.toContain("untrusted");
+    const interrupted = vi.fn().mockRejectedValue(new SyntaxError("Interrupted provider envelope"));
+    await expect(consult(request, responsesModel(interrupted))).rejects.toThrow("Interrupted");
+    expect(interrupted).toHaveBeenCalledOnce();
+  });
+
+  it("keeps rejection diagnostics bounded and never feeds unknown model fields into a new request", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    const extra = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`private-field-${i}`, 123]));
+    const model = vi.fn().mockResolvedValueOnce({ ...answer([ride]), ...extra })
+      .mockResolvedValueOnce(answer([{ ...ride, minutes: 400 }]));
+    const rejected = vi.fn();
+    await expect(consult(request, model, "one-shot", undefined, rejected)).rejects.toThrow();
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(model.mock.calls[1])).not.toContain("private-field");
+    expect(rejected.mock.calls).toMatchObject([
+      [{ attempt: 1, failures: [{ code: "unrecognized_keys" }] }],
+      [{ attempt: 2, failures: [{ code: "weekly_limit" }] }],
+    ]);
+    expect(JSON.stringify(rejected.mock.calls)).not.toMatch(/private-field|400|360|2027/);
+  });
+
   it("retries an unavailable day once, then refuses an invalid replacement", async () => {
     const model = vi.fn(async () => answer([{ ...ride, day: "Fri" }], ["Tue", "Fri"]));
     const request = { athlete: example, state: { ...walkthrough(), available: ["Tue" as const] }, action: "plan" as const, question: "Plan" };

@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import type { Model } from "./head-coach";
+import { parseModelText } from "./proposal-repair";
 
 const response = z.object({
   status: z.literal("completed"),
@@ -30,11 +31,6 @@ export function textModel(complete: (instructions: string, input: string) => Pro
     const output = await complete(
       `${instructions}\nReply with exactly one JSON object, without Markdown, matching this JSON schema:\n${contract}`, input,
     );
-    try {
-      return JSON.parse(output);
-    } catch (error) {
-      if (error instanceof SyntaxError) throw Error("The model did not return valid JSON.");
-      throw error;
-    }
+    return parseModelText(output);
   };
 }
