@@ -57,6 +57,13 @@ export function recordings(raw: Row, rules: readonly WatchRule[], from: string) 
   });
 }
 
+export function matchesRecording(result: ActivityResult, activities: ReturnType<typeof recordings>) {
+  const matches = activities.filter(row => row.activityId === result.activityId);
+  const current = matches[0];
+  return matches.length === 1 && !!current && current.startedAt === result.startedAt && current.originalSport === result.originalSport &&
+    current.date === result.date && current.time === result.time && current.recordedSeconds === result.recordedSeconds;
+}
+
 // A results table can be mistaken for a list of exercises. Never turn a
 // competing interpretation into another workout without resolving the overlap.
 export function possibleRecordedResult(text: string, recordings: readonly { recordedSeconds: number }[]) {

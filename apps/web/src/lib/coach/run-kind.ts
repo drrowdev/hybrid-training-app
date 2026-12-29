@@ -105,7 +105,7 @@ function fromWorkout(workout: unknown): Shape | null {
 }
 
 /** The same shapes from the kinds of split the watch summarised, one entry for all the splits of a kind with how many it covers. */
-function fromSplits(laps: readonly Row[]): Shape | null {
+function splitWork(laps: readonly Row[]) {
   const of = (...types: string[]) => laps.filter((lap) => types.includes(text(lap, "splitType") ?? ""));
   const work = of("INTERVAL_ACTIVE");
   if (work.length === 0) return null;
@@ -114,8 +114,32 @@ function fromSplits(laps: readonly Row[]): Shape | null {
   const metres = work.reduce((sum, lap) => sum + (num(lap, "distance") ?? 0), 0);
   const each = { seconds: seconds / reps, metres: metres / reps };
   const rested = of("INTERVAL_REST", "INTERVAL_RECOVERY").length > 0;
-  if (reps >= MIN_REPS && rested && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES)) return { read: read("intervals", "splits", `${reps} work splits of about ${mins(each.seconds)} with recovery between them`) };
+  const repeated = reps >= MIN_REPS && rested && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES);
   const warmed = of("INTERVAL_WARMUP", "INTERVAL_COOLDOWN").length > 0;
+  return { work, reps, seconds, metres, repeated, warmed };
+}
+
+/** Report measurements only, not a hard-session verdict or a guessed repetition count. */
+export function recordedIntervals(laps: unknown, recordedSeconds: number) {
+  const result = splitWork(rowsOf(laps));
+  if (!result?.repeated || result.seconds > recordedSeconds || !Number.isSafeInteger(result.reps)) return;
+  const { work, reps, seconds, metres } = result;
+  if (!work.every(lap => Number.isSafeInteger(lap.noOfSplits) && Number(lap.noOfSplits) > 0)) return;
+  const timed = work.every(lap => (num(lap, "duration") ?? 0) > 0);
+  const measured = work.every(lap => (num(lap, "distance") ?? 0) > 0);
+  if (!timed && !measured) return;
+  return {
+    repeats: reps,
+    ...(timed && { workSeconds: seconds }),
+    ...(measured && { workMetres: metres }),
+  };
+}
+
+function fromSplits(laps: readonly Row[]): Shape | null {
+  const result = splitWork(laps);
+  if (!result) return null;
+  const { reps, seconds, metres, repeated, warmed } = result;
+  if (repeated) return { read: read("intervals", "splits", `${reps} work splits of about ${mins(seconds / reps)} with recovery between them`) };
   if (reps < MIN_REPS && warmed && (seconds >= BLOCK_SECONDS || metres >= BLOCK_METRES)) return { block: { source: "splits", shape: `one sustained work split of ${mins(seconds)} between a warm-up and a cool-down` } };
   return null;
 }

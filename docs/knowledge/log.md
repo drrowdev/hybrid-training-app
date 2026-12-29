@@ -8060,3 +8060,33 @@ Today does not manufacture a new week or mark absent workouts missed.
 
 ADR 0126, DC-K4. Repeating an answer in the same week now supplies
 fresh context without restoring the advice attached to the old reply.
+
+## [2026-12-29] fix | Keep reported race splits with the recorded workout
+
+ADR 0126, DC-K4. Previously two identical recordings were indistinguishable
+even when one had a confirmed race finish and splits. Recheck the source
+before applying the report. Its times do not add a second workout.
+
+## [2026-12-29] fix | Retain recorded run and ride intervals
+
+ADR 0126. Identical duration and distance can hide repeated work.
+Use the existing split criteria and carry measured work totals into
+the weekly evidence and matched review without classifying effort.
+
+## [2026-12-29] fix | Distinguish the demand of booked swims
+
+ADR 0126. Equally long bookings can prescribe very different work.
+Carry main-set distance by planned effort without changing the time
+reservation or adding a result.
+
+## [2026-12-29] fix | Keep this week's workouts visible after early approval
+
+ADR 0126, DC-K4. Opening Today after approving next week no longer
+loses the weekend's prescription. Keep actions with the selected
+week's workout and advance with the athlete's local date.
+
+## [2026-12-29] fix | Count standing commitments in season examples
+
+ADR 0126, DC-K4. A phase could fit on paper only by omitting time
+already committed to another sport. Check new and retained outlooks
+against the same weekly limit without repeating one-off bookings.

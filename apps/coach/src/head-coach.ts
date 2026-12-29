@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookTime, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -15,6 +15,8 @@ const instructions = `You are one personal head coach for all sports. Address th
 Use the dated training record and athlete feedback, not assumptions about fitness, recovery or readiness.
 Don't mistake plans, previous advice, missing data or skipped work for training. State uncertainty.
 Check events around the start of the week. An event date does not prove participation. Even a marked completion does not establish effort, results or recovery. Never add events to recorded training totals.
+reportedResult is the athlete's account of that recording. Its finish and ordered splits are not additional work, a measure of effort or proof of recovery.
+watch.intervals sums the recorded work splits, excluding recoveries. It shows structure, not effort. Missing splits do not imply easy work.
 Recent weekly minutes count known durations only. Summaries, detailed workouts and reviews overlap; never add them together. pastEndurance shows older long sessions, not current capacity.
 An inProgress week covers only training so far. Do not infer a decline from its partial total. bookingsBeforeWeek are planned, not completed or part of the new week's budget.
 When mayBeSetSpan is true, minutes may cover only the time between logged sets. Treat them and totals using them as estimates, not evidence of a shortened workout.
@@ -91,8 +93,8 @@ const discussion = z.strictObject({ message: z.string().trim().min(1), followUp:
 function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]) {
   const dates = [...new Set(athlete.goals.flatMap(g => g.date && g.date >= state.week ? [g.date] : []))].sort();
   const phase = plan.shape.phases.element.extend({
-    outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookMinutes(value) <= athlete.weeklyLimit,
-      { message: `Keep the combined training week within the stated ${athlete.weeklyLimit} minutes.` }),
+    outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookTime(athlete, state, value).minutes <= athlete.weeklyLimit,
+      { message: `Keep the week including fixed and outside commitments within the stated ${athlete.weeklyLimit} minutes.` }),
   });
   // Supply immutable calendar coordinates instead of asking a model to reconstruct them.
   const milestone = phase.omit({ through: true }).extend({ buildUp: z.array(phase) });
@@ -188,7 +190,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
     const output = await model(`${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`, data, z.toJSONSchema(fields));
     return { ...fields.parse(output), proposal: null };
   }
-  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state.week, carry, previousGoals) : null;
+  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);

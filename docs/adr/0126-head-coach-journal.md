@@ -52,6 +52,10 @@ toward its end, separately from the actual workouts and the event itself.
 Per-sport frequency, minutes, longest outing and intensity share one
 weekly time budget. A checkpoint explains what to observe and when to
 change course. These are conditional estimates, never a second schedule.
+Use the same per-sport maximum for standing commitments and outside
+programmes in remaining example weeks. Show only the uncovered portion
+as reserved, and respect delegation. A dated booking or a recorded
+session is not a standing commitment.
 An approved phase carries through ordinary weekly updates. If a remaining
 phase exceeds a changed standing time limit or misses a current milestone,
 the next proposal must address that conflict. The prior approval stays in
@@ -110,6 +114,12 @@ booking on its scheduled day while the linked session is open and
 the plan is active. Do not count it as performed training. Drop the
 reservation when the workout is skipped or the session is completed
 or deleted. The session link stays out of the model brief.
+
+For a booked swim, group main-set distance by prescribed effort in
+the pool's own unit. This describes the work already inside the time
+reservation. It is not measured effort. Omit the breakdown when the
+lengths disagree or the main effort is unknown. Keep the original
+title, drills and set instructions out of the brief.
 
 ## Counting reserved time
 
@@ -264,6 +274,15 @@ The brief carries these facts with the session in recent weeks,
 matched outcomes and older endurance examples, without a route or
 heart-rate fields.
 
+On runs and rides, reuse the split-based interval criteria in `run-kind`.
+Read only the split type, count, duration and distance for activities
+with work splits. Read those fields in batches up to the importer's
+limit, never the whole lap payload. Report work totals only for a
+known repeat count with recovery and complete measurements in that
+unit. A split pattern does not establish effort. A missing pattern
+does not establish an easy workout, and a programmed repeat is not
+evidence it was performed.
+
 Completed Quick HYROX circuits and runs with stations have a single
 cardio log. The Head Coach reads the format tag and the corresponding
 timed block together to recognise mixed work, never the workout title
@@ -297,6 +316,16 @@ priority and structured targets, kept separate from the intake and from
 results. Match by date, name and compatible sport. When the sources
 conflict, the Coach can ask rather than treating a default as a decision.
 No event notes, result details or arbitrary lift names are selected.
+
+An athlete-confirmed activity result in the intake is distinct from
+the saved event's free-form result. Recheck the associated recording
+before using its corrected sport or result. Attach the competition
+flag, stated finish and ordered split times to that workout, without
+its source identifier, free-form details or an extra dose of training.
+Only a reported competition finish matching the event's local day,
+sport and name resolves an otherwise unknown finish. Keep recent
+reports and the two latest competitions per sport available in the
+detailed history, outside weekly totals when older.
 
 Interactive first planning can ask a question instead of inventing a
 priority or forcing a week. The question retains the selected days for
@@ -367,3 +396,9 @@ logs, bookings and external training instead of presenting the last
 prescription as upcoming work. An empty day is not prescribed rest.
 The previous plan stays in Training for review and matching. A change
 of local date resets the day selection without rewriting the journal.
+
+Approving next week early keeps the current local week's workouts on
+Today until Monday. Read that week's approval, including its original
+workout identities, for matches, skips and manual transfer. Recheck
+dated constraints without applying next week's availability. The next
+approval is accessible by date; switching weeks is a local view change.

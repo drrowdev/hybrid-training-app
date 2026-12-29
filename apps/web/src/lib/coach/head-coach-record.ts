@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { EvidenceError, projectEvidence, type HeadCoachEvidence } from "./head-coach-projection";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
@@ -14,6 +15,8 @@ const MOVEMENT = "movement:movements(id, slug, display_name, is_compound)";
 const WATCH_FIELDS = ["directWorkoutRpe", "movingDuration", "poolLength", "elevationGain", "avgPower", "averagePower"];
 const EVENT_TARGETS = ["targetDistanceKm", "targetTime", "paceSecPerKm", "avgPowerW", "targetTotal"];
 const EVENT_LIFTS = ["squat", "bench", "deadlift"];
+const SPLIT_FIELDS = ["splitType", "noOfSplits", "duration", "distance"];
+const SPLITS_PER_READ = 12;
 
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 
@@ -37,9 +40,32 @@ async function readFor(table: string, ids: readonly string[], page: (some: strin
   return rows;
 }
 
+/** Only the split scalars needed by the planner. Whole lap objects also contain heart rates. */
+async function readSplits(own: SupabaseClient, userId: string) {
+  const splits = new Map<string, Row[]>();
+  for (let at = 0; at < MAX_LAPS; at += SPLITS_PER_READ) {
+    const indices = Array.from({ length: SPLITS_PER_READ }, (_, i) => at + i);
+    const columns = indices.flatMap(i => SPLIT_FIELDS.map(key => `lap${i}${key}:summary->laps->${i}->${key}`));
+    const page = await readAll("garmin_activities", (from, to) => own.from("garmin_activities")
+      .select(["garmin_activity_id", ...columns].join(",")).eq("user_id", userId)
+      .contains("summary", { laps: [{ splitType: "INTERVAL_ACTIVE" }] })
+      .not(`summary->laps->${at}`, "is", null).order("garmin_activity_id").range(from, to));
+    if (!page.length) break;
+    for (const row of page) {
+      const id = String(row.garmin_activity_id);
+      const laps = splits.get(id) ?? [];
+      for (const i of indices) {
+        if (row[`lap${i}splitType`]) laps.push(Object.fromEntries(SPLIT_FIELDS.map(key => [key, row[`lap${i}${key}`]])));
+      }
+      if (laps.length) splits.set(id, laps);
+    }
+  }
+  return splits;
+}
+
 /**
  * The athlete's training evidence, read live with their own client. It reads only, and only what the evidence is made from: no wellness,
- * no heart rate, nothing from Strava and no plan the coach wrote, beyond which workout it was and how long a booked swim takes.
+ * no heart rate, nothing from Strava and no prior prescriptions beyond the workout link and a booked swim's time and planned demand.
  * `intake` is the coach intake the caller read with the athlete's consent. `identity` holds their names, for scrubbing what leaves.
  */
 export async function readHeadCoachRecord(
@@ -56,7 +82,7 @@ export async function readHeadCoachRecord(
     return query.range(from, to);
   });
 
-  const [sessions, activities, maxes, limitations, events, plans, observations] = await Promise.all([
+  const [sessions, activities, maxes, limitations, events, plans, observations, splits] = await Promise.all([
     readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat")
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
     all("garmin_activities", ["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
@@ -70,6 +96,7 @@ export async function readHeadCoachRecord(
     readAll("coach_memory", (from, to) => own.from("coach_memory").select("kind, topic, recorded_at, data")
       .eq("user_id", userId).eq("kind", "observation").in("topic", [EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC])
       .order("recorded_at").order("id").range(from, to)),
+    readSplits(own, userId),
   ]);
 
   const done = sessions.filter((row) => row.deleted_at == null &&
@@ -127,7 +154,7 @@ export async function readHeadCoachRecord(
     garmin_activities: activities.map(row => ({
       garmin_activity_id: Number(row.garmin_activity_id), started_at: row.started_at, sport: row.sport,
       duration_s: row.duration_s, distance_m: row.distance_m,
-      summary: Object.fromEntries(WATCH_FIELDS.map(key => [key, row[key]])),
+      summary: { ...Object.fromEntries(WATCH_FIELDS.map(key => [key, row[key]])), laps: splits.get(String(row.garmin_activity_id)) },
     })),
     coach_memory: observations,
   }, key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));

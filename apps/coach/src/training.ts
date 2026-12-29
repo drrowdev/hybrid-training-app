@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
 import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
@@ -18,7 +18,14 @@ export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   mayBeSetSpan: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
+  reportedResult: z.strictObject({
+    competition: z.boolean(), finishSeconds: z.number().nonnegative().optional(),
+    splits: z.array(z.strictObject({ label: text, seconds: z.number().nonnegative() })),
+  }).optional(),
   watch: z.strictObject({
+    intervals: z.strictObject({
+      repeats: duration, workSeconds: z.number().positive().optional(), workMetres: z.number().positive().optional(),
+    }).optional(),
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
     averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
@@ -49,7 +56,7 @@ export const evidence = z.strictObject({
     }).optional(),
   })),
   recentEvents: z.array(z.object({
-    title: text, date, sport: text, completion: z.enum(["unknown", "marked complete"]),
+    title: text, date, sport: text, completion: z.enum(["unknown", "marked complete", "reported finish"]),
   })).optional(),
   weeklyLimit: duration.nullable(),
   fixedMinutes: z.record(text, z.number().positive()).optional(),
@@ -59,7 +66,10 @@ export const evidence = z.strictObject({
   limits: z.array(z.object({ modality: text, maxMinutes: z.number().positive(), days: z.array(z.enum(days)).optional(), from: date.optional(), until: date.optional() })),
   allowsDoubles: z.boolean().nullable(),
   limitations: z.array(text),
-  bookings: z.array(z.object({ date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional() })),
+  bookings: z.array(z.object({
+    date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional(),
+    plannedMain: z.array(z.strictObject({ effort: z.enum(SWIM_EFFORTS), distance: text })).optional(),
+  })),
   maxes: z.array(z.object({
     exercise: text, kg: z.number().positive(), loadable: z.literal(true).optional(),
     source: maxSource.optional(), updatedOn: date.optional(),
@@ -94,7 +104,6 @@ export const outlook = z.strictObject({
   }
 });
 export type Outlook = z.infer<typeof outlook>;
-export const outlookMinutes = (value: Outlook) => value.sports.reduce((total, row) => total + row.minutes, 0);
 
 export const plan = z.strictObject({
   // Previous approvals may predate the phase outlook. Only newly generated phases require it.
@@ -156,6 +165,18 @@ export function weekOf(date: string) {
   return addDaysISO(date, -((weekdayOfISO(date) + 6) % 7));
 }
 
+/** Accepting the next week moves today's approval into the archive, not out of the schedule. */
+export function thisWeeksApproval(state: Journal, athlete: Evidence) {
+  if (!athlete.live || state.week <= athlete.asOf) return;
+  const week = weekOf(athlete.asOf);
+  const approved = state.archive.find(w => w.week === week);
+  if (!approved) return;
+  // Archived weeks retain the approved days, not the full one-off availability selection.
+  const { plan, results } = approved;
+  const view = { ...state, week, accepted: plan, results, available: plan.sessions.map(s => s.day) };
+  return { week, plan, warning: remainingConflict(athlete, view, plan) };
+}
+
 export function start(athlete: Evidence): Journal {
   const week = addDaysISO(weekOf(athlete.asOf), 7);
   return { week, accepted: null, pending: null, available: [...days], reminders: [], delegated: [], results: [], messages: [], archive: [], decisions: [], answers: [], links: [] };
@@ -177,7 +198,7 @@ export function openTrainingFile(value: unknown) {
   if (delegated.some(sport => !athlete.external.some(p => p.sport === sport)))
     throw Error("The outside workouts don’t match this record.");
   state.delegated = delegated;
-  const conflict = seasonConflict(athlete, week, proposal.phases);
+  const conflict = seasonConflict(athlete, state, proposal.phases);
   if (conflict) throw Error(conflict);
   state.pending = checkProposal(athlete, state, proposal);
   state.draft = { week, available: state.available, reason: message };
@@ -322,9 +343,21 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     if (athlete.live && fixedWork(athlete, state, s, observed)) continue;
     accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
   }
+  const { minutes, reserved } = weeklyTime(accounted, external, athlete.fixedMinutes);
+  const logged = loggedMinutes(athlete, observed, state.results);
+  const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
+  return {
+    minutes, aboveLimit: athlete.weeklyLimit !== null && minutes > athlete.weeklyLimit,
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
+    reserved,
+    logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
+  };
+}
+
+function weeklyTime(accounted: Map<string, number>, external: Evidence["external"], fixedMinutes: Evidence["fixedMinutes"]) {
   let scheduled = 0;
   const reserved: { sport: string; minutes: number; outside: boolean }[] = [];
-  const fixed = new Map(Object.entries(athlete.fixedMinutes ?? {}));
+  const fixed = new Map(Object.entries(fixedMinutes ?? {}));
   const kinds = new Set([...accounted.keys(), ...external.map(p => p.sport), ...fixed.keys()]);
   for (const kind of kinds) {
     const used = accounted.get(kind) ?? 0;
@@ -333,14 +366,16 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     scheduled += minutes;
     if (minutes > used) reserved.push({ sport: kind, minutes: minutes - used, outside: !!program });
   }
-  const logged = loggedMinutes(athlete, observed, state.results);
-  const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
-  return {
-    minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
-    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
-    reserved,
-    logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
-  };
+  return { minutes: scheduled, reserved };
+}
+
+/** Example weeks inherit standing commitments, not dated bookings or completed workouts. */
+export function outlookTime(athlete: Evidence, state: Journal, value: Outlook, through?: string) {
+  const accounted = new Map(value.sports.map(row => [row.sport, row.minutes]));
+  const past = through !== undefined && through < state.week;
+  const external = past ? [] : outside(athlete, state);
+  return { ...weeklyTime(accounted, external, past ? undefined : athlete.fixedMinutes),
+    unknown: external.some(p => p.minutes === null) };
 }
 
 function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]) {
@@ -363,11 +398,11 @@ export function changedGoals(athlete: Evidence, state: Journal, week = state.wee
   return before.length !== now.length || before.some((g, i) => g !== now[i]) ? previous : undefined;
 }
 
-export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"], previousGoals?: Evidence["goals"]) {
+export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["phases"], previousGoals?: Evidence["goals"]) {
   if (previousGoals) return "Your goals have changed since you approved this season.";
-  if (missingGoalDate(athlete, week, phases)) return "The season is missing a goal date.";
+  if (missingGoalDate(athlete, state.week, phases)) return "The season is missing a goal date.";
   const limit = athlete.weeklyLimit;
-  if (limit !== null && phases.some(p => p.through >= week && p.outlook && outlookMinutes(p.outlook) > limit))
+  if (limit !== null && phases.some(p => p.through >= state.week && p.outlook && outlookTime(athlete, state, p.outlook).minutes > limit))
     return `An example week exceeds your ${limit}-minute weekly limit.`;
   return null;
 }
@@ -436,7 +471,7 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
 export function canKeepWeek(athlete: Evidence, state: Journal) {
   const existing = state.draft?.week === state.week ? state.pending : state.accepted;
   return !!existing && (existing !== state.accepted || !changedGoals(athlete, state)) &&
-    !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
+    !seasonConflict(athlete, state, existing.phases) && !remainingConflict(athlete, state, existing);
 }
 
 export class PlanningBlocked extends Error {

@@ -211,15 +211,15 @@ describe("head coach evidence", () => {
 /** Answers only the columns asked for, and never more than a thousand rows, as the database does. */
 function database(rows: Record<string, Row[]>, failing?: string) {
   const asked: { table: string; columns: string }[] = [];
+  const field = (row: Row, path: string) => path.split("->").reduce<unknown>((part, key) =>
+    part && typeof part === "object" ? (part as Row)[key] : undefined, row);
   const columnsOf = (row: Row, columns: string): Row => Object.fromEntries(columns.split(/,(?![^(]*\))/).map((column) => {
     const [name, path] = column.trim().split(":");
     if (name === "movement") {
       const found = rows.movements!.find((movement) => movement.id === row.movement_id);
       return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name } : null];
     }
-    const value = (path ?? name!).split("->").reduce<unknown>((part, key) =>
-      part && typeof part === "object" ? (part as Row)[key] : undefined, row);
-    return [name, value ?? null];
+    return [name, field(row, path ?? name!) ?? null];
   }));
   const from = (table: string) => {
     const filters: ((row: Row) => boolean)[] = [];
@@ -231,6 +231,18 @@ function database(rows: Record<string, Row[]>, failing?: string) {
       select(value: string) { columns = value; asked.push({ table, columns }); return query; },
       eq(column: string, value: unknown) { filters.push((row) => row[column] === value); return query; },
       is(column: string) { filters.push((row) => row[column] == null); return query; },
+      contains(column: string, value: { laps: { splitType: string }[] }) {
+        filters.push(row => {
+          const laps = field(row, `${column}->laps`);
+          return Array.isArray(laps) && value.laps.every(part => laps.some(lap => lap.splitType === part.splitType));
+        });
+        return query;
+      },
+      not(column: string, operator: string, value: null) {
+        expect([operator, value]).toEqual(["is", null]);
+        filters.push(row => field(row, column) != null);
+        return query;
+      },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return query; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return query; },
       order(column: string) { orders.push(column); return query; },
@@ -422,6 +434,50 @@ describe("head coach live record", () => {
     expect(goals.flatMap(g => g.date ?? [])).toEqual(["2027-02-01"]);
   });
 
+  it("DC-K4: distinguishes a reported race and ordered splits from the same ordinary recording", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    const date = "2027-01-09";
+    const result = { kind: "activity-result", date, time: "00:30", startedAt: "2027-01-08T22:30:00.000Z",
+      activityId: "8", recordedAs: "run", modality: "run", originalSport: "running", recordedSeconds: 1800,
+      competition: true, title: "Club run", reportedOn: "2027-01-10", finish: "29:40",
+      details: [{ label: "Contact", value: "PRIVATE" }],
+      splits: [{ label: "First", time: "13:10" }, { label: "Second", time: "16:30" }] };
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" })] };
+    const brief = async (report: Row) => {
+      intake.activityResults = [report];
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete));
+    };
+    const training = await brief({ ...result, competition: false, finish: undefined, splits: [] });
+    const race = await brief(result);
+    expect(race.last).not.toEqual(training.last);
+    expect(race.recent.map(w => w.minutes)).toEqual(training.recent.map(w => w.minutes));
+    expect(training.recentEvents?.[0]?.completion).toBe("unknown");
+    expect(race.recentEvents?.[0]?.completion).toBe("reported finish");
+    expect(race.last.at(-1)).toMatchObject({ minutes: 30, reportedResult: {
+      competition: true, finishSeconds: 1780, splits: [{ label: "First", seconds: 790 }, { label: "Second", seconds: 990 }],
+    } });
+    expect(readEvidence(capture(rows)).history.at(-1)).toMatchObject({ reportedResult: { finishSeconds: 1780 } });
+    expect(JSON.stringify(race)).not.toMatch(/PRIVATE|activityId|startedAt|originalSport/);
+    const corrected = await brief({ ...result, splits: result.splits.toReversed() });
+    expect(corrected.last).not.toEqual(race.last);
+    for (const change of [{ activityId: "9" }, { reportedOn: "2027-01-11" }, { startedAt: "2027-01-08T23:30:00Z" },
+      { recordedSeconds: 1750 }, { originalSport: "indoor_cardio" }]) {
+      const other = await brief({ ...result, modality: "hyrox", ...change });
+      expect(other.last.at(-1)?.sport).toBe("run");
+      expect(other.last.at(-1)).not.toHaveProperty("reportedResult");
+      expect(other.recentEvents?.[0]?.completion).toBe("unknown");
+    }
+    expect((await brief({ ...result, finish: undefined })).recentEvents?.[0]?.completion).toBe("unknown");
+    expect((await brief({ ...result, title: "Another race" })).recentEvents?.[0]?.completion).toBe("unknown");
+    const mixed = await brief({ ...result, modality: "hyrox" });
+    expect(mixed.last.at(-1)).toMatchObject({ sport: "hyrox", reportedResult: { finishSeconds: 1780 } });
+    expect(mixed.recentEvents?.[0]?.completion).toBe("unknown");
+    rows.sessions!.push(owned({ id: watchSessionIdOf(8), deleted_at: "2027-01-10T10:00:00Z" }));
+    expect((await brief(result)).recentEvents?.[0]?.completion).toBe("unknown");
+  });
+
   it("keeps recent race evidence apart from a deadline and never infers a finish from the calendar", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;
@@ -497,6 +553,37 @@ describe("head coach live record", () => {
     expect(before).not.toContain("550 m");
   });
 
+  it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {
+    const rows = record();
+    const swim = rows.swim_workouts![0]!;
+    const definition = swim.definition as Row;
+    const issued = definition.issued as Row;
+    const readSwim = async (effort: string) => {
+      const item = { repeats: 2, lengths: 5, stroke: "freestyle", equipment: [], effort, drill: "PRIVATE" };
+      issued.sections = [
+        { kind: "warmup", label: "PRIVATE", rounds: 1, items: [{ ...item, effort: "brisk", lengths: 10 }] },
+        { kind: "main", label: "PRIVATE", rounds: 2, items: [item, { ...item, effort: "easy", lengths: 10 }] },
+      ];
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const brief = context(athlete, start(athlete));
+      expect(brief.remainingMinutes).toBe(430);
+      expect(brief.recent.flatMap(w => w.sessions).filter(s => s.sport === "swim")).toHaveLength(1);
+      expect(JSON.stringify(brief.fixedBookings)).not.toMatch(/PRIVATE|brisk|freestyle/);
+      return brief.fixedBookings[0];
+    };
+    const easy = await readSwim("easy");
+    const hard = await readSwim("threshold");
+    expect(hard).not.toEqual(easy);
+    expect(hard).toMatchObject({ plannedMain: [{ effort: "easy", distance: expect.stringMatching(/^1[,\s]?000 m$/) }, { effort: "threshold", distance: "500 m" }] });
+    expect(easy).toMatchObject({ plannedMain: [{ effort: "easy", distance: expect.stringMatching(/^1[,\s]?500 m$/) }] });
+    expect(await readSwim("unknown")).not.toHaveProperty("plannedMain");
+    issued.snapshot = { course: { unit: "yd", numerator: 25, denominator: 1 }, versions: { generator: "test" } };
+    issued.estimatedMs = 50 * 60_000;
+    expect((await readSwim("sprint"))?.plannedMain?.[1]).toEqual({ effort: "sprint", distance: "500 yd" });
+    issued.totalLengths = 81;
+    expect(await readSwim("sprint")).not.toHaveProperty("plannedMain");
+  });
+
   it("DC-K4: starting today's swim keeps its time and place until it is finished or skipped", async () => {
     const rows = record();
     const swim = rows.swim_workouts![0]!;
@@ -537,7 +624,11 @@ describe("head coach live record", () => {
     expect(athlete.history.map(s => s.refs)).toEqual((await read(stored).record).athlete.history.map(s => s.refs));
     expect(athlete.bookings[0]?.id).toBe(rows.swim_workouts![0]!.id);
     expect(captured.bookings[0]).not.toHaveProperty("id");
-    expect({ ...athlete, bookings: athlete.bookings.map(({ date, sport, title, minutes }) => ({ date, sport, title, minutes })), history: athlete.history.map(s => {
+    expect({ ...athlete, bookings: athlete.bookings.map(b => {
+      const row = { ...b };
+      delete row.id;
+      return row;
+    }), history: athlete.history.map(s => {
       const row = { ...s };
       delete row.refs;
       delete row.time;
@@ -572,6 +663,36 @@ describe("head coach live record", () => {
     expect(open).toMatchObject({ watch: { openWater: true } });
     expect(open).not.toHaveProperty("watch.movingSeconds");
     expect(open).not.toHaveProperty("watch.poolLengthM");
+  });
+
+  it.each(["running", "cycling"])("distinguishes repeated %s work from identical totals without inferring effort", async sport => {
+    const rows = record();
+    const activity = rows.garmin_activities!.find(a => a.garmin_activity_id === 8)!;
+    Object.assign(activity, { sport, duration_s: 2700, distance_m: 8000 });
+    const observed = async (laps: Row[]) => {
+      activity.summary = { movingDuration: 2700, elevationGain: 40, laps };
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const recent = context(athlete, start(athlete)).recent.flatMap(w => w.sessions).at(-1);
+      expect(recent).toEqual(readEvidence(capture(rows)).history.at(-1));
+      return recent;
+    };
+    const work = { splitType: "INTERVAL_ACTIVE", noOfSplits: 6, duration: 1080, distance: 4800, averageHR: 170 };
+    const recovery = { splitType: "INTERVAL_RECOVERY", noOfSplits: 6, duration: 720, maxHR: 162 };
+    const plain = await observed([]);
+    const intervals = await observed([work, recovery]);
+    expect(intervals).not.toEqual(plain);
+    expect(intervals).toMatchObject({ minutes: 45, metres: 8000, watch: {
+      intervals: { repeats: 6, workSeconds: 1080, workMetres: 4800 },
+    } });
+    expect(JSON.stringify(intervals)).not.toMatch(/averageHR|maxHR|hard|laps/);
+    expect(await observed([work])).toEqual(plain);
+    expect(await observed([{ ...work, duration: 90, distance: 240 }, recovery])).toEqual(plain);
+    expect(await observed([{ ...work, noOfSplits: null }, recovery])).toEqual(plain);
+    expect(await observed([{ ...work, duration: 3000 }, recovery])).toEqual(plain);
+    const byDistance = await observed([{ ...work, duration: undefined }, recovery]);
+    expect(byDistance?.watch?.intervals).toEqual({ repeats: 6, workMetres: 4800 });
+    const earlier = Array.from({ length: 17 }, () => ({ splitType: "OTHER", duration: 10 }));
+    expect(await observed([...earlier, work, recovery])).toEqual(intervals);
   });
 
   it("keeps cycling watts and terrain for earlier comparisons when identical totals hide different rides", async () => {
@@ -609,11 +730,19 @@ describe("head coach live record", () => {
         "bench:target_performance->lifts->bench", "deadlift:target_performance->lifts->deadlift"]));
     }
     const watch = asked.filter(q => q.table === "garmin_activities");
-    expect(watch.length).toBeGreaterThan(0);
-    for (const { columns } of watch) {
+    const totals = watch.filter(q => !q.columns.includes("summary->laps"));
+    expect(totals.length).toBeGreaterThan(0);
+    for (const { columns } of totals) {
       expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
         "directWorkoutRpe:summary->directWorkoutRpe", "movingDuration:summary->movingDuration", "poolLength:summary->poolLength",
         "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower"]));
+    }
+    const splits = watch.filter(q => q.columns.includes("summary->laps"));
+    expect(splits.length).toBeGreaterThan(0);
+    for (const { columns } of splits) {
+      for (const column of columns.split(/,\s*/)) {
+        expect(column).toMatch(/^(garmin_activity_id|lap(\d+)(splitType|noOfSplits|duration|distance):summary->laps->\2->\3)$/);
+      }
     }
   });
 

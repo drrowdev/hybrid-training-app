@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -369,6 +369,29 @@ describe("evidence-backed revisions", () => {
     expect(context(example, planningState(season, "next")).approvedBlock).toBeUndefined();
   });
 
+  it("DC-K4: a phase cannot spend a standing commitment on another sport or count it twice", async () => {
+    const state = { ...walkthrough(), accepted: null };
+    const athlete = { ...example, weeklyLimit: 205, fixedMinutes: { bike: 95 } };
+    const request = { state, action: "plan" as const, question: "Plan", athlete };
+    const proposal = { ...nextReply(20).proposal, milestones };
+    const plan = async () => ({ message: "Season", proposal });
+    expect((await consult(request, plan)).proposal?.phases).toHaveLength(2);
+    await expect(consult({ ...request, athlete: { ...athlete, weeklyLimit: 204 } }, plan)).rejects.toThrow();
+    const oneOff = { ...example, weeklyLimit: 205,
+      bookings: [{ date: "2027-02-10", sport: "swim", title: "Class", minutes: 40 }] };
+    expect((await consult({ ...request, athlete: oneOff }, plan)).proposal?.phases).toHaveLength(2);
+  });
+
+  it("DC-K4: revisits an outlook for outside work only while that sport is planned elsewhere", async () => {
+    const athlete = { ...example, weeklyLimit: 210, external: [{ sport: "swim", days: [], minutes: 30 }] };
+    const state = walkthrough();
+    const request = { state, athlete, action: "next" as const, question: "Review" };
+    await expect(consult(request, async () => nextReply(20))).rejects.toThrow();
+    const delegated = { ...state, delegated: ["swim"] };
+    expect((await consult({ ...request, state: delegated }, async () => nextReply(20))).proposal?.phases)
+      .toEqual(state.accepted!.phases);
+  });
+
   it("DC-K4: reconsiders an approved phase only when its example exceeds a changed standing time limit", async () => {
     const state = walkthrough();
     const request = { state, action: "next" as const, question: "Review my week", athlete: { ...example, weeklyLimit: 195 } };
@@ -590,6 +613,26 @@ describe("season continuity", () => {
     expect(resumed.archive.map(w => w.week)).toEqual([base.week]);
     expect(resumed.accepted?.sessions.map(s => s.day)).toEqual(["Thu"]);
     expect(() => decide(draft, true, { ...athlete, asOf: "2027-03-08" })).toThrow();
+  });
+
+  it("DC-K4: approving early keeps today's prescription and skip separate until the local week rolls over", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-13" };
+    const state = walkthrough();
+    const ride = { ...state.accepted!.sessions[3]!, id: crypto.randomUUID() };
+    state.regularDays = ["Mon", "Wed"];
+    state.accepted = { ...state.accepted!, sessions: [ride] };
+    const nextRide = { ...ride, id: crypto.randomUUID(), day: "Mon" as const };
+    const future = { ...state.accepted, sessions: [nextRide] };
+    const early = reload(decide({ ...state, pending: future,
+      draft: { week: "2027-02-15", reason: "Next week", available: ["Mon"] } }, true, athlete));
+    expect(thisWeeksApproval(early, athlete)?.plan.sessions).toEqual([ride]);
+    expect(thisWeeksApproval(early, athlete)?.warning).toBeNull();
+    expect(thisWeeksApproval(early, { ...athlete, absences: [{ from: athlete.asOf, until: athlete.asOf }] })?.warning).toBeTruthy();
+    const skipped = reportSkip(athlete, early, ride.id, "Away");
+    expect(skipped.skips).toEqual([{ sessionId: ride.id, reason: "Away" }]);
+    expect(skipped.accepted?.sessions).toEqual([nextRide]);
+    expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-15" })).toBeUndefined();
+    expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-07" })).toBeUndefined();
   });
 
   it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {

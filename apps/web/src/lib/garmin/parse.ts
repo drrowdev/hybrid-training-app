@@ -21,7 +21,7 @@ export interface ActivityRow {
 
 export const ACTIVITY_SUMMARY_BYTES = 60_000;
 const ACTIVITY_KEYS = 160;
-const MAX_LAPS = 120;
+export const MAX_LAPS = 120;
 
 const KEY = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
 const STATUS_WORD = /^[A-Z][A-Z0-9_]{0,31}$/;
