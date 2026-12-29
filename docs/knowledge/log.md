@@ -8049,3 +8049,9 @@ the session is open, separately from completed training.
 ADR 0126, DC-K4. When even an empty proposal cannot fit a stated
 limit, preserve the review and any one-shot authorization. A week
 over the limit solely from completed work can still be adjusted.
+
+## [2026-12-29] fix | Return to the current week after a training gap
+
+ADR 0126. Today uses the athlete's current week after the approved
+week ends. The previous plan remains available under Training. Opening
+Today does not manufacture a new week or mark absent workouts missed.

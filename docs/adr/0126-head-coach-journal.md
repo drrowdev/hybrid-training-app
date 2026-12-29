@@ -355,3 +355,11 @@ transfer while syncing or reviewing, for a pending proposal, a matched
 or skipped session, or when limitations need review. A denied clipboard
 write exposes the same selectable text as the scheduled swim control.
 This is a manual handoff, not an upload to a watch or calendar.
+
+## Returning after a gap
+
+When the approved week is past, Today shows the current local week’s
+logs, bookings and external training instead of presenting the last
+prescription as upcoming work. An empty day is not prescribed rest.
+The previous plan stays in Training for review and matching. A change
+of local date resets the day selection without rewriting the journal.
