@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import type { Command } from "../../../../coach/src/live";
+import { liveSnapshot, type Command } from "../../../../coach/src/live";
+import { PlanningBlocked } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -26,6 +27,19 @@ function fixture() {
 }
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: a reader reopening a newer approval preserves its goals across unrelated edits", async () => {
+    const { store, state, submit } = fixture();
+    const goals = [{ ...example.goals[0]!, statedPriority: "C" as const }];
+    state.approvedGoals = goals;
+    const reopen = async () => liveSnapshot.parse(JSON.parse(JSON.stringify(snapshot(record, await store.read(), Date.now()))));
+    expect((await reopen()).state.approvedGoals).toEqual(goals);
+    const model = vi.fn();
+    await handleJournal(store, record, submit({ kind: "preferences", available: state.available,
+      delegated: [], reminders: ["Bring goggles"] }), model, Date.now());
+    expect((await reopen()).state.approvedGoals).toEqual(goals);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("DC-K4: records and undoes a missed workout across devices while consultations are off", async () => {
     const { store, state } = fixture();
     const sessionId = randomUUID();
@@ -146,6 +160,28 @@ describe("server-owned Head Coach commands", () => {
     const done = await handleJournal(store, record, body, model, Date.now() + 10000);
     expect(model).toHaveBeenCalledOnce();
     expect(done.state.reviewDue).toBeUndefined();
+  });
+
+  it("DC-D5: checks the returning athlete's target week before claiming a review, retaining the due review", async () => {
+    const { state, store } = fixture();
+    delete state.draft;
+    state.pending = null;
+    state.reviewDue = true;
+    const returning = (date: string) => liveRecord({ ...example, asOf: "2027-03-03",
+      bookings: [{ date, sport: "bike", title: "Club ride", minutes: null }] }, "fixture", true);
+    const before = await store.read();
+    const model = vi.fn(async () => ({ message: "Check availability", followUp: "Will you train?", proposal: null }));
+    const submit = (record: ReturnType<typeof returning>) => handleJournal(store, record, {
+      version: before!.version, revision: record.revision,
+      command: { kind: "consult", mode: "automatic", action: "next", question: "Review", available: state.available },
+    }, model, Date.now() + 10000);
+    await expect(submit(returning("2027-03-06"))).rejects.toThrow(PlanningBlocked);
+    expect(model).not.toHaveBeenCalled();
+    expect(await store.read()).toEqual(before);
+    const answered = await submit(returning("2027-03-13"));
+    expect(model).toHaveBeenCalledOnce();
+    expect(answered.state.question?.week).toBe("2027-03-01");
+    expect(answered.state.accepted).toEqual(state.accepted);
   });
 
   it("releases failed review claims without losing logs, pending decisions or enabling a duplicate send", async () => {

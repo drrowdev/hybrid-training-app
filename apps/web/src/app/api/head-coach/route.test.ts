@@ -15,9 +15,13 @@ vi.mock("@/lib/coach/coach-store", async load => ({
   ...await load<typeof import("@/lib/coach/coach-store")>(),
   coachStore: () => ({ state: mocks.state, spentInMonth: async () => 0 }),
 }));
-vi.mock("@/lib/coach/provider", async load => ({
-  ...await load<typeof import("@/lib/coach/provider")>(), nodeSend: mocks.send,
-}));
+vi.mock("@/lib/coach/provider", async load => {
+  const provider = await load<typeof import("@/lib/coach/provider")>();
+  // The normal path falls back to a module-local sender; the trial supplies its own meter.
+  const askUntil: typeof provider.askUntil = deadline => (config, call, deps) =>
+    provider.askUntil(deadline)(config, call, { ...deps, send: deps.send ?? mocks.send });
+  return { ...provider, nodeSend: mocks.send, askUntil };
+});
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ keepCost: mocks.keepCost }) }));
 vi.mock("@/lib/coach/head-coach-record", () => ({ readHeadCoachRecord: mocks.read }));
 vi.mock("@/lib/coach/head-coach-journal", async importOriginal => ({
@@ -85,6 +89,38 @@ describe("Head Coach access", () => {
     const enabled = await (await GET()).json();
     expect(enabled.canConsult).toBe(true);
     expect(JSON.stringify(enabled)).not.toContain("synthetic-only");
+  });
+
+  it("DC-D5: identifies a blocked plan before claiming the journal and keeps discussion available", async () => {
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    mocks.replace.mockImplementation(async (_, definition) => {
+      const row = { version: crypto.randomUUID(), definition };
+      mocks.journal.mockResolvedValue(row);
+      return row;
+    });
+    const request = async (action: "plan" | "discuss") => {
+      const { version, revision, state } = await (await GET()).json();
+      return post({ version, revision, command: { kind: "consult", mode: "manual", action,
+        question: "What can I change?", available: state.available } });
+    };
+    for (const update of [{ limitations: ["PRIVATE LIMITATION"] },
+      { bookings: [{ sport: "swim", date: "2027-02-11", title: "PRIVATE BOOKING", minutes: null }] }]) {
+      mocks.read.mockResolvedValue({ athlete: { ...example, ...update }, identity: [] });
+      const response = await request("plan");
+      expect(response.status).toBe(422);
+      expect((await response.json()).error).not.toContain("PRIVATE");
+    }
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 100 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Check the booking", followUp: null }) }] }],
+    }) });
+    expect((await request("discuss")).status).toBe(200);
+    expect(mocks.send).toHaveBeenCalledOnce();
   });
 
   it("issues a metered pending proposal only for the exact authorized snapshot while chat stays off", async () => {

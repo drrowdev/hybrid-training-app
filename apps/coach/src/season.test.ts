@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -26,6 +26,21 @@ describe("confirmed training", () => {
     two!.id = second;
     return { state, one: one!, two: two! };
   }
+
+  it("DC-K4, DC-D5: warns about changed constraints only on remaining work, without replacing the approval", () => {
+    const { state } = setup();
+    const original = reload(state);
+    const check = (changes: Partial<Evidence>) => remainingConflict({ ...record, history: [], ...changes }, state, state.accepted!);
+    const away = { from: state.week, until: state.week };
+    expect(check({ absences: [away] })).toBeNull();
+    expect(check({ absences: [away], asOf: state.week })).toBeTruthy();
+    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeNull();
+    expect(check({ limits: [{ modality: "bike", maxMinutes: 84 }] })).toBeTruthy();
+    expect(check({ limits: [{ modality: "bike", maxMinutes: 85 }] })).toBeNull();
+    expect(check({ limitations: ["Avoid impact"] })).toBeTruthy();
+    expect(check({ limitations: ["Avoid impact"], asOf: "2027-02-14" })).toBeNull();
+    expect(state).toEqual(original);
+  });
 
   it("DC-K4: a missed session is neither a match nor a log, even with a different workout that day", async () => {
     const { state, one } = setup();
@@ -96,6 +111,25 @@ describe("confirmed training", () => {
     expect(() => matchWorkout(record, state, first, "foreign")).toThrow();
   });
 
+  it.each([{ sport: "bike" }, { date: "2027-02-07" }])("DC-K4: a split outside the match filter still needs review: %j", change => {
+    const { state, one } = setup();
+    const note = "Took a break before the last repeat.";
+    const noted = reload(noteWorkout(record, matchWorkout(record, state, first, "log-ref"), first, note));
+    const split = { ...record, history: [
+      { ...work, minutes: 16, refs: ["log-ref"] },
+      { ...work, minutes: 10, ...change, refs: ["watch-ref"] },
+    ] };
+    const previous = context(split, planningState(noted, "next")).previousWeek!;
+    expect(previous.sessions[0]?.status).toBe("unknown");
+    expect(JSON.stringify(previous)).not.toContain(note);
+    expect(noted.links[0]?.feedback).toBe(note);
+    expect(() => noteWorkout(split, noted, first, "Correction")).toThrow();
+    const unlinked = matchWorkout(split, noted, first, null);
+    const confirmed = matchWorkout(split, unlinked, first, "log-ref");
+    expect(linkedWorkout(split, confirmed, state.week, one)?.minutes).toBe(16);
+    expect(confirmed.links[0]?.feedback).toBeUndefined();
+  });
+
   it("DC-K4: keeps subjective feedback with its confirmed workout, never with a different result", () => {
     const { state } = setup();
     const note = "Breathing was easy but my legs felt heavy.";
@@ -115,6 +149,43 @@ describe("confirmed training", () => {
     const relinked = matchWorkout(record, matchWorkout(record, noted, first, null), first, "other");
     expect(weekly(relinked).sessions[0]?.actualMinutes).toBe(11);
     expect(weekly(relinked).sessions[0]?.feedback).toBeUndefined();
+  });
+
+  it("DC-K4: recalls an older matched note and missed workout by topic, not after correction or unlinking", async () => {
+    const { state } = setup();
+    const note = "Gravel made the corners slippery.";
+    const missed = "Railway disruption";
+    const athlete = { ...record, asOf: "2027-03-14" };
+    const linked = matchWorkout(athlete, state, first, "log-ref");
+    const saved = reportSkip(athlete, noteWorkout(athlete, linked, first, note), second, missed);
+    const next = planningState(saved, "next");
+    for (const week of ["2027-02-15", "2027-02-22", "2027-03-01", "2027-03-08"])
+      next.archive.push({ week, plan: { ...saved.accepted!, sessions: [] }, results: [] });
+    const later = reload({ ...next, week: "2027-03-15" });
+    const brief = async (s: Journal, question: string, evidence = athlete) => {
+      let transmitted = "";
+      await consult({ athlete: evidence, state: s, action: "discuss", question }, async (_, raw) => {
+        transmitted = raw;
+        return { message: "Review" };
+      });
+      expect(transmitted).not.toContain(first);
+      expect(transmitted).not.toContain("log-ref");
+      return transmitted;
+    };
+    const aboutRun = await brief(later, "What happened on gravel?");
+    expect(JSON.parse(aboutRun).historicalFeedback).toMatchObject([
+      { feedback: note, actual: { minutes: 26, date: work.date }, status: "linked" },
+    ]);
+    expect(aboutRun).not.toContain(missed);
+    expect(JSON.parse(await brief(later, "How did the railway affect me?")).historicalFeedback).toMatchObject([
+      { status: "skipped", reason: missed, plannedDate: "2027-02-11" },
+    ]);
+    expect(await brief(later, "Which goggles?")).not.toContain(note);
+    expect(await brief(noteWorkout(athlete, later, first, "Dry pavement"), "Gravel?")).not.toContain(note);
+    expect(await brief(matchWorkout(athlete, later, first, null), "Gravel?")).not.toContain(note);
+    expect(await brief(reportSkip(athlete, later, second, null), "Railway?")).not.toContain(missed);
+    const split = { ...athlete, history: [{ ...work, refs: ["log-ref"] }, { ...work, sport: "bike", refs: ["watch-ref"] }] };
+    expect(await brief(later, "Gravel?", split)).not.toContain(note);
   });
 
   it("carries partial evidence into the next review without turning a match into a completed prescription", () => {

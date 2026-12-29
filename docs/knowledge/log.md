@@ -7954,3 +7954,30 @@ proposal-only.
 ADR 0126. Show the priorities, expected time and targets that inform
 planning. Show both sources when priorities disagree and link to Events
 for corrections to saved events.
+
+## [2026-12-28] fix | Keep blocked training reviews due
+
+ADR 0126. Check the week being planned before reserving a consultation.
+When a limitation or missing time prevents planning, sync results
+without requesting a review. Leave the approved week intact.
+
+## [2026-12-28] fix | Recheck a workout match across sports and weeks
+
+ADR 0126. When previously combined records split across sports or a
+week boundary, keep the athlete's note for review without assigning it
+to either activity.
+
+## [2026-12-28] fix | Recall relevant workout notes beyond four weeks
+
+ADR 0126. Retrieve a dated note or reason for skipping when relevant to
+the question. Omit withdrawn feedback and ambiguous matches.
+
+## [2026-12-28] fix | Flag conflicts in remaining approved workouts
+
+ADR 0126. Show when a later absence, limitation or time limit affects
+the remaining week, even without a new result or model request.
+
+## [2026-12-28] chore | Read the optional goals behind an approval
+
+ADR 0126. Ship a compatible reader before writing the goal basis, so a
+rollback can still open the journal and preserve it across edits.

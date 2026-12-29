@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, start, total, type Evidence, type Session } from "./training";
+import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, reviewBlocker, start, total, type Evidence, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -160,6 +160,20 @@ describe("athlete constraints", () => {
     expect(context(athlete, delegated).remainingMinutes).toBe(90);
     expect(checkProposal(athlete, delegated, withSessions(run)).sessions).toEqual([run]);
     expect(() => checkProposal({ ...athlete, allowsDoubles: true }, state, withSessions({ ...run, day: "Tue", sport: "swim" }))).toThrow();
+  });
+
+  it("DC-D5, DC-K4: keeps discussion available and checks only time that counts against a stated limit", () => {
+    const state = walkthrough();
+    const athlete: Evidence = { ...example, external: [{ sport: "bike", days: ["Wed"], minutes: null }] };
+    expect(reviewBlocker(state, athlete)?.untimed).toEqual({ sport: "bike", date: undefined });
+    expect(reviewBlocker({ ...state, delegated: ["bike"] }, athlete)).toBeNull();
+    expect(reviewBlocker(state, { ...athlete, weeklyLimit: null })).toBeNull();
+    const restricted = { ...athlete, weeklyLimit: null, limitations: ["Avoid impact"] };
+    expect(reviewBlocker(state, restricted)).toBeTruthy();
+    expect(reviewBlocker(start(restricted), restricted)).toBeNull();
+    const unknownLog = { date: "2027-02-09", sport: "strength", minutes: null };
+    const live: Evidence = { ...example, live: true, asOf: unknownLog.date, history: [unknownLog] };
+    expect(reviewBlocker(state, live)?.untimed).toEqual({ sport: unknownLog.sport, date: unknownLog.date });
   });
 
   it("DC-D5: does not generate a prescription with an unresolved restriction or unknown reserved time", async () => {

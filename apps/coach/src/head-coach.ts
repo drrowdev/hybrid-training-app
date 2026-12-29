@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -162,9 +162,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const carry = advancing || automatic || input.mode === "answer" || (action === "adjust" && input.mode === "manual")
     ? approved?.phases.filter(p => p.through >= state.week) ?? [] : [];
   const producing = action !== "discuss";
-  if (producing && athlete.limitations.length) throw Error("Review active limitations before planning in this prototype.");
-  if (producing && athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown)
-    throw Error("Enter the missing training time in My record to check your weekly limit.");
+  const blocker = producing && planningBlocker(athlete, state);
+  if (blocker) throw blocker;
   if (action === "adjust" && !input.state.accepted && !input.state.pending) throw Error("Create a plan before adjusting it.");
   const recallQuery = input.mode === "answer" && state.question ? `${state.question.text} ${question}` : question;
   const data = JSON.stringify({ ...context(athlete, state, recallQuery), ...(carry.length && { approvedPhases: carry }),

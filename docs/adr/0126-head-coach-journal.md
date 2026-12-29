@@ -162,9 +162,17 @@ The model sees the prescription and reason, not the reference.
 A confirmed link can hold an athlete's workout note. It accompanies the
 measured results only while the link resolves to one workout. If a later
 sync splits the sources, the note remains visible to the athlete for
-review, but is not presented as feedback on either result. Unlinking
+review, but is not presented as feedback on either result. Check for a
+split across the entire observed record before filtering by sport or
+week. A single corrected result can still match by source. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
+
+Beyond the four most recent archived weeks, a question can retrieve up
+to three relevant workout notes or reasons for skipping. Use the current
+journal and recheck the result against today's record. Include the date
+and observed summary for a match, only the prescription and reason for
+a skip. A correction, unlink or undo takes effect on the next question.
 
 ## Workout rehearsal in the local simulator
 
@@ -221,3 +229,22 @@ there is no follow-up consultation under that authorization.
 My record shows the stated expected time and saved event targets. If
 the priorities differ, it names both sources. The signed-in view links
 to Events for edits to the event record.
+
+## Planning preflight
+
+Check the existing limitation and weekly time gates against the target
+week before claiming the journal. An automatic review that cannot plan
+syncs the new evidence and stays due. A direct planning request returns
+422 with a fixed reason, not a provider error or a copy of the record.
+Discussion does not prescribe work and remains available when enabled.
+The preview's blanket limitation gate is stricter than DC-D5; this
+changes when the check runs, not what training it allows.
+
+Today and Training check the remaining approved work against the
+current record even when no result arrived and coaching is off. A
+conflict warns without scheduling a consultation or changing the plan.
+Elapsed, skipped and already observed work is not rescheduled.
+
+Roll out the optional `approvedGoals` journal reader before the writer.
+It preserves a later approval's goal basis across unrelated edits.
+The reader alone does not infer the goals of an earlier approval.

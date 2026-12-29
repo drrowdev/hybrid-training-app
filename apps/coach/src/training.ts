@@ -127,6 +127,7 @@ const question = z.strictObject({ text, week: date, action: z.enum(actions) });
 export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
+  approvedGoals: evidence.shape.goals.optional(),
   available: availability, regularDays: availability.optional(), reminders: z.array(text),
   draft: z.strictObject({ week: date, available: availability, reason: text }).optional(),
   delegated: z.array(text),
@@ -207,11 +208,12 @@ export function workoutLink(state: Journal, item: Session) {
 /** A later watch sync may fuse or split sources. A confirmation is usable only while one-to-one. */
 export function linkedWorkout(athlete: Evidence, state: Journal, week: string, item: Session) {
   const link = workoutLink(state, item);
-  if (!link) return;
-  const matches = observations(athlete, week).filter(s => s.sport === item.sport && sharesSource(s, link));
+  if (!athlete.live || !link) return;
+  // Count sources before filtering by week or sport: a split can change either.
+  const matches = athlete.history.filter(s => s.date <= athlete.asOf && sharesSource(s, link));
   const hit = matches[0];
-  if (hit && matches.length === 1 && state.links.filter(l => sharesSource(hit, l)).length === 1) return hit;
-  return undefined;
+  if (!hit || matches.length !== 1 || hit.sport !== item.sport || weekOf(hit.date) !== week) return;
+  return state.links.some(l => l !== link && sharesSource(hit, l)) ? undefined : hit;
 }
 
 export function matchChoices(athlete: Evidence, state: Journal, week: string, item: Session) {
@@ -311,7 +313,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
     const logged = observed.filter(s => s.sport === p.sport).reduce((sum, s) => sum + (s.minutes ?? 0), 0);
-    return { minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
+    return { sport: p.sport, date: undefined, minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
   })];
   const minutes = draft.sessions.reduce((sum, s) => {
     if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
@@ -319,9 +321,10 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   }, 0);
   const logged = loggedMinutes(athlete, observed, state.results);
   const scheduled = minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+  const untimed = held.find(b => b.minutes === null);
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
-    unknown: held.some(b => b.minutes === null),
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
     logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
@@ -374,7 +377,7 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return `${s.day} is unavailable for another ${labels[s.sport]} workout.`;
+      return `${labels[s.sport]} on ${s.day} conflicts with your schedule.`;
     if (athlete.allowsDoubles === false && occupied.has(when)) return `Only one workout is allowed on ${s.day}.`;
     occupied.add(when);
     for (const l of athlete.limits) {
@@ -385,19 +388,40 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   return null;
 }
 
-export function canKeepWeek(athlete: Evidence, state: Journal) {
-  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  if (!existing || seasonConflict(athlete, state.week, existing.phases)) return false;
-  const scheduled = total(athlete, state, existing);
-  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged) return false;
+export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
   const observed = observations(athlete, state.week);
   const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
-  return !scheduleConflict(athlete, state, remaining);
+  if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
+  const scheduled = total(athlete, state, existing);
+  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
+    return `The week totals ${scheduled.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+  return scheduleConflict(athlete, state, remaining);
+}
+
+export function canKeepWeek(athlete: Evidence, state: Journal) {
+  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
+  return !!existing && !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
+}
+
+export class PlanningBlocked extends Error {
+  constructor(readonly untimed?: { sport: string; date: string | undefined }) {
+    super(untimed ? "Add the missing training time to check your weekly limit."
+      : "Review the limitations in your training record before planning.");
+  }
+}
+
+/** DC-D5: retain the preview's conservative limitation gate. Check the week being planned. */
+export function planningBlocker(athlete: Evidence, target: Journal) {
+  if (athlete.limitations.length) return new PlanningBlocked();
+  if (athlete.weeklyLimit === null) return null;
+  const { untimed } = total(athlete, target, { sessions: [] });
+  return untimed ? new PlanningBlocked(untimed) : null;
 }
 
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
-  if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
+  const blocker = planningBlocker(athlete, state);
+  if (blocker) throw blocker;
   let from = state.week;
   for (const phase of candidate.phases) {
     if (phase.through < from) throw Error("The proposed phases are out of order.");
@@ -442,7 +466,6 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const sessions = [...protectedWork, ...added].sort(order);
   const next: Plan = { ...rest, sessions, ...(sessions.some(s => s.lifts) && { loading: position }) };
   const time = total(athlete, state, next);
-  if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
     throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
@@ -498,6 +521,11 @@ export function reviewReady(state: Journal) {
   return !!state.reviewDue && !state.question && !state.pending;
 }
 
+export function reviewBlocker(state: Journal, athlete: Evidence) {
+  const action = reviewAction(state, athlete);
+  return action === "discuss" ? null : planningBlocker(athlete, planningState(state, action, undefined, athlete));
+}
+
 export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (!state.question) throw Error("That question is no longer open.");
   if (state.question.action === "discuss") return "discuss";
@@ -541,6 +569,8 @@ export function decide(state: Journal, accept: boolean, athlete?: Evidence): Jou
     throw Error("This proposal belongs to a different week.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
   const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
+  // This reader can preserve a later writer's goal basis, but cannot transfer it to another approval.
+  if (accept) delete next.approvedGoals;
   return { ...next, accepted: accept ? state.pending : state.accepted,
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
 }
