@@ -8030,3 +8030,10 @@ that a particular sport can use from unallocated weekly minutes.
 
 ADR 0126. The signed-in Today view shares the scheduled swim clipboard
 control and manual fallback. Transfer the workout, not the training record.
+
+## [2026-12-29] fix | Show the sets leading up to a plateau
+
+ADR 0126. Before the first approval, a busy fortnight could leave only
+two identical results in the brief despite opposite earlier changes in
+lift loads or station times. Keep four recent set exposures per sport
+and per eligible main lift. Do not infer progress from a change alone.

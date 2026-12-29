@@ -785,6 +785,36 @@ describe("durable recall", () => {
     expect(after.remainingMinutes).toEqual(before.remainingMinutes);
   });
 
+  it.each(["strength", "hyrox"])("keeps the lead-in to identical recent %s results before the first approval", async sport => {
+    const exercise = sport === "strength" ? "Front squat" : "Sled push";
+    const weeks = ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"];
+    const historyFor = async (values: number[]) => {
+      const sessions = weeks.map((date, i) => ({
+        date, sport, minutes: 40, effort: 6, refs: [`private-${i}`],
+        sets: [sport === "strength" ? { exercise, kg: values[i]!, reps: 5, rpe: 7 }
+          : { exercise, seconds: values[i]!, metres: 25 }],
+      }));
+      const other = Array.from({ length: 16 }, (_, i) => ({
+        date: `2027-01-${13 + i}`, minutes: 25, sport: "strength",
+        sets: [{ exercise: "Bench press", reps: 5, kg: 55 }],
+      }));
+      const athlete: Evidence = { ...example, live: true, history: [...sessions, ...other],
+        maxes: sport === "strength" ? [{ exercise, kg: 90, loadable: true }] : [] };
+      const state = { ...walkthrough(), accepted: null };
+      let brief = "";
+      await consult({ athlete, state, action: "discuss", question: "What should change?" }, async (_, data) => {
+        brief = data;
+        return { message: "Review only" };
+      });
+      expect(brief).not.toContain("private-");
+      const recent = JSON.parse(brief).last as Evidence["history"];
+      return recent.flatMap(s => s.sets?.filter(set => set.exercise === exercise).map(set => set.kg ?? set.seconds) ?? []);
+    };
+    for (const values of [[35, 40, 45, 45], [55, 50, 45, 45]]) {
+      expect(await historyFor(values)).toEqual(values);
+    }
+  });
+
   it("keeps comparable sessions across sports when a busy fortnight crowds out a less frequent sport", () => {
     const pool = [
       { date: "2027-01-05", sport: "swim", minutes: 30, metres: 1200, effort: 4 },

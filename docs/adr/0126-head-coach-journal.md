@@ -25,7 +25,7 @@ whether consultations are configured; when they are off it still syncs
 records and preserves due reviews without claiming a model request.
 The shared brief includes the prior twelve weeks of dated session summaries
 and the latest fourteen workouts in detail, supplemented by the last two
-recent sessions and set records per sport where available. They are views
+recent sessions and last four set records per sport where available. They are views
 of the same work, not additional load. The most recent set record per sport
 remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
@@ -192,8 +192,11 @@ workout note belongs to the confirmed sources, not just the prescription.
 Changing the match starts a new note. Neither draft enters the journal
 before the athlete submits it.
 
-For each eligible main lift the brief also keeps the last two sessions
-that contain that exact exercise, across sports. A session already in
+For each eligible main lift the brief also keeps the last four sessions
+within those twelve weeks containing that exact exercise, across sports.
+Keep at least the last two when available even if older. The two latest
+results can be identical after very different training histories, even
+before the first approved week. A session already in
 the detailed history appears there only once. Before an unmatched lift,
 Today can show the sets from its most recent earlier training date.
 These are dated measurements, not substitutes for a missing load or
