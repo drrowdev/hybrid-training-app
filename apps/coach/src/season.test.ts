@@ -905,6 +905,35 @@ describe("durable recall", () => {
     expect(JSON.stringify(after)).not.toContain("45 minutes");
   });
 
+  it("DC-K4: a fresh answer can repeat a forgotten one without restoring the old exchange", () => {
+    const prompt = "Which facility?";
+    const answer = (state: Journal, message: string) => {
+      const asked = respond(example, state, "Access", { message: "Check first", followUp: prompt, proposal: null });
+      return respond(example, asked, "Outdoor track", { message, proposal: null }, "discuss", undefined, "answer");
+    };
+    const first = answer(walkthrough(), "Old advice");
+    const i = first.messages.findIndex(m => m.text === "Outdoor track");
+    const removed = reload(rememberMessage(rememberMessage(first, i, true), i, false));
+    expect(context(example, removed).recentAnswers).toEqual([]);
+    const fresh = reload(answer(removed, "New advice"));
+    const latest = fresh.messages.findLastIndex(m => m.text === "Outdoor track");
+    for (const state of [fresh, reload(rememberMessage(fresh, latest, true))]) {
+      const brief = context(example, state, prompt);
+      expect(brief.recentAnswers).toMatchObject([{ text: prompt, answer: "Outdoor track" }]);
+      expect(brief.conversation.filter(m => m.text === "Outdoor track")).toHaveLength(1);
+      expect(brief.conversation.some(m => m.text === "New advice")).toBe(true);
+      expect(JSON.stringify(brief)).not.toContain("Old advice");
+      expect(state.messages[i]?.withdrawn).toBe(true);
+    }
+    const legacy = reload(fresh);
+    legacy.answers.unshift({ week: "2027-01-11", action: "discuss", text: "Any equipment?", answer: "None" });
+    expect(context(example, legacy).recentAnswers.map(a => a.answer)).toEqual(["None", "Outdoor track"]);
+    const ambiguous = reload(fresh);
+    ambiguous.answers.pop();
+    expect(context(example, ambiguous).recentAnswers).toEqual([]);
+    expect(JSON.stringify(context(example, ambiguous))).not.toContain("Outdoor track");
+  });
+
   it("does not restore an earlier answer through recent chat after its correction is withdrawn", () => {
     let state = walkthrough();
     for (const answer of ["Velodrome", "Outdoor track"]) {

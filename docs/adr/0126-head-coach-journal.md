@@ -191,6 +191,10 @@ Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier
 answers to that question stay out of recent chat as well as answer recall.
+If the athlete later gives the same answer to the same question in
+the same week, use the new exchange only. Match replies in journal
+order; when older entries cannot be paired, keep ambiguous withdrawn
+answers out. Saving a reply again restores only the selected message.
 
 Keep a draft reply through a refresh of the same open question, but
 never transfer it to a new one, even if the wording repeats. A draft

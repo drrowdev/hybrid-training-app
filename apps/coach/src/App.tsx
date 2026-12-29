@@ -236,7 +236,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [local, setData] = useState<Saved>(initial.record);
   const data: Saved = live ? { athlete: live.athlete, state: live.state, sample: false } : local;
   const { state, athlete, sample } = data;
-  const memory = reminderLines(state);
+  const remembered = reminderLines(state).map((line, i) => !state.messages[i]?.withdrawn && state.reminders.includes(line));
   const [page, setPage] = useState<Page>("Today");
   const [selection, selectDay] = useState<{ week: string; asOf: string; day: Session["day"] } | undefined>(() =>
     initial.record.workout && { week: state.week, asOf: athlete.asOf, day: initial.record.workout.session.day });
@@ -565,9 +565,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {m.week && <span>Week of {stamp(m.week)}</span>}
               <button disabled={busy} onClick={() => {
                 if (draft && !confirm("Discard the proposal and update what Coach remembers?")) return;
-                const keep = !state.reminders.includes(memory[i]!);
+                const keep = !remembered[i];
                 void change({ kind: "remember", index: i, keep }, { ...data, state: rememberMessage(state, i, keep) });
-              }}>{state.reminders.includes(memory[i]!) ? "Forget" : "Remember"}</button>
+              }}>{remembered[i] ? "Forget" : "Remember"}</button>
             </div>}
           </div>)}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}

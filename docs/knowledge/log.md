@@ -8055,3 +8055,8 @@ over the limit solely from completed work can still be adjusted.
 ADR 0126. Today uses the athlete's current week after the approved
 week ends. The previous plan remains available under Training. Opening
 Today does not manufacture a new week or mark absent workouts missed.
+
+## [2026-12-29] fix | Distinguish a fresh answer from a forgotten one
+
+ADR 0126, DC-K4. Repeating an answer in the same week now supplies
+fresh context without restoring the advice attached to the old reply.

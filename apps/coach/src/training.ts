@@ -656,12 +656,32 @@ function withdraw(state: Journal, lines: string[], keys = reminderLines(state)) 
 
 /** The journal keeps the exchange for display. A withdrawn correction must not revive a superseded answer. */
 export function recalledAnswers(state: Journal, keys: string[]) {
-  const hidden = new Set(state.messages.flatMap((m, i) => m.role === "athlete" && m.withdrawn ? [keys[i]] : []));
+  const replies = new Map<string, number[]>();
+  state.messages.forEach((m, i) => {
+    const key = keys[i]!;
+    if (m.role !== "athlete" || key === m.text) return;
+    const indices = replies.get(key) ?? [];
+    indices.push(i);
+    replies.set(key, indices);
+  });
+  // Pair equal replies in order. A missing legacy exchange must not shift any other question.
+  const lines = state.answers.map(a => answerLine(a.week, a.text, a.answer));
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const exchanges = lines.map(line => {
+    const indices = replies.get(line) ?? [];
+    if (indices.length !== counts.get(line)) return indices;
+    counts.set(line, indices.length - 1);
+    return [indices.shift()!];
+  });
   const retired = new Map<string, number>();
-  state.answers.forEach((a, i) => { if (hidden.has(answerLine(a.week, a.text, a.answer))) retired.set(a.text, i); });
+  state.answers.forEach((a, i) => {
+    if (exchanges[i]!.some(index => state.messages[index]?.withdrawn)) retired.set(a.text, i);
+  });
+  const hidden = new Set<number>();
   const answers = state.answers.filter((a, i) => {
     if (i > (retired.get(a.text) ?? -1)) return true;
-    hidden.add(answerLine(a.week, a.text, a.answer));
+    for (const index of exchanges[i]!) hidden.add(index);
     return false;
   });
   return { answers, hidden };
@@ -689,5 +709,5 @@ export function rememberMessage(state: Journal, index: number, keep: boolean): J
   const next = closeDraft(state, "superseded");
   if (!keep) return { ...next, reminders, ...withdraw(state, [line], keys) };
   return { ...next, reminders: [...reminders, line],
-    messages: state.messages.map((m, i) => m.role === "athlete" && keys[i] === line ? { ...m, withdrawn: false } : m) };
+    messages: state.messages.map((m, i) => i === index ? { ...m, withdrawn: false } : m) };
 }

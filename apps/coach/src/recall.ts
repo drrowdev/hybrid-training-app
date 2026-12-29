@@ -23,7 +23,7 @@ export function conversation(state: Journal, question: string) {
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
     const m = state.messages[i];
-    return m?.role === "athlete" && (m.withdrawn || (keys[i] !== m.text && hidden.has(keys[i]!)));
+    return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
   };
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
