@@ -93,7 +93,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
         "laps":[{"splitType":"INTERVAL_ACTIVE","noOfSplits":4,"duration":720,"averageHR":165},{"splitType":"INTERVAL_REST","duration":240}]}'::jsonb)`;
     record = await load("2027-01-04");
     const observed = await reopen();
-    assert.deepEqual(observed.athlete.history[0]?.watch?.intervals, { repeats: 4, workSeconds: 720 });
+    assert.deepEqual(observed.athlete.history[0]?.watch?.intervals, { repeats: 4, workSeconds: 720, recoverySeconds: 240 });
     assert(observed.state.reviewDue);
     assert.equal(observed.state.links.length, 0);
     const ref = observed.athlete.history[0]!.refs![0]!;
@@ -125,7 +125,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const review = context(record.athlete, planningState(answered.state, "next")).previousWeek!;
     assert.equal(review.sessions[0]?.actualMinutes, 25);
     assert.deepEqual(review.sessions[0]?.watch, { recordedSeconds: 1500, movingSeconds: 1410, ascentM: 32,
-      intervals: { repeats: 4, workSeconds: 720 } });
+      intervals: { repeats: 4, workSeconds: 720, recoverySeconds: 240 } });
     assert.equal(review.sessions[0]?.feedback, note.feedback);
     assert.equal(review.recordedMinutes, 25);
     assert.equal(requests, 3);

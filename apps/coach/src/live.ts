@@ -8,6 +8,16 @@ export const liveSnapshot = z.strictObject({
 });
 export type Live = z.infer<typeof liveSnapshot>;
 
+/** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
+export function browserSnapshot(current: Live): Live {
+  const history = current.athlete.history.map(entry => {
+    if (!entry.watch?.intervals) return entry;
+    const { repeats, workSeconds, workMetres } = entry.watch.intervals;
+    return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
+  });
+  return { ...current, athlete: { ...current.athlete, history } };
+}
+
 export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sync") }),
   z.strictObject({ kind: z.literal("trial") }),

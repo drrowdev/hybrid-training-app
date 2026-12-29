@@ -21,7 +21,7 @@ const plate = (kg: number) => roundToIncrement(kg, DEFAULT_ROUNDING_KG);
  * Only a plain external-load max whose name picks out one saved lift can be turned into a bar weight,
  * and only if even the lighter week's share of it does not round to nothing.
  */
-export function loadableMaxes(maxes: Max[]) {
+export function loadableMaxes<T extends Max>(maxes: T[]) {
   const { percent } = submaximalWeek(1, true);
   return maxes.filter(m => m.loadable && plate(m.kg * percent / 100) > 0 &&
     maxes.filter(o => o.exercise === m.exercise).length === 1);

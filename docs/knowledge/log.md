@@ -8108,3 +8108,51 @@ and show the available schedule when editing preferences.
 ADR 0126. A lost response could leave the same request ready to send
 again beside its saved answer. Check the new journal exchange before
 clearing the draft, including after an in-progress review finishes.
+
+## [2026-12-29] fix | Allow a review to cite reported misses
+
+ADR 0126, DC-K4. The signed-in Coach could see explicitly skipped
+workouts but could not cite those weeks in a block or season change
+unless something else was logged. Use the approved workout's week
+without treating a miss as training or silence as a miss.
+
+## [2026-12-29] feat | Check forecast configuration without spending
+
+ADR 0126. The signed-in snapshot can distinguish a configured but
+unbound prospective week from an exact match before a one-off request.
+The read neither calls the provider nor consumes the journal version.
+
+## [2026-12-29] fix | Keep an unsent message through a lost connection
+
+ADR 0126. A second network failure while checking delivery used to
+discard the message. Refresh the record in place before deciding
+whether a reply arrived. Do not resend or show the old record offline.
+
+## [2026-12-29] feat | Offer review when an approved plan no longer fits
+
+ADR 0126, DC-K4. A conflicting booking or tighter weekly limit can
+require a review before another workout arrives. Check the approved
+week and season without starting a consultation or changing the plan.
+
+## [2026-12-29] fix | Distinguish recovery between running and cycling intervals
+
+ADR 0126. Equal work and overall duration can hide different rest
+periods. Keep a measured recovery total separate from the work splits.
+Neither changes weekly minutes nor establishes effort.
+
+## [2026-12-29] fix | Use the same lift labels in both parts of the request
+
+ADR 0126. Apply identity removal to the response schema as well as
+the brief. Only an unambiguous label selects a saved lift and load.
+
+## [2026-12-29] fix | Require confirmed usage before a trial correction
+
+ADR 0126. A partial response or inconsistent token counts cannot
+authorize a second send. Keep the original reservation when usage
+is uncertain.
+
+## [2026-12-29] fix | Keep interval reviews compatible with open tabs
+
+ADR 0126. An earlier tab rejects an extra field inside the watch
+intervals. Keep recovery duration in the server review and change
+detection without changing the browser's interval format.

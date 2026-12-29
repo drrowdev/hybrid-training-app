@@ -45,7 +45,8 @@ describe("live Head Coach provider boundary", () => {
     const { deps } = fixture();
     const config = headCoachConfig(deps.env)!;
     const transport = vi.fn<Send>(async () => ({
-      status: 200, headers: {}, text: JSON.stringify({ model: config.deployment, usage: { input_tokens: 10000, output_tokens: 10000 } }),
+      status: 200, headers: {}, text: JSON.stringify({ model: config.deployment, status: "completed",
+        usage: { input_tokens: 10000, output_tokens: 10000, total_tokens: 20000 } }),
     }));
     const request = (length: number) => ({
       url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
@@ -63,8 +64,27 @@ describe("live Head Coach provider boundary", () => {
     const unknown = trialMeter(config, transport);
     transport.mockResolvedValueOnce({ status: 200, headers: {}, text: "{}" });
     await unknown.send(request(40000));
+    expect(unknown.summary()).toEqual({ attempts: 1, upperMicros: null });
     await expect(unknown.send(request(100))).rejects.toThrow(TrialLimit);
     expect(transport).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    { http: 200, status: "completed", usage: { input_tokens: 0, output_tokens: 500 } },
+    { http: 200, status: "completed", usage: { input_tokens: 1000, output_tokens: 0 } },
+    { http: 200, status: "completed", usage: { input_tokens: 1000, output_tokens: 500, total_tokens: 1900 } },
+    { http: 200, status: "in_progress", usage: { input_tokens: 1000, output_tokens: 500 } },
+    { http: 202, status: "completed", usage: { input_tokens: 1000, output_tokens: 500 } },
+  ])("refuses a trial correction when the response cannot confirm usage: %j", async ({ http, ...response }) => {
+    const { deps, body, send } = fixture();
+    const env = { ...deps.env, HEAD_COACH_AZURE_ENABLED: "0", HEAD_COACH_TRIAL_BINDING: "fixture" };
+    send.mockResolvedValue({ status: http, headers: {}, text: JSON.stringify({
+      model: "gpt-6-2-sol", ...response, output: [{ type: "message", content: [{ type: "output_text",
+        text: JSON.stringify({ message: "Clarify", followUp: "Which day?", proposal: null }) }] }],
+    }) });
+    await expect(liveConsult({ ...deps, env, trial: true }, { ...body, action: "plan", state: { ...body.state, accepted: null } }))
+      .rejects.toThrow(TrialLimit);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("meters a one-time plan and the model's correction without turning on routine coaching", async () => {
@@ -88,6 +108,44 @@ describe("live Head Coach provider boundary", () => {
     expect(result.trial).toEqual({ attempts: 2, upperMicros: 18000 });
     expect(keepCost).toHaveBeenCalledTimes(2);
     for (const [request] of send.mock.calls) expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
+  });
+
+  it("keeps personal lift labels out of both the plan contract and correction while applying the right saved max", async () => {
+    const { deps, body, send } = fixture();
+    const exercise = "Synthetic Name front squat";
+    const record = liveRecord({ ...example, maxes: [{ exercise, kg: 100, loadable: true }] }, "synthetic", true);
+    const workout = { sport: "strength", minutes: 40, purpose: "Lift", steps: ["Work smoothly"] };
+    send.mockImplementation(async request => {
+      const { input } = JSON.parse(request.body);
+      const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+      const brief = data.request ?? data;
+      const label = brief.strengthChoices.continue[0].exercise;
+      const proposal = { progression: "Build", reassess: "Check the sets", recoveryWeek: false,
+        week: { Mon: [], Tue: [{ ...workout, lifts: [data.request ? label : "Unavailable lift"] }], Thu: [], Sat: [] } };
+      return { status: 200, headers: {}, text: JSON.stringify({
+        status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null }) }] }],
+      }) };
+    });
+    const result = await liveConsult({ ...deps, record }, { ...body, action: "adjust", revision: record.revision });
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [request] of send.mock.calls) expect(request.body).not.toContain("Synthetic Name");
+    expect(result.reply?.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise, kg: 75 }]);
+  });
+
+  it("does not offer a bar weight when two names become identical after sharing", async () => {
+    const { deps, body, send } = fixture();
+    const record = liveRecord({ ...example, maxes: [
+      { exercise: "one@example.com press", kg: 80, loadable: true },
+      { exercise: "two@example.com press", kg: 55, loadable: true },
+      { exercise: "Back squat", kg: 100, loadable: true },
+    ] }, "synthetic", true);
+    await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief.strengthChoices.continue).toMatchObject([{ exercise: "Back squat", kg: 75 }]);
+    expect(brief.maxes).toHaveLength(3);
+    expect(input).not.toContain("@example.com");
   });
 
   it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {

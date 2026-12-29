@@ -68,6 +68,13 @@ function afterFirstTrial(state: Journal, asOf: string) {
     !state.archive.length && !state.answers.length && !state.results.length && !state.links.length && !state.skips?.length;
 }
 
+export function prospectiveWeek({ athlete, state, scope, revision, version, reviewing, canConsult }: Live) {
+  if (reviewing || canConsult || !version || !afterFirstTrial(state, athlete.asOf)) return;
+  const available = state.regularDays ?? state.available;
+  const fresh = { ...start(athlete), available, delegated: state.delegated, reminders: state.reminders };
+  return { fresh, binding: forecastBinding(scope, revision, version, fresh.week), blocker: planningBlocker(athlete, fresh) };
+}
+
 export async function handleJournal(store: ReturnType<typeof journalStore>, record: RecordData,
   body: unknown, consult: Consult, deadline: number, approvedTrial?: string): Promise<Live & { forecast?: Reply & { week: string } }> {
   const { version, revision, command } = liveRequest.parse(body);
@@ -94,15 +101,13 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
     case "skip": return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "feedback": return commit(noteWorkout(athlete, state, command.sessionId, command.feedback));
     case "forecast": {
-      const available = state.regularDays ?? state.available;
-      const fresh = { ...start(athlete), available, delegated: state.delegated, reminders: state.reminders };
-      if (current.canConsult || !saved || !version || !afterFirstTrial(state, athlete.asOf) ||
-        approvedTrial !== forecastBinding(record.scope, revision, version, fresh.week)) throw new CoachingDisabled();
-      const blocker = planningBlocker(athlete, fresh);
+      const target = prospectiveWeek(current);
+      if (!saved || !target || approvedTrial !== target.binding) throw new CoachingDisabled();
+      const { fresh, blocker } = target;
       if (blocker) throw blocker;
       // Rotate the version before paying. Nothing is committed afterwards, so no lease or cleanup write is needed.
       const claim = await store.replace(version, saved.definition);
-      const answer = await consult(fresh, { kind: "consult", action: "plan", mode: "manual", question: trialQuestion, available }, true);
+      const answer = await consult(fresh, { kind: "consult", action: "plan", mode: "manual", question: trialQuestion, available: fresh.available }, true);
       if (!answer.proposal) throw Error("The forecast needs a proposal.");
       return { ...current, version: claim.version, forecast: { week: fresh.week, ...answer } };
     }

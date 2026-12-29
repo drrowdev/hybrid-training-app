@@ -18,7 +18,7 @@ import "./style.css";
 const saved = z.strictObject({ athlete: evidence, state: journal, sample: z.boolean(), workout: workoutDraft.optional() });
 type Saved = z.infer<typeof saved>;
 const localKey = "head-coach.private.v1";
-type Connection = Live & { commit: (command: Command) => Promise<Live>; CopyWorkout: ComponentType<{ text: string }> };
+type Connection = Live & { commit: (command: Command) => Promise<Live>; CopyWorkout: ComponentType<{ text: string }>; disconnected: boolean };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
 const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
@@ -262,7 +262,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [available, setAvailable] = useState(state.available);
   const [interrupted, setInterrupted] = useState<InterruptedConsultation>();
-  if (interrupted && live && !live.reviewing) {
+  if (interrupted && live && !live.disconnected && !live.reviewing) {
     setInterrupted(undefined);
     if (!interrupted.answeredBy(live)) setError(interrupted.message);
     else if (question === interrupted.intent.question && action === interrupted.intent.action) {
@@ -310,7 +310,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const blocked = due && reviewBlocker(state, athlete);
   const warning = earlier && page === "Today" ? thisWeek.warning
     : current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
-      && remainingConflict(athlete, state, current);
+      && (remainingConflict(athlete, state, current) ?? (due && page === "Today" && conflict));
   const summary = plan && total(athlete, preview, plan);
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {
@@ -518,6 +518,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         })}</div>
     </section>;
   });
+  // Keep the composer mounted without showing the last record during a connection failure.
+  if (live?.disconnected) return null;
   const alert = stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   return <>

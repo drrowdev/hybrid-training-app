@@ -7,9 +7,10 @@ import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
+import { EXPLANATION_CHARS } from "./figure";
 import { isHeadCoachTarget, TrialLimit, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
-import { prepareModelPayload } from "./outbound";
+import { prepareModelPayload, scrubText } from "./outbound";
 import { askUntil, type ProviderDeps } from "./provider";
 import type { ReplyStore } from "./reply-store";
 
@@ -52,10 +53,18 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
 }
 
 export function headCoachConfig(env: Record<string, string | undefined>, trial = false) {
-  if (!env.COACH_MONTHLY_CAP_USD?.trim()) return null;
   if (trial) {
     if (env.HEAD_COACH_AZURE_ENABLED !== "0" || !env.HEAD_COACH_TRIAL_BINDING) return null;
   } else if (env.HEAD_COACH_AZURE_ENABLED !== "1") return null;
+  return configuredTarget(env);
+}
+
+export function forecastConfigured(env: Record<string, string | undefined>) {
+  return env.HEAD_COACH_AZURE_ENABLED === "0" && !!configuredTarget(env);
+}
+
+function configuredTarget(env: Record<string, string | undefined>) {
+  if (!env.COACH_MONTHLY_CAP_USD?.trim()) return null;
   try {
     const config = coachConfigForProposal(env);
     if (isHeadCoachTarget(config)) return config;
@@ -105,6 +114,7 @@ export async function liveConsult(deps: {
       }
     }
   });
-  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive");
+  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive",
+    name => scrubText(name, identity, EXPLANATION_CHARS));
   return { reply, trial: meter?.summary() } as const;
 }

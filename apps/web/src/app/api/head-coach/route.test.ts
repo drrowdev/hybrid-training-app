@@ -74,6 +74,34 @@ describe("Head Coach access", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
   });
 
+  it("keeps an open tab's interval format on reads and writes but reviews the full recording", async () => {
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    const work = { repeats: 4, workSeconds: 900, workMetres: 3400 };
+    const load = (recoverySeconds: number) => mocks.read.mockResolvedValue({ identity: [], athlete: { ...example,
+      history: [{ date: example.asOf, sport: "run", minutes: 40, watch: { intervals: { ...work, recoverySeconds } } }],
+    } });
+    load(240);
+    const before = await (await GET()).json();
+    expect(before.athlete.history[0].watch.intervals).toEqual(work);
+    mocks.replace.mockImplementation(async (_, definition) => ({ version: crypto.randomUUID(), definition }));
+    mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 100 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Review", followUp: null }) }] }],
+    }) });
+    const response = await post({ version: before.version, revision: before.revision, command: {
+      kind: "consult", mode: "manual", action: "discuss", question: "Review", available: before.state.available,
+    } });
+    expect((await response.json()).athlete.history[0].watch.intervals).toEqual(work);
+    const input = JSON.parse(mocks.send.mock.calls[0]![0].body).input;
+    expect(JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin.last[0].watch.intervals)
+      .toEqual({ ...work, recoverySeconds: 240 });
+    load(480);
+    expect((await (await GET()).json()).revision).not.toBe(before.revision);
+  });
+
   it("rejects consultations before claiming a journal when coaching is off, even for an older client", async () => {
     const { version, revision, state } = await (await GET()).json();
     const response = await post({ version, revision, command: {
@@ -158,11 +186,27 @@ describe("Head Coach access", () => {
 
     mocks.read.mockResolvedValue({ identity: [], athlete: { ...example, asOf: "2027-02-10",
       history: [...example.history, { date: "2027-02-09", sport: "bike", minutes: 45 }] } });
-    const prior = await (await GET()).json();
+    const forecastHeader = "X-Head-Coach-Forecast";
+    mocks.replace.mockClear();
+    const original = await GET();
+    expect(original.headers.get(forecastHeader)).toBe("unbound");
+    const prior = await original.json();
     expect(prior.state.decisions[0].outcome).toBe("superseded");
     const forecast = { version: prior.version, revision: prior.revision, command: { kind: "forecast" } };
     expect((await post(forecast)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", undefined);
+    expect((await GET()).headers.get(forecastHeader)).toBe("unbound");
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", forecastBinding(scope, prior.revision, prior.version, "2027-02-15"));
+    mocks.read.mockResolvedValueOnce({ identity: [], athlete: { ...example, asOf: "2027-02-10", limitations: ["No impact"] } });
+    expect((await GET()).headers.has(forecastHeader)).toBe(false);
+    vi.stubEnv("COACH_AZURE_API_KEY", undefined);
+    expect((await GET()).headers.has(forecastHeader)).toBe(false);
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    const check = await GET();
+    expect(check.headers.get(forecastHeader)).toBe("bound");
+    expect(await check.json()).toEqual(prior);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.keepCost).toHaveBeenCalledOnce();
     expect((await post({ ...forecast, command: { kind: "forecast", week: "2027-02-08" } })).status).toBe(422);
     expect((await post({ ...forecast, command: { kind: "trial" } })).status).toBe(503);
     expect(mocks.send).toHaveBeenCalledOnce();
@@ -178,7 +222,9 @@ describe("Head Coach access", () => {
     expect(brief).toMatchObject({ weekStartingMonday: preview.week, accepted: null,
       proposedNotAccepted: null, decisions: [], conversation: [] });
     expect(brief.last.at(-1)).toMatchObject({ minutes: 45, sport: "bike" });
-    const reopened = await (await GET()).json();
+    const after = await GET();
+    expect(after.headers.get(forecastHeader)).toBe("unbound");
+    const reopened = await after.json();
     expect(reopened.state).toEqual(prior.state);
     expect(reopened.sync).toBe(prior.sync);
     expect(reopened.canConsult).toBe(false);

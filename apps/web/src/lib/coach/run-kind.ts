@@ -113,25 +113,29 @@ function splitWork(laps: readonly Row[]) {
   const seconds = work.reduce((sum, lap) => sum + (num(lap, "duration") ?? 0), 0);
   const metres = work.reduce((sum, lap) => sum + (num(lap, "distance") ?? 0), 0);
   const each = { seconds: seconds / reps, metres: metres / reps };
-  const rested = of("INTERVAL_REST", "INTERVAL_RECOVERY").length > 0;
-  const repeated = reps >= MIN_REPS && rested && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES);
+  const recovery = of("INTERVAL_REST", "INTERVAL_RECOVERY");
+  const repeated = reps >= MIN_REPS && recovery.length > 0 && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES);
   const warmed = of("INTERVAL_WARMUP", "INTERVAL_COOLDOWN").length > 0;
-  return { work, reps, seconds, metres, repeated, warmed };
+  return { work, recovery, reps, seconds, metres, repeated, warmed };
 }
 
 /** Report measurements only, not a hard-session verdict or a guessed repetition count. */
-export function recordedIntervals(laps: unknown, recordedSeconds: number) {
+export function recordedIntervals(laps: unknown, recordedSeconds: number, recordedMetres: number | null) {
   const result = splitWork(rowsOf(laps));
   if (!result?.repeated || result.seconds > recordedSeconds || !Number.isSafeInteger(result.reps)) return;
-  const { work, reps, seconds, metres } = result;
+  const { work, recovery, reps, seconds, metres } = result;
+  if (recordedMetres !== null && metres > recordedMetres) return;
   if (!work.every(lap => Number.isSafeInteger(lap.noOfSplits) && Number(lap.noOfSplits) > 0)) return;
   const timed = work.every(lap => (num(lap, "duration") ?? 0) > 0);
   const measured = work.every(lap => (num(lap, "distance") ?? 0) > 0);
   if (!timed && !measured) return;
+  // Do not assume separate rest and recovery summaries are disjoint.
+  const rest = recovery.length === 1 ? num(recovery[0], "duration") : null;
   return {
     repeats: reps,
     ...(timed && { workSeconds: seconds }),
     ...(measured && { workMetres: metres }),
+    ...(timed && rest !== null && rest > 0 && seconds + rest <= recordedSeconds && { recoverySeconds: rest }),
   };
 }
 

@@ -81,6 +81,11 @@ send, at conservative EU Sol rates, with no network retries. At most one
 correction can follow confirmed usage. The proposal remains pending for
 the owner. Remove the binding after the trial.
 
+Only a completed HTTP 200 response from the configured model with
+positive input and output counts within the reservation can clear
+the meter for a correction. If reported, the total must agree with
+those counts. Otherwise the upper charge stays unknown.
+
 ## A prospective evaluation after a superseded first trial
 
 `forecast` is a separate, response-only request for the next Monday
@@ -104,6 +109,13 @@ no journal write after inference that could discard a paid result.
 Only the version and normal spend accounting change. The
 same EU endpoint, one-shot proposal, output and cost bounds apply.
 Never retry uncertain usage. Retire the binding after the evaluation.
+
+The private owner GET reports `X-Head-Coach-Forecast` only for an
+eligible week with the EU target configured and ongoing coaching off.
+`bound` means the selector matches this exact snapshot; `unbound`
+includes a missing or stale selector. The read does not claim a version,
+check provider connectivity, reserve budget or disclose configuration.
+The POST repeats the checks against a fresh record.
 
 For any live next-week request, mark the current week as still in
 progress. Show its remaining bookings separately from completed work
@@ -152,6 +164,12 @@ reps or weight say nothing, so missed, partial and lighter weeks leave the
 wave week next. A name shared by two saved maxes is not loaded, nor is a max
 so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.
+
+The signed-in model's response schema lists lift choices separately
+from the brief. Apply the same identity removal to both, including
+corrections. Resolve a unique shared label back to the original lift
+locally. If two names coincide after removal, keep the reported maxes
+as context without offering either as a load choice.
 
 ## The training record view
 
@@ -225,6 +243,12 @@ the same action, week and selected planning days. Keep an ambiguous
 draft for inspection after a successful read. Never resend automatically.
 This does not authorize a trial retry or infer a provider charge.
 
+If the connection also drops during readback, hide the record and keep
+the composer in memory until the same owner reconnects. A refresh may
+sync changed evidence but does not request a consultation. Reconcile the
+interrupted exchange only after a successful read. Discard the draft if
+access is refused or the owner changes. Nothing is saved in browser storage.
+
 For each eligible main lift the brief also keeps the last four sessions
 within those twelve weeks containing that exact exercise, across sports.
 Keep at least the last two when available even if older. The two latest
@@ -241,6 +265,11 @@ start a new row. The journal, load progression and workout display still
 use the individual observations.
 
 ## Missed workouts
+
+A block or season change can cite a week with a reported skip even
+when nothing was logged. A skip is evidence of a missed prescription,
+not training. An unreported workout or a withdrawn skip cannot support
+the change. Use the date of the approved workout, not the reporting date.
 
 An athlete can mark an approved workout as skipped on or after its
 local day, including in a past week. The optional journal entry holds
@@ -295,6 +324,14 @@ known repeat count with recovery and complete measurements in that
 unit. A split pattern does not establish effort. A missing pattern
 does not establish an easy workout, and a programmed repeat is not
 evidence it was performed.
+
+Keep one measured recovery or rest duration separate from timed work
+when both fit the recording. Do not add potentially overlapping recovery
+summaries, estimate rest from the remainder or count it as more training.
+Reject a work distance above a known recording total, as for duration.
+Recovery seconds affect the server's evidence revision and the model
+brief. Keep the existing interval fields on browser reads and command
+responses so an already-open tab can continue reading its journal.
 
 Completed Quick HYROX circuits and runs with stations have a single
 cardio log. The Head Coach reads the format tag and the corresponding
@@ -367,6 +404,11 @@ Today and Training check the remaining approved work against the
 current record even when no result arrived and coaching is off. A
 conflict warns without scheduling a consultation or changing the plan.
 Elapsed, skipped and already observed work is not rescheduled.
+
+If the remaining signed-in week or a phase example no longer fits,
+offer the same review as for a goal change. Use the decision about
+whether the approved week can be kept. Do not mark new results,
+start a consultation on sync or offer to revise an elapsed week.
 
 Roll out the optional `approvedGoals` journal reader before the writer.
 It preserves a later approval's goal basis across unrelated edits.

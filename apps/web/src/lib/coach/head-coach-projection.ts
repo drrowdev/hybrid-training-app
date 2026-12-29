@@ -275,7 +275,8 @@ function watchConditions(activity: Row, sport: string) {
   const pool = sport === "swim" && !openWater ? poolLengthM(summary) : null;
   const watts = sport === "bike" ? positive(summary.avgPower) ?? positive(summary.averagePower) : null;
   const gain = summary.elevationGain;
-  const intervals = recordedSeconds && (sport === "run" || sport === "bike") && recordedIntervals(summary.laps, recordedSeconds);
+  const intervals = recordedSeconds && (sport === "run" || sport === "bike") &&
+    recordedIntervals(summary.laps, recordedSeconds, positive(activity.distance_m));
   const watch = {
     ...(intervals && { intervals }),
     ...(movingSeconds && recordedSeconds && { recordedSeconds, movingSeconds }),
