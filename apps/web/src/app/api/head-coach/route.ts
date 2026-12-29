@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { ZodError } from "zod/v4";
+import { z, ZodError } from "zod/v4";
 import { coachStore } from "@/lib/coach/coach-store";
+import { comparisonInputs } from "@/lib/coach/comparison-inputs";
+import { comparePlans } from "@/lib/coach/head-coach-comparison";
 import { forecastConfigured, headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
 import { CoachingDisabled, handleJournal, journalStore, JournalConflict, prospectiveWeek, snapshot } from "@/lib/coach/head-coach-journal";
 import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
 import { TrialLimit } from "@/lib/coach/head-coach-trial";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
-import { replyStore } from "@/lib/coach/reply-store";
+import { replyStore, type ReplyStore } from "@/lib/coach/reply-store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 import { browserSnapshot } from "../../../../../coach/src/live";
 import { PlanningBlocked } from "../../../../../coach/src/training";
@@ -17,10 +19,13 @@ const json = (body: unknown, status = 200) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "private, no-store" },
 });
 
-async function handle(req?: Request) {
+async function handle(request: Request, write: boolean) {
   if (process.env.HEAD_COACH_ENABLED !== "1") return json({ error: "Head Coach is unavailable." }, 404);
-  if (req && (req.headers.get("origin") !== new URL(req.url).origin ||
-    req.headers.get("content-type") !== "application/json")) return json({ error: "Invalid request." }, 403);
+  const url = new URL(request.url);
+  const comparison = url.searchParams.has("comparison");
+  if (comparison && url.search !== "?comparison=1") return json({ error: "Invalid request." }, 422);
+  if (write && (request.headers.get("origin") !== url.origin ||
+    request.headers.get("content-type") !== "application/json")) return json({ error: "Invalid request." }, 403);
   const deadline = Date.now() + 285_000;
   try {
     const { data: { user } } = await getAuthUser();
@@ -30,10 +35,32 @@ async function handle(req?: Request) {
     const store = coachStore(own, user.id);
     const state = await store.state();
     if (!state?.shared) return json({ error: "Enable Coach sharing before using Head Coach." }, 403);
-    const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
+    const body = write ? await request.text() : "";
+    if (body.length > 2_000_000) return json({ error: "The training journal is too large." }, 413);
+    if (comparison && write) z.strictObject({}).parse(JSON.parse(body));
+    const { athlete, identity, source } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
     const storage = journalStore(own, createAdmin, user.id);
-    if (!req) {
+    const replies: Pick<ReplyStore, "keepCost"> = { keepCost: (amount, purpose) =>
+      replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) };
+    if (comparison) {
+      const saved = await storage.read();
+      const input = saved && forecastConfigured(process.env)
+        ? comparisonInputs(snapshot(record, saved, Date.now()), source, state.intake, user.id, identity) : null;
+      const bound = !!input && input.selector === process.env.HEAD_COACH_TRIAL_BINDING;
+      if (!write) {
+        const response = json({ eligible: !!input, week: input?.week ?? null, selector: input?.selector ?? null });
+        response.headers.set("X-Head-Coach-Comparison", bound ? "bound" : "unbound");
+        return response;
+      }
+      const config = headCoachConfig(process.env, true);
+      if (!saved || !input || !bound || !config) throw new CoachingDisabled();
+      await storage.rotate(saved.version);
+      return json(await comparePlans(input, {
+        config, env: process.env, identity: [...identity, user.id, user.email ?? ""], deadline, store, replies,
+      }));
+    }
+    if (!write) {
       const current = snapshot(record, await storage.read(), Date.now());
       const response = json(browserSnapshot(current));
       const target = prospectiveWeek(current);
@@ -41,13 +68,11 @@ async function handle(req?: Request) {
         response.headers.set("X-Head-Coach-Forecast", target.binding === process.env.HEAD_COACH_TRIAL_BINDING ? "bound" : "unbound");
       return response;
     }
-    const body = await req.text();
-    if (body.length > 2_000_000) return json({ error: "The training journal is too large." }, 413);
     let usage: string | undefined;
     const next = await handleJournal(storage, record, JSON.parse(body), async (journal, command, trial) => {
       const result = await liveConsult({
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline, trial,
-        replies: { keepCost: amount => replyStore(own, createAdmin(), user.id).keepCost(amount) },
+        replies,
       }, { revision: record.revision, state: journal, action: command.action, question: command.question,
         available: command.available, mode: command.mode });
       if ("disabled" in result) throw new CoachingDisabled();
@@ -59,6 +84,13 @@ async function handle(req?: Request) {
     if (usage) response.headers.set("X-Head-Coach-Trial", usage);
     return response;
   } catch (error) {
+    if (comparison) {
+      if (error instanceof JournalConflict) return json({ error: "stale" }, 409);
+      if (error instanceof CoachingDisabled) return json({ error: "not_authorized" }, 503);
+      if (error instanceof ZodError || error instanceof SyntaxError) return json({ error: "invalid" }, 422);
+      console.error(JSON.stringify({ event: "head_coach_comparison_failed" }));
+      return json({ error: "unavailable" }, 503);
+    }
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);
     if (error instanceof PlanningBlocked) return json({ error: error.message }, 422);
@@ -71,5 +103,5 @@ async function handle(req?: Request) {
   }
 }
 
-export function GET() { return handle(); }
-export function POST(req: Request) { return handle(req); }
+export function GET(req: Request) { return handle(req, false); }
+export function POST(req: Request) { return handle(req, true); }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { EvidenceError, projectEvidence, type HeadCoachEvidence } from "./head-coach-projection";
+import { EvidenceError, projectEvidence } from "./head-coach-projection";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 
 type Row = Record<string, unknown>;
@@ -70,7 +70,7 @@ async function readSplits(own: SupabaseClient, userId: string) {
  */
 export async function readHeadCoachRecord(
   own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date,
-): Promise<{ athlete: HeadCoachEvidence; identity: string[] }> {
+) {
   const profile = await own.from("profiles").select("display_name, timezone, ai_notes, swim_profile").eq("id", userId).maybeSingle();
   if (profile.error || !profile.data) throw new EvidenceError("read_profiles");
   const { display_name: name, timezone, ai_notes, swim_profile } = profile.data as Row;
@@ -134,7 +134,7 @@ export async function readHeadCoachRecord(
     throw new EvidenceError("read_movements");
   }
 
-  const athlete = projectEvidence(capturedAt, intake, {
+  const tables = {
     profiles: [{ timezone, ai_notes, swim_profile }],
     movements: [...movements.values()],
     sessions,
@@ -157,6 +157,9 @@ export async function readHeadCoachRecord(
       summary: { ...Object.fromEntries(WATCH_FIELDS.map(key => [key, row[key]])), laps: splits.get(String(row.garmin_activity_id)) },
     })),
     coach_memory: observations,
-  }, key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));
-  return { athlete, identity: typeof name === "string" && name.trim() ? [name.trim()] : [] };
+  };
+  const project = (input: Row) => projectEvidence(capturedAt, input, tables,
+    key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));
+  return { athlete: project(intake), identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
+    source: { capturedAt, tables, project } };
 }

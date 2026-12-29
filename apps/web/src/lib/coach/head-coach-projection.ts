@@ -250,7 +250,7 @@ function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, captur
 }
 
 /** The export the coach's readers take, without the watch activities the athlete put in Trash. */
-function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row {
+export function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row {
   const movements = new Map(tables.movements!.map((row) => [row.id, row]));
   const withMovement = (row: Row) => {
     const movement = movements.get(row.movement_id);
@@ -261,6 +261,7 @@ function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row
     exported_at: capturedAt, profile,
     sessions: tables.sessions, planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
     set_logs: tables.set_logs!.map(withMovement), cardio_logs: tables.cardio_logs!.map(withMovement),
+    training_maxes: tables.training_maxes!.map(withMovement), limitations: tables.limitations, priority_events: tables.priority_events,
     garmin_activities: tables.garmin_activities!.filter((row) => !trashed.has(watchSessionIdOf(Number(row.garmin_activity_id)))),
     swim_plans: tables.swim_plans, swim_workouts: tables.swim_workouts,
   };

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook, walkthrough } from "../../../../coach/src/sample";
 import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
-import { trialMeter, TrialLimit } from "./head-coach-trial";
+import { comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
 import type { Send } from "./provider";
 
 function fixture() {
@@ -24,6 +24,37 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("holds the full UTF-8 request and correction against each share of the $1.50 pair", async () => {
+    const config = headCoachConfig(fixture().deps.env)!;
+    const transport = vi.fn<Send>(async () => ({ status: 200, headers: {}, text: JSON.stringify({
+      model: config.deployment, status: "completed", usage: { input_tokens: 50_000, output_tokens: 10_000 },
+    }) }));
+    const packet = (size: number, max: number) => ({ url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
+      body: JSON.stringify({ store: false, model: config.deployment, input: "ä".repeat(size), instructions: "Plan", max_output_tokens: max }) });
+    const { head, legacy } = comparisonMeters(config, [], transport);
+    await Promise.all([head.send(packet(26000, 12000)), legacy.send(packet(26000, 16000))]);
+    await legacy.send(packet(26000, 24000));
+    await expect(head.send(packet(20000, 12000))).rejects.toThrow(TrialLimit);
+    await expect(legacy.send(packet(30000, 24000))).rejects.toThrow(TrialLimit);
+    expect(head.summary()).toEqual({ attempts: 1, upperMicros: 270000 });
+    expect(legacy.summary()).toEqual({ attempts: 2, upperMicros: 540000 });
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops both arms after an ambiguous send and counts only actual attempts", async () => {
+    const config = headCoachConfig(fixture().deps.env)!;
+    const transport = vi.fn<Send>().mockRejectedValue(new Error("Dropped"));
+    const packet = { url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
+      body: JSON.stringify({ store: false, model: config.deployment, input: "Week", instructions: "Plan", max_output_tokens: 12000 }) };
+    const { head, legacy } = comparisonMeters(config, [], transport);
+    await expect(head.send(packet)).rejects.toThrow("Dropped");
+    await expect(head.send(packet)).rejects.toThrow(TrialLimit);
+    await expect(legacy.send(packet)).rejects.toThrow(TrialLimit);
+    expect(head.summary()).toEqual({ attempts: 1, upperMicros: null });
+    expect(legacy.summary()).toEqual({ attempts: 0, upperMicros: 0 });
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
   it("allows both verified EU resource endpoints and binds the trial to the configured one", async () => {
     const { deps } = fixture();
     const service = "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1";

@@ -24,6 +24,13 @@ export function journalStore(own: SupabaseClient, admin: () => SupabaseClient, u
       if (result.error) throw Error("Cannot load the Head Coach journal.");
       return result.data === null ? null : row.parse(result.data);
     },
+    async rotate(expected: string) {
+      // Don't round-trip an older definition through today's journal schema just to consume a selector.
+      const result = await admin().from("head_coach_journals").update({ version: randomUUID() })
+        .eq("user_id", userId).eq("version", expected).select("version").maybeSingle();
+      if (result.error) throw Error("Cannot claim the comparison.");
+      if (!result.data) throw new JournalConflict();
+    },
     async replace(expected: string | null, value: Definition): Promise<Row> {
       const table = admin().from("head_coach_journals");
       const next = { version: randomUUID(), definition: definition.parse(value) };
@@ -55,7 +62,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
 
 type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
 type Consult = (state: Journal, request: Consultation, trial: boolean) => Promise<Reply>;
-const trialQuestion = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
+export const trialQuestion = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
 
 function afterFirstTrial(state: Journal, asOf: string) {
   const [decision] = state.decisions;
@@ -75,7 +82,7 @@ export function prospectiveWeek({ athlete, state, scope, revision, version, revi
   return { fresh, binding: forecastBinding(scope, revision, version, fresh.week), blocker: planningBlocker(athlete, fresh) };
 }
 
-export async function handleJournal(store: ReturnType<typeof journalStore>, record: RecordData,
+export async function handleJournal(store: Pick<ReturnType<typeof journalStore>, "read" | "replace">, record: RecordData,
   body: unknown, consult: Consult, deadline: number, approvedTrial?: string): Promise<Live & { forecast?: Reply & { week: string } }> {
   const { version, revision, command } = liveRequest.parse(body);
   const saved = await store.read();

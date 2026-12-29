@@ -28,7 +28,20 @@ const usage = z.object({
 
 /** One initial plan and at most one correction. No reservation is released on ambiguous usage. */
 export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
-  const limit = 500_000; // microdollars
+  return boundedMeter(config, transport, 500_000, 2);
+}
+
+/** Independent reservations can run concurrently. A failed send stops further sends on either arm. */
+export function comparisonMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend) {
+  const pair = { stopped: false, identity };
+  return {
+    head: boundedMeter(config, transport, 500_000, 2, pair),
+    legacy: boundedMeter(config, transport, 1_000_000, 3, pair),
+  };
+}
+
+function boundedMeter(config: AzureConfig, transport: Send, limit: number, maxAttempts: number,
+  pair?: { stopped: boolean; identity: readonly string[] }) {
   // EU Sol short-context rates, rounding input up to include cache writes.
   const inputRate = Math.max(3, config.price.inputPerMTok);
   const outputRate = Math.max(12, config.price.outputPerMTok);
@@ -42,8 +55,7 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
     throw new TrialLimit();
   }
   const send: Send = async request => {
-    if (blocked || attempts >= 2) stop();
-    blocked = true;
+    if (blocked || refused || attempts >= maxAttempts || pair?.stopped) stop();
     const body = JSON.parse(request.body);
     // Bound text tokens by the full UTF-8 wire size plus framing, not a typical tokens/byte ratio.
     const input = Buffer.byteLength(request.body) + 1024;
@@ -52,17 +64,27 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
       body.model !== config.deployment || body.store !== false || typeof body.input !== "string" ||
       typeof body.instructions !== "string" || !Number.isSafeInteger(output) || output <= 0 ||
       input > 120_000 || spent + cost(input, output) > limit) stop();
-    attempts++;
-    const response = await transport(request);
-    if (response.status !== 200) return response;
-    const result = JSON.parse(response.text);
-    const measured = usage.safeParse(result?.usage);
-    if (result?.status === "completed" && result.model === config.deployment && measured.success &&
-      measured.data.input_tokens <= input && measured.data.output_tokens <= output) {
-      spent += cost(measured.data.input_tokens, measured.data.output_tokens);
-      blocked = false;
+    if (pair) {
+      const lower = request.body.toLowerCase();
+      if (pair.identity.some(term => term.length > 2 && lower.includes(term.toLowerCase())) ||
+        /[\w.+-]+@[\w.-]+\.\w+|\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/i.test(request.body)) stop();
     }
-    return response;
+    blocked = true;
+    attempts++;
+    try {
+      const response = await transport(request);
+      if (response.status !== 200) return response;
+      const result = JSON.parse(response.text);
+      const measured = usage.safeParse(result?.usage);
+      if (result?.status === "completed" && result.model === config.deployment && measured.success &&
+        measured.data.input_tokens <= input && measured.data.output_tokens <= output) {
+        spent += cost(measured.data.input_tokens, measured.data.output_tokens);
+        blocked = false;
+      }
+      return response;
+    } finally {
+      if (pair && blocked) pair.stopped = true;
+    }
   };
   return { send, refused: () => refused, summary: () => ({ attempts, upperMicros: blocked ? null : spent }) };
 }

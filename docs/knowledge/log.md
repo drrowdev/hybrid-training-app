@@ -8176,3 +8176,10 @@ ADR 0126, ADR 0123, DC-K4. Share the last ended week's training and
 flag incomplete or estimated time. Show next week's bookings for
 spacing without counting them against this week's budget. Carry prior
 phase checks as intentions, not results.
+
+## [2026-12-29] feat | Compare two prospective plans without saving them
+
+ADR 0126, DC-D5, DC-K4. One owner-bound journal version authorizes
+a matched Head Coach and S×C comparison. Share dated training totals,
+preserve native detail and count both arms against $1.50. Only the
+version and model costs can change. Synthetic evidence only.
