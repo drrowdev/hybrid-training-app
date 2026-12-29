@@ -7971,3 +7971,8 @@ to either activity.
 
 ADR 0126. Retrieve a dated note or reason for skipping when relevant to
 the question. Omit withdrawn feedback and ambiguous matches.
+
+## [2026-12-28] fix | Flag conflicts in remaining approved workouts
+
+ADR 0126. Show when a later absence, limitation or time limit affects
+the remaining week, even without a new result or model request.

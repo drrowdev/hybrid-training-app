@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -26,6 +26,21 @@ describe("confirmed training", () => {
     two!.id = second;
     return { state, one: one!, two: two! };
   }
+
+  it("DC-K4, DC-D5: warns about changed constraints only on remaining work, without replacing the approval", () => {
+    const { state } = setup();
+    const original = reload(state);
+    const check = (changes: Partial<Evidence>) => remainingConflict({ ...record, history: [], ...changes }, state, state.accepted!);
+    const away = { from: state.week, until: state.week };
+    expect(check({ absences: [away] })).toBeNull();
+    expect(check({ absences: [away], asOf: state.week })).toBeTruthy();
+    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeNull();
+    expect(check({ limits: [{ modality: "bike", maxMinutes: 84 }] })).toBeTruthy();
+    expect(check({ limits: [{ modality: "bike", maxMinutes: 85 }] })).toBeNull();
+    expect(check({ limitations: ["Avoid impact"] })).toBeTruthy();
+    expect(check({ limitations: ["Avoid impact"], asOf: "2027-02-14" })).toBeNull();
+    expect(state).toEqual(original);
+  });
 
   it("DC-K4: a missed session is neither a match nor a log, even with a different workout that day", async () => {
     const { state, one } = setup();

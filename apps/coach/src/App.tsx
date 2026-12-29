@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
+  linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -273,6 +273,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
   const due = canConsult && !busy && !workout && reviewReady(state);
   const blocked = due && reviewBlocker(state, athlete);
+  const warning = current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
+    && remainingConflict(athlete, state, current);
   const summary = plan && total(athlete, preview, plan);
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {
@@ -484,6 +486,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
         : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
+      {warning && <p role="status">{warning}</p>}
       {due && (blocked ? <p role="status">{blocked.untimed
         ? `${sportName(blocked.untimed.sport)} · ${blocked.untimed.date ? fullDate(blocked.untimed.date) : "Planned elsewhere"}. ${blocked.message}`
         : blocked.message}</p>

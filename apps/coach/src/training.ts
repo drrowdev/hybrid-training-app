@@ -376,7 +376,7 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return `${s.day} is unavailable for another ${labels[s.sport]} workout.`;
+      return `${labels[s.sport]} on ${s.day} conflicts with your schedule.`;
     if (athlete.allowsDoubles === false && occupied.has(when)) return `Only one workout is allowed on ${s.day}.`;
     occupied.add(when);
     for (const l of athlete.limits) {
@@ -387,14 +387,19 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   return null;
 }
 
-export function canKeepWeek(athlete: Evidence, state: Journal) {
-  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  if (!existing || seasonConflict(athlete, state.week, existing.phases)) return false;
-  const scheduled = total(athlete, state, existing);
-  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged) return false;
+export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
   const observed = observations(athlete, state.week);
   const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
-  return !scheduleConflict(athlete, state, remaining);
+  if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
+  const scheduled = total(athlete, state, existing);
+  if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
+    return `The week totals ${scheduled.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+  return scheduleConflict(athlete, state, remaining);
+}
+
+export function canKeepWeek(athlete: Evidence, state: Journal) {
+  const existing = state.draft?.week === state.week ? state.pending : state.accepted;
+  return !!existing && !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
 }
 
 export class PlanningBlocked extends Error {

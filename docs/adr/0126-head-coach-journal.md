@@ -239,3 +239,8 @@ syncs the new evidence and stays due. A direct planning request returns
 Discussion does not prescribe work and remains available when enabled.
 The preview's blanket limitation gate is stricter than DC-D5; this
 changes when the check runs, not what training it allows.
+
+Today and Training check the remaining approved work against the
+current record even when no result arrived and coaching is off. A
+conflict warns without scheduling a consultation or changing the plan.
+Elapsed, skipped and already observed work is not rescheduled.
