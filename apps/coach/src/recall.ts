@@ -86,19 +86,24 @@ export function prescribedMinutes(plan: Plan) {
   return plan.sessions.reduce((sum, s) => sum + s.minutes, 0);
 }
 
-/** A planned week against the last calendar week that has ended. A difference needs two complete, measured totals. */
-export function weekChange(athlete: Evidence, week: string,
-  planned: { minutes: number; unknown: boolean; estimated: boolean }) {
+export function lastEndedWeek(athlete: Evidence) {
   const previous = addDaysISO(weekOf(athlete.asOf), -7);
   const observed = observations(athlete, previous);
   const logged = Math.round(loggedMinutes(athlete, observed, []));
   const untimed = observed.filter(s => s.minutes === null).length;
   const estimated = observed.some(s => s.mayBeSetSpan);
-  const comparable = observed.length > 0 && !untimed && !estimated && !planned.unknown && !planned.estimated;
+  return { week: previous, sessions: observed.length, logged, untimed, estimated };
+}
+
+/** A planned week against the last calendar week that has ended. A difference needs two complete, measured totals. */
+export function weekChange(athlete: Evidence, week: string,
+  planned: { minutes: number; unknown: boolean; estimated: boolean }) {
+  const prior = lastEndedWeek(athlete);
+  const comparable = prior.sessions > 0 && !prior.untimed && !prior.estimated && !planned.unknown && !planned.estimated;
   return {
-    week: previous, sessions: observed.length, logged, untimed, estimated,
+    ...prior,
     includesLogged: observations(athlete, week).length > 0,
-    difference: comparable ? planned.minutes - logged : null,
+    difference: comparable ? planned.minutes - prior.logged : null,
   };
 }
 
@@ -202,7 +207,8 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   });
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
-  const reviews = state.archive.slice(-reviewWeeks).map(w => weekReview(w, athlete, state));
+  const approvals = state.archive.slice(-reviewWeeks);
+  const reviews = approvals.map(w => weekReview(w, athlete, state));
   const reviewedSets = new Set(reviews.flatMap(w => w.sessions.map(s => s.sets)));
   function includeSets(entries: TrainingEntry[]) {
     for (const s of entries.slice(-comparisonSessions)) selected.add(s);
@@ -231,11 +237,17 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const previous = reviews.at(-1);
   // The detailed history and the matched result point to the same recorded sets.
   const shownSets = new Set([...last, ...earlier].map(s => s.sets));
-  const trends = reviews.map(w => {
+  const trends = reviews.map((w, i) => {
     const { sessions } = w;
     const unreportedSessions = sessions.filter(s => s.status === "unknown").map(({ sport, day }) => ({ sport, day }));
+    // Only the approval in force at the transition owns the checkpoint, even across a gap.
+    const next = approvals[i + 1]?.week ?? state.week;
+    const phaseCheckpoints = approvals[i]!.plan.phases.flatMap(({ through, focus, outlook }) =>
+      through >= w.week && through < next && outlook ? [{ through, focus, checkpoint: outlook.checkpoint }] : []);
     return {
       week: w.week,
+      ...(w !== previous && { reassess: w.reassess }),
+      ...(phaseCheckpoints.length && { phaseCheckpoints }),
       outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,

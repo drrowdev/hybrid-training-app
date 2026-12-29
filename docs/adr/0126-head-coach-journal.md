@@ -493,3 +493,14 @@ It carries no limit or verdict (ADR 0123, DC-K4). The earlier plan's
 review gives only Coach's planned time, named as such, and the log,
 "so far" while that week is unfinished. Proposed main lifts show the
 sets logged before their session date, or that none were found.
+
+The live planner and draft comparison share the last calendar week
+that ended. Keep untimed and estimated work visible; no timed work
+means an unknown baseline, not zero training. Committed minutes include
+this week's reservations. Bookings just before or in the week after
+the proposal inform spacing only, not its budget or completed work.
+
+Keep earlier reassessment criteria with the outcomes and phase checks
+with the approval in force when the phase ended, including across gaps.
+These are historical intentions, not current goals or evidence that
+the athlete passed a check.

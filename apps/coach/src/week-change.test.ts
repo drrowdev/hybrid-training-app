@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { context } from "./head-coach";
 import { weekChange } from "./recall";
 import { example, walkthrough } from "./sample";
 import { total, type Evidence, type Journal } from "./training";
@@ -15,6 +16,20 @@ const planned = (data: Evidence) => total(data, state, state.accepted!);
 const compare = (data: Evidence) => weekChange(data, state.week, planned(data));
 
 describe("planned week against the last week that ended (ADR 0123, DC-K4)", () => {
+  it("gives the planner the same dated baseline as review and separates commitments from logged work", () => {
+    const held = { ...athlete, fixedMinutes: { swim: 60 },
+      bookings: [{ date: "2027-02-17", sport: "swim", title: "Pool", minutes: 45 }] };
+    const brief = context(held, state);
+    expect(brief).toMatchObject({
+      committedMinutes: 60, lastEndedWeek: { week: "2027-02-01", logged: 100, untimed: 0, estimated: false },
+    });
+    const unknown = context({ ...held, history: [...held.history, { date: "2027-02-03", sport: "row", minutes: null }] }, state);
+    expect(unknown).toMatchObject({ lastEndedWeek: { logged: 100, untimed: 1 } });
+    const estimated = context({ ...held, history: [{ date: "2027-02-06", sport: "strength", minutes: 39, mayBeSetSpan: true }] }, state);
+    expect(estimated).toMatchObject({ lastEndedWeek: { logged: 39, estimated: true } });
+    expect(context({ ...held, history: [] }, state)).toMatchObject({ lastEndedWeek: { sessions: 0, logged: null } });
+  });
+
   it("measures the change from that week alone, not the unfinished one", () => {
     expect(planned(athlete).minutes).toBe(195);
     expect(compare(athlete)).toMatchObject({ week: "2027-02-01", logged: 100, difference: 95, includesLogged: false });

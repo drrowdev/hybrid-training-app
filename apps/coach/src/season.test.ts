@@ -491,6 +491,63 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  it("DC-K4: carries the outgoing checkpoint into the next decision without extending the phase", async () => {
+    const state = walkthrough();
+    const plan = state.accepted!;
+    const handoff = async (checkpoint: string) => {
+      const ending = { ...plan.phases[0]!, through: "2027-02-14", outlook: { ...sampleOutlook, checkpoint } };
+      const accepted = { ...plan, phases: [ending, ...plan.phases.slice(1)] };
+      const athlete = { ...example, live: true as const, asOf: "2027-02-15" };
+      let input = "";
+      const response = await consult({ athlete, state: { ...state, accepted }, action: "next", question: "Review" },
+        async (_, raw) => { input = raw; return nextReply(25); });
+      expect(response.proposal?.phases).toEqual(plan.phases.slice(1));
+      return JSON.parse(input).trends.at(-1);
+    };
+    for (const rule of ["Compare the final two repeats", "Check the long ride against the earlier one"]) {
+      expect((await handoff(rule)).phaseCheckpoints).toEqual([
+        { through: "2027-02-14", focus: plan.phases[0]!.focus, checkpoint: rule },
+      ]);
+    }
+  });
+
+  it("keeps the original reassessment alongside older outcomes and distinguishes a gap from a new phase", () => {
+    const state = walkthrough();
+    const plan = state.accepted!;
+    const early = { ...plan.phases[0]!, through: "2027-02-11" };
+    const later = { ...early, through: "2027-02-22", focus: "Climbing" };
+    const archived = { week: state.week, plan: { ...plan, phases: [early, later], reassess: "Check uphill effort" }, results: [] };
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-03-01" };
+    const data = context(athlete, { ...state, week: athlete.asOf, accepted: null, archive: [
+      archived, { week: "2027-02-15", plan: { ...plan, phases: [later] }, results: [] },
+    ] });
+    expect(data.trends[0]).toMatchObject({ reassess: archived.plan.reassess, phaseCheckpoints: [{ through: early.through }] });
+    expect(data.trends[1]).toMatchObject({ phaseCheckpoints: [{ through: later.through }] });
+    expect(data.trends[1]?.unreported).toBe(plan.sessions.length);
+  });
+
+  it("considers the next week's swim demand for spacing, never as time or training in this week", async () => {
+    const state = walkthrough();
+    const id = "2d79ee65-c65c-48c8-a8a5-679bb8bd4840";
+    const booking = { date: "2027-02-15", sport: "swim", title: "Pool", minutes: 50, id };
+    const read = async (minutes: number | null) => {
+      const athlete: Evidence = { ...example, live: true, asOf: state.week,
+        bookings: [{ ...booking, minutes }, { ...booking, date: "2027-02-22", title: "Later" }] };
+      let input = "";
+      await consult({ athlete, state, action: "adjust", mode: "manual", question: "Review" },
+        async (_, raw) => { input = raw; return { ...nextReply(20), followUp: null }; });
+      expect(input).not.toContain(id);
+      return JSON.parse(input);
+    };
+    for (const minutes of [50, null]) {
+      const data = await read(minutes);
+      expect(data.bookingsAfterWeek).toEqual([{ date: booking.date, sport: "swim", title: "Pool", minutes }]);
+      expect(data.fixedBookings).toEqual([]);
+      expect(data.observedThisWeek).toEqual([]);
+      expect(data.remainingMinutes).toBe(example.weeklyLimit);
+    }
+  });
+
   it("does not treat the unfinished week or its upcoming bookings as a completed week of training", async () => {
     const firstBookingId = "2d79ee65-c65c-48c8-a8a5-679bb8bd4840";
     const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10",

@@ -8169,3 +8169,10 @@ ADR 0126, DC-K4. Ask for a lift-specific check before each extra set,
 including when there are no comparable sets. Keep the wave's bounds,
 weight and progression in code and the advice in the workout step.
 The held-out timed HYROX case kept both cues through approval and review.
+
+## [2026-12-29] feat | Ground weekly progression in the same week as draft review
+
+ADR 0126, ADR 0123, DC-K4. Share the last ended week's training and
+flag incomplete or estimated time. Show next week's bookings for
+spacing without counting them against this week's budget. Carry prior
+phase checks as intentions, not results.
