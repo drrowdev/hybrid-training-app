@@ -9,7 +9,7 @@ import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, s
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
-import type { Command, Live } from "./live";
+import { InterruptedConsultation, type Command, type Live } from "./live";
 import { example, walkthrough } from "./sample";
 import "./theme.css";
 import "./style.css";
@@ -261,6 +261,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [error, setError] = useState("");
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [available, setAvailable] = useState(state.available);
+  const [interrupted, setInterrupted] = useState<InterruptedConsultation>();
+  if (interrupted && live && !live.reviewing) {
+    setInterrupted(undefined);
+    if (!interrupted.answeredBy(live)) setError(interrupted.message);
+    else if (question === interrupted.intent.question && action === interrupted.intent.action) {
+      setQuestion("");
+      setAction("discuss");
+    }
+  }
   const conversationEnd = useRef<HTMLDivElement>(null);
   const followUp = useRef<HTMLDivElement>(null);
   const current = state.accepted;
@@ -393,7 +402,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         else { setQuestion(""); setAction("discuss"); }
       }
     } catch (e) {
-      setError(e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
+      if (e instanceof InterruptedConsultation) setInterrupted(e);
+      else setError(e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
     } finally { setBusy(false); }
   }
   function log(entry: Result) {
@@ -508,6 +518,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         })}</div>
     </section>;
   });
+  const alert = stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
+    : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   return <>
     <header><div className="bar"><div className="brand"><svg aria-hidden="true" viewBox="0 0 36 30"><path d="M2 25 13 5M12 25 23 5M22 25 33 5" fill="none" stroke="currentColor" strokeWidth="5"/></svg>Head Coach</div>
       <nav>{pages.map(p => <button key={p} aria-current={p === page ? "page" : undefined} onClick={() => {
@@ -520,8 +532,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {!live && (!sample || state.messages.length > 0 || page === "Coach") &&
         <p className="trial">Simulation only. Don’t train from these recommendations.</p>}
       {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
-      {stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
-        : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+      {page !== "Coach" && alert}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
       {warning && <p role="status">{warning}</p>}
       {due && (blocked ? <p role="status">{blocked.untimed
@@ -576,6 +587,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       </div></Activity>
       {page === "Coach" && <section className="narrow chat">
         <div className="line"><h2>Coach</h2><span>Week of {stamp(messageWeek)}</span></div>
+        {alert}
         <div className="messages" aria-live="polite">
           {!state.messages.length && !canConsult && <p>No messages yet.</p>}
           {!state.messages.length && canConsult && <><h1>What should we work on?</h1>

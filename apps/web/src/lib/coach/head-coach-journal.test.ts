@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import { liveSnapshot, type Command } from "../../../../coach/src/live";
+import { InterruptedConsultation, liveSnapshot, type Command } from "../../../../coach/src/live";
 import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
@@ -142,6 +142,28 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("identifies only the newly saved consultation after losing the response, not a claim or a different plan", async () => {
+    const { state, store, submit } = fixture();
+    state.pending = null;
+    delete state.draft;
+    const before = snapshot(record, await store.read(), Date.now());
+    const intent = { kind: "consult" as const, action: "plan" as const, mode: "manual" as const,
+      question: "  Plan my week  ", available: state.available };
+    const lost = new InterruptedConsultation(before, intent);
+    await handleJournal(store, record, submit(intent), async () => {
+      expect(lost.answeredBy(snapshot(record, await store.read(), Date.now()))).toBe(false);
+      return { message: "Ready", proposal: state.accepted! };
+    }, Date.now() + 10000);
+    const after = snapshot(record, await store.read(), Date.now());
+    expect(lost.answeredBy(after)).toBe(true);
+    expect(lost.answeredBy({ ...after, scope: "another owner" })).toBe(false);
+    expect(lost.answeredBy({ ...after, revision: "another record" })).toBe(false);
+    for (const change of [{ available: ["Tue"] as const }, { question: "A different request" }, { action: "next" as const }]) {
+      const different = { ...intent, ...change, available: [...(change.available ?? intent.available)] };
+      expect(new InterruptedConsultation(before, different).answeredBy(after)).toBe(false);
+    }
+  });
+
   it("DC-K4: allows taking back an untimed outside sport without buying a plan or bypassing the weekly limit", async () => {
     const { store, state } = fixture();
     state.delegated = ["run"];

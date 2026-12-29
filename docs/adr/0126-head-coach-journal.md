@@ -217,6 +217,14 @@ workout note belongs to the confirmed sources, not just the prescription.
 Changing the match starts a new note. Neither draft enters the journal
 before the athlete submits it.
 
+If a manual message loses its response, use the normal signed-in
+readback, including the existing review-in-progress refresh. A claim
+alone is not a reply. Clear the unchanged composer only for the exact
+new exchange in the same owner's journal and evidence revision, with
+the same action, week and selected planning days. Keep an ambiguous
+draft for inspection after a successful read. Never resend automatically.
+This does not authorize a trial retry or infer a provider charge.
+
 For each eligible main lift the brief also keeps the last four sessions
 within those twelve weeks containing that exact exercise, across sports.
 Keep at least the last two when available even if older. The two latest

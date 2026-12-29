@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { actions, evidence, journal, result, skippedWorkout } from "./training";
+import { actions, evidence, journal, planningState, result, skippedWorkout } from "./training";
 
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
@@ -23,3 +23,28 @@ export const command = z.discriminatedUnion("kind", [
 ]);
 export type Command = z.infer<typeof command>;
 export const liveRequest = liveSnapshot.pick({ version: true, revision: true }).extend({ command });
+
+/** A changed version alone can be a claim or another device's edit. Require the new exchange. */
+export class InterruptedConsultation extends Error {
+  constructor(private readonly before: Live, readonly intent: Extract<Command, { kind: "consult" }>) {
+    super("Couldn’t confirm delivery. Check the conversation before sending again.");
+  }
+
+  answeredBy(next: Live) {
+    const { before, intent } = this;
+    if (intent.mode !== "manual" || next.reviewing || next.sync || !next.version || next.version === before.version ||
+      next.scope !== before.scope || next.revision !== before.revision) return false;
+    const { state } = next;
+    const prior = before.state.messages;
+    if (state.messages.length !== prior.length + 2 ||
+      JSON.stringify(state.messages.slice(0, prior.length)) !== JSON.stringify(prior)) return false;
+    const sent = state.messages.at(-2), reply = state.messages.at(-1);
+    if (sent?.role !== "athlete" || sent.withdrawn || sent.text !== intent.question.trim() ||
+      reply?.role !== "coach" || reply.withdrawn || sent.action !== intent.action || reply.action !== intent.action) return false;
+    const target = planningState(before.state, intent.action, intent.available, before.athlete, intent.mode);
+    if (sent.week !== target.week || reply.week !== target.week) return false;
+    if (intent.action === "discuss") return true;
+    const plan = state.draft ?? state.question;
+    return plan?.week === target.week && JSON.stringify(plan.available) === JSON.stringify(target.available);
+  }
+}

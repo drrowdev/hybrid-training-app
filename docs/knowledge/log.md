@@ -8102,3 +8102,9 @@ elapsed ranges when reviewing, following and copying the workout.
 ADR 0126, DC-K4. Missing outside training time blocked withdrawing
 delegation and changing unrelated reminders. Keep the planning gate
 and show the available schedule when editing preferences.
+
+## [2026-12-29] fix | Reconcile interrupted manual consultations
+
+ADR 0126. A lost response could leave the same request ready to send
+again beside its saved answer. Check the new journal exchange before
+clearing the draft, including after an in-progress review finishes.
