@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookTime, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, thisWeeksApproval, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
-import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
+import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions, workoutSteps } from "./record";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
@@ -46,7 +46,7 @@ function Availability({ available, change, disabled, elapsed = [] }: {
       onClick={() => change(available.includes(day) ? available.filter(d => d !== day) : [...available, day])}>{day}</button>)}</div>;
 }
 
-function Lifts({ lifts, prior }: { lifts: Session["lifts"]; prior?: { athlete: Saved["athlete"]; date: string } | undefined }) {
+function Lifts({ lifts, prior, showMissing }: { lifts: Session["lifts"]; prior?: { athlete: Saved["athlete"]; date: string } | undefined; showMissing?: boolean }) {
   return lifts && <ul className="lifts" aria-label="Lifts">{lifts.map(l => {
     const last = prior && previousSets(prior.athlete, prior.date, l.exercise);
     return <li key={l.exercise}>
@@ -55,6 +55,7 @@ function Lifts({ lifts, prior }: { lifts: Session["lifts"]; prior?: { athlete: S
       {last && <details><summary>Previous sets · {fullDate(last.date)}</summary>
         {last.sets.map((set, i) => <div key={i}>{setDetails(set)}</div>)}
       </details>}
+      {!last && showMissing && <small>No previous sets found</small>}
     </li>;
   })}</ul>;
 }
@@ -312,6 +313,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
       && (remainingConflict(athlete, state, current) ?? (due && page === "Today" && conflict));
   const summary = plan && total(athlete, preview, plan);
+  const weekly = live && draft && summary ? weekChange(athlete, preview.week, summary) : undefined;
+  const unfinished = !!live && sessionDate(state.week, "Sun") >= athlete.asOf;
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {
     if (page === "Coach") conversationEnd.current?.scrollIntoView({ block: "nearest" });
@@ -509,7 +512,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, week, s);
           const title = `${s.title} · ${actual ? observedTime(actual) : time(result?.minutes ?? s.minutes)}${actual ? " · Logged" : skipped(state, s) ? " · Skipped" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
-          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} />
+          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} showMissing={!!live && !!draft}
+              prior={live && draft ? { athlete: live.athlete, date: sessionDate(week, s.day) } : undefined} />
             <ol className={s.stepMinutes ? "timed-review" : undefined}>
               {workoutSteps(s).map(({ step, range }, n) => <li key={n}>{range && <span>{range} · </span>}{step}</li>)}
             </ol></details>
@@ -629,6 +633,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         <section><div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : resuming ? "Previous plan" : "Training"}</h2><span>{stamp(preview.week)} · {summary && time(summary.minutes, summary.estimated)}{summary?.unknown && " + untimed"}</span></div>
           {summary?.overrun && <p role="status">You logged {time(summary.logged, summary.estimated)}, above your {athlete.weeklyLimit} min weekly limit.</p>}
           {summary && !summary.unknown && reservedTime(summary.reserved)}
+          {summary && weekly && <section className="review-summary">
+            <table><caption>Weekly time</caption><tbody>
+              <tr><th scope="row">Logged · week of {stamp(weekly.week)}</th>
+                <td>{!weekly.sessions ? "No logged sessions" : !weekly.untimed ? time(weekly.logged, weekly.estimated)
+                  : weekly.logged ? `${time(weekly.logged, weekly.estimated)} + ${weekly.untimed} untimed` : time(null)}</td></tr>
+              <tr><th scope="row">{weekly.includesLogged ? "Logged and planned" : "Planned"} · week of {stamp(preview.week)}</th>
+                <td>{time(summary.minutes, summary.estimated)}{summary.unknown && " + untimed"}</td></tr>
+              {weekly.difference !== null && <tr><th scope="row">Change</th>
+                <td>{weekly.difference > 0 ? "+" : weekly.difference < 0 ? "−" : ""}{time(Math.abs(weekly.difference))}</td></tr>}
+            </tbody></table>
+          </section>}
           {block && <details className="review-summary">
             <summary>Block through {fullDate(block.blockThrough)}</summary>
             <p>{block.reason}</p><p>Based on weeks starting {block.weeks.map(stamp).join(", ")}</p>
@@ -642,9 +657,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <summary>Review of {stamp(state.week)}{!live && unlogged > 0 && ` · ${unlogged} unreported`}</summary>
             <p>{state.draft?.reason}</p>
             <table><caption>{live ? "Training time" : "Coach workouts"}</caption>
-              <tbody><tr><th scope="row">Previous plan</th><td>{time(comparison.prescribedMinutes)}</td></tr>
-                <tr><th scope="row">Logged</th><td>{loggedTime(comparison)}</td></tr>
-                <tr><th scope="row">Proposed</th><td>{time(prescribedMinutes(plan))}</td></tr></tbody></table>
+              <tbody><tr><th scope="row">{live ? "Previous workouts" : "Previous plan"}</th><td>{time(comparison.prescribedMinutes)}</td></tr>
+                <tr><th scope="row">{unfinished ? "Logged so far" : "Logged"}</th><td>{loggedTime(comparison)}</td></tr>
+                <tr><th scope="row">{live ? "Proposed workouts" : "Proposed"}</th><td>{time(prescribedMinutes(plan))}</td></tr></tbody></table>
           </details>}
           {draft && state.delegated.length > 0 && <p>Coach plans: {state.delegated.map(sportName).join(", ")}</p>}
           <p className="focus">{plan.block}</p>{schedule(plan.sessions, true)}

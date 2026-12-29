@@ -464,3 +464,14 @@ Today until Monday. Read that week's approval, including its original
 workout identities, for matches, skips and manual transfer. Recheck
 dated constraints without applying next week's availability. The next
 approval is accessible by date; switching weeks is a local view change.
+
+## Evidence before approval
+
+A draft of the athlete's own week shows its planned total, the same one
+as the heading, beside the minutes logged in the last calendar week
+that has ended, both dated. The difference is stated only when both
+weeks are fully timed, neither is estimated and something was logged.
+It carries no limit or verdict (ADR 0123, DC-K4). The earlier plan's
+review lists workouts only and says so, and calls an unfinished week's
+log "so far". Proposed main lifts show the sets logged before their
+session date, or that none were found.

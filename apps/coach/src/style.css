@@ -75,6 +75,7 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .lifts b { display: block; font-weight: 600; }
 .lifts small { color: var(--cp-text-muted); }
 .lifts details { flex-basis: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.lifts li > small { flex-basis: 100%; }
 .lifts summary { color: var(--cp-accent); }
 .lifts details div { padding-block: 4px; }
 .steps { padding: 0; list-style: none; margin: 0; }

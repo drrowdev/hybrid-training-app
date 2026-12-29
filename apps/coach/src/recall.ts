@@ -86,6 +86,22 @@ export function prescribedMinutes(plan: Plan) {
   return plan.sessions.reduce((sum, s) => sum + s.minutes, 0);
 }
 
+/** A planned week against the last calendar week that has ended. A difference needs two complete, measured totals. */
+export function weekChange(athlete: Evidence, week: string,
+  planned: { minutes: number; unknown: boolean; estimated: boolean }) {
+  const previous = addDaysISO(weekOf(athlete.asOf), -7);
+  const observed = observations(athlete, previous);
+  const logged = Math.round(loggedMinutes(athlete, observed, []));
+  const untimed = observed.filter(s => s.minutes === null).length;
+  const estimated = observed.some(s => s.mayBeSetSpan);
+  const comparable = observed.length > 0 && !untimed && !estimated && !planned.unknown && !planned.estimated;
+  return {
+    week: previous, sessions: observed.length, logged, untimed, estimated,
+    includesLogged: observations(athlete, week).length > 0,
+    difference: comparable ? planned.minutes - logged : null,
+  };
+}
+
 export function weekReview(week: Journal["archive"][number], athlete: Evidence, state: Journal) {
   const observed = observations(athlete, week.week);
   const sessions = week.plan.sessions.map(s => {
