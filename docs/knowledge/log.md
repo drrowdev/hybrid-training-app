@@ -8004,3 +8004,8 @@ when no watch supplies the time, without changing weekly arithmetic.
 ADR 0126. A complete thousand-session history does not trigger a
 missing-history question. Fitness blocks and deadlines count as goals,
 not races.
+
+## [2026-12-29] fix | Keep unsent feedback with the right question or workout
+
+ADR 0126. A refresh from another device can replace the open question
+or the matched workout. Keep unsent text only for the same target.

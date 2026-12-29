@@ -146,6 +146,12 @@ reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier
 answers to that question stay out of recent chat as well as answer recall.
 
+Keep a draft reply through a refresh of the same open question, but
+never transfer it to a new one, even if the wording repeats. A draft
+workout note belongs to the confirmed sources, not just the prescription.
+Changing the match starts a new note. Neither draft enters the journal
+before the athlete submits it.
+
 For each eligible main lift the brief also keeps the last two sessions
 that contain that exact exercise, across sports. A session already in
 the detailed history appears there only once. Before an unmatched lift,

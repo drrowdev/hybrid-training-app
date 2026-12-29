@@ -236,8 +236,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     days.find(d => sessionDate(state.week, d) === live?.athlete.asOf) ?? "Mon");
   const [profile, setProfile] = useState(false);
   const [question, setQuestion] = useState("");
-  const [answering, setAnswering] = useState(false);
-  const [answer, setAnswer] = useState("");
+  const [answerDraft, setAnswerDraft] = useState<{ key: string; text: string; open: boolean }>();
+  // A refresh can replace a question, even with the same wording after an answer on another device.
+  const promptKey = state.question && JSON.stringify([state.question.week, state.question.action, state.question.text, state.answers.length]);
+  const activeAnswer = answerDraft?.key === promptKey ? answerDraft : undefined;
+  const answer = activeAnswer?.text ?? "";
   const [sending, setBusy] = useState(false);
   const busy = sending || !!live?.reviewing;
   const canConsult = !live || live.canConsult;
@@ -334,7 +337,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     } finally { setBusy(false); }
   }
   function selectMode(mode: Request["action"]) {
-    setAnswering(false);
+    deferAnswer();
     setAction(mode);
     setAvailable(planningState(state, mode, undefined, athlete).available);
   }
@@ -364,7 +367,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         if (!saveLocal(next, { ...record, workout: latest.current.workout })) return;
       }
       if (!automatic) {
-        if (mode === "answer") { setAnswer(""); setAnswering(false); }
+        if (mode === "answer") setAnswerDraft(undefined);
         else { setQuestion(""); setAction("discuss"); }
       }
     } catch (e) {
@@ -377,8 +380,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     if (saveLocal(next, record) && reviewReady(next, athlete) && !reviewBlocker(next, athlete)) void send("automatic", record);
   }
   function answerPrompt() {
-    setAnswering(true);
+    if (promptKey) setAnswerDraft({ key: promptKey, text: answer, open: true });
     navigate("Coach");
+  }
+  function deferAnswer() {
+    if (activeAnswer) setAnswerDraft({ ...activeAnswer, open: false });
   }
   const intro = <section className="workout">
     <h1>{canConsult ? "Plan your first week" : "Training goals"}</h1>
@@ -421,7 +427,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {setDetails(set)}</p>)}
       </details> : comparisonText && <p>{comparisonText}</p>)}
       {linked.feedback && <p>{linked.feedback}</p>}
-      {actual && <WorkoutNote key={`${sessionId}:${linked.feedback ?? ""}`} saved={linked.feedback} busy={busy} save={note} />}
+      {actual && <WorkoutNote key={JSON.stringify([sessionId, linked.refs, linked.feedback])} saved={linked.feedback} busy={busy} save={note} />}
     </div>;
     const mark = (reason: string | null) => {
       if (draft && !confirm("Discard the proposal and update the workout?")) return;
@@ -549,14 +555,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             </div>}
           </div>)}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-          {canConsult && state.question && !answering && <div className="follow-up"><strong>{state.question.text}</strong>
+          {canConsult && state.question && !activeAnswer?.open && <div className="follow-up"><strong>{state.question.text}</strong>
             <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
           {review}<div ref={conversationEnd} />
         </div>
-        {canConsult && (answering && state.question ? <form className="composer" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
-          <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswer(e.target.value)} /></label>
+        {canConsult && (activeAnswer?.open && state.question ? <form className="composer" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
+          <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswerDraft({ ...activeAnswer, text: e.target.value })} /></label>
           <button className="primary" disabled={busy || !answer.trim()}>Send answer</button>
-          <button type="button" disabled={busy} onClick={() => setAnswering(false)}>Later</button>
+          <button type="button" disabled={busy} onClick={deferAnswer}>Later</button>
         </form> : <form className="composer" onSubmit={e => { e.preventDefault(); void send(); }}>
           <div className="choices">{actions.filter(a => a !== "next" || current).map(a =>
             <button type="button" key={a} disabled={busy || (a === "adjust" && !plan)} aria-pressed={a === action}
@@ -628,7 +634,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const { regularDays, available, reminders, delegated } = next.state;
       if (next.state === state) { setProfile(false); return; }
       const updated = await change({ kind: "preferences", available: regularDays ?? available, reminders, delegated }, next);
-      if (updated) { setProfile(false); setDay(next.workout?.session.day ?? "Mon"); setAvailable(updated.available); setQuestion(""); setAnswer(""); setAnswering(false); setAction("discuss"); navigate(updated.pending ? "Training" : "Today"); }
+      if (updated) { setProfile(false); setDay(next.workout?.session.day ?? "Mon"); setAvailable(updated.available); setQuestion(""); setAnswerDraft(undefined); setAction("discuss"); navigate(updated.pending ? "Training" : "Today"); }
     }} />}
   </>;
 }
