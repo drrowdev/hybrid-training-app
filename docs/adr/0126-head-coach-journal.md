@@ -162,7 +162,9 @@ The model sees the prescription and reason, not the reference.
 A confirmed link can hold an athlete's workout note. It accompanies the
 measured results only while the link resolves to one workout. If a later
 sync splits the sources, the note remains visible to the athlete for
-review, but is not presented as feedback on either result. Unlinking
+review, but is not presented as feedback on either result. Check for a
+split across the entire observed record before filtering by sport or
+week. A single corrected result can still match by source. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
 

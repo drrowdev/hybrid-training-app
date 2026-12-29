@@ -207,11 +207,12 @@ export function workoutLink(state: Journal, item: Session) {
 /** A later watch sync may fuse or split sources. A confirmation is usable only while one-to-one. */
 export function linkedWorkout(athlete: Evidence, state: Journal, week: string, item: Session) {
   const link = workoutLink(state, item);
-  if (!link) return;
-  const matches = observations(athlete, week).filter(s => s.sport === item.sport && sharesSource(s, link));
+  if (!athlete.live || !link) return;
+  // Count sources before filtering by week or sport: a split can change either.
+  const matches = athlete.history.filter(s => s.date <= athlete.asOf && sharesSource(s, link));
   const hit = matches[0];
-  if (hit && matches.length === 1 && state.links.filter(l => sharesSource(hit, l)).length === 1) return hit;
-  return undefined;
+  if (!hit || matches.length !== 1 || hit.sport !== item.sport || weekOf(hit.date) !== week) return;
+  return state.links.some(l => l !== link && sharesSource(hit, l)) ? undefined : hit;
 }
 
 export function matchChoices(athlete: Evidence, state: Journal, week: string, item: Session) {

@@ -7960,3 +7960,9 @@ for corrections to saved events.
 ADR 0126. Check the week being planned before reserving a consultation.
 When a limitation or missing time prevents planning, sync results
 without requesting a review. Leave the approved week intact.
+
+## [2026-12-28] fix | Recheck a workout match across sports and weeks
+
+ADR 0126. When previously combined records split across sports or a
+week boundary, keep the athlete's note for review without assigning it
+to either activity.

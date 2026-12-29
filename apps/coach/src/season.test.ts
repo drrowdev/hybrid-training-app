@@ -96,6 +96,25 @@ describe("confirmed training", () => {
     expect(() => matchWorkout(record, state, first, "foreign")).toThrow();
   });
 
+  it.each([{ sport: "bike" }, { date: "2027-02-07" }])("DC-K4: a split outside the match filter still needs review: %j", change => {
+    const { state, one } = setup();
+    const note = "Took a break before the last repeat.";
+    const noted = reload(noteWorkout(record, matchWorkout(record, state, first, "log-ref"), first, note));
+    const split = { ...record, history: [
+      { ...work, minutes: 16, refs: ["log-ref"] },
+      { ...work, minutes: 10, ...change, refs: ["watch-ref"] },
+    ] };
+    const previous = context(split, planningState(noted, "next")).previousWeek!;
+    expect(previous.sessions[0]?.status).toBe("unknown");
+    expect(JSON.stringify(previous)).not.toContain(note);
+    expect(noted.links[0]?.feedback).toBe(note);
+    expect(() => noteWorkout(split, noted, first, "Correction")).toThrow();
+    const unlinked = matchWorkout(split, noted, first, null);
+    const confirmed = matchWorkout(split, unlinked, first, "log-ref");
+    expect(linkedWorkout(split, confirmed, state.week, one)?.minutes).toBe(16);
+    expect(confirmed.links[0]?.feedback).toBeUndefined();
+  });
+
   it("DC-K4: keeps subjective feedback with its confirmed workout, never with a different result", () => {
     const { state } = setup();
     const note = "Breathing was easy but my legs felt heavy.";
