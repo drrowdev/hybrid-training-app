@@ -310,7 +310,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const blocked = due && reviewBlocker(state, athlete);
   const warning = earlier && page === "Today" ? thisWeek.warning
     : current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
-      && remainingConflict(athlete, state, current);
+      && (remainingConflict(athlete, state, current) ?? (due && page === "Today" && conflict));
   const summary = plan && total(athlete, preview, plan);
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {

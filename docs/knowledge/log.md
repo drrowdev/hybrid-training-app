@@ -8127,3 +8127,9 @@ The read neither calls the provider nor consumes the journal version.
 ADR 0126. A second network failure while checking delivery used to
 discard the message. Refresh the record in place before deciding
 whether a reply arrived. Do not resend or show the old record offline.
+
+## [2026-12-29] feat | Offer review when an approved plan no longer fits
+
+ADR 0126, DC-K4. A conflicting booking or tighter weekly limit can
+require a review before another workout arrives. Check the approved
+week and season without starting a consultation or changing the plan.

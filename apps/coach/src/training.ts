@@ -602,7 +602,11 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 }
 
 export function reviewReady(state: Journal, athlete: Evidence) {
-  return !state.question && !state.pending && (!!state.reviewDue || !!(state.accepted && changedGoals(athlete, state)));
+  if (state.question || state.pending) return false;
+  if (state.reviewDue) return true;
+  if (!state.accepted) return false;
+  // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
+  return athlete.live && athlete.asOf < nextWeek(state) ? !canKeepWeek(athlete, state) : !!changedGoals(athlete, state);
 }
 
 export function reviewBlocker(state: Journal, athlete: Evidence) {

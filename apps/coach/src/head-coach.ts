@@ -176,9 +176,10 @@ export async function consult(input: Request, model: Model, interaction: "intera
   if (action === "adjust" && !input.state.accepted && !input.state.pending) throw Error("Create a plan before adjusting it.");
   const recallQuery = input.mode === "answer" && state.question ? `${state.question.text} ${question}` : question;
   const previousGoals = changedGoals(athlete, state);
+  const reviewTask = previousGoals ? "Review changed goals" : state.reviewDue ? "Review new results" : "Review the approved plan against current availability and limits";
   const data = JSON.stringify({ ...context(athlete, state, recallQuery),
     ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),
-    ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: previousGoals ? "Review changed goals" : "Review new results" } : { question }) },
+    ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: reviewTask } : { question }) },
     (key, value) => {
       if (key === "refs" || key === "id") return undefined;
       return key === "sets" && Array.isArray(value) ? countedSets(value) : value;

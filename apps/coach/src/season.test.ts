@@ -1078,6 +1078,33 @@ describe("durable recall", () => {
   });
 
   describe("automatic review and follow-up", () => {
+    it("DC-K4: offers review for a conflicting booking without claiming new results or revising past work", async () => {
+      const state = walkthrough();
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10", allowsDoubles: false,
+        bookings: [{ date: "2027-02-11", sport: "swim", title: "Pool", minutes: 35 }] };
+      expect(reviewReady(state, athlete)).toBe(true);
+      expect(reviewReady(state, { ...athlete, allowsDoubles: true })).toBe(false);
+      expect(reviewReady(state, { ...athlete, asOf: "2027-02-12" })).toBe(false);
+      expect(reviewReady({ ...state, pending: state.accepted }, athlete)).toBe(false);
+      expect(state.reviewDue).toBeUndefined();
+      const request = { athlete, state, action: reviewAction(state, athlete), mode: "automatic" as const, question: "Review" };
+      const ask = await consult(request, async () => ({
+        decision: "ask", message: "Check the booking", followUp: "Can you move the run?", proposal: null,
+      }));
+      const asked = reload(respond(athlete, state, request.question, ask, request.action, undefined, "automatic"));
+      expect(reviewReady(asked, athlete)).toBe(false);
+      expect(asked.accepted).toEqual(state.accepted);
+    });
+
+    it("DC-K4: a changed limit can require reviewing the season even if the remaining week fits", () => {
+      const state = walkthrough();
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10", weeklyLimit: 180 };
+      expect(remainingConflict(athlete, state, state.accepted!)).toBeNull();
+      expect(reviewReady(state, athlete)).toBe(true);
+      expect(reviewReady(state, { ...athlete, weeklyLimit: 195 })).toBe(false);
+      expect(reviewReady(state, { ...athlete, asOf: "2027-03-08" })).toBe(false);
+    });
+
     it("DC-K4: keeps a week only if the remaining work still fits the athlete's days and session limits", async () => {
       const state = { ...walkthrough(), reviewDue: true };
       const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10" };
