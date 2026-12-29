@@ -14,6 +14,10 @@ export function trialBinding(scope: string, revision: string, version: string) {
   return createHash("sha256").update(JSON.stringify([scope, revision, version])).digest("hex");
 }
 
+export function forecastBinding(scope: string, revision: string, version: string, week: string) {
+  return createHash("sha256").update(JSON.stringify(["forecast", scope, revision, version, week])).digest("hex");
+}
+
 export class TrialLimit extends Error {}
 
 const usage = z.object({

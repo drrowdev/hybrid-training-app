@@ -110,7 +110,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
     prescribedMinutes: prescribedMinutes(week.plan),
     untimed: observed.filter(s => s.minutes === null).length,
     recordedMinutes: loggedMinutes(athlete, observed, week.results),
-    unreportedBookings: booked(athlete, week.week),
+    unreportedBookings: booked(athlete, week.week).filter(b => !athlete.live || b.date < athlete.asOf),
   };
 }
 
@@ -172,6 +172,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     week.push(summary(item));
     weekly.set(monday, week);
   }
+  const currentWeek = athlete.live && weekOf(athlete.asOf);
   const recent = Array.from({ length: historyWeeks }, (_, i) => {
     const week = addDaysISO(state.week, (i - historyWeeks) * 7);
     const sessions = weekly.get(week) ?? [];
@@ -179,7 +180,8 @@ export function performance(athlete: Evidence, state: Journal, question: string)
     for (const s of sessions) {
       if (s.minutes !== null) totals.set(s.sport, (totals.get(s.sport) ?? 0) + s.minutes);
     }
-    return { week, sessions, minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
+    return { week, ...(week === currentWeek && { inProgress: true }), sessions,
+      minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
   });
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));

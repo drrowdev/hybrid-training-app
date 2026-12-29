@@ -5,7 +5,7 @@ import { liveRequest, type Live } from "../../../../coach/src/live";
 import { changePreferences, decide, journal, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
-import { trialBinding } from "./head-coach-trial";
+import { forecastBinding, trialBinding } from "./head-coach-trial";
 
 type RecordData = ReturnType<typeof liveRecord>;
 const definition = z.strictObject({
@@ -55,11 +55,24 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
 
 type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
 type Consult = (state: Journal, request: Consultation, trial: boolean) => Promise<Reply>;
+const trialQuestion = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
+
+function afterFirstTrial(state: Journal, asOf: string) {
+  const [decision] = state.decisions;
+  const [request, reply] = state.messages;
+  return state.decisions.length === 1 && decision?.outcome === "superseded" && decision.week <= asOf &&
+    state.messages.length === 2 && request?.role === "athlete" && request.text === trialQuestion &&
+    reply?.role === "coach" && reply.text === decision.reason &&
+    state.messages.every(m => !m.withdrawn && m.action === "plan" && m.week === decision.week) &&
+    !state.accepted && !state.pending && !state.draft && !state.question && !state.approvedGoals &&
+    !state.archive.length && !state.answers.length && !state.results.length && !state.links.length && !state.skips?.length;
+}
 
 export async function handleJournal(store: ReturnType<typeof journalStore>, record: RecordData,
-  body: unknown, consult: Consult, deadline: number, approvedTrial?: string): Promise<Live> {
+  body: unknown, consult: Consult, deadline: number, approvedTrial?: string): Promise<Live & { forecast?: Reply & { week: string } }> {
   const { version, revision, command } = liveRequest.parse(body);
-  const current = snapshot(record, await store.read(), Date.now());
+  const saved = await store.read();
+  const current = snapshot(record, saved, Date.now());
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
   const { athlete, state } = current;
   const content = { state, basis: record.basis, training: record.training, asOf: athlete.asOf };
@@ -80,6 +93,19 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
     case "match": return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     case "skip": return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "feedback": return commit(noteWorkout(athlete, state, command.sessionId, command.feedback));
+    case "forecast": {
+      const available = state.regularDays ?? state.available;
+      const fresh = { ...start(athlete), available, delegated: state.delegated, reminders: state.reminders };
+      if (current.canConsult || !saved || !version || !afterFirstTrial(state, athlete.asOf) ||
+        approvedTrial !== forecastBinding(record.scope, revision, version, fresh.week)) throw new CoachingDisabled();
+      const blocker = planningBlocker(athlete, fresh);
+      if (blocker) throw blocker;
+      // Rotate the version before paying. Nothing is committed afterwards, so no lease or cleanup write is needed.
+      const claim = await store.replace(version, saved.definition);
+      const answer = await consult(fresh, { kind: "consult", action: "plan", mode: "manual", question: trialQuestion, available }, true);
+      if (!answer.proposal) throw Error("The forecast needs a proposal.");
+      return { ...current, version: claim.version, forecast: { week: fresh.week, ...answer } };
+    }
     case "trial":
     case "consult": {
       const trial = command.kind === "trial";
@@ -92,7 +118,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
         throw new JournalConflict();
       const intent: Consultation = trial ? {
         kind: "consult", action: "plan", mode: "manual", available: state.available,
-        question: "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.",
+        question: trialQuestion,
       } : command;
       if (intent.action !== "discuss") {
         const target = planningState(state, intent.action, intent.available, athlete, intent.mode);

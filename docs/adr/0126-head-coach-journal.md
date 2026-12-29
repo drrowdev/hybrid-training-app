@@ -77,6 +77,34 @@ send, at conservative EU Sol rates, with no network retries. At most one
 correction can follow confirmed usage. The proposal remains pending for
 the owner. Remove the binding after the trial.
 
+## A prospective evaluation after a superseded first trial
+
+`forecast` is a separate, response-only request for the next Monday
+on the athlete's local calendar. It cannot rerun the expired week or
+select dates, instructions or a model. It requires the original request
+and advice with one superseded decision, no active plan, proposal, open
+question, subsequent conversation or journal outcomes. The first trial
+and normal consultation gates are unchanged.
+
+With ongoing coaching off, bind `HEAD_COACH_TRIAL_BINDING` to the
+SHA-256 of the JSON array `["forecast", scope, revision, version, week]`.
+Use a fresh owner-scoped read and the current journal version. The
+evidence may be newer than the journal: use it without committing a
+sync. Keep regular availability, delegation and reminders; leave the
+old advice out of the request. Check limitations and reserved time for
+the prospective week before claiming the version.
+
+Atomically replace the journal version before inference, keeping the
+same definition. This consumes the binding even on failure. There is
+no journal write after inference that could discard a paid result.
+Only the version and normal spend accounting change. The
+same EU endpoint, one-shot proposal, output and cost bounds apply.
+Never retry uncertain usage. Retire the binding after the evaluation.
+
+For any live next-week request, mark the current week as still in
+progress. Show its remaining bookings separately from completed work
+and the new week's reserved time.
+
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load

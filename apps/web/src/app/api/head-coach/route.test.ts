@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook } from "../../../../../coach/src/sample";
-import { trialBinding } from "@/lib/coach/head-coach-trial";
+import { forecastBinding, trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET, POST } from "./route";
 
 const owner = "11111111-1111-4111-8111-111111111111";
@@ -123,7 +123,7 @@ describe("Head Coach access", () => {
     expect(mocks.send).toHaveBeenCalledOnce();
   });
 
-  it("issues a metered pending proposal only for the exact authorized snapshot while chat stays off", async () => {
+  it("issues a metered first proposal, then a separately authorized future forecast outside the journal", async () => {
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
     vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
     vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1/");
@@ -155,5 +155,36 @@ describe("Head Coach access", () => {
     expect((await post(trial)).status).toBe(409);
     expect(mocks.send).toHaveBeenCalledOnce();
     expect(mocks.keepCost).toHaveBeenCalledOnce();
+
+    mocks.read.mockResolvedValue({ identity: [], athlete: { ...example, asOf: "2027-02-10",
+      history: [...example.history, { date: "2027-02-09", sport: "bike", minutes: 45 }] } });
+    const prior = await (await GET()).json();
+    expect(prior.state.decisions[0].outcome).toBe("superseded");
+    const forecast = { version: prior.version, revision: prior.revision, command: { kind: "forecast" } };
+    expect((await post(forecast)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", forecastBinding(scope, prior.revision, prior.version, "2027-02-15"));
+    expect((await post({ ...forecast, command: { kind: "forecast", week: "2027-02-08" } })).status).toBe(422);
+    expect((await post({ ...forecast, command: { kind: "trial" } })).status).toBe(503);
+    expect(mocks.send).toHaveBeenCalledOnce();
+    const result2 = await post(forecast);
+    expect(result2.status).toBe(200);
+    expect(JSON.parse(result2.headers.get("X-Head-Coach-Trial")!)).toEqual({ attempts: 1, upperMicros: 9000 });
+    const preview = await result2.json();
+    expect(preview).toMatchObject({ week: "2027-02-15", proposal: { sessions: [] } });
+    expect(preview).not.toHaveProperty("state");
+    expect(preview).not.toHaveProperty("athlete");
+    const input = JSON.parse(mocks.send.mock.calls[1]![0].body).input;
+    const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief).toMatchObject({ weekStartingMonday: preview.week, accepted: null,
+      proposedNotAccepted: null, decisions: [], conversation: [] });
+    expect(brief.last.at(-1)).toMatchObject({ minutes: 45, sport: "bike" });
+    const reopened = await (await GET()).json();
+    expect(reopened.state).toEqual(prior.state);
+    expect(reopened.sync).toBe(prior.sync);
+    expect(reopened.canConsult).toBe(false);
+    expect((await post(forecast)).status).toBe(409);
+    expect((await post({ ...forecast, version: reopened.version })).status).toBe(503);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(mocks.keepCost).toHaveBeenCalledTimes(2);
   });
 });

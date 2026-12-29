@@ -5,7 +5,7 @@ import { liveSnapshot, type Command } from "../../../../coach/src/live";
 import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
-import { trialBinding } from "./head-coach-trial";
+import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
 
 const record = liveRecord(example, "fixture", true);
 type Storage = Parameters<typeof handleJournal>[0];
@@ -25,6 +25,109 @@ function fixture() {
   const submit = (command: Command) => ({ version: row.version, revision: record.revision, command });
   return { store, submit, state };
 }
+
+describe("prospective evaluation", () => {
+  const off = liveRecord({ ...example, asOf: "2027-02-10", history: [] }, "fixture");
+  const week = "2027-02-15";
+  function afterTrial() {
+    const { state, store } = fixture();
+    const proposal = state.accepted!;
+    const reason = "Previous advice";
+    state.decisions = [{ outcome: "superseded", week: state.week, proposal, reason }];
+    state.messages = [
+      { role: "athlete", week: state.week, action: "plan", text: "Build my season around my goals. Give me the first week of workouts and explain the trade-offs." },
+      { role: "coach", week: state.week, action: "plan", text: reason },
+    ];
+    state.accepted = state.pending = null;
+    delete state.draft;
+    state.regularDays = ["Tue", "Thu"];
+    state.reminders = ["Bring goggles"];
+    state.delegated = ["run"];
+    const model = vi.fn(async () => ({ message: "Forecast", proposal: { ...proposal, sessions: [] } }));
+    const request = async (record = off, target = week) => {
+      const version = (await store.read())!.version;
+      const body = { version, revision: record.revision, command: { kind: "forecast" } };
+      const binding = forecastBinding(record.scope, record.revision, version, target);
+      return { binding, run: (authorization = binding) => handleJournal(store, record, body, model, Date.now() + 10000, authorization) };
+    };
+    return { state, store, model, request };
+  }
+
+  it("DC-K4: one next-week evaluation keeps the prior journal and its pending sync intact", async () => {
+    const { store, model, request } = afterTrial();
+    const before = await store.read();
+    expect(snapshot(off, before, Date.now()).sync).toBe(true);
+    const { run, binding } = await request();
+    const outcomes = await Promise.allSettled([run(), run()]);
+    expect(outcomes.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    const result = outcomes.find(r => r.status === "fulfilled")!;
+    expect(result.value.forecast).toMatchObject({ week, message: "Forecast" });
+    expect(result.value.state.pending).toBeNull();
+    expect(model).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledWith(expect.objectContaining({
+      week, decisions: [], messages: [], pending: null, accepted: null, available: ["Tue", "Thu"],
+      delegated: ["run"], reminders: ["Bring goggles"],
+    }), expect.objectContaining({ action: "plan", mode: "manual", available: ["Tue", "Thu"] }), true);
+    const after = await store.read();
+    expect(after?.definition).toEqual(before?.definition);
+    expect(after?.version).not.toBe(before?.version);
+    await expect((await request()).run(binding)).rejects.toThrow(CoachingDisabled);
+    expect(model).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("does not depend on a post-inference write for the outcome (refused: %s)", async refused => {
+    const { store, model, request } = afterTrial();
+    const before = await store.read();
+    const claim = store.replace.bind(store);
+    vi.spyOn(store, "replace").mockImplementationOnce(claim).mockRejectedValue(new JournalConflict());
+    if (refused) model.mockRejectedValueOnce(new TrialLimit());
+    const { run, binding } = await request();
+    if (refused) await expect(run()).rejects.toThrow(TrialLimit);
+    else await expect(run()).resolves.toMatchObject({ forecast: { week } });
+    expect(store.replace).toHaveBeenCalledOnce();
+    expect((await store.read())?.definition).toEqual(before?.definition);
+    await expect((await request()).run(binding)).rejects.toThrow(CoachingDisabled);
+    expect(model).toHaveBeenCalledOnce();
+  });
+
+  it("requires the exact future week, owner, revision and an untouched superseded trial", async () => {
+    const { state, store, model, request } = afterTrial();
+    const before = await store.read();
+    const { run } = await request();
+    for (const key of [trialBinding(off.scope, off.revision, before!.version),
+      forecastBinding("other", off.revision, before!.version, week),
+      forecastBinding(off.scope, "older", before!.version, week),
+      forecastBinding(off.scope, off.revision, before!.version, state.week)]) {
+      await expect(run(key)).rejects.toThrow(CoachingDisabled);
+    }
+    await expect((await request({ ...off, canConsult: true })).run()).rejects.toThrow(CoachingDisabled);
+    state.question = { action: "plan", text: "Which event?", week: state.week };
+    await expect(run()).rejects.toThrow(CoachingDisabled);
+    delete state.question;
+    state.accepted = state.decisions[0]!.proposal;
+    await expect(run()).rejects.toThrow(CoachingDisabled);
+    state.accepted = null;
+    state.decisions[0]!.outcome = "declined";
+    await expect(run()).rejects.toThrow(CoachingDisabled);
+    expect(model).not.toHaveBeenCalled();
+    expect((await store.read())?.version).toBe(before?.version);
+  });
+
+  it("DC-D5: a blocked upcoming week costs nothing; provider failure consumes the authorization", async () => {
+    const { store, model, request } = afterTrial();
+    const before = await store.read();
+    const blocked = liveRecord({ ...off.athlete, bookings: [{ date: week, sport: "swim", title: "Pool", minutes: null }] }, "fixture");
+    await expect((await request(blocked)).run()).rejects.toThrow(PlanningBlocked);
+    expect(await store.read()).toEqual(before);
+    expect(model).not.toHaveBeenCalled();
+    model.mockRejectedValueOnce(Error("Interrupted"));
+    const { run, binding } = await request();
+    await expect(run()).rejects.toThrow("Interrupted");
+    await expect((await request()).run(binding)).rejects.toThrow(CoachingDisabled);
+    expect((await store.read())?.definition).toEqual(before?.definition);
+    expect(model).toHaveBeenCalledOnce();
+  });
+});
 
 describe("server-owned Head Coach commands", () => {
   it("DC-K4: a reader reopening a newer approval preserves its goals across unrelated edits", async () => {

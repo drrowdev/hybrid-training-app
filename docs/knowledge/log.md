@@ -8011,3 +8011,11 @@ not races.
 
 ADR 0126. A refresh from another device can replace the open question
 or the matched workout. Keep unsent text only for the same target.
+
+## [2026-12-29] feat | Evaluate a future week without replacing the first proposal
+
+ADR 0126. A separately bound request can return a next-week forecast
+after the first trial has been superseded. The journal keeps its
+decisions and the forecast cannot be accepted from the app.
+The single pre-inference claim needs no cleanup write. Distinguish
+the unfinished week and its upcoming bookings from completed training.
