@@ -9,6 +9,7 @@ import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore } from "@/lib/coach/reply-store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
+import { browserSnapshot } from "../../../../../coach/src/live";
 import { PlanningBlocked } from "../../../../../coach/src/training";
 
 export const maxDuration = 300;
@@ -34,7 +35,7 @@ async function handle(req?: Request) {
     const storage = journalStore(own, createAdmin, user.id);
     if (!req) {
       const current = snapshot(record, await storage.read(), Date.now());
-      const response = json(current);
+      const response = json(browserSnapshot(current));
       const target = prospectiveWeek(current);
       if (target && !target.blocker && forecastConfigured(process.env))
         response.headers.set("X-Head-Coach-Forecast", target.binding === process.env.HEAD_COACH_TRIAL_BINDING ? "bound" : "unbound");
@@ -54,7 +55,7 @@ async function handle(req?: Request) {
       if (result.trial) usage = JSON.stringify(result.trial);
       return result.reply;
     }, deadline, headCoachConfig(process.env, true) ? process.env.HEAD_COACH_TRIAL_BINDING : undefined);
-    const response = json(next.forecast ?? next);
+    const response = json(next.forecast ?? browserSnapshot(next));
     if (usage) response.headers.set("X-Head-Coach-Trial", usage);
     return response;
   } catch (error) {

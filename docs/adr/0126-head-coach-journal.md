@@ -329,6 +329,9 @@ Keep one measured recovery or rest duration separate from timed work
 when both fit the recording. Do not add potentially overlapping recovery
 summaries, estimate rest from the remainder or count it as more training.
 Reject a work distance above a known recording total, as for duration.
+Recovery seconds affect the server's evidence revision and the model
+brief. Keep the existing interval fields on browser reads and command
+responses so an already-open tab can continue reading its journal.
 
 Completed Quick HYROX circuits and runs with stations have a single
 cardio log. The Head Coach reads the format tag and the corresponding

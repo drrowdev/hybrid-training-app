@@ -8150,3 +8150,9 @@ the brief. Only an unambiguous label selects a saved lift and load.
 ADR 0126. A partial response or inconsistent token counts cannot
 authorize a second send. Keep the original reservation when usage
 is uncertain.
+
+## [2026-12-29] fix | Keep interval reviews compatible with open tabs
+
+ADR 0126. An earlier tab rejects an extra field inside the watch
+intervals. Keep recovery duration in the server review and change
+detection without changing the browser's interval format.
