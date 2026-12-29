@@ -9,13 +9,14 @@ export type Fact<T> =
 export type CoachContextInput = {
   today: string;
   limitations: { read: "ok" | "error"; active: number };
-  goals: { priorityEvents: number; seasons: number; unstructuredNotes: boolean };
+  goals: { priorityEvents: number; seasons: number; fitnessTargets?: number; unstructuredNotes: boolean };
   programs: { endsOn: string }[];
   upcoming: { date: string; completed: boolean; skipped: boolean }[];
   sessions: { id: string; date: string; completed: boolean }[];
   sessionsWithLoggedWork: ReadonlySet<string>;
   loggedRows: number;
-  rowCap: number;
+  /** Null when the reader exhausted all pages. */
+  rowCap: number | null;
   swim: { plans: number };
 };
 
@@ -61,7 +62,7 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   const recent = input.sessions.filter((entry) => entry.completed && entry.date > since && entry.date <= today);
   const unlinked = recent.filter((entry) => !input.sessionsWithLoggedWork.has(entry.id)).length;
   // An export made before it was paged stopped at exactly the cap; a longer history is complete.
-  const possiblyTruncated = input.loggedRows === input.rowCap;
+  const possiblyTruncated = input.rowCap !== null && input.loggedRows === input.rowCap;
 
   // Their own report that nothing restricts them is the confirmation of an empty record, and it stands until they say otherwise or a limitation is recorded: what they have confirmed is not asked for again.
   const report = latestStated(memory, today, "limitation_status");
@@ -75,9 +76,9 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
         ? { status: "known", value: { active: 0 } }
         : { status: "unverified", value: { active: 0 }, why: "none_recorded_not_confirmed" };
 
-  const hasStructuredGoal = input.goals.priorityEvents + input.goals.seasons > 0;
-  const goals: Fact<{ events: number; seasons: number }> = hasStructuredGoal
-    ? { status: "known", value: { events: input.goals.priorityEvents, seasons: input.goals.seasons } }
+  const { priorityEvents: events, seasons, fitnessTargets = 0 } = input.goals;
+  const goals: Fact<{ events: number; seasons: number; fitnessTargets?: number }> = events + seasons + fitnessTargets > 0
+    ? { status: "known", value: { events, seasons, ...(fitnessTargets > 0 && { fitnessTargets }) } }
     : statedGoals.length > 0
       ? { status: "unverified", value: { events: activeMemory(memory, today, "race").length, seasons: 0 }, why: "stated_not_recorded" }
       : input.goals.unstructuredNotes

@@ -7998,3 +7998,9 @@ new result or automatic request. Keep the old decision until approval.
 ADR 0126. A disposable replay of completion 0148 stored 20 minutes
 for sets logged at 09:12 and 09:32. Mark such durations as estimates
 when no watch supplies the time, without changing weekly arithmetic.
+
+## [2026-12-29] fix | Align the context summary with the training record
+
+ADR 0126. A complete thousand-session history does not trigger a
+missing-history question. Fitness blocks and deadlines count as goals,
+not races.

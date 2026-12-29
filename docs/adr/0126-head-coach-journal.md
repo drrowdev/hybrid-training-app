@@ -31,6 +31,12 @@ remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
 the Garmin sharing tier under ADR 0096.
 
+The signed-in reader exhausts the history pages or fails the read. A
+total matching one page is not evidence of truncation. Keep the cap
+check for bounded exports. In the model's context summary, separate
+fitness deadlines and ongoing blocks from competition counts, just as
+in the detailed goals.
+
 Ongoing goals retain their original block dates without adding a race.
 Course distances carry their stated or standard basis. The signed-in
 reader uses dated swim profile facts alongside reported intake, keeping

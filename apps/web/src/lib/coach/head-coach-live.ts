@@ -35,10 +35,14 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
     today: athlete.asOf, sessions,
     sessionsWithLoggedWork: new Set(sessions.map(s => s.id)),
     limitations: { read: "ok", active: athlete.limitations.length },
-    goals: { priorityEvents: athlete.goals.filter(g => g.date).length, seasons: 0, unstructuredNotes: athlete.goals.length > 0 },
+    goals: {
+      priorityEvents: athlete.goals.filter(g => g.date && !g.targetOnly && !g.blockThrough).length,
+      fitnessTargets: athlete.goals.filter(g => g.targetOnly || g.blockThrough).length,
+      seasons: 0, unstructuredNotes: athlete.goals.length > 0,
+    },
     swim: { plans: athlete.bookings.filter(b => b.sport === "swim").length ? 1 : 0 },
     programs: [], upcoming: athlete.bookings.map(b => ({ date: b.date, completed: false, skipped: false })),
-    loggedRows: sessions.length, rowCap: 1000,
+    loggedRows: sessions.length, rowCap: null,
   }, intakeToLedger(intake, athlete.asOf));
   return prepareModelPayload({
     today: athlete.asOf, context, memory: [], limitations: [], identity,
