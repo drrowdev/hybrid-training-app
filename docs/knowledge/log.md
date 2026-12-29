@@ -8043,3 +8043,9 @@ and per eligible main lift. Do not infer progress from a change alone.
 ADR 0126, DC-K4. Starting a swim used to free its day and minutes for
 another workout before a result existed. Keep the reservation while
 the session is open, separately from completed training.
+
+## [2026-12-29] fix | Check the minimum weekly time before asking for a plan
+
+ADR 0126, DC-K4. When even an empty proposal cannot fit a stated
+limit, preserve the review and any one-shot authorization. A week
+over the limit solely from completed work can still be adjusted.

@@ -308,7 +308,11 @@ to Events for edits to the event record.
 Check the existing limitation and weekly time gates against the target
 week before claiming the journal. An automatic review that cannot plan
 syncs the new evidence and stays due. A direct planning request returns
-422 with a fixed reason, not a provider error or a copy of the record.
+422 with the reason, not a provider error or a copy of the record.
+If completed training and unavoidable commitments together already
+exceed the athlete's limit, show the total and limit before inference.
+A recorded overrun alone still permits removing remaining sessions.
+At the limit a reserved sport can still use its own time.
 Discussion does not prescribe work and remains available when enabled.
 The preview's blanket limitation gate is stricter than DC-D5; this
 changes when the check runs, not what training it allows.

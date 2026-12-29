@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -43,7 +43,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
   const names = loadableMaxes(athlete.maxes).map(m => m.exercise);
   const { week, lastPlannedWeek, repeatWeek } = liftProgress(athlete, state);
   const doses = (week: number, recovery = false) => prescribeLifts(athlete.maxes, names, { week, recovery });
-  const used = total(athlete, state, { sessions: state.results.map(r => r.session) });
+  const used = committedTime(athlete, state);
   const reserved = used.reserved.filter(r => !r.outside);
   const unmatched = (s: Plan["sessions"][number]) => !completed(state, s) && !skipped(state, s) && !linkedWorkout(athlete, state, state.week, s);
   const missed = state.accepted?.sessions.flatMap(prescription => {

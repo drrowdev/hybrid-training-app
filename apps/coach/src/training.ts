@@ -440,18 +440,23 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
 }
 
 export class PlanningBlocked extends Error {
-  constructor(readonly untimed?: { sport: string; date: string | undefined }) {
-    super(untimed ? "Add the missing training time to check your weekly limit."
-      : "Review the limitations in your training record before planning.");
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined }) {
+    super(message);
   }
 }
 
-/** DC-D5: retain the preview's conservative limitation gate. Check the week being planned. */
+export function committedTime(athlete: Evidence, state: Journal) {
+  return total(athlete, state, { sessions: state.results.map(r => r.session) });
+}
+
+/** DC-D5, DC-K4: check the target week before requesting work that could never fit. */
 export function planningBlocker(athlete: Evidence, target: Journal) {
-  if (athlete.limitations.length) return new PlanningBlocked();
+  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.");
   if (athlete.weeklyLimit === null) return null;
-  const { untimed } = total(athlete, target, { sessions: [] });
-  return untimed ? new PlanningBlocked(untimed) : null;
+  const time = committedTime(athlete, target);
+  if (time.untimed) return new PlanningBlocked("Add the missing training time to check your weekly limit.", time.untimed);
+  // A logged overrun alone still allows a review to remove all remaining work.
+  return time.aboveLimit && time.minutes > time.logged ? new PlanningBlocked(overLimit(time, athlete)) : null;
 }
 
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */

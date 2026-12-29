@@ -148,6 +148,21 @@ describe("athlete constraints", () => {
     expect(check({ ...ride, day: "Tue" }).sessions).toHaveLength(1);
   });
 
+  it("DC-K4: checks the unavoidable week before a call but allows a proposal at the exact limit", async () => {
+    const athlete: Evidence = { ...example, weeklyLimit: 200, fixedMinutes: { bike: 140 },
+      bookings: [{ date: "2027-02-09", sport: "swim", minutes: 61, title: "Pool" }] };
+    const input = { athlete, state: start(athlete), action: "plan" as const, question: "Plan" };
+    const model = vi.fn(async () => answer([ride]));
+    const error = reviewBlocker({ ...walkthrough(), reviewDue: true }, athlete);
+    expect(error?.message).toMatch(/201.*200/);
+    await expect(consult(input, model)).rejects.toThrow(error!.message);
+    expect(model).not.toHaveBeenCalled();
+    const fits = { ...athlete, weeklyLimit: 201 };
+    const reply = await consult({ ...input, athlete: fits }, model);
+    expect(reply.proposal?.sessions).toMatchObject([{ sport: "bike", minutes: 85 }]);
+    expect(model).toHaveBeenCalledOnce();
+  });
+
   it("DC-K4: bookings and recorded swims use the outside swimming time, not additional time", () => {
     const athlete: Evidence = { ...example, weeklyLimit: 120, live: true, asOf: "2027-02-08",
       history: [{ date: "2027-02-08", sport: "swim", minutes: 30 }],
