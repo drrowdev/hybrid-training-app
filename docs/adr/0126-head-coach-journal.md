@@ -133,6 +133,11 @@ stays unknown. Delegation releases the outside program's reservation,
 not a separate fixed commitment. Only the same sport can use its
 reserved minutes; no day or completed workout is inferred.
 
+The signed-in athlete can withdraw delegation and edit reminders
+even when an outside sport's time is unknown. Save only selections
+for current outside programmes. Missing time is a planning constraint,
+not a reason to prevent preference changes.
+
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load
@@ -211,6 +216,14 @@ never transfer it to a new one, even if the wording repeats. A draft
 workout note belongs to the confirmed sources, not just the prescription.
 Changing the match starts a new note. Neither draft enters the journal
 before the athlete submits it.
+
+If a manual message loses its response, use the normal signed-in
+readback, including the existing review-in-progress refresh. A claim
+alone is not a reply. Clear the unchanged composer only for the exact
+new exchange in the same owner's journal and evidence revision, with
+the same action, week and selected planning days. Keep an ambiguous
+draft for inspection after a successful read. Never resend automatically.
+This does not authorize a trial retry or infer a provider charge.
 
 For each eligible main lift the brief also keeps the last four sessions
 within those twelve weeks containing that exact exercise, across sports.
@@ -388,6 +401,13 @@ transfer while syncing or reviewing, for a pending proposal, a matched
 or skipped session, or when limitations need review. A denied clipboard
 write exposes the same selectable text as the scheduled swim control.
 This is a manual handoff, not an upload to a watch or calendar.
+
+The planner can provide `stepMinutes` for a fully timed session.
+Each step needs one positive whole-minute duration, including any
+repeats and rests. Reject mismatched counts or totals before approval.
+Review, Today and manual transfer share the same elapsed ranges.
+Keep the timing with the prescription in later reviews. Never infer
+durations from prose or divide the session evenly when they are absent.
 
 ## Returning after a gap
 

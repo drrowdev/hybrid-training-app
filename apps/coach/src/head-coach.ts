@@ -37,7 +37,7 @@ Each dated milestone ends a phase. Use buildUp for any distinct earlier phases b
 const planning = `In progression give the current block's length and how to progress in at most 320 characters. In reassess name a specific comparison and how the result changes the next decision.
 Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work.
 reservedForSport is time already held for a fixed weekly commitment. Only work in that sport can use it before drawing on remainingMinutes. Do not invent a day for an undated booking.
-Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. Make all timed steps add up to the session. On changes preserve the season and unrelated work unless the evidence calls for a change.
+Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. When every step is timed in whole minutes, include stepMinutes, one duration per step including repeats and rests, totalling the session. Otherwise omit stepMinutes. On changes preserve the season and unrelated work unless the evidence calls for a change.
 End with a single sentence explaining the trade-off, not another schedule.`;
 
 export function context(athlete: Evidence, state: Journal, question = "") {
@@ -107,7 +107,7 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];
-    const base = session.omit({ day: true, title: true, stepMinutes: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
+    const base = session.omit({ day: true, title: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
     const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(z.enum(lifts)).max(4).nullish() }) : base);
     return [[day, athlete.allowsDoubles === false ? workouts.max(1) : workouts] as const];
   });

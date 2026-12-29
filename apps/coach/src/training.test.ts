@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "./head-coach";
+import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
 import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, reviewBlocker, start, total, type Evidence, type Session } from "./training";
@@ -127,6 +128,30 @@ describe("athlete constraints", () => {
     phase.outlook = { ...phase.outlook, sports: [valid, valid] };
     await expect(consult(request, async () => invalid)).rejects.toThrow();
     expect(request.state.accepted).toEqual(plan);
+  });
+
+  it("retains explicit elapsed times through planning, approval, manual transfer and later review", async () => {
+    const state = start(example);
+    const timed = { ...ride, steps: ["Spin easily", "Alternate climbs and recoveries", "Cool down"], stepMinutes: [10, 65, 10] };
+    const model = vi.fn(async () => answer([run, timed]));
+    const proposal = await consult({ athlete: example, state, action: "plan", question: "Plan" }, model);
+    expect(model).toHaveBeenCalledOnce();
+    const accepted = journal.parse(decide(respond(example, state, "Plan", proposal), true, example));
+    const [first, second] = accepted.accepted!.sessions;
+    expect(first?.stepMinutes).toBeUndefined();
+    expect(workoutInstructions("2027-02-13", second!)).toContain("10:00–75:00 · Alternate climbs and recoveries");
+    const next = { ...state, week: "2027-02-15", archive: [{ week: state.week, plan: accepted.accepted!, results: [] }] };
+    expect(context(example, next).previousWeek?.sessions[1]).toMatchObject({ stepMinutes: [10, 65, 10] });
+  });
+
+  it("requests one correction for timings that do not fit the steps or session", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    const timed = (stepMinutes: number[]) => answer([{ ...run, steps: ["Warm up", "Run"], stepMinutes }]);
+    const model = vi.fn().mockResolvedValueOnce(timed([40])).mockResolvedValueOnce(timed([5, 35]));
+    const response = await consult(request, model);
+    expect(response.proposal?.sessions[0]?.stepMinutes).toEqual([5, 35]);
+    expect(model).toHaveBeenCalledTimes(2);
+    await expect(consult(request, async () => timed([5, 36]))).rejects.toThrow();
   });
 
   it("retries an unavailable day once, then refuses an invalid replacement", async () => {

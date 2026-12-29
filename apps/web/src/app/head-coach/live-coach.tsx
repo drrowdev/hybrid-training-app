@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyWorkout } from "../../components/ui/CopyWorkout";
 import { App } from "../../../../coach/src/App";
-import { liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
+import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
 import { planningState, reviewAction, reviewBlocker, reviewReady } from "../../../../coach/src/training";
 
 async function request(current?: Live, command?: Command) {
@@ -83,6 +83,8 @@ export function LiveCoach() {
     } catch (e) {
       try { setRecord(await request()); }
       catch { setRecord(undefined); setError("Couldn’t refresh your training record."); }
+      if (command.kind === "consult" && command.mode === "manual" && (e instanceof TypeError || e instanceof SyntaxError))
+        throw new InterruptedConsultation(record, command);
       throw e;
     } finally { pending.current = false; }
   }

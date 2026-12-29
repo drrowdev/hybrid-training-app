@@ -81,12 +81,18 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .steps li, .steps label, label.check { display: flex; align-items: center; gap: 16px; }
 .steps li, .goal { padding: 14px 0; border-bottom: 1px solid var(--cp-border); }
 .steps li span { flex: none; color: var(--cp-accent); font-weight: 600; font-size: .875rem; }
+@supports (grid-template-columns: subgrid) {
+  .steps[data-timed=true] { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; }
+  .steps[data-timed=true] li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
 .steps label { margin: 0; font-weight: 400; width: 100%; cursor: pointer; }
 .workout .line:last-child { margin: 4px -12px -12px; }
 .workout-actions { flex-wrap: wrap; row-gap: 0; }
 .workout-actions label { order: 1; flex-basis: 100%; margin: 8px 12px 12px; }
 .row { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
 .row small { display: block; font-weight: 400; }
+.timed-review { padding: 0; list-style: none; }
+.timed-review li + li { margin-top: 8px; }
 .row button { text-align: left; padding: 8px 0; }
 .match { margin-block: 8px; }
 .match summary { color: var(--cp-accent); }

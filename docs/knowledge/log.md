@@ -8090,3 +8090,21 @@ week's workout and advance with the athlete's local date.
 ADR 0126, DC-K4. A phase could fit on paper only by omitting time
 already committed to another sport. Check new and retained outlooks
 against the same weekly limit without repeating one-off bookings.
+
+## [2026-12-29] fix | Preserve timing from a proposed workout to its review
+
+ADR 0126. The workout reader supported timed steps but the proposal
+format rejected them. Accept validated timings and show the same
+elapsed ranges when reviewing, following and copying the workout.
+
+## [2026-12-29] fix | Let the athlete take a sport back
+
+ADR 0126, DC-K4. Missing outside training time blocked withdrawing
+delegation and changing unrelated reminders. Keep the planning gate
+and show the available schedule when editing preferences.
+
+## [2026-12-29] fix | Reconcile interrupted manual consultations
+
+ADR 0126. A lost response could leave the same request ready to send
+again beside its saved answer. Check the new journal exchange before
+clearing the draft, including after an in-progress review finishes.

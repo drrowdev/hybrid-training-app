@@ -5,11 +5,11 @@ import { actions, answerAction, booked, canReportSkip, changedGoals, changePrefe
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, thisWeeksApproval, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions } from "./record";
+import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions, workoutSteps } from "./record";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
-import type { Command, Live } from "./live";
+import { InterruptedConsultation, type Command, type Live } from "./live";
 import { example, walkthrough } from "./sample";
 import "./theme.css";
 import "./style.css";
@@ -96,10 +96,11 @@ function Workout({ item, logged, save, discuss, busy, live, matched, date, draft
       <i key={i} style={{ flexGrow: item.stepMinutes?.[i] ?? 1 }}
         data-done={logged ? logged.checked?.includes(i) : logging && done.includes(i)} />)}</div>
     <Lifts lifts={item.lifts} prior={live && !matched && !missed ? { athlete: live.athlete, date } : undefined} />
-    <ol className="steps">{item.steps.map((step, i) => <li key={i}>
+    <ol className="steps" data-timed={!logging && !!item.stepMinutes}>{workoutSteps(item).map(({ step, range }, i) => <li key={i}>
       {logging ? <label><input type="checkbox" checked={done.includes(i)} disabled={frozen}
-        onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />{step}</label>
-        : <><span>{String(i + 1).padStart(2, "0")}</span>{step}</>}
+        onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />
+        {range ? `${range} · ${step}` : step}</label>
+        : <><span>{range ?? String(i + 1).padStart(2, "0")}</span>{step}</>}
     </li>)}</ol>
     {live ? ((!matched && !missed) || discuss) && <div className="line workout-actions"
       onFocus={e => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" }); }}>
@@ -180,6 +181,9 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
       <label className="check"><input type="checkbox" checked={delegated.includes(p.sport)}
         onChange={e => setDelegated(e.target.checked ? [...delegated, p.sport] : delegated.filter(s => s !== p.sport))} />
         Let Coach plan: {sportName(p.sport)}</label>
+      {athlete.live && !delegated.includes(p.sport) && <p>
+        {p.days.length > 0 && `${p.days.join(", ")} · `}{p.minutes === null ? "Weekly time unknown" : `${time(p.minutes)} a week`}
+      </p>}
       {!athlete.live && !delegated.includes(p.sport) && <label>{sportName(p.sport)} · {p.days.join(", ")} weekly minutes
         <input type="number" min="1" value={p.minutes ?? ""} onChange={e => setAthlete({ ...athlete,
           external: athlete.external.map((entry, n) => n === i ? { ...entry, minutes: Number(e.target.value) || null } : entry) })} /></label>}
@@ -192,9 +196,10 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
     <label>Remember for future plans<textarea rows={reminders.includes("\n") ? 5 : 3} value={reminders} onChange={e => setReminders(e.target.value)} /></label>
     <button className="primary" disabled={!available.length} onClick={() => {
       if (!evidence.safeParse(athlete).success) return setError("Enter whole minutes greater than zero.");
-      if (athlete.weeklyLimit && athlete.external.some(p => !delegated.includes(p.sport) && !p.minutes))
-        return setError(athlete.live ? "Set the outside workout time in your training record or let Coach plan it." : "Enter weekly minutes for outside workouts or let Coach plan them.");
-      const updates = { available, delegated, reminders: reminders === state.reminders.join("\n") ? state.reminders : lines(reminders) };
+      if (!athlete.live && athlete.weeklyLimit && athlete.external.some(p => !delegated.includes(p.sport) && !p.minutes))
+        return setError("Enter weekly minutes for outside workouts or let Coach plan them.");
+      const updates = { available, delegated: delegated.filter(s => athlete.external.some(p => p.sport === s)),
+        reminders: reminders === state.reminders.join("\n") ? state.reminders : lines(reminders) };
       const changed = available !== (state.regularDays ?? state.available) || delegated !== state.delegated ||
         reminders !== state.reminders.join("\n") || preferences !== athlete.preferences.join("\n") || athlete !== data.athlete;
       if (changed && state.pending && !confirm("Discard the proposal and save these preferences?")) return;
@@ -256,6 +261,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [error, setError] = useState("");
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [available, setAvailable] = useState(state.available);
+  const [interrupted, setInterrupted] = useState<InterruptedConsultation>();
+  if (interrupted && live && !live.reviewing) {
+    setInterrupted(undefined);
+    if (!interrupted.answeredBy(live)) setError(interrupted.message);
+    else if (question === interrupted.intent.question && action === interrupted.intent.action) {
+      setQuestion("");
+      setAction("discuss");
+    }
+  }
   const conversationEnd = useRef<HTMLDivElement>(null);
   const followUp = useRef<HTMLDivElement>(null);
   const current = state.accepted;
@@ -388,7 +402,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         else { setQuestion(""); setAction("discuss"); }
       }
     } catch (e) {
-      setError(e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
+      if (e instanceof InterruptedConsultation) setInterrupted(e);
+      else setError(e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
     } finally { setBusy(false); }
   }
   function log(entry: Result) {
@@ -494,12 +509,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           const result = completed(view, s);
           const actual = linkedWorkout(athlete, state, week, s);
           const title = `${s.title} · ${actual ? observedTime(actual) : time(result?.minutes ?? s.minutes)}${actual ? " · Logged" : skipped(state, s) ? " · Skipped" : result ? result.minutes ? " · Done" : " · Skipped" : ""}`;
-          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} /><ol>{s.steps.map((step, n) => <li key={n}>{step}</li>)}</ol></details>
+          return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} />
+            <ol className={s.stepMinutes ? "timed-review" : undefined}>
+              {workoutSteps(s).map(({ step, range }, n) => <li key={n}>{range && <span>{range} · </span>}{step}</li>)}
+            </ol></details>
             {!draft && match(week, s)}</div>
             : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
         })}</div>
     </section>;
   });
+  const alert = stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
+    : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   return <>
     <header><div className="bar"><div className="brand"><svg aria-hidden="true" viewBox="0 0 36 30"><path d="M2 25 13 5M12 25 23 5M22 25 33 5" fill="none" stroke="currentColor" strokeWidth="5"/></svg>Head Coach</div>
       <nav>{pages.map(p => <button key={p} aria-current={p === page ? "page" : undefined} onClick={() => {
@@ -512,8 +532,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {!live && (!sample || state.messages.length > 0 || page === "Coach") &&
         <p className="trial">Simulation only. Don’t train from these recommendations.</p>}
       {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
-      {stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
-        : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+      {page !== "Coach" && alert}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
       {warning && <p role="status">{warning}</p>}
       {due && (blocked ? <p role="status">{blocked.untimed
@@ -568,6 +587,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       </div></Activity>
       {page === "Coach" && <section className="narrow chat">
         <div className="line"><h2>Coach</h2><span>Week of {stamp(messageWeek)}</span></div>
+        {alert}
         <div className="messages" aria-live="polite">
           {!state.messages.length && !canConsult && <p>No messages yet.</p>}
           {!state.messages.length && canConsult && <><h1>What should we work on?</h1>

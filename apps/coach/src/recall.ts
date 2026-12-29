@@ -93,7 +93,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
     const actual = linkedWorkout(athlete, state, week.week, s);
     const missed = skipped(state, s);
     return {
-      day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
+      day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, lifts: s.lifts,
       status: actual ? "linked" : missed || entry?.minutes === 0 ? "skipped" : entry ? "completed" : "unknown",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
       mayBeSetSpan: actual?.mayBeSetSpan,
@@ -226,7 +226,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
         mayBeSetSpan: s.mayBeSetSpan,
         metres: s.metres, watch: s.watch,
         ...(s.feedback && { feedback: s.feedback }),
-        ...(w !== previous && { purpose: s.purpose, steps: s.steps, prescribedLifts: s.lifts }),
+        ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),
       })),
       unreported: unreportedSessions.length, unreportedSessions,
