@@ -348,7 +348,9 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
   const active = new Map(tables.swim_plans!.filter((plan) => plan.status === "active").map((plan) => [plan.id, text(plan.ends_on)]));
   return tables.swim_workouts!.filter((row) => {
     const date = text(row.scheduled_date);
-    return row.status === "scheduled" && active.has(row.plan_id) && date >= asOf && date <= active.get(row.plan_id)!;
+    if (!active.has(row.plan_id) || date < asOf || date > active.get(row.plan_id)!) return false;
+    return row.status === "scheduled" || (row.status === "started" && tables.sessions!.some(s =>
+      s.id === row.session_id && s.deleted_at == null && s.completed_at == null));
   }).map((row) => {
     const date = text(row.scheduled_date);
     // One row at a time, so the estimate is this booking's; a workout the reader cannot read has none.

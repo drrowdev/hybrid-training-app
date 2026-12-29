@@ -105,6 +105,12 @@ For any live next-week request, mark the current week as still in
 progress. Show its remaining bookings separately from completed work
 and the new week's reserved time.
 
+Starting a scheduled swim creates an unfinished session. Keep the
+booking on its scheduled day while the linked session is open and
+the plan is active. Do not count it as performed training. Drop the
+reservation when the workout is skipped or the session is completed
+or deleted. The session link stays out of the model brief.
+
 ## Counting reserved time
 
 Use the same weekly calculation as the existing planner. For each

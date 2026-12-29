@@ -86,8 +86,8 @@ export async function readHeadCoachRecord(
       .select("completed_session_id, prescription, skipped_at")
       .eq("user_id", userId).in("completed_session_id", some).order("id").range(from, to)),
     readFor("swim_workouts", activePlans, (some, from, to) => own.from("swim_workouts")
-      .select("id, plan_id, revision, status, scheduled_date, definition")
-      .eq("user_id", userId).in("plan_id", some).eq("status", "scheduled").gte("scheduled_date", today)
+      .select("id, plan_id, session_id, revision, status, scheduled_date, definition")
+      .eq("user_id", userId).in("plan_id", some).in("status", ["scheduled", "started"]).gte("scheduled_date", today)
       .order("scheduled_date").order("id").range(from, to)),
   ]);
 

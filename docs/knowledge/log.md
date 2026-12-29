@@ -8037,3 +8037,9 @@ ADR 0126. Before the first approval, a busy fortnight could leave only
 two identical results in the brief despite opposite earlier changes in
 lift loads or station times. Keep four recent set exposures per sport
 and per eligible main lift. Do not infer progress from a change alone.
+
+## [2026-12-29] fix | Keep a swim booked while it is in progress
+
+ADR 0126, DC-K4. Starting a swim used to free its day and minutes for
+another workout before a result existed. Keep the reservation while
+the session is open, separately from completed training.
