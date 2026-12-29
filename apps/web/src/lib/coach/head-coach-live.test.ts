@@ -114,14 +114,15 @@ describe("live Head Coach provider boundary", () => {
     const { deps, body, send } = fixture();
     const exercise = "Synthetic Name front squat";
     const record = liveRecord({ ...example, maxes: [{ exercise, kg: 100, loadable: true }] }, "synthetic", true);
-    const workout = { sport: "strength", minutes: 40, purpose: "Lift", steps: ["Work smoothly"] };
+    const workout = { sport: "strength", minutes: 40, purpose: "Lift" };
     send.mockImplementation(async request => {
       const { input } = JSON.parse(request.body);
       const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
       const brief = data.request ?? data;
       const label = brief.strengthChoices.continue[0].exercise;
+      const step = { exercise: data.request ? label : "Unavailable lift", cue: "Rest fully.", addSetIf: "depth stays consistent." };
       const proposal = { progression: "Build", reassess: "Check the sets", recoveryWeek: false,
-        week: { Mon: [], Tue: [{ ...workout, lifts: [data.request ? label : "Unavailable lift"] }], Thu: [], Sat: [] } };
+        week: { Mon: [], Tue: [{ ...workout, steps: [step] }], Thu: [], Sat: [] } };
       return { status: 200, headers: {}, text: JSON.stringify({
         status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
         output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null }) }] }],
@@ -131,6 +132,7 @@ describe("live Head Coach provider boundary", () => {
     expect(send).toHaveBeenCalledTimes(2);
     for (const [request] of send.mock.calls) expect(request.body).not.toContain("Synthetic Name");
     expect(result.reply?.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise, kg: 75 }]);
+    expect(result.reply?.proposal?.sessions[0]?.steps[0]).toContain(`${exercise}:`);
   });
 
   it("does not offer a bar weight when two names become identical after sharing", async () => {

@@ -171,6 +171,24 @@ corrections. Resolve a unique shared label back to the original lift
 locally. If two names coincide after removal, keep the reported maxes
 as context without offering either as a load choice.
 
+### Choosing sets within the wave
+
+A range alone left the athlete to guess when to add a set. In a new
+proposal the model writes each main lift as a step with the exercise,
+a cue and `addSetIf`. Ask for an observable condition based on recent
+comparable sets and feedback for that lift. Without that evidence,
+acknowledge the gap in the reply and give a check on today's reps.
+Keep the rationale out of the transferable workout. The condition
+is required for a range and null for fixed work. Code supplies both
+bounds from the chosen wave, not a new effort threshold or set target.
+
+Convert the step in place to text before returning the proposal. This
+keeps timed steps aligned and carries guidance into approval, transfer
+and later review without changing old trials, journals or browser
+readers. The condition is advice, not another progression gate (DC-K4).
+Synthetic replies exercise missing evidence and a timed two-lift HYROX
+session; they verify delivery, not the quality of model judgement.
+
 ## The training record view
 
 My record and the first-plan card label `blockThrough` as a fitness block.
@@ -475,3 +493,14 @@ It carries no limit or verdict (ADR 0123, DC-K4). The earlier plan's
 review gives only Coach's planned time, named as such, and the log,
 "so far" while that week is unfinished. Proposed main lifts show the
 sets logged before their session date, or that none were found.
+
+The live planner and draft comparison share the last calendar week
+that ended. Keep untimed and estimated work visible; no timed work
+means an unknown baseline, not zero training. Committed minutes include
+this week's reservations. Bookings just before or in the week after
+the proposal inform spacing only, not its budget or completed work.
+
+Keep earlier reassessment criteria with the outcomes and phase checks
+with the approval in force when the phase ended, including across gaps.
+These are historical intentions, not current goals or evidence that
+the athlete passed a check.
