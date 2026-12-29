@@ -183,13 +183,19 @@ export function maxWeeklyMinutesFromIntake(intake: Row): number | undefined {
  * they have ridden enough of them (`options.rideKmh`), or at DEFAULT_RIDE_KMH.
  */
 export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}): TrainingEvent[] {
+  return eventsWithSources(intake, options).map(({ event }) => event);
+}
+
+/** The planning default is not a priority the athlete stated. */
+export function eventsWithSources(intake: Row, options: { rideKmh?: number } = {}) {
   const goals = isRow(intake["goals"]) ? intake["goals"] : {};
   const entries = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow).filter((entry) => entry["provenance"] === "reported" && typeof entry["date"] === "string");
   const sorted = [...entries].sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
   const lastDated = sorted.findLastIndex((entry) => entry["goal"] !== true || entry["horizon"] !== true);
   return sorted.map((entry, index) => {
     const kind = kindOf(entry);
-    const priority = entry["priority"] === "A" || entry["priority"] === "B" || entry["priority"] === "C" ? entry["priority"] : index === lastDated || index === sorted.length - 1 ? "A" : "B";
+    const statedPriority: EventPriority | undefined = entry.priority === "A" || entry.priority === "B" || entry.priority === "C" ? entry.priority : undefined;
+    const priority = statedPriority ?? (index === lastDated || index === sorted.length - 1 ? "A" : "B");
     const hours = entry["expectedHours"];
     const distance = entry["distanceKm"];
     const stated = typeof hours === "number" && hours > 0;
@@ -200,9 +206,10 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
     const from = entry["goal"] === true && typeof entry["from"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry["from"]) && entry["from"] < String(entry["date"]) ? entry["from"] : undefined;
     const name = typeof entry["name"] === "string" ? entry["name"] : undefined;
     const stored = typeof entry["id"] === "string" && entry["id"] !== "" ? entry["id"] : undefined;
-    return { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority,
+    const event: TrainingEvent = { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority,
       ...(kind !== "triathlon" && typeof distance === "number" && Number.isFinite(distance) && distance > 0 ? { distanceKm: distance } : {}),
       ...(typeof entry.target === "string" && entry.target.trim() ? { target: entry.target.trim() } : {}),
       ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const, ...(entry["horizon"] === true ? { horizon: true as const } : {}) } : {}), ...(from ? { from } : {}) };
+    return { event, statedPriority };
   });
 }

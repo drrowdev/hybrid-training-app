@@ -77,13 +77,14 @@ describe("live Head Coach provider boundary", () => {
     expect(send).not.toHaveBeenCalled();
     const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : []));
     const proposal = { milestones, progression: "Steady", reassess: "Compare", week: { Mon: [], Tue: [], Thu: [], Sat: [] } };
-    for (const output of [{}, { proposal, message: "Review", followUp: null }]) {
+    for (const output of [{ message: "Check priorities", followUp: "Which event?", proposal: null }, { proposal, message: "Review", followUp: null }]) {
       send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
         model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
         output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
       }) });
     }
     const result = await liveConsult({ ...deps, env, trial: true }, plan);
+    expect(result.reply?.proposal).toMatchObject({ sessions: [] });
     expect(result.trial).toEqual({ attempts: 2, upperMicros: 18000 });
     expect(keepCost).toHaveBeenCalledTimes(2);
     for (const [request] of send.mock.calls) expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);

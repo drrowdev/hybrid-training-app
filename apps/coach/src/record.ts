@@ -1,4 +1,5 @@
 import { labels, type Evidence, type RecordedSet } from "./training";
+import { clock } from "./execution";
 
 export const setDetails = (set: RecordedSet) => [
   set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
@@ -20,6 +21,22 @@ export function goalDates({ date, startsOn, blockThrough, targetOnly }: Evidence
   if (blockThrough) return `Fitness block ${startsOn ? period(startsOn, blockThrough) : `to ${fullDate(blockThrough)}`}`;
   const end = date ? `${targetOnly ? "Target" : "Event"} ${fullDate(date)}` : startsOn ? "" : "No date";
   return [period(startsOn), end].filter(Boolean).join(" · ");
+}
+
+export function goalDetails({ title, statedPriority, statedExpectedMinutes: minutes, eventRecord: event }: Evidence["goals"][number]) {
+  const priority = statedPriority ?? event?.priority;
+  const priorities = statedPriority && event?.priority && statedPriority !== event.priority
+    ? `Priority ${statedPriority} in Coach · ${event.priority} in Events` : priority && `Priority ${priority}`;
+  const expected = minutes && [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ");
+  const lifts = event?.targetLiftsKg;
+  const heading = ` ${title.toLowerCase()} `;
+  const targets = [
+    event?.targetDistanceKm && `${event.targetDistanceKm} km`, event?.targetTime,
+    event?.paceSecPerKm && `${clock(event.paceSecPerKm)}/km`, event?.avgPowerW && `${event.avgPowerW} W`,
+    event?.targetTotalKg && `${event.targetTotalKg} kg total`, lifts?.squat && `Squat ${lifts.squat} kg`,
+    lifts?.bench && `Bench ${lifts.bench} kg`, lifts?.deadlift && `Deadlift ${lifts.deadlift} kg`,
+  ].filter(value => typeof value === "string" && !heading.includes(` ${value.toLowerCase()} `)).join(" · ");
+  return [[priorities, expected && `Expected time ${expected}`].filter(Boolean).join(" · "), targets && `Target: ${targets}`].filter(Boolean);
 }
 
 export const limitText = ({ modality, maxMinutes, days, from, until }: Evidence["limits"][number]) =>

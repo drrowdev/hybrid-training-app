@@ -18,7 +18,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
   const intake = {
     availability: { provenance: "reported", maxWeeklyMinutes: 240 },
     restrictions: { provenance: "reported", none: true, reportedOn: "2027-01-01" },
-    goals: { events: [{ provenance: "reported", name: "Spring run", date: "2027-04-01", kind: "run" }] },
+    goals: { events: [{ provenance: "reported", name: "Spring run", date: "2027-04-01", kind: "run", priority: "B" }] },
   };
   const up = readFileSync(new URL("../drizzle/0181_head_coach_journals.sql", import.meta.url), "utf8");
   const down = readFileSync(new URL("../rollbacks/0181_head_coach_journals.down.sql", import.meta.url), "utf8");
@@ -26,6 +26,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     await sql`INSERT INTO auth.users(id) VALUES (${owner}), (${other})`;
     await sql`INSERT INTO public.profiles(id,timezone) VALUES (${owner},'UTC') ON CONFLICT (id) DO UPDATE SET timezone='UTC'`;
     await sql`INSERT INTO public.coach_state(user_id,intake,shared) VALUES (${owner},${JSON.stringify(intake)}::text::jsonb,true), (${other},'{}',false)`;
+    await sql`INSERT INTO public.priority_events(user_id,name,event_date,modality,priority,target_performance)
+      VALUES (${owner},'Spring run','2027-04-01','run','B','{"targetDistanceKm":10,"paceSecPerKm":300}'::jsonb)`;
     const admin = () => asClient(sql, null, { service: true });
     const device = () => journalStore(asClient(sql, owner), admin, owner);
     const load = async (date: string) => {
@@ -36,6 +38,9 @@ export async function rehearseHeadCoach(url: string, directory: string) {
       return liveRecord(athlete, owner, true);
     };
     let record = await load("2027-01-03");
+    assert.equal(record.athlete.goals.length, 1);
+    assert.equal(record.athlete.goals[0]?.statedPriority, "B");
+    assert.deepEqual(record.athlete.goals[0]?.eventRecord, { priority: "B", targetDistanceKm: 10, paceSecPerKm: 300 });
     const reopen = async () => snapshot(record, await device().read(), Date.now());
     let requests = 0;
     async function submit(view: Live, command: Command, response?: unknown) {
@@ -130,6 +135,26 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const afterCircuit = await load("2027-01-05");
     assert.deepEqual(afterCircuit.athlete.history.map(s => [s.sport, s.minutes]), [["run", 25], ["hyrox", 30]]);
     assert.equal(afterCircuit.athlete.history[1]?.sets, undefined);
+    const lift = randomUUID();
+    const [squat] = await sql`SELECT id FROM public.movements WHERE user_id IS NULL AND slug='back-squat-high-bar'`;
+    assert(squat);
+    await sql`INSERT INTO public.sessions(id,user_id,performed_at) VALUES (${lift},${owner},'2027-01-06T09:00:00Z')`;
+    const own = asClient(sql, owner);
+    const inserted = await own.rpc("insert_set_logs_with_bw_progress", {
+      p_set_logs: [6, 8].map(rpe => ({ session_id: lift, movement_id: squat.id, client_log_id: randomUUID(),
+        set_kind: "main", reps: 5, weight_kg: 80, rpe })),
+    });
+    assert.equal(inserted.error, null);
+    const finished = await own.rpc("complete_training_session_with_transition", {
+      p_session_id: lift, p_notes: null, p_completion_entry_id: randomUUID(),
+    });
+    assert.equal(finished.error, null);
+    const [result] = await sql`SELECT completed_at FROM public.sessions WHERE id=${lift}`;
+    const through = new Date(Math.max(Date.parse("2027-01-06"), Date.parse(String(result!.completed_at)) + 86400000));
+    const rated = (await load(through.toISOString().slice(0, 10))).athlete.history.find(s => s.sport === "strength");
+    assert.equal(rated?.unverifiedLogRpe, 7);
+    assert.equal(rated.effort, undefined);
+    assert.deepEqual(rated.sets?.map(s => s.rpe), [6, 8]);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);
     assert.equal((await sql`SELECT roadmap FROM public.coach_state WHERE user_id=${owner}`)[0]!.roadmap, null);
     await sql`DELETE FROM public.coach_state WHERE user_id=${owner}`;

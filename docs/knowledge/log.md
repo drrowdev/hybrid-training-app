@@ -7927,3 +7927,30 @@ ADR 0126, DC-K4. Completed off-plan circuits appeared as generic cardio
 and runs with stations as plain runs. The Head Coach now uses the saved
 format with the recorded block to offer a HYROX match. A paired watch
 activity counts once and an athlete's classification still wins.
+
+## [2026-12-28] fix | Separate workout effort from possible set averages
+
+ADR 0126, DC-A2. A disposable database rehearsal returned a whole-workout
+rating even though only one set was rated. Head Coach keeps the value
+separate when it could have been computed from sets, preserving individual
+set ratings and explicit workout ratings.
+
+## [2026-12-28] fix | Preserve competing event priorities and stated targets
+
+ADR 0126, DC-K4. Swapping the priorities of two events previously left
+the planning brief unchanged. Preserve reported priorities and expected
+time separately from saved event targets. Planner defaults are not
+reported preferences, and a target is not a result.
+
+## [2026-12-28] fix | Ask before writing the first week
+
+ADR 0126, DC-K4. An interactive planning question can precede the
+first proposal. The answer carries that week's availability without
+changing regular days or accepting anything. The bound trial remains
+proposal-only.
+
+## [2026-12-28] feat | Inspect priorities and targets in My record
+
+ADR 0126. Show the priorities, expected time and targets that inform
+planning. Show both sources when priorities disagree and link to Events
+for corrections to saved events.

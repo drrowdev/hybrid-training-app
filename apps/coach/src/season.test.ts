@@ -285,6 +285,39 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  it("DC-K4: clarifies competing goals before a first plan, preserving the selected days and the approval decision", async () => {
+    const athlete: Evidence = { ...example, goals: [
+      { title: "Lakeside ride", date: "2027-06-20", sport: "bike", statedPriority: "B", eventRecord: { priority: "A" } },
+    ] };
+    const state: Journal = { ...walkthrough(), accepted: null };
+    const question = "Which event should the block prioritise?";
+    const request = { athlete, state, action: "plan" as const, mode: "manual" as const, question: "Plan my season", available: ["Thu" as const] };
+    let calls = 0;
+    const first = await consult(request, async () => {
+      calls++;
+      return { message: "Check priorities", followUp: question, proposal: null };
+    });
+    expect(calls).toBe(1);
+    const asked = reload(respond(athlete, state, request.question, first, "plan", request.available));
+    expect(asked.pending).toBeNull();
+    expect(asked.available).toEqual(state.available);
+    const action = answerAction(asked, athlete);
+    const answer = "Treat it as a B event.";
+    const reply = await consult({ athlete, state: asked, action, mode: "answer", question: answer, available: state.available },
+      async (_, input) => {
+        expect(JSON.parse(input)).toMatchObject({ availableDays: ["Thu"], openQuestion: { text: question }, answerToOpenQuestion: answer });
+        return { decision: "revise", message: "Keep it easy", followUp: null, proposal: {
+          milestones: { "2027-06-20": { focus: "Ride", rationale: "Train through", buildUp: [], outlook: sampleOutlook } },
+          progression: "Steady", reassess: "Compare effort", week: { Thu: [] },
+        } };
+      });
+    const draft = reload(respond(athlete, asked, answer, reply, action, state.available, "answer"));
+    expect(draft.accepted).toBeNull();
+    expect(draft.draft?.available).toEqual(["Thu"]);
+    expect(draft.answers[0]).toMatchObject({ text: question, answer });
+    expect(decide(draft, false).available).toEqual(state.available);
+  });
+
   it("separates an upcoming weekend event from the next week and never treats a fitness deadline as a race", () => {
     const state = walkthrough();
     const race = { sport: "bike", date: "2027-02-07", title: "Gravel event" };

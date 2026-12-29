@@ -193,3 +193,31 @@ timed block together to recognise mixed work, never the workout title
 or prescribed station targets. A plain run or row stays separate.
 Watch classification rules still take precedence. One mixed workout
 does not establish how many reps or how much load the athlete performed.
+
+## Workout effort and set ratings
+
+The session completion function in migration 0148 can fill `session_rpe`
+with a load-weighted average of rated sets, including warm-ups. The stored
+value has no source flag. If those inputs are present, keep the fallback
+value as `unverifiedLogRpe` and leave workout effort unknown. A separate
+watch rating or athlete response still supplies workout effort. Individual
+working-set ratings remain attached to the sets.
+
+## Event priority and targets
+
+Carry only priorities and expected durations explicitly reported in the
+intake. The previous planner's date-order priorities and assumed cycling
+speed are not athlete statements. A saved event can contribute its own
+priority and structured targets, kept separate from the intake and from
+results. Match by date, name and compatible sport. When the sources
+conflict, the Coach can ask rather than treating a default as a decision.
+No event notes, result details or arbitrary lift names are selected.
+
+Interactive first planning can ask a question instead of inventing a
+priority or forcing a week. The question retains the selected days for
+that week only. The one-shot trial still requires a proposal, since
+there is no follow-up consultation under that authorization.
+
+My record shows the stated expected time and saved event targets. If
+the priorities differ, it names both sources. The signed-in view links
+to Events for edits to the event record.

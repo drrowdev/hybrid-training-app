@@ -5,7 +5,7 @@ import { actions, answerAction, booked, canReportSkip, changePreferences, comple
   reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, fullDate, goalDates, limitText, setDetails, sportName, stamp } from "./record";
+import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp } from "./record";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
@@ -111,8 +111,11 @@ function Workout({ item, logged, save, discuss, busy, live, matched, date, draft
   </article>;
 }
 
-function Goals({ goals }: { goals: Saved["athlete"]["goals"] }) {
-  return <>{goals.map((g, i) => <div className="goal" key={i}><strong>{g.title}</strong><span>{goalDates(g)}</span></div>)}</>;
+function Goals({ goals, detailed = false }: { goals: Saved["athlete"]["goals"]; detailed?: boolean }) {
+  return <>{goals.map((g, i) => <div className="goal" key={i}>
+    <strong>{g.title}</strong><span>{goalDates(g)}</span>
+    {detailed && goalDetails(g).map(line => <small key={line}>{line}</small>)}
+  </div>)}</>;
 }
 
 function Profile({ data, canConsult, close, change }: { data: Saved; canConsult: boolean; close: () => void; change: (data: Saved) => void }) {
@@ -150,7 +153,8 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
     </label>}
     {error && <p role="alert">{error}</p>}
     <h3>Goals</h3>
-    <Goals goals={athlete.goals} />
+    <Goals goals={athlete.goals} detailed />
+    {athlete.live && athlete.goals.some(g => g.eventRecord) && <a href="/app/settings/events">Edit events</a>}
     {(athlete.limits.length > 0 || athlete.absences.length > 0) && <details><summary>Session limits and absences</summary>
       {athlete.limits.map((l, i) => <p key={`limit-${i}`}>{limitText(l)}</p>)}
       {athlete.absences.map((a, i) => <p key={`absence-${i}`}>Unavailable: {absenceText(a)}</p>)}

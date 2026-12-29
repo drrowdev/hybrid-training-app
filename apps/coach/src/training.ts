@@ -21,16 +21,26 @@ const history = z.object({
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
     averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
   }).optional(),
-  effort: z.number().optional(), sets: z.array(recordedSet).optional(),
+  effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
+  sets: z.array(recordedSet).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
 export const historyWeeks = 12;
+const priority = z.enum(["A", "B", "C"]);
 export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
   goals: z.array(z.object({
     title: text, date: date.nullable(), sport: text,
+    statedPriority: priority.optional(), statedExpectedMinutes: duration.optional(),
+    eventRecord: z.strictObject({
+      priority: priority.optional(), targetDistanceKm: z.number().positive().optional(), targetTime: text.optional(),
+      paceSecPerKm: duration.optional(), avgPowerW: duration.optional(), targetTotalKg: z.number().positive().optional(),
+      targetLiftsKg: z.strictObject({
+        squat: z.number().positive().optional(), bench: z.number().positive().optional(), deadlift: z.number().positive().optional(),
+      }).optional(),
+    }).optional(),
     startsOn: date.optional(), blockThrough: date.optional(), targetOnly: z.literal(true).optional(),
     course: z.object({
       distance: text, swimMetres: z.number().positive(), rideKm: z.number().positive(), runKm: z.number().positive(), from: text,
@@ -514,7 +524,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   }
   if (response.followUp && !next.question) {
     next.question = { text: response.followUp, week: target.week, action,
-      ...(!response.proposal && target.week !== state.week && { available: target.available }) };
+      ...(!response.proposal && (target.week !== state.week || (action === "plan" && !state.accepted)) && { available: target.available }) };
   }
   if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];
