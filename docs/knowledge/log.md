@@ -8121,3 +8121,9 @@ without treating a miss as training or silence as a miss.
 ADR 0126. The signed-in snapshot can distinguish a configured but
 unbound prospective week from an exact match before a one-off request.
 The read neither calls the provider nor consumes the journal version.
+
+## [2026-12-29] fix | Keep an unsent message through a lost connection
+
+ADR 0126. A second network failure while checking delivery used to
+discard the message. Refresh the record in place before deciding
+whether a reply arrived. Do not resend or show the old record offline.

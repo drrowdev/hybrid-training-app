@@ -232,6 +232,12 @@ the same action, week and selected planning days. Keep an ambiguous
 draft for inspection after a successful read. Never resend automatically.
 This does not authorize a trial retry or infer a provider charge.
 
+If the connection also drops during readback, hide the record and keep
+the composer in memory until the same owner reconnects. A refresh may
+sync changed evidence but does not request a consultation. Reconcile the
+interrupted exchange only after a successful read. Discard the draft if
+access is refused or the owner changes. Nothing is saved in browser storage.
+
 For each eligible main lift the brief also keeps the last four sessions
 within those twelve weeks containing that exact exercise, across sports.
 Keep at least the last two when available even if older. The two latest
