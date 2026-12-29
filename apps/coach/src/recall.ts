@@ -116,6 +116,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
 const recentSessions = 14;
 const comparisonSessions = 2;
 const pastSeasonWeeks = 52;
+const reviewWeeks = 4;
 
 type TrainingEntry = Evidence["history"][number];
 
@@ -198,7 +199,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   const previous = state.archive.at(-1);
   // The detailed history and the matched result point to the same recorded sets.
   const shownSets = new Set([...last, ...earlier].map(s => s.sets));
-  const trends = state.archive.slice(-4).map(w => {
+  const trends = state.archive.slice(-reviewWeeks).map(w => {
     const sessions = weekReview(w, athlete, state).sessions;
     const unreportedSessions = sessions.filter(s => s.status === "unknown").map(({ sport, day }) => ({ sport, day }));
     return {
@@ -214,8 +215,20 @@ export function performance(athlete: Evidence, state: Journal, question: string)
       unreported: unreportedSessions.length, unreportedSessions,
     };
   });
+  // Read the current note, not a copy made when the week ended. A later sync can invalidate a match.
+  const olderNotes = state.archive.slice(0, -reviewWeeks).flatMap(w => w.plan.sessions.flatMap(s => {
+    const reason = skipped(state, s)?.reason;
+    const note = workoutLink(state, s)?.feedback;
+    const actual = note && linkedWorkout(athlete, state, w.week, s);
+    if (!reason && !actual) return [];
+    return [{ plannedDate: sessionDate(w.week, s.day), sport: s.sport, title: s.title,
+      ...(actual ? { status: "linked", actual: summary(actual), feedback: note } : { status: "skipped", reason }) }];
+  }));
+  const historicalFeedback = related(olderNotes, question, s =>
+    `${s.plannedDate} ${s.sport} ${s.title} ${"actual" in s ? `${s.actual.date} ${s.feedback}` : s.reason}`, 3);
   return {
     recent, last, earlier, trends, pastEndurance: enduranceHistory(history, since, state.week),
+    ...(historicalFeedback.length && { historicalFeedback }),
     previousWeek: previous ? weekReview(previous, athlete, state) : null,
     thisWeek: days.map(day => ({ day, date: sessionDate(state.week, day) })),
   };

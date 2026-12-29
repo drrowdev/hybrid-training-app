@@ -136,6 +136,43 @@ describe("confirmed training", () => {
     expect(weekly(relinked).sessions[0]?.feedback).toBeUndefined();
   });
 
+  it("DC-K4: recalls an older matched note and missed workout by topic, not after correction or unlinking", async () => {
+    const { state } = setup();
+    const note = "Gravel made the corners slippery.";
+    const missed = "Railway disruption";
+    const athlete = { ...record, asOf: "2027-03-14" };
+    const linked = matchWorkout(athlete, state, first, "log-ref");
+    const saved = reportSkip(athlete, noteWorkout(athlete, linked, first, note), second, missed);
+    const next = planningState(saved, "next");
+    for (const week of ["2027-02-15", "2027-02-22", "2027-03-01", "2027-03-08"])
+      next.archive.push({ week, plan: { ...saved.accepted!, sessions: [] }, results: [] });
+    const later = reload({ ...next, week: "2027-03-15" });
+    const brief = async (s: Journal, question: string, evidence = athlete) => {
+      let transmitted = "";
+      await consult({ athlete: evidence, state: s, action: "discuss", question }, async (_, raw) => {
+        transmitted = raw;
+        return { message: "Review" };
+      });
+      expect(transmitted).not.toContain(first);
+      expect(transmitted).not.toContain("log-ref");
+      return transmitted;
+    };
+    const aboutRun = await brief(later, "What happened on gravel?");
+    expect(JSON.parse(aboutRun).historicalFeedback).toMatchObject([
+      { feedback: note, actual: { minutes: 26, date: work.date }, status: "linked" },
+    ]);
+    expect(aboutRun).not.toContain(missed);
+    expect(JSON.parse(await brief(later, "How did the railway affect me?")).historicalFeedback).toMatchObject([
+      { status: "skipped", reason: missed, plannedDate: "2027-02-11" },
+    ]);
+    expect(await brief(later, "Which goggles?")).not.toContain(note);
+    expect(await brief(noteWorkout(athlete, later, first, "Dry pavement"), "Gravel?")).not.toContain(note);
+    expect(await brief(matchWorkout(athlete, later, first, null), "Gravel?")).not.toContain(note);
+    expect(await brief(reportSkip(athlete, later, second, null), "Railway?")).not.toContain(missed);
+    const split = { ...athlete, history: [{ ...work, refs: ["log-ref"] }, { ...work, sport: "bike", refs: ["watch-ref"] }] };
+    expect(await brief(later, "Gravel?", split)).not.toContain(note);
+  });
+
   it("carries partial evidence into the next review without turning a match into a completed prescription", () => {
     const { state } = setup();
     const lift = state.accepted!.sessions[1]!;

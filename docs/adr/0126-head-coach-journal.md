@@ -168,6 +168,12 @@ week. A single corrected result can still match by source. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
 
+Beyond the four most recent archived weeks, a question can retrieve up
+to three relevant workout notes or reasons for skipping. Use the current
+journal and recheck the result against today's record. Include the date
+and observed summary for a match, only the prescription and reason for
+a skip. A correction, unlink or undo takes effect on the next question.
+
 ## Workout rehearsal in the local simulator
 
 The simulator keeps an unfinished workout beside the journal in browser

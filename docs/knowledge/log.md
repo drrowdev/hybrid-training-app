@@ -7966,3 +7966,8 @@ without requesting a review. Leave the approved week intact.
 ADR 0126. When previously combined records split across sports or a
 week boundary, keep the athlete's note for review without assigning it
 to either activity.
+
+## [2026-12-28] fix | Recall relevant workout notes beyond four weeks
+
+ADR 0126. Retrieve a dated note or reason for skipping when relevant to
+the question. Omit withdrawn feedback and ambiguous matches.
