@@ -23,6 +23,9 @@ const history = z.object({
     splits: z.array(z.strictObject({ label: text, seconds: z.number().nonnegative() })),
   }).optional(),
   watch: z.strictObject({
+    intervals: z.strictObject({
+      repeats: duration, workSeconds: z.number().positive().optional(), workMetres: z.number().positive().optional(),
+    }).optional(),
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
     averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),

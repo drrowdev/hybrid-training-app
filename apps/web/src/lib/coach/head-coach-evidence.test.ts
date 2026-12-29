@@ -211,15 +211,15 @@ describe("head coach evidence", () => {
 /** Answers only the columns asked for, and never more than a thousand rows, as the database does. */
 function database(rows: Record<string, Row[]>, failing?: string) {
   const asked: { table: string; columns: string }[] = [];
+  const field = (row: Row, path: string) => path.split("->").reduce<unknown>((part, key) =>
+    part && typeof part === "object" ? (part as Row)[key] : undefined, row);
   const columnsOf = (row: Row, columns: string): Row => Object.fromEntries(columns.split(/,(?![^(]*\))/).map((column) => {
     const [name, path] = column.trim().split(":");
     if (name === "movement") {
       const found = rows.movements!.find((movement) => movement.id === row.movement_id);
       return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name } : null];
     }
-    const value = (path ?? name!).split("->").reduce<unknown>((part, key) =>
-      part && typeof part === "object" ? (part as Row)[key] : undefined, row);
-    return [name, value ?? null];
+    return [name, field(row, path ?? name!) ?? null];
   }));
   const from = (table: string) => {
     const filters: ((row: Row) => boolean)[] = [];
@@ -231,6 +231,18 @@ function database(rows: Record<string, Row[]>, failing?: string) {
       select(value: string) { columns = value; asked.push({ table, columns }); return query; },
       eq(column: string, value: unknown) { filters.push((row) => row[column] === value); return query; },
       is(column: string) { filters.push((row) => row[column] == null); return query; },
+      contains(column: string, value: { laps: { splitType: string }[] }) {
+        filters.push(row => {
+          const laps = field(row, `${column}->laps`);
+          return Array.isArray(laps) && value.laps.every(part => laps.some(lap => lap.splitType === part.splitType));
+        });
+        return query;
+      },
+      not(column: string, operator: string, value: null) {
+        expect([operator, value]).toEqual(["is", null]);
+        filters.push(row => field(row, column) != null);
+        return query;
+      },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return query; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return query; },
       order(column: string) { orders.push(column); return query; },
@@ -618,6 +630,36 @@ describe("head coach live record", () => {
     expect(open).not.toHaveProperty("watch.poolLengthM");
   });
 
+  it.each(["running", "cycling"])("distinguishes repeated %s work from identical totals without inferring effort", async sport => {
+    const rows = record();
+    const activity = rows.garmin_activities!.find(a => a.garmin_activity_id === 8)!;
+    Object.assign(activity, { sport, duration_s: 2700, distance_m: 8000 });
+    const observed = async (laps: Row[]) => {
+      activity.summary = { movingDuration: 2700, elevationGain: 40, laps };
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const recent = context(athlete, start(athlete)).recent.flatMap(w => w.sessions).at(-1);
+      expect(recent).toEqual(readEvidence(capture(rows)).history.at(-1));
+      return recent;
+    };
+    const work = { splitType: "INTERVAL_ACTIVE", noOfSplits: 6, duration: 1080, distance: 4800, averageHR: 170 };
+    const recovery = { splitType: "INTERVAL_RECOVERY", noOfSplits: 6, duration: 720, maxHR: 162 };
+    const plain = await observed([]);
+    const intervals = await observed([work, recovery]);
+    expect(intervals).not.toEqual(plain);
+    expect(intervals).toMatchObject({ minutes: 45, metres: 8000, watch: {
+      intervals: { repeats: 6, workSeconds: 1080, workMetres: 4800 },
+    } });
+    expect(JSON.stringify(intervals)).not.toMatch(/averageHR|maxHR|hard|laps/);
+    expect(await observed([work])).toEqual(plain);
+    expect(await observed([{ ...work, duration: 90, distance: 240 }, recovery])).toEqual(plain);
+    expect(await observed([{ ...work, noOfSplits: null }, recovery])).toEqual(plain);
+    expect(await observed([{ ...work, duration: 3000 }, recovery])).toEqual(plain);
+    const byDistance = await observed([{ ...work, duration: undefined }, recovery]);
+    expect(byDistance?.watch?.intervals).toEqual({ repeats: 6, workMetres: 4800 });
+    const earlier = Array.from({ length: 17 }, () => ({ splitType: "OTHER", duration: 10 }));
+    expect(await observed([...earlier, work, recovery])).toEqual(intervals);
+  });
+
   it("keeps cycling watts and terrain for earlier comparisons when identical totals hide different rides", async () => {
     const ride = async (summary: Row) => {
       const rows = record();
@@ -653,11 +695,19 @@ describe("head coach live record", () => {
         "bench:target_performance->lifts->bench", "deadlift:target_performance->lifts->deadlift"]));
     }
     const watch = asked.filter(q => q.table === "garmin_activities");
-    expect(watch.length).toBeGreaterThan(0);
-    for (const { columns } of watch) {
+    const totals = watch.filter(q => !q.columns.includes("summary->laps"));
+    expect(totals.length).toBeGreaterThan(0);
+    for (const { columns } of totals) {
       expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
         "directWorkoutRpe:summary->directWorkoutRpe", "movingDuration:summary->movingDuration", "poolLength:summary->poolLength",
         "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower"]));
+    }
+    const splits = watch.filter(q => q.columns.includes("summary->laps"));
+    expect(splits.length).toBeGreaterThan(0);
+    for (const { columns } of splits) {
+      for (const column of columns.split(/,\s*/)) {
+        expect(column).toMatch(/^(garmin_activity_id|lap(\d+)(splitType|noOfSplits|duration|distance):summary->laps->\2->\3)$/);
+      }
     }
   });
 

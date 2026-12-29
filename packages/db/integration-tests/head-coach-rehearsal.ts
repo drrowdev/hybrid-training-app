@@ -89,9 +89,11 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const accepted = await submit(deviceB, { kind: "decide", accept: true });
     await assert.rejects(submit(draft, { kind: "decide", accept: false }), JournalConflict);
     await sql`INSERT INTO public.garmin_activities(user_id,garmin_activity_id,started_at,sport,duration_s,distance_m,summary)
-      VALUES (${owner},42,'2027-01-04T10:00:00Z','running',1500,4000,'{"movingDuration":1410,"elevationGain":32,"averageHR":155}'::jsonb)`;
+      VALUES (${owner},42,'2027-01-04T10:00:00Z','running',1500,4000,'{"movingDuration":1410,"elevationGain":32,"averageHR":155,
+        "laps":[{"splitType":"INTERVAL_ACTIVE","noOfSplits":4,"duration":720,"averageHR":165},{"splitType":"INTERVAL_REST","duration":240}]}'::jsonb)`;
     record = await load("2027-01-04");
     const observed = await reopen();
+    assert.deepEqual(observed.athlete.history[0]?.watch?.intervals, { repeats: 4, workSeconds: 720 });
     assert(observed.state.reviewDue);
     assert.equal(observed.state.links.length, 0);
     const ref = observed.athlete.history[0]!.refs![0]!;
@@ -122,7 +124,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert.equal(answered.state.accepted?.sessions[0]?.minutes, 40);
     const review = context(record.athlete, planningState(answered.state, "next")).previousWeek!;
     assert.equal(review.sessions[0]?.actualMinutes, 25);
-    assert.deepEqual(review.sessions[0]?.watch, { recordedSeconds: 1500, movingSeconds: 1410, ascentM: 32 });
+    assert.deepEqual(review.sessions[0]?.watch, { recordedSeconds: 1500, movingSeconds: 1410, ascentM: 32,
+      intervals: { repeats: 4, workSeconds: 720 } });
     assert.equal(review.sessions[0]?.feedback, note.feedback);
     assert.equal(review.recordedMinutes, 25);
     assert.equal(requests, 3);

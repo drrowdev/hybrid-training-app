@@ -8066,3 +8066,9 @@ fresh context without restoring the advice attached to the old reply.
 ADR 0126, DC-K4. Previously two identical recordings were indistinguishable
 even when one had a confirmed race finish and splits. Recheck the source
 before applying the report. Its times do not add a second workout.
+
+## [2026-12-29] fix | Retain recorded run and ride intervals
+
+ADR 0126. Identical duration and distance can hide repeated work.
+Use the existing split criteria and carry measured work totals into
+the weekly evidence and matched review without classifying effort.

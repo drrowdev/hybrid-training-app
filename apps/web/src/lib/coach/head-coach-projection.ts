@@ -18,6 +18,7 @@ import {
 } from "./intake";
 import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { fusedSessionsWithSources } from "./load-fusion";
+import { recordedIntervals } from "./run-kind";
 import { movingSecondsOf, poolLengthM, statedPoolFromIntake } from "./swim-facts";
 import { swimPlanWeek } from "./swim-plan";
 import { effectivePool, kitWords, levelWords, statedPoolFromProfile, strokesWords } from "./swim-profile-facts";
@@ -274,7 +275,9 @@ function watchConditions(activity: Row, sport: string) {
   const pool = sport === "swim" && !openWater ? poolLengthM(summary) : null;
   const watts = sport === "bike" ? positive(summary.avgPower) ?? positive(summary.averagePower) : null;
   const gain = summary.elevationGain;
+  const intervals = recordedSeconds && (sport === "run" || sport === "bike") && recordedIntervals(summary.laps, recordedSeconds);
   const watch = {
+    ...(intervals && { intervals }),
     ...(movingSeconds && recordedSeconds && { recordedSeconds, movingSeconds }),
     ...(openWater && { openWater: true as const }),
     ...(pool && { poolLengthM: pool }),

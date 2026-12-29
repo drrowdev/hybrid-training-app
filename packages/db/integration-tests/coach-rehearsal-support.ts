@@ -171,6 +171,7 @@ export function asClient(database: postgres.Sql, userId: string | null, options:
           .replace("*, movement:movements(slug, display_name)", "base.*, (SELECT jsonb_build_object('slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
           .replace("movement:movements(id, slug, display_name)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
           .replace("movement:movements(id, slug, display_name, is_compound)", "(SELECT jsonb_build_object('id', m.id, 'slug', m.slug, 'display_name', m.display_name, 'is_compound', m.is_compound) FROM public.movements m WHERE m.id = base.movement_id) AS movement")
+          .replace(/\b(lap(\d+)(splitType|noOfSplits|duration|distance)):summary->laps->\2->\3\b/g, `summary->'laps'->$2->'$3' AS "$1"`)
           .replace(/\b([a-zA-Z]+):summary->\1\b/g, `summary->'$1' AS "$1"`)
           .replace(/\b([a-zA-Z]+):target_performance->\1\b/g, `target_performance->'$1' AS "$1"`)
           .replace(/\b([a-zA-Z]+):target_performance->lifts->\1\b/g, `target_performance->'lifts'->'$1' AS "$1"`)
@@ -195,7 +196,12 @@ export function asClient(database: postgres.Sql, userId: string | null, options:
       update(row: Row) { op = "update"; payload = row; return api; },
       delete() { op = "delete"; return api; },
       is(column: string, value: null) { assert.equal(value, null); where.push(`${field(column)} IS NULL`); return api; },
-      not(column: string, operator: string, value: null) { assert.ok(operator === "is" && value === null, "the stand-in answers not(column, 'is', null) only"); where.push(`${column} IS NOT NULL`); return api; },
+      contains(column: string, value: Row) { where.push(`${field(column)} @> ${param(value)}`); return api; },
+      not(column: string, operator: string, value: null) {
+        assert.ok(operator === "is" && value === null, "the stand-in answers not(column, 'is', null) only");
+        where.push(`${column.replace(/^summary->laps->(\d+)$/, "summary->'laps'->$1")} IS NOT NULL`);
+        return api;
+      },
       in(column: string, values: unknown[]) { where.push(`(${field(column)})::text = ANY(ARRAY[${values.map((value) => param(value === null ? null : String(value))).join(", ")}]::text[])`); return api; },
       eq(column: string, value: unknown) { where.push(`${field(column)} = ${param(value)}`); return api; },
       neq(column: string, value: unknown) { where.push(`${field(column)} <> ${param(value)}`); return api; },

@@ -264,6 +264,15 @@ The brief carries these facts with the session in recent weeks,
 matched outcomes and older endurance examples, without a route or
 heart-rate fields.
 
+On runs and rides, reuse the split-based interval criteria in `run-kind`.
+Read only the split type, count, duration and distance for activities
+with work splits. Read those fields in batches up to the importer's
+limit, never the whole lap payload. Report work totals only for a
+known repeat count with recovery and complete measurements in that
+unit. A split pattern does not establish effort. A missing pattern
+does not establish an easy workout, and a programmed repeat is not
+evidence it was performed.
+
 Completed Quick HYROX circuits and runs with stations have a single
 cardio log. The Head Coach reads the format tag and the corresponding
 timed block together to recognise mixed work, never the workout title
