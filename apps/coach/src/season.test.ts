@@ -356,6 +356,48 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  const clarify = { message: "Check travel", followUp: "Do you have access to a pool?", proposal: null };
+  const answerWeek = (s: Journal) => planningState(s, answerAction(s), s.available, example, "answer");
+
+  it("DC-K4: a change to usual days replaces stale days on an open question, but a reminder edit does not", () => {
+    const state = walkthrough();
+    const asked = respond(example, state, "Next", clarify, "next", ["Wed", "Fri"]);
+    const edit = (available: Journal["available"]) => reload(changePreferences(asked, { available, reminders: ["Outdoors"], delegated: [] }));
+    expect(answerWeek(edit(state.available)).available).toEqual(["Wed", "Fri"]);
+    expect(answerWeek(edit(["Mon", "Wed"])).available).toEqual(["Mon", "Wed"]);
+  });
+
+  it("DC-K4: the latest proposal for the same week supersedes the question's original days", async () => {
+    const state = walkthrough();
+    const asked = respond(example, state, "Next", clarify, "next", ["Wed", "Fri"]);
+    const draft = reload(respond(example, asked, "Only Monday", { message: "Monday", proposal: {
+      ...state.accepted!, sessions: [state.accepted!.sessions[0]!],
+    } }, "next", ["Mon"]));
+    const answer = await consult({ athlete: example, state: draft, action: answerAction(draft), mode: "answer",
+      question: "No", available: draft.available }, async (_, raw) => {
+      expect(JSON.parse(raw).availableDays).toEqual(["Mon"]);
+      return { decision: "keep", message: "Monday", proposal: null, followUp: null };
+    });
+    expect(respond(example, draft, "No", answer, "adjust", undefined, "answer").pending).toEqual(draft.pending);
+  });
+
+  it("DC-K4: a sync retires the proposal but not travel days attached to its open question", async () => {
+    const state = walkthrough();
+    state.available = ["Mon", "Wed", "Fri", "Sat"];
+    const proposed = respond(example, state, "Travel", { ...clarify, proposal: {
+      ...state.accepted!, sessions: [state.accepted!.sessions[0]!],
+    } }, "next", ["Mon", "Wed"]);
+    const synced = reload(refreshRecord(proposed, true));
+    expect(synced.pending).toBeNull();
+    expect(answerWeek(synced).available).toEqual(["Mon", "Wed"]);
+    const request = { athlete: example, state: synced, action: answerAction(synced), mode: "answer" as const,
+      question: "Yes", available: state.available };
+    await expect(consult(request, async () => ({ decision: "revise", message: "Friday", followUp: null,
+      proposal: { ...nextReply(20).proposal, week: { Mon: [], Wed: [], Fri: nextReply(20).proposal.week.Mon } } }))).rejects.toThrow();
+    expect(synced.accepted).toEqual(state.accepted);
+    expect(planningState(synced, "next").available).toEqual(state.available);
+  });
+
   it("DC-K4: clarifies competing goals before a first plan, preserving the selected days and the approval decision", async () => {
     const athlete: Evidence = { ...example, goals: [
       { title: "Lakeside ride", date: "2027-06-20", sport: "bike", statedPriority: "B", eventRecord: { priority: "A" } },

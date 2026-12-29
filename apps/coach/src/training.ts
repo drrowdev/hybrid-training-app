@@ -490,7 +490,9 @@ export function planningState(state: Journal, action: Action, available?: Journa
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const week = target ? nextWeek(state, athlete) : state.week;
-  const askedDays = mode === "answer" && state.question?.week === week ? state.question.available : undefined;
+  const askedDays = mode === "answer" && state.question?.week === week
+    ? state.draft?.week === week ? state.draft.available : state.question.available
+    : undefined;
   const chosen = askedDays ?? available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
   if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
   if (!state.accepted) throw Error("Accept a plan before starting another week.");
@@ -504,6 +506,9 @@ export function planningState(state: Journal, action: Action, available?: Journa
 function closeDraft(state: Journal, outcome: Journal["decisions"][number]["outcome"]): Journal {
   if (!state.pending) return state;
   const { draft, pending, ...rest } = state;
+  // A sync may retire the proposal while its question is still open.
+  if (draft && rest.question?.week === draft.week && rest.question.action !== "discuss")
+    rest.question = { ...rest.question, available: draft.available };
   return { ...rest, pending: null, decisions: [...state.decisions, {
     week: draft?.week ?? state.week, proposal: pending, reason: draft?.reason, outcome,
   }] };
@@ -551,8 +556,11 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     delete next.question;
   }
   if (response.followUp && !next.question) {
-    next.question = { text: response.followUp, week: target.week, action,
-      ...(!response.proposal && (target.week !== state.week || (action === "plan" && !state.accepted)) && { available: target.available }) };
+    next.question = { text: response.followUp, week: target.week, action };
+  }
+  if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {
+    const { available: _, ...prompt } = next.question;
+    next.question = next.draft?.week === target.week ? prompt : { ...prompt, available: target.available };
   }
   if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];
@@ -623,7 +631,11 @@ export function changePreferences(state: Journal, updates: Pick<Journal, "availa
   const retired = state.reminders.filter(line => !updates.reminders.includes(line));
   const regular = state.regularDays ?? state.available;
   const daysChanged = days.some(day => regular.includes(day) !== updates.available.includes(day));
-  return { ...closeDraft(state, "superseded"), ...updates, regularDays: updates.available,
+  const next = closeDraft(state, "superseded");
+  return { ...next, ...updates, regularDays: updates.available,
+    ...(daysChanged && next.question && next.question.action !== "discuss" && {
+      question: { ...next.question, available: updates.available },
+    }),
     available: daysChanged ? updates.available : state.available,
     ...withdraw(state, retired) };
 }

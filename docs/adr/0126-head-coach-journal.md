@@ -112,6 +112,10 @@ and local record update date, when known, are not proof of a recent test.
 For a new week the Coach can ask for missing information before proposing
 any workouts. A question can carry that week's availability until the
 athlete answers. It does not change the approved week or regular days.
+While a proposal for that week is open, its days take precedence. If
+a sync retires the proposal, carry its days with the open question.
+An explicit change to usual days replaces the selection; changing
+only a reminder does not. Discussion never sets planning days.
 
 The brief distinguishes scheduled events before the requested week from
 recent events. A prior event in the training window is unconfirmed unless

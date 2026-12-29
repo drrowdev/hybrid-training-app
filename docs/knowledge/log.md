@@ -7981,3 +7981,8 @@ the remaining week, even without a new result or model request.
 
 ADR 0126. Ship a compatible reader before writing the goal basis, so a
 rollback can still open the journal and preserve it across edits.
+
+## [2026-12-28] fix | Keep the latest days with a planning question
+
+ADR 0126. Keep one-off availability through a workout sync, and let a
+newer proposal or explicit day change replace a stale selection.
