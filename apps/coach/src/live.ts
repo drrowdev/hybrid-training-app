@@ -11,6 +11,7 @@ export type Live = z.infer<typeof liveSnapshot>;
 export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sync") }),
   z.strictObject({ kind: z.literal("trial") }),
+  z.strictObject({ kind: z.literal("forecast") }),
   z.strictObject({ kind: z.literal("consult"), action: z.enum(actions), question: z.string().trim().min(1).max(1600),
     mode: z.enum(["manual", "answer", "automatic"]), available: journal.shape.available }),
   z.strictObject({ kind: z.literal("decide"), accept: z.boolean() }),

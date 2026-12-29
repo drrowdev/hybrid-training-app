@@ -47,7 +47,7 @@ async function handle(req?: Request) {
       if (result.trial) usage = JSON.stringify(result.trial);
       return result.reply;
     }, deadline, headCoachConfig(process.env, true) ? process.env.HEAD_COACH_TRIAL_BINDING : undefined);
-    const response = json(next);
+    const response = json(next.forecast ?? next);
     if (usage) response.headers.set("X-Head-Coach-Trial", usage);
     return response;
   } catch (error) {

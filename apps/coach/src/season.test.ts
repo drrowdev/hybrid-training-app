@@ -421,6 +421,27 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  it("does not treat the unfinished week or its upcoming bookings as a completed week of training", async () => {
+    const firstBookingId = "2d79ee65-c65c-48c8-a8a5-679bb8bd4840";
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10",
+      history: [{ date: "2027-02-09", sport: "bike", minutes: 24 }],
+      bookings: [
+        { date: "2027-02-12", sport: "swim", title: "Pool", minutes: 35, id: firstBookingId },
+        { date: "2027-02-18", sport: "swim", title: "Course", minutes: 45 },
+      ] };
+    await consult({ athlete, state: walkthrough(), action: "next", question: "Review the week" }, async (_, raw) => {
+      const brief = JSON.parse(raw);
+      expect(brief.recent.at(-1)).toMatchObject({ week: "2027-02-08", inProgress: true, minutes: { bike: 24 } });
+      expect(brief.recent.at(-2)).not.toHaveProperty("inProgress");
+      expect(brief.bookingsBeforeWeek).toEqual([{ date: "2027-02-12", sport: "swim", title: "Pool", minutes: 35 }]);
+      expect(brief.previousWeek.recordedMinutes).toBe(24);
+      expect(brief.previousWeek.unreportedBookings).toEqual([]);
+      expect(brief.remainingMinutes).toBe(315);
+      expect(raw).not.toContain(firstBookingId);
+      return nextReply(20);
+    });
+  });
+
   const clarify = { message: "Check travel", followUp: "Do you have access to a pool?", proposal: null };
   const answerWeek = (s: Journal) => planningState(s, answerAction(s), s.available, example, "answer");
 
