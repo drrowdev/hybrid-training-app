@@ -381,13 +381,14 @@ describe("DC-SW8 modular acceptance report membership", () => {
       location: { pathname: "/app/plan/history" },
       diagnosticAnnotation: (_type: string, description: string) => annotations.push(description),
     }) as (page: unknown, caseId: string, target: string, read: () => Promise<string>) => {
-      capture(): Promise<void>; recordFailure(): Promise<void>; dispose(): void;
+      capture(): Promise<void>; recordFailure(phase?: "early"): Promise<void>; dispose(): void;
     };
     const url = "http://127.0.0.1:3210/app/plan/history";
-    const observer = createObserver({
+    const page = {
       url: () => url, mainFrame: () => null, on: events.on.bind(events), off: events.off.bind(events),
       evaluate: async (callback: (args: unknown) => unknown, args: unknown) => callback(args),
-    }, "m19", "private-id", async () => "active");
+    };
+    const observer = createObserver(page, "m19", "private-id", async () => "active");
     const request = (method: string, headers: Record<string, string>) => ({
       url: () => `${url}?_rsc=private`, method: () => method, headers: () => headers,
       isNavigationRequest: () => false,
@@ -414,8 +415,25 @@ describe("DC-SW8 modular acceptance report membership", () => {
     rows = 0;
     await observer.capture();
     expect(last()).toMatchObject({ control: "row-absent", trigger: "absent" });
-    expect(annotations.join("")).not.toContain("private");
     observer.dispose();
+    expect(events.eventNames()).toEqual([]);
+
+    rows = 1; status = "archived"; disabled = true;
+    const stalled = createObserver(page, "m19", "private-id", vi.fn().mockResolvedValueOnce("active").mockResolvedValue("absent"));
+    events.emit("request", action);
+    events.emit("request", refresh);
+    await stalled.recordFailure("early");
+    events.emit("requestfailed", action);
+    events.emit("requestfailed", refresh);
+    page.evaluate = async () => { throw Error("private page closed"); };
+    await stalled.recordFailure();
+    expect(last()).toMatchObject({
+      request: "transport-failure", refresh: "transport-failure", record: "absent",
+      early: { page: "history", control: "badge-archived", trigger: "disabled",
+        request: "pending", refresh: "pending", refreshes: "one", script: "none", record: "active" },
+    });
+    expect(annotations.join("")).not.toContain("private");
+    stalled.dispose();
     expect(events.eventNames()).toEqual([]);
   });
 
