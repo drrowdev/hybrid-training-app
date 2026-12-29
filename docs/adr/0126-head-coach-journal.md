@@ -105,6 +105,18 @@ For any live next-week request, mark the current week as still in
 progress. Show its remaining bookings separately from completed work
 and the new week's reserved time.
 
+## Counting reserved time
+
+Use the same weekly calculation as the existing planner. For each
+sport count the greater of the work already accounted for (observed,
+booked and newly proposed), the athlete's outside-program minutes, and
+the sum of commitments the athlete marked fixed. Do not add a booked
+swim on top of a weekly swimming commitment. A regular preference
+without a fixed commitment does not reserve time. A missing duration
+stays unknown. Delegation releases the outside program's reservation,
+not a separate fixed commitment. Only the same sport can use its
+reserved minutes; no day or completed workout is inferred.
+
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load

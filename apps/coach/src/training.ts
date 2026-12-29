@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
 import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
 
@@ -51,6 +52,7 @@ export const evidence = z.strictObject({
     title: text, date, sport: text, completion: z.enum(["unknown", "marked complete"]),
   })).optional(),
   weeklyLimit: duration.nullable(),
+  fixedMinutes: z.record(text, z.number().positive()).optional(),
   preferences: z.array(text),
   external: z.array(external),
   absences: z.array(z.object({ modality: text.optional(), from: date, until: date })),
@@ -312,20 +314,31 @@ function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evid
 
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
-  const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
-    const logged = observed.filter(s => s.sport === p.sport).reduce((sum, s) => sum + (s.minutes ?? 0), 0);
-    return { sport: p.sport, date: undefined, minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
-  })];
-  const minutes = draft.sessions.reduce((sum, s) => {
-    if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
-    return sum + (completed(state, s)?.minutes ?? s.minutes);
-  }, 0);
+  const held = [...booked(athlete, state.week), ...observed];
+  const external = outside(athlete, state);
+  const accounted = new Map<string, number>();
+  for (const s of held) accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (s.minutes ?? 0));
+  for (const s of draft.sessions) {
+    if (athlete.live && fixedWork(athlete, state, s, observed)) continue;
+    accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
+  }
+  let scheduled = 0;
+  const reserved: { sport: string; minutes: number; outside: boolean }[] = [];
+  const fixed = new Map(Object.entries(athlete.fixedMinutes ?? {}));
+  const kinds = new Set([...accounted.keys(), ...external.map(p => p.sport), ...fixed.keys()]);
+  for (const kind of kinds) {
+    const used = accounted.get(kind) ?? 0;
+    const program = external.find(p => p.sport === kind);
+    const minutes = weeklySportMinutes(used, program?.minutes, fixed.get(kind));
+    scheduled += minutes;
+    if (minutes > used) reserved.push({ sport: kind, minutes: minutes - used, outside: !!program });
+  }
   const logged = loggedMinutes(athlete, observed, state.results);
-  const scheduled = minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
-  const untimed = held.find(b => b.minutes === null);
+  const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
-    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
+    reserved,
     logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }

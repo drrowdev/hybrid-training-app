@@ -11,7 +11,7 @@ import { describeFocus, focusFromIntake } from "./focus";
 import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
-  commitmentListFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
+  commitmentListFromIntake, commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
   swimSessionGoalFromIntake, watchRulesFromIntake,
 } from "./intake";
 import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
@@ -29,6 +29,7 @@ export type HeadCoachEvidence = {
   goals: Evidence["goals"];
   recentEvents?: Evidence["recentEvents"];
   weeklyLimit: number | null;
+  fixedMinutes?: Evidence["fixedMinutes"];
   preferences: string[];
   external: { sport: string; days: string[]; minutes: number | null }[];
   limits: ReturnType<typeof sessionLimitsFromIntake>;
@@ -374,9 +375,11 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
   const loadable = new Set(tables.movements!.filter((row) => row.is_compound === true &&
     !isRepMaxMovementSlug(text(row.slug)) && !isSystemLoadMovementSlug(text(row.slug))).map((row) => row.id));
   const raw = recordOf(profile, tables, capturedAt);
+  const fixedMinutes = commitmentsFromIntake(intake, { held: true });
   return {
     asOf,
     ...goalsOf(intake, tables, asOf),
+    ...(Object.keys(fixedMinutes).length && { fixedMinutes }),
     weeklyLimit: availability ? maxWeeklyMinutesFromIntake(intake) ?? null : null,
     external: externalProgramsFromIntake(intake).map(p => ({ sport: p.modality, days: p.days ?? [], minutes: p.minutesPerWeek ?? null })),
     limits: sessionLimitsFromIntake(intake, asOf),

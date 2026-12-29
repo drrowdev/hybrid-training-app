@@ -576,6 +576,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {page === "Training" && (plan ? <div className="spread training">
         <section><div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : "Training"}</h2><span>{stamp(preview.week)} · {summary && time(summary.minutes, summary.estimated)}{summary?.unknown && " + untimed"}</span></div>
           {summary?.overrun && <p role="status">You logged {time(summary.logged, summary.estimated)}, above your {athlete.weeklyLimit} min weekly limit.</p>}
+          {summary && !summary.unknown && summary.reserved.length > 0 &&
+            <p>Reserved: {summary.reserved.map(r => `${sportName(r.sport)} ${time(r.minutes)}`).join(" · ")}</p>}
           {block && <details className="review-summary">
             <summary>Block through {fullDate(block.blockThrough)}</summary>
             <p>{block.reason}</p><p>Based on weeks starting {block.weeks.map(stamp).join(", ")}</p>

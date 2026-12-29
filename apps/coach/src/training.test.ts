@@ -148,6 +148,33 @@ describe("athlete constraints", () => {
     expect(check({ ...ride, day: "Tue" }).sessions).toHaveLength(1);
   });
 
+  it("DC-K4: bookings and recorded swims use the outside swimming time, not additional time", () => {
+    const athlete: Evidence = { ...example, weeklyLimit: 120, live: true, asOf: "2027-02-08",
+      history: [{ date: "2027-02-08", sport: "swim", minutes: 30 }],
+      bookings: [{ date: "2027-02-10", sport: "swim", title: "Pool", minutes: 40 }],
+      external: [{ sport: "swim", days: ["Wed"], minutes: 80 }] };
+    const state = walkthrough();
+    expect(context(athlete, state).remainingMinutes).toBe(40);
+    const bike = { ...ride, minutes: 40 };
+    expect(checkProposal(athlete, state, withSessions(bike)).sessions).toContainEqual(bike);
+    expect(() => checkProposal(athlete, state, withSessions({ ...bike, minutes: 41 }))).toThrow();
+    expect(context({ ...athlete, external: [{ sport: "swim", days: [], minutes: 50 }] }, state).remainingMinutes).toBe(50);
+    expect(context({ ...athlete, external: [{ sport: "swim", days: [], minutes: null }] }, state).remainingMinutes).toBeNull();
+    const fixed = { ...athlete, fixedMinutes: { swim: 90 } };
+    expect(context(fixed, state).remainingMinutes).toBe(30);
+    expect(context(fixed, state).reservedForSport).toBeUndefined();
+    expect(context(fixed, { ...state, delegated: ["swim"] }).reservedForSport).toEqual({ swim: 20 });
+  });
+
+  it("DC-K4: the athlete's fixed time is protected across sports but can be filled by that sport", () => {
+    const athlete = { ...example, weeklyLimit: 120, fixedMinutes: { bike: 80 } };
+    const state = start(athlete);
+    expect(context(athlete, state).remainingMinutes).toBe(40);
+    expect(() => checkProposal(athlete, state, withSessions({ ...run, minutes: 41 }))).toThrow();
+    expect(total(athlete, state, withSessions(run, { ...ride, minutes: 60 })).minutes).toBe(120);
+    expect(total(athlete, state, withSessions(run, ride)).minutes).toBe(125);
+  });
+
   it("reserves outside work and booked time once and only delegates by explicit choice", () => {
     const athlete: Evidence = { ...example, weeklyLimit: 120, external: [{ sport: "run", days: ["Mon"], minutes: 30 }],
       bookings: [{ date: "2027-02-09", sport: "swim", minutes: 30, title: "Pool" }], allowsDoubles: false };

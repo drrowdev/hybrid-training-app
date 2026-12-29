@@ -118,6 +118,18 @@ describe("head coach evidence", () => {
     return rows;
   };
 
+  it("DC-K4: reserves only stated, fixed commitments and sums them per sport", () => {
+    const rows = withIntake({ commitments: [
+      reported({ modality: "swim", minutesPerWeek: 30, held: true }),
+      reported({ modality: "swim", minutesPerWeek: 45, held: true }),
+      reported({ modality: "bike", minutesPerWeek: 100, held: false }),
+      { modality: "strength", minutesPerWeek: 50, held: true, provenance: "inferred" },
+    ] });
+    const { athlete } = liveRecord(readEvidence(capture(rows)), USER);
+    expect(athlete.fixedMinutes).toEqual({ swim: 75 });
+    expect(context(athlete, start(athlete)).reservedForSport).toEqual({ swim: 75 });
+  });
+
   it("keeps reported scheduling constraints separate from free text", () => {
     const rows = withIntake({
       runSchedule: reported({ source: "external", days: [{ day: "Thu", kind: "long" }] }),

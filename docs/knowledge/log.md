@@ -8019,3 +8019,9 @@ after the first trial has been superseded. The journal keeps its
 decisions and the forecast cannot be accepted from the app.
 The single pre-inference claim needs no cleanup write. Distinguish
 the unfinished week and its upcoming bookings from completed training.
+
+## [2026-12-29] fix | Count booked work once against same-sport commitments
+
+ADR 0126, DC-K4. Share the weekly sport calculation across planners.
+Reserve stated fixed time, not all preferences, and distinguish time
+that a particular sport can use from unallocated weekly minutes.
