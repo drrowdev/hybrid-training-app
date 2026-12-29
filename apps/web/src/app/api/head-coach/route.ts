@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod/v4";
 import { coachStore } from "@/lib/coach/coach-store";
-import { headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
-import { CoachingDisabled, handleJournal, journalStore, JournalConflict, snapshot } from "@/lib/coach/head-coach-journal";
+import { forecastConfigured, headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
+import { CoachingDisabled, handleJournal, journalStore, JournalConflict, prospectiveWeek, snapshot } from "@/lib/coach/head-coach-journal";
 import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
 import { TrialLimit } from "@/lib/coach/head-coach-trial";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
@@ -32,7 +32,14 @@ async function handle(req?: Request) {
     const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
     const storage = journalStore(own, createAdmin, user.id);
-    if (!req) return json(snapshot(record, await storage.read(), Date.now()));
+    if (!req) {
+      const current = snapshot(record, await storage.read(), Date.now());
+      const response = json(current);
+      const target = prospectiveWeek(current);
+      if (target && !target.blocker && forecastConfigured(process.env))
+        response.headers.set("X-Head-Coach-Forecast", target.binding === process.env.HEAD_COACH_TRIAL_BINDING ? "bound" : "unbound");
+      return response;
+    }
     const body = await req.text();
     if (body.length > 2_000_000) return json({ error: "The training journal is too large." }, 413);
     let usage: string | undefined;

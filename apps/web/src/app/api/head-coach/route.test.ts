@@ -158,11 +158,27 @@ describe("Head Coach access", () => {
 
     mocks.read.mockResolvedValue({ identity: [], athlete: { ...example, asOf: "2027-02-10",
       history: [...example.history, { date: "2027-02-09", sport: "bike", minutes: 45 }] } });
-    const prior = await (await GET()).json();
+    const forecastHeader = "X-Head-Coach-Forecast";
+    mocks.replace.mockClear();
+    const original = await GET();
+    expect(original.headers.get(forecastHeader)).toBe("unbound");
+    const prior = await original.json();
     expect(prior.state.decisions[0].outcome).toBe("superseded");
     const forecast = { version: prior.version, revision: prior.revision, command: { kind: "forecast" } };
     expect((await post(forecast)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", undefined);
+    expect((await GET()).headers.get(forecastHeader)).toBe("unbound");
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", forecastBinding(scope, prior.revision, prior.version, "2027-02-15"));
+    mocks.read.mockResolvedValueOnce({ identity: [], athlete: { ...example, asOf: "2027-02-10", limitations: ["No impact"] } });
+    expect((await GET()).headers.has(forecastHeader)).toBe(false);
+    vi.stubEnv("COACH_AZURE_API_KEY", undefined);
+    expect((await GET()).headers.has(forecastHeader)).toBe(false);
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    const check = await GET();
+    expect(check.headers.get(forecastHeader)).toBe("bound");
+    expect(await check.json()).toEqual(prior);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.keepCost).toHaveBeenCalledOnce();
     expect((await post({ ...forecast, command: { kind: "forecast", week: "2027-02-08" } })).status).toBe(422);
     expect((await post({ ...forecast, command: { kind: "trial" } })).status).toBe(503);
     expect(mocks.send).toHaveBeenCalledOnce();
@@ -178,7 +194,9 @@ describe("Head Coach access", () => {
     expect(brief).toMatchObject({ weekStartingMonday: preview.week, accepted: null,
       proposedNotAccepted: null, decisions: [], conversation: [] });
     expect(brief.last.at(-1)).toMatchObject({ minutes: 45, sport: "bike" });
-    const reopened = await (await GET()).json();
+    const after = await GET();
+    expect(after.headers.get(forecastHeader)).toBe("unbound");
+    const reopened = await after.json();
     expect(reopened.state).toEqual(prior.state);
     expect(reopened.sync).toBe(prior.sync);
     expect(reopened.canConsult).toBe(false);

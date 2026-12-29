@@ -105,6 +105,13 @@ Only the version and normal spend accounting change. The
 same EU endpoint, one-shot proposal, output and cost bounds apply.
 Never retry uncertain usage. Retire the binding after the evaluation.
 
+The private owner GET reports `X-Head-Coach-Forecast` only for an
+eligible week with the EU target configured and ongoing coaching off.
+`bound` means the selector matches this exact snapshot; `unbound`
+includes a missing or stale selector. The read does not claim a version,
+check provider connectivity, reserve budget or disclose configuration.
+The POST repeats the checks against a fresh record.
+
 For any live next-week request, mark the current week as still in
 progress. Show its remaining bookings separately from completed work
 and the new week's reserved time.

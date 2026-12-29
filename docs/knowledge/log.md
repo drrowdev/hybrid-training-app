@@ -8115,3 +8115,9 @@ ADR 0126, DC-K4. The signed-in Coach could see explicitly skipped
 workouts but could not cite those weeks in a block or season change
 unless something else was logged. Use the approved workout's week
 without treating a miss as training or silence as a miss.
+
+## [2026-12-29] feat | Check forecast configuration without spending
+
+ADR 0126. The signed-in snapshot can distinguish a configured but
+unbound prospective week from an exact match before a one-off request.
+The read neither calls the provider nor consumes the journal version.
