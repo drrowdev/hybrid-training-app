@@ -45,7 +45,8 @@ describe("live Head Coach provider boundary", () => {
     const { deps } = fixture();
     const config = headCoachConfig(deps.env)!;
     const transport = vi.fn<Send>(async () => ({
-      status: 200, headers: {}, text: JSON.stringify({ model: config.deployment, usage: { input_tokens: 10000, output_tokens: 10000 } }),
+      status: 200, headers: {}, text: JSON.stringify({ model: config.deployment, status: "completed",
+        usage: { input_tokens: 10000, output_tokens: 10000, total_tokens: 20000 } }),
     }));
     const request = (length: number) => ({
       url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
@@ -63,8 +64,27 @@ describe("live Head Coach provider boundary", () => {
     const unknown = trialMeter(config, transport);
     transport.mockResolvedValueOnce({ status: 200, headers: {}, text: "{}" });
     await unknown.send(request(40000));
+    expect(unknown.summary()).toEqual({ attempts: 1, upperMicros: null });
     await expect(unknown.send(request(100))).rejects.toThrow(TrialLimit);
     expect(transport).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    { http: 200, status: "completed", usage: { input_tokens: 0, output_tokens: 500 } },
+    { http: 200, status: "completed", usage: { input_tokens: 1000, output_tokens: 0 } },
+    { http: 200, status: "completed", usage: { input_tokens: 1000, output_tokens: 500, total_tokens: 1900 } },
+    { http: 200, status: "in_progress", usage: { input_tokens: 1000, output_tokens: 500 } },
+    { http: 202, status: "completed", usage: { input_tokens: 1000, output_tokens: 500 } },
+  ])("refuses a trial correction when the response cannot confirm usage: %j", async ({ http, ...response }) => {
+    const { deps, body, send } = fixture();
+    const env = { ...deps.env, HEAD_COACH_AZURE_ENABLED: "0", HEAD_COACH_TRIAL_BINDING: "fixture" };
+    send.mockResolvedValue({ status: http, headers: {}, text: JSON.stringify({
+      model: "gpt-6-2-sol", ...response, output: [{ type: "message", content: [{ type: "output_text",
+        text: JSON.stringify({ message: "Clarify", followUp: "Which day?", proposal: null }) }] }],
+    }) });
+    await expect(liveConsult({ ...deps, env, trial: true }, { ...body, action: "plan", state: { ...body.state, accepted: null } }))
+      .rejects.toThrow(TrialLimit);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("meters a one-time plan and the model's correction without turning on routine coaching", async () => {

@@ -8144,3 +8144,9 @@ Neither changes weekly minutes nor establishes effort.
 
 ADR 0126. Apply identity removal to the response schema as well as
 the brief. Only an unambiguous label selects a saved lift and load.
+
+## [2026-12-29] fix | Require confirmed usage before a trial correction
+
+ADR 0126. A partial response or inconsistent token counts cannot
+authorize a second send. Keep the original reservation when usage
+is uncertain.

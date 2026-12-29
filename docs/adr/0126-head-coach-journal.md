@@ -81,6 +81,11 @@ send, at conservative EU Sol rates, with no network retries. At most one
 correction can follow confirmed usage. The proposal remains pending for
 the owner. Remove the binding after the trial.
 
+Only a completed HTTP 200 response from the configured model with
+positive input and output counts within the reservation can clear
+the meter for a correction. If reported, the total must agree with
+those counts. Otherwise the upper charge stays unknown.
+
 ## A prospective evaluation after a superseded first trial
 
 `forecast` is a separate, response-only request for the next Monday

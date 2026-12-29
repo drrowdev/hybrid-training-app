@@ -21,9 +21,10 @@ export function forecastBinding(scope: string, revision: string, version: string
 export class TrialLimit extends Error {}
 
 const usage = z.object({
-  input_tokens: z.int().nonnegative(),
-  output_tokens: z.int().nonnegative(),
-});
+  input_tokens: z.int().positive(),
+  output_tokens: z.int().positive(),
+  total_tokens: z.int().positive().optional(),
+}).refine(u => u.total_tokens === undefined || u.total_tokens === u.input_tokens + u.output_tokens);
 
 /** One initial plan and at most one correction. No reservation is released on ambiguous usage. */
 export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
@@ -53,10 +54,10 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
       input > 120_000 || spent + cost(input, output) > limit) stop();
     attempts++;
     const response = await transport(request);
-    if (response.status < 200 || response.status >= 300) return response;
+    if (response.status !== 200) return response;
     const result = JSON.parse(response.text);
     const measured = usage.safeParse(result?.usage);
-    if (result?.model === config.deployment && measured.success &&
+    if (result?.status === "completed" && result.model === config.deployment && measured.success &&
       measured.data.input_tokens <= input && measured.data.output_tokens <= output) {
       spent += cost(measured.data.input_tokens, measured.data.output_tokens);
       blocked = false;
