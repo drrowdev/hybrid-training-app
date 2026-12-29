@@ -333,7 +333,23 @@ function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]
   return athlete.goals.some(g => g.date && g.date >= week && !phases.some(p => p.through === g.date));
 }
 
-export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"]) {
+function relevantGoals(goals: Evidence["goals"], from: string) {
+  return goals.filter(g => (g.date ?? g.blockThrough ?? from) >= from);
+}
+
+/** Compare the remaining goals, not the order they were read or the passage of a race date. */
+export function changedGoals(athlete: Evidence, state: Journal, week = state.week) {
+  if (!state.approvedGoals) return;
+  const from = athlete.asOf > week ? athlete.asOf : week;
+  const previous = relevantGoals(state.approvedGoals, from);
+  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => JSON.stringify(g)).sort();
+  const before = key(previous);
+  const now = key(relevantGoals(athlete.goals, from));
+  return before.length !== now.length || before.some((g, i) => g !== now[i]) ? previous : undefined;
+}
+
+export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"], previousGoals?: Evidence["goals"]) {
+  if (previousGoals) return "Your goals have changed since you approved this season.";
   if (missingGoalDate(athlete, week, phases)) return "The season is missing a goal date.";
   const limit = athlete.weeklyLimit;
   if (limit !== null && phases.some(p => p.through >= week && p.outlook && outlookMinutes(p.outlook) > limit))
@@ -400,7 +416,8 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
 
 export function canKeepWeek(athlete: Evidence, state: Journal) {
   const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  return !!existing && !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
+  return !!existing && (existing !== state.accepted || !changedGoals(athlete, state)) &&
+    !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
 }
 
 export class PlanningBlocked extends Error {
@@ -522,8 +539,8 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
   return state.accepted.sessions.every(s => completed(state, s)) ? "next" : "adjust";
 }
 
-export function reviewReady(state: Journal) {
-  return !!state.reviewDue && !state.question && !state.pending;
+export function reviewReady(state: Journal, athlete: Evidence) {
+  return !state.question && !state.pending && (!!state.reviewDue || !!(state.accepted && changedGoals(athlete, state)));
 }
 
 export function reviewBlocker(state: Journal, athlete: Evidence) {
@@ -543,7 +560,7 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
-  if (mode === "automatic" && !reviewReady(state)) throw Error("This review is no longer current.");
+  if (mode === "automatic" && !reviewReady(state, athlete)) throw Error("This review is no longer current.");
   const target = planningState(state, action, available, athlete, mode);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
@@ -577,9 +594,8 @@ export function decide(state: Journal, accept: boolean, athlete?: Evidence): Jou
     throw Error("This proposal belongs to a different week.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
   const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
-  // This reader can preserve a later writer's goal basis, but cannot transfer it to another approval.
-  if (accept) delete next.approvedGoals;
   return { ...next, accepted: accept ? state.pending : state.accepted,
+    ...(accept && athlete && { approvedGoals: relevantGoals(athlete.goals, week) }),
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
 }
 

@@ -252,3 +252,20 @@ Elapsed, skipped and already observed work is not rescheduled.
 Roll out the optional `approvedGoals` journal reader before the writer.
 It preserves a later approval's goal basis across unrelated edits.
 The reader alone does not infer the goals of an earlier approval.
+
+## What the approved season was for
+
+On acceptance, keep the goals used for that week and beyond once in the
+journal, separate from the model's proposal. Compare remaining goals
+without regard to order. Replacing or removing an event, changing a
+priority, target or course, or changing between an event and a fitness
+deadline can invalidate a season even when its milestone dates still fit.
+Label the former goals as previous, withhold the old block as guidance,
+and require new phases before the old season can be replaced. A goal
+edit alone offers review without starting a consultation. Declining
+leaves the approved plan and its original goals intact.
+
+Past events and elapsed blocks drop out on both sides. A journal
+without an approval basis still uses the date and time checks until
+the next acceptance. No backfill. A rollback after a new acceptance
+must retain the reader for the optional `approvedGoals` field.

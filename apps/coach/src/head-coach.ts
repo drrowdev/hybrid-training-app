@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -154,7 +154,7 @@ function countedSets(sets: NonNullable<Evidence["history"][number]["sets"]>) {
 export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive") {
   const { athlete, question, action } = input;
   const automatic = input.mode === "automatic";
-  if (automatic && (!reviewReady(input.state) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
+  if (automatic && (!reviewReady(input.state, athlete) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
   if (input.mode === "answer" && action !== answerAction(input.state, athlete)) throw Error("That question is no longer open.");
   const state = planningState(input.state, action, input.available, athlete, input.mode);
   const advancing = state.week !== input.state.week;
@@ -166,20 +166,22 @@ export async function consult(input: Request, model: Model, interaction: "intera
   if (blocker) throw blocker;
   if (action === "adjust" && !input.state.accepted && !input.state.pending) throw Error("Create a plan before adjusting it.");
   const recallQuery = input.mode === "answer" && state.question ? `${state.question.text} ${question}` : question;
-  const data = JSON.stringify({ ...context(athlete, state, recallQuery), ...(carry.length && { approvedPhases: carry }),
-    ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: "Review new results" } : { question }) },
+  const previousGoals = changedGoals(athlete, state);
+  const data = JSON.stringify({ ...context(athlete, state, recallQuery),
+    ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),
+    ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: previousGoals ? "Review changed goals" : "Review new results" } : { question }) },
     (key, value) => {
       if (key === "refs" || key === "id") return undefined;
       return key === "sets" && Array.isArray(value) ? countedSets(value) : value;
     });
-  const task = automatic ? "Review the new training results. Do not treat unreported work as skipped. Observed workouts are completed, not proof of which planned session they fulfilled."
+  const task = automatic ? "Review the latest training record. Do not treat unreported work as skipped. Observed workouts are completed, not proof of which planned session they fulfilled."
     : input.mode === "answer" ? "Use the athlete's answer to reconsider the decision that prompted the open question. If uncertainty still matters ask a clarification." : "";
   const fields = input.mode ? discussion.extend({ followUp }) : discussion;
   if (!producing) {
     const output = await model(`${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`, data, z.toJSONSchema(fields));
     return { ...fields.parse(output), proposal: null };
   }
-  const conflict = carry.length ? seasonConflict(athlete, state.week, carry) : null;
+  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state.week, carry, previousGoals) : null;
   const format = proposalFormat(athlete, state, conflict ? [] : carry);
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);

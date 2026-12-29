@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import { liveSnapshot, type Command } from "../../../../coach/src/live";
-import { PlanningBlocked } from "../../../../coach/src/training";
+import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -119,6 +119,28 @@ describe("server-owned Head Coach commands", () => {
     expect(fresh.state.pending).toBeNull();
     expect(fresh.state.accepted).toEqual(state.accepted);
     expect(model).not.toHaveBeenCalled();
+  });
+
+  it("DC-K4: a changed goal offers review without a new workout, a model call or a new approval", async () => {
+    const { store, submit } = fixture();
+    const model = vi.fn();
+    const accepted = await handleJournal(store, record, submit({ kind: "decide", accept: true }), model, Date.now());
+    const updated = liveRecord({ ...example, goals: example.goals.map(g => g.sport === "bike"
+      ? { ...g, eventRecord: { avgPowerW: 165 } } : g) }, "fixture", true);
+    const synced = await handleJournal(store, updated, { version: accepted.version, revision: updated.revision,
+      command: { kind: "sync" } }, model, Date.now());
+    expect(synced.state.reviewDue).toBeUndefined();
+    expect(synced.state.accepted).toEqual(accepted.state.accepted);
+    expect(reviewReady(synced.state, updated.athlete)).toBe(true);
+    expect(reviewReady(synced.state, record.athlete)).toBe(false);
+    expect(model).not.toHaveBeenCalled();
+    const review = { version: synced.version, revision: updated.revision, command: { kind: "consult", mode: "automatic",
+      action: "adjust", question: "Review", available: synced.state.available } };
+    model.mockResolvedValue({ message: "Review the ride.", followUp: "Is this the right target?", proposal: null });
+    const asked = await handleJournal(store, updated, review, model, Date.now() + 10000);
+    expect(reviewReady(asked.state, updated.athlete)).toBe(false);
+    expect(asked.state.accepted).toEqual(accepted.state.accepted);
+    expect(model).toHaveBeenCalledOnce();
   });
 
   it("keeps a still-current proposal across midnight but expires it once its first session has passed", async () => {

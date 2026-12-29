@@ -1,6 +1,6 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
-import { actions, answerAction, booked, canReportSkip, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
+import { actions, answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
@@ -254,7 +254,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const requestNext = resuming ? "Review my training since the last plan and plan the rest of this week."
     : "Review how this week went and plan next week. What should change and why?";
   const nextLabel = resuming ? "Plan this week" : "Plan next week";
-  const conflict = current && seasonConflict(athlete, preview.week, current.phases);
+  const conflict = current && seasonConflict(athlete, preview.week, current.phases, changedGoals(athlete, state, preview.week));
   const block = plan && !plan.revision && approvedBlock(athlete, preview, plan);
   const prior = upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
@@ -271,7 +271,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     ? <a href={`/app/swim/${b.id}`}>{b.title}</a> : b.title;
   const external = outside(athlete, state);
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
-  const due = canConsult && !busy && !workout && reviewReady(state);
+  const due = canConsult && !busy && !workout && reviewReady(state, athlete);
   const blocked = due && reviewBlocker(state, athlete);
   const warning = current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
     && remainingConflict(athlete, state, current);
@@ -372,7 +372,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   function log(entry: Result) {
     const next = recordResult(state, entry);
     const record = { athlete, sample, state: next };
-    if (saveLocal(next, record) && reviewReady(next) && !reviewBlocker(next, athlete)) void send("automatic", record);
+    if (saveLocal(next, record) && reviewReady(next, athlete) && !reviewBlocker(next, athlete)) void send("automatic", record);
   }
   function answerPrompt() {
     setAnswering(true);

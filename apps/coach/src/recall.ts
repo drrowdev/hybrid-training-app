@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { booked, changedGoals, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -67,7 +67,7 @@ export function conversation(state: Journal, question: string) {
 
 /** Ordinary weeks carry the season, not a second copy of the decision that changed the block. */
 export function approvedBlock(athlete: Evidence, state: Journal, current = state.accepted ?? state.archive.at(-1)?.plan) {
-  if (!current) return;
+  if (!current || changedGoals(athlete, state)) return;
   const remaining = (p: Plan) => JSON.stringify(p.phases.filter(phase => phase.through >= state.week));
   const season = remaining(current);
   for (let i = state.decisions.length - 1; i >= 0; i--) {

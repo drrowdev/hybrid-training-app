@@ -7986,3 +7986,9 @@ rollback can still open the journal and preserve it across edits.
 
 ADR 0126. Keep one-off availability through a workout sync, and let a
 newer proposal or explicit day change replace a stale selection.
+
+## [2026-12-28] fix | Revisit a season when the goals change
+
+ADR 0126. Compare remaining goals with those at approval, including
+same-date replacements and priority changes. Offer review without a
+new result or automatic request. Keep the old decision until approval.

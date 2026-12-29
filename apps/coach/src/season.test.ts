@@ -238,6 +238,49 @@ describe("confirmed training", () => {
 });
 
 describe("evidence-backed revisions", () => {
+  const race = { title: "Coastal marathon", date: "2027-06-20", sport: "run", statedPriority: "A" as const };
+  const baseline = { ...example, goals: [race, example.goals[0]!] };
+  function approveSeason() {
+    const state = walkthrough();
+    const proposal = { ...state.accepted!, block: "Marathon build" };
+    return reload(decide(respond(baseline, state, "Plan", { message: "Race build", proposal }), true, baseline));
+  }
+
+  it.each([
+    { title: "Lake crossing", sport: "swim" }, { statedPriority: "C" as const },
+    { eventRecord: { targetTime: "3:45:00" } }, { targetOnly: true as const }, null,
+  ])("DC-K4: revisits the season when a goal changes without a new date: %j", async edit => {
+    const state = approveSeason();
+    const athlete = { ...baseline, goals: [...(edit ? [{ ...race, ...edit }] : []), baseline.goals[1]!] };
+    const request = { athlete, state, question: "Next week", action: "next" as const };
+    await expect(consult(request, async () => nextReply(20))).rejects.toThrow();
+    await expect(consult({ ...request, state: { ...state, reviewDue: true }, action: "adjust", mode: "automatic" },
+      async () => ({ decision: "keep", message: "Same", proposal: null, followUp: null }))).rejects.toThrow();
+    const revised = await consult(request, async (_, raw) => {
+      const data = JSON.parse(raw);
+      expect(data.goals).toEqual(athlete.goals);
+      expect(data.previousGoals).toEqual(baseline.goals);
+      expect(data.approvedBlock).toBeUndefined();
+      expect(data.approvedPhases).toBeUndefined();
+      return { ...nextReply(25), proposal: { ...nextReply(25).proposal,
+        milestones: edit ? milestones : { "2027-04-18": milestones["2027-04-18"] } } };
+    });
+    const draft = reload(respond(athlete, state, request.question, revised, "next"));
+    expect(decide(draft, false, athlete).accepted).toEqual(state.accepted);
+    const accepted = reload(decide(draft, true, athlete));
+    expect((await consult({ ...request, state: accepted }, async () => nextReply(30))).proposal?.phases).toEqual(accepted.accepted?.phases);
+  });
+
+  it("DC-K4: reordering goals, dropping a past event and opening a legacy approval do not force a rebuild", async () => {
+    const state = approveSeason();
+    const carry = (current: Journal, athlete: Evidence) => consult({ athlete, state: current, question: "Next week", action: "next" },
+      async () => nextReply(20));
+    expect((await carry(state, { ...baseline, goals: [...baseline.goals].reverse() })).proposal?.phases).toEqual(state.accepted?.phases);
+    const after = { ...baseline, live: true as const, asOf: "2027-04-19", goals: [race] };
+    expect((await carry(state, after)).proposal?.phases).toHaveLength(1);
+    expect((await carry(walkthrough(), baseline)).proposal?.phases).toEqual(walkthrough().accepted?.phases);
+  });
+
   const milestones = {
     "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", outlook: sampleOutlook, buildUp: [] },
     "2027-06-20": { focus: "Cycling", rationale: "Shift priority", outlook: sampleOutlook, buildUp: [] },
