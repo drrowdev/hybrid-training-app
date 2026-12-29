@@ -8162,3 +8162,10 @@ detection without changing the browser's interval format.
 ADR 0126, ADR 0123, DC-K4. A Coach draft compares its planned total
 with the last ended week's logged minutes and shows earlier sets for
 proposed main lifts. Display only.
+
+## [2026-12-29] feat | Give each variable main lift a set selection rule
+
+ADR 0126, DC-K4. Ask for a lift-specific check before each extra set,
+including when there are no comparable sets. Keep the wave's bounds,
+weight and progression in code and the advice in the workout step.
+The held-out timed HYROX case kept both cues through approval and review.

@@ -110,12 +110,16 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
       return [...buildUp, { ...end, through }];
     })) : z.array(phase).min(1);
   const lifts = [...exercises.keys()];
-  const liftName = z.enum(lifts).transform(label => exercises.get(label)!);
+  const text = session.shape.steps.element;
+  const liftStep = z.strictObject({
+    exercise: z.enum(lifts).transform(label => exercises.get(label)!),
+    cue: text, addSetIf: text.nullable(),
+  });
+  const steps = lifts.length ? z.array(z.union([text, liftStep])).min(1) : session.shape.steps;
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];
-    const base = session.omit({ day: true, title: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
-    const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(liftName).max(4).nullish() }) : base);
+    const workouts = z.array(session.omit({ day: true, title: true, id: true, lifts: true }).extend({ sport: z.enum(choices), steps }));
     return [[day, athlete.allowsDoubles === false ? workouts.max(1) : workouts] as const];
   });
   const week = z.strictObject(Object.fromEntries(slots));
@@ -137,12 +141,26 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
       week: progress.repeatWeek && choice !== "continue" ? progress.repeatWeek : progress.week,
       recovery: choice === "lighter" || ("recoveryWeek" in value && value.recoveryWeek === true),
     };
-    const sessions = slots.flatMap(([day]) => value.week[day]!.map(workout => {
-      const named: typeof workout & { lifts?: string[] | null | undefined } = workout;
-      const { lifts: names, ...s } = named;
-      if (names?.length && s.sport !== "strength" && s.sport !== "hyrox")
+    const sessions = slots.flatMap(([day]) => value.week[day]!.map(s => {
+      const names = s.steps.flatMap(step => typeof step === "string" ? [] : [step.exercise]);
+      if (names.length && s.sport !== "strength" && s.sport !== "hyrox")
         throw Error(`Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
-      return { ...s, day, title: labels[s.sport], ...(names?.length && { lifts: prescribeLifts(athlete.maxes, names, loading) }) };
+      if (names.length > 4 || new Set(names).size !== names.length)
+        throw Error("Use at most four main lifts per workout, one step per lift.");
+      const prescribed = names.length ? prescribeLifts(athlete.maxes, names, loading) : [];
+      // Keep one step per time slot. Only the model sees structured cues.
+      const steps = s.steps.map(step => {
+        if (typeof step === "string") return step;
+        const { setsMin, setsMax } = prescribed.find(lift => lift.exercise === step.exercise)!;
+        const cue = `${step.exercise}: ${step.cue}`;
+        if (setsMin === setsMax) {
+          if (step.addSetIf) throw Error("Use null for addSetIf when the set count is fixed.");
+          return cue;
+        }
+        if (!step.addSetIf) throw Error("Give an observable addSetIf condition for each main lift with a set range.");
+        return `${cue} · After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if ${step.addSetIf}`;
+      });
+      return { ...s, day, title: labels[s.sport], steps, ...(prescribed.length && { lifts: prescribed }) };
     }));
     return plan.parse({
       phases: change?.scope === "season" ? change.milestones : "milestones" in value ? value.milestones : carry,
@@ -224,7 +242,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const decision = reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null." : "";
   const lifting = exercises.size
-    ? `Choose main lifts by name from strengthChoices. Leave their numbers out of steps. A saved max is a reference, not proof of current ability; updatedOn is a record change, not a test date. Check recent sets and feedback. ${liftProgress(athlete, state).repeatWeek
+    ? `For strength or HYROX, use one step object per main lift from strengthChoices (up to four); other steps are strings. Give rest and effort in cue. Keep prescribed sets, reps, percent and weight out of the text. A saved max is a reference, not proof of current ability; updatedOn is a record change, not a test date.
+For a set range, complete "add another set only if ..." in addSetIf with a specific sign to check after each set. Base it on recent comparable sets and feedback for that lift. Explain the basis in message, not the workout. Without comparable evidence, say so and give a test using today's reps, not assumed capacity. Use null for fixed sets. ${liftProgress(athlete, state).repeatWeek
       ? "After a gap in planned lifts, compare intervening training before choosing returnToLifting: continue, repeat or lighter. Explain the choice. If unsure, ask and omit the affected lifts."
       : "Set recoveryWeek true only for a lighter week."}` : "";
   const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${decision}`;
