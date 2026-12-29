@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -269,6 +269,28 @@ describe("evidence-backed revisions", () => {
     expect(decide(draft, false, athlete).accepted).toEqual(state.accepted);
     const accepted = reload(decide(draft, true, athlete));
     expect((await consult({ ...request, state: accepted }, async () => nextReply(30))).proposal?.phases).toEqual(accepted.accepted?.phases);
+  });
+
+  it("DC-K4: an ongoing goal outlasts its first block and still triggers review on change or removal", () => {
+    const goal = { title: "Swim endurance", sport: "swim", date: null, blockThrough: "2027-02-14" };
+    const athlete = { ...baseline, goals: [...baseline.goals, goal] };
+    const state = walkthrough();
+    const approved = reload(decide({ ...state, pending: state.accepted }, true, athlete));
+    const later = { ...athlete, asOf: "2027-02-15", live: true as const };
+    expect(reviewReady(approved, later)).toBe(false);
+    expect(reviewReady(approved, { ...later, goals: [...baseline.goals, { ...goal, title: "Swim technique" }] })).toBe(true);
+    expect(reviewReady(approved, { ...later, goals: baseline.goals })).toBe(true);
+  });
+
+  it("DC-K4: a first approval after the initial block keeps the ongoing objective, not a past deadline", () => {
+    const goal = { title: "Maintain strength", sport: "strength", date: null, blockThrough: "2027-01-31" };
+    const deadline = { title: "January target", sport: "run", date: goal.blockThrough, targetOnly: true as const };
+    const athlete = { ...baseline, goals: [goal, deadline, ...baseline.goals] };
+    const state = walkthrough();
+    const approved = reload(decide({ ...state, pending: state.accepted }, true, athlete));
+    expect(approved.approvedGoals).toEqual([goal, ...baseline.goals]);
+    expect(context(athlete, approved).goals).toEqual(approved.approvedGoals);
+    expect(reviewReady(approved, athlete)).toBe(false);
   });
 
   it("DC-K4: reordering goals, dropping a past event and opening a legacy approval do not force a rebuild", async () => {

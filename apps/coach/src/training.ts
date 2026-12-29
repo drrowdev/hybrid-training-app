@@ -334,8 +334,9 @@ function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]
   return athlete.goals.some(g => g.date && g.date >= week && !phases.some(p => p.through === g.date));
 }
 
-function relevantGoals(goals: Evidence["goals"], from: string) {
-  return goals.filter(g => (g.date ?? g.blockThrough ?? from) >= from);
+/** blockThrough ends the first training block, not the ongoing objective. */
+export function relevantGoals(goals: Evidence["goals"], from: string) {
+  return goals.filter(g => !g.date || g.date >= from);
 }
 
 /** Compare the remaining goals, not the order they were read or the passage of a race date. */

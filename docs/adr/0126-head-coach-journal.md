@@ -285,7 +285,10 @@ and require new phases before the old season can be replaced. A goal
 edit alone offers review without starting a consultation. Declining
 leaves the approved plan and its original goals intact.
 
-Past events and elapsed blocks drop out on both sides. A journal
+Past events and elapsed fitness deadlines drop out on both sides.
+An ongoing goal stays in the brief and the approval after its first
+block ends. Passing that date alone does not require a new season,
+but removing or changing the goal still calls for review. A journal
 without an approval basis still uses the date and time checks until
 the next acceptance. No backfill. A rollback after a new acceptance
 must retain the reader for the optional `approvedGoals` field.

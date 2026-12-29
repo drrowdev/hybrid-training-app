@@ -7992,6 +7992,8 @@ newer proposal or explicit day change replace a stale selection.
 ADR 0126. Compare remaining goals with those at approval, including
 same-date replacements and priority changes. Offer review without a
 new result or automatic request. Keep the old decision until approval.
+Keep ongoing objectives after their first block, so changing or
+removing one still triggers review.
 
 ## [2026-12-29] fix | Distinguish set timing from measured workout time
 
