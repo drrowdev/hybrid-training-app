@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
-import { matchChoices, start, type Session } from "../../../../coach/src/training";
+import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
 import { liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
@@ -117,6 +117,18 @@ describe("head coach evidence", () => {
     Object.assign(rows.coach_state![0]!.intake as Row, change);
     return rows;
   };
+
+  it("DC-K4: reserves only stated, fixed commitments and sums them per sport", () => {
+    const rows = withIntake({ commitments: [
+      reported({ modality: "swim", minutesPerWeek: 30, held: true }),
+      reported({ modality: "swim", minutesPerWeek: 45, held: true }),
+      reported({ modality: "bike", minutesPerWeek: 100, held: false }),
+      { modality: "strength", minutesPerWeek: 50, held: true, provenance: "inferred" },
+    ] });
+    const { athlete } = liveRecord(readEvidence(capture(rows)), USER);
+    expect(athlete.fixedMinutes).toEqual({ swim: 75 });
+    expect(context(athlete, start(athlete)).reservedForSport).toEqual({ swim: 75 });
+  });
 
   it("keeps reported scheduling constraints separate from free text", () => {
     const rows = withIntake({
@@ -483,6 +495,35 @@ describe("head coach live record", () => {
     const before = (await read(rows).record).athlete.preferences.join("\n");
     expect(before).toContain("old estimate");
     expect(before).not.toContain("550 m");
+  });
+
+  it("DC-K4: starting today's swim keeps its time and place until it is finished or skipped", async () => {
+    const rows = record();
+    const swim = rows.swim_workouts![0]!;
+    swim.scheduled_date = "2027-01-10";
+    const session = rows.sessions!.find(s => s.id === "open")!;
+    session.performed_at = "2027-01-10T11:30:00Z";
+    const current = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      const state = { ...start(athlete), week: weekOf(athlete.asOf) };
+      return { brief: context(athlete, state), choices: optionsForDay(athlete, state, "Sun") };
+    };
+    const scheduled = await current();
+    Object.assign(swim, { status: "started", session_id: session.id });
+    const started = await current();
+    expect(started.brief.fixedBookings).toMatchObject([{ id: swim.id, minutes: 50 }]);
+    expect(started.brief.remainingMinutes).toBe(scheduled.brief.remainingMinutes);
+    expect(started.brief.observedThisWeek).toEqual(scheduled.brief.observedThisWeek);
+    expect(started.choices).not.toContain("swim");
+    expect(readEvidence(capture(rows)).bookings).toMatchObject([{ minutes: 50 }]);
+    session.deleted_at = "2027-01-10T11:40:00Z";
+    expect((await current()).brief.fixedBookings).toEqual([]);
+    session.deleted_at = null;
+    swim.status = "skipped";
+    expect((await current()).choices).toContain("swim");
+    swim.status = "completed";
+    session.completed_at = "2027-01-10T11:55:00Z";
+    expect((await current()).brief.fixedBookings).toEqual([]);
   });
 
   it("is the same evidence as a capture of the same records, with the name apart", async () => {

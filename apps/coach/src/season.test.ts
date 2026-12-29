@@ -785,6 +785,36 @@ describe("durable recall", () => {
     expect(after.remainingMinutes).toEqual(before.remainingMinutes);
   });
 
+  it.each(["strength", "hyrox"])("keeps the lead-in to identical recent %s results before the first approval", async sport => {
+    const exercise = sport === "strength" ? "Front squat" : "Sled push";
+    const weeks = ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"];
+    const historyFor = async (values: number[]) => {
+      const sessions = weeks.map((date, i) => ({
+        date, sport, minutes: 40, effort: 6, refs: [`private-${i}`],
+        sets: [sport === "strength" ? { exercise, kg: values[i]!, reps: 5, rpe: 7 }
+          : { exercise, seconds: values[i]!, metres: 25 }],
+      }));
+      const other = Array.from({ length: 16 }, (_, i) => ({
+        date: `2027-01-${13 + i}`, minutes: 25, sport: "strength",
+        sets: [{ exercise: "Bench press", reps: 5, kg: 55 }],
+      }));
+      const athlete: Evidence = { ...example, live: true, history: [...sessions, ...other],
+        maxes: sport === "strength" ? [{ exercise, kg: 90, loadable: true }] : [] };
+      const state = { ...walkthrough(), accepted: null };
+      let brief = "";
+      await consult({ athlete, state, action: "discuss", question: "What should change?" }, async (_, data) => {
+        brief = data;
+        return { message: "Review only" };
+      });
+      expect(brief).not.toContain("private-");
+      const recent = JSON.parse(brief).last as Evidence["history"];
+      return recent.flatMap(s => s.sets?.filter(set => set.exercise === exercise).map(set => set.kg ?? set.seconds) ?? []);
+    };
+    for (const values of [[35, 40, 45, 45], [55, 50, 45, 45]]) {
+      expect(await historyFor(values)).toEqual(values);
+    }
+  });
+
   it("keeps comparable sessions across sports when a busy fortnight crowds out a less frequent sport", () => {
     const pool = [
       { date: "2027-01-05", sport: "swim", minutes: 30, metres: 1200, effort: 4 },
@@ -873,6 +903,35 @@ describe("durable recall", () => {
     const after = context(example, reload(forgotten), query);
     expect(after.historicalAnswers).toEqual([]);
     expect(JSON.stringify(after)).not.toContain("45 minutes");
+  });
+
+  it("DC-K4: a fresh answer can repeat a forgotten one without restoring the old exchange", () => {
+    const prompt = "Which facility?";
+    const answer = (state: Journal, message: string) => {
+      const asked = respond(example, state, "Access", { message: "Check first", followUp: prompt, proposal: null });
+      return respond(example, asked, "Outdoor track", { message, proposal: null }, "discuss", undefined, "answer");
+    };
+    const first = answer(walkthrough(), "Old advice");
+    const i = first.messages.findIndex(m => m.text === "Outdoor track");
+    const removed = reload(rememberMessage(rememberMessage(first, i, true), i, false));
+    expect(context(example, removed).recentAnswers).toEqual([]);
+    const fresh = reload(answer(removed, "New advice"));
+    const latest = fresh.messages.findLastIndex(m => m.text === "Outdoor track");
+    for (const state of [fresh, reload(rememberMessage(fresh, latest, true))]) {
+      const brief = context(example, state, prompt);
+      expect(brief.recentAnswers).toMatchObject([{ text: prompt, answer: "Outdoor track" }]);
+      expect(brief.conversation.filter(m => m.text === "Outdoor track")).toHaveLength(1);
+      expect(brief.conversation.some(m => m.text === "New advice")).toBe(true);
+      expect(JSON.stringify(brief)).not.toContain("Old advice");
+      expect(state.messages[i]?.withdrawn).toBe(true);
+    }
+    const legacy = reload(fresh);
+    legacy.answers.unshift({ week: "2027-01-11", action: "discuss", text: "Any equipment?", answer: "None" });
+    expect(context(example, legacy).recentAnswers.map(a => a.answer)).toEqual(["None", "Outdoor track"]);
+    const ambiguous = reload(fresh);
+    ambiguous.answers.pop();
+    expect(context(example, ambiguous).recentAnswers).toEqual([]);
+    expect(JSON.stringify(context(example, ambiguous))).not.toContain("Outdoor track");
   });
 
   it("does not restore an earlier answer through recent chat after its correction is withdrawn", () => {

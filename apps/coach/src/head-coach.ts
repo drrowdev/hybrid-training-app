@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { approvedBlock, conversation, performance } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, total, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, days, evidence, followUp, isNextDraft, journal, labels, liftProgress, linkedWorkout, nextWeek, observations, optionsForDay, outlook, outlookMinutes, outside, pastDay, plan, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, seasonConflict, session, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -34,6 +34,7 @@ Make the checkpoint a measurable comparison and a decision: when to progress and
 Each dated milestone ends a phase. Use buildUp for any distinct earlier phases before that milestone, in order, with a through date, focus and rationale. Do not duplicate a milestone date. Explain what gives way, why and when to back off. Treat dates and deadlines separately from readiness.`;
 const planning = `In progression give the current block's length and how to progress in at most 320 characters. In reassess name a specific comparison and how the result changes the next decision.
 Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work.
+reservedForSport is time already held for a fixed weekly commitment. Only work in that sport can use it before drawing on remainingMinutes. Do not invent a day for an undated booking.
 Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. Make all timed steps add up to the session. On changes preserve the season and unrelated work unless the evidence calls for a change.
 End with a single sentence explaining the trade-off, not another schedule.`;
 
@@ -42,7 +43,8 @@ export function context(athlete: Evidence, state: Journal, question = "") {
   const names = loadableMaxes(athlete.maxes).map(m => m.exercise);
   const { week, lastPlannedWeek, repeatWeek } = liftProgress(athlete, state);
   const doses = (week: number, recovery = false) => prescribeLifts(athlete.maxes, names, { week, recovery });
-  const used = total(athlete, state, { sessions: state.results.map(r => r.session) });
+  const used = committedTime(athlete, state);
+  const reserved = used.reserved.filter(r => !r.outside);
   const unmatched = (s: Plan["sessions"][number]) => !completed(state, s) && !skipped(state, s) && !linkedWorkout(athlete, state, state.week, s);
   const missed = state.accepted?.sessions.flatMap(prescription => {
     const report = skipped(state, prescription);
@@ -67,6 +69,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
     })),
     externallyProgrammed: outside(athlete, state), delegatedToCoach: state.delegated,
     remainingMinutes: athlete.weeklyLimit === null || used.unknown ? null : Math.max(0, athlete.weeklyLimit - used.minutes),
+    ...(reserved.length && { reservedForSport: Object.fromEntries(reserved.map(r => [r.sport, r.minutes])) }),
     ...(used.overrun && { alreadyLoggedMinutes: used.logged }),
     accepted: remaining(state.accepted), proposedNotAccepted: isNextDraft(state, athlete) ? state.pending : remaining(state.pending),
     ...(elapsed?.length && { elapsedWithoutConfirmedResult: elapsed }),

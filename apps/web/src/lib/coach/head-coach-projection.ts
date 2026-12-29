@@ -11,7 +11,7 @@ import { describeFocus, focusFromIntake } from "./focus";
 import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
-  commitmentListFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
+  commitmentListFromIntake, commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, notesFromIntake, runScheduleFromIntake,
   swimSessionGoalFromIntake, watchRulesFromIntake,
 } from "./intake";
 import { describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
@@ -29,6 +29,7 @@ export type HeadCoachEvidence = {
   goals: Evidence["goals"];
   recentEvents?: Evidence["recentEvents"];
   weeklyLimit: number | null;
+  fixedMinutes?: Evidence["fixedMinutes"];
   preferences: string[];
   external: { sport: string; days: string[]; minutes: number | null }[];
   limits: ReturnType<typeof sessionLimitsFromIntake>;
@@ -347,7 +348,9 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
   const active = new Map(tables.swim_plans!.filter((plan) => plan.status === "active").map((plan) => [plan.id, text(plan.ends_on)]));
   return tables.swim_workouts!.filter((row) => {
     const date = text(row.scheduled_date);
-    return row.status === "scheduled" && active.has(row.plan_id) && date >= asOf && date <= active.get(row.plan_id)!;
+    if (!active.has(row.plan_id) || date < asOf || date > active.get(row.plan_id)!) return false;
+    return row.status === "scheduled" || (row.status === "started" && tables.sessions!.some(s =>
+      s.id === row.session_id && s.deleted_at == null && s.completed_at == null));
   }).map((row) => {
     const date = text(row.scheduled_date);
     // One row at a time, so the estimate is this booking's; a workout the reader cannot read has none.
@@ -374,9 +377,11 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
   const loadable = new Set(tables.movements!.filter((row) => row.is_compound === true &&
     !isRepMaxMovementSlug(text(row.slug)) && !isSystemLoadMovementSlug(text(row.slug))).map((row) => row.id));
   const raw = recordOf(profile, tables, capturedAt);
+  const fixedMinutes = commitmentsFromIntake(intake, { held: true });
   return {
     asOf,
     ...goalsOf(intake, tables, asOf),
+    ...(Object.keys(fixedMinutes).length && { fixedMinutes }),
     weeklyLimit: availability ? maxWeeklyMinutesFromIntake(intake) ?? null : null,
     external: externalProgramsFromIntake(intake).map(p => ({ sport: p.modality, days: p.days ?? [], minutes: p.minutesPerWeek ?? null })),
     limits: sessionLimitsFromIntake(intake, asOf),

@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, goalDates, goalDetails, limitText } from "./record";
+import { absenceText, goalDates, goalDetails, limitText, workoutInstructions } from "./record";
+import { walkthrough } from "./sample";
+import { prescribeLifts } from "./strength";
 
 const goal = { title: "Goal", sport: "run", date: null };
 
 describe("training record wording", () => {
+  it("DC-K4: copies ordered steps and prescribed doses, not the record, identifiers or prior sets", () => {
+    const session = walkthrough().accepted!.sessions[1]!;
+    const item = { ...session, id: "private-id", notes: "private-note", steps: ["Warm up", "Lift", "Rest", "Lift"],
+      lifts: prescribeLifts([{ exercise: "Front squat", kg: 90, loadable: true }], ["Front squat"], { week: 1, recovery: false }) };
+    const text = workoutInstructions("2027-02-09", item);
+    expect(text).toContain("9 Feb 2027");
+    expect(text).toContain("40 min");
+    expect(text).toContain("Front squat");
+    expect(text).toContain("67.5 kg");
+    expect(text).toContain("1. Warm up\n2. Lift\n3. Rest\n4. Lift");
+    expect(text).not.toMatch(/private|90 kg/);
+    const timed = workoutInstructions("2027-02-08", walkthrough().accepted!.sessions[0]!);
+    expect(timed).toMatch(/0:00–10:00.*\n10:00–34:00.*\n34:00–40:00/);
+  });
+
   it("shows conflicting priorities separately, with no inferred priority or duration", () => {
     expect(goalDetails(goal)).toEqual([]);
     const same = goalDetails({ ...goal, statedPriority: "B", eventRecord: { priority: "B" } });

@@ -23,7 +23,7 @@ export function conversation(state: Journal, question: string) {
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
     const m = state.messages[i];
-    return m?.role === "athlete" && (m.withdrawn || (keys[i] !== m.text && hidden.has(keys[i]!)));
+    return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
   };
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
@@ -116,6 +116,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
 
 const recentSessions = 14;
 const comparisonSessions = 2;
+const setTrendSessions = 4;
 const pastSeasonWeeks = 52;
 const reviewWeeks = 4;
 
@@ -185,26 +186,35 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   });
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
+  const reviews = state.archive.slice(-reviewWeeks).map(w => weekReview(w, athlete, state));
+  const reviewedSets = new Set(reviews.flatMap(w => w.sessions.map(s => s.sets)));
+  function includeSets(entries: TrainingEntry[]) {
+    for (const s of entries.slice(-comparisonSessions)) selected.add(s);
+    // Leave earlier matched sets alongside their prescription instead of moving them into raw history.
+    for (const s of entries.slice(-setTrendSessions, -comparisonSessions)) {
+      if (s.date >= since && !reviewedSets.has(s.sets)) selected.add(s);
+    }
+  }
   for (const sport of new Set(history.map(s => s.sport))) {
     const entries = history.filter(s => s.sport === sport);
     const active = entries.filter(s => s.date >= since);
     const latestSets = entries.findLast(s => s.sets?.length);
     if (latestSets) selected.add(latestSets);
     for (const s of active.slice(-comparisonSessions)) selected.add(s);
-    for (const s of active.filter(s => s.sets?.length).slice(-comparisonSessions)) selected.add(s);
+    includeSets(active.filter(s => s.sets?.length));
   }
   // A recent strength session may not include the lift under consideration.
   for (const { exercise } of loadableMaxes(athlete.maxes)) {
-    for (const s of liftSessions(history, exercise).slice(-comparisonSessions)) selected.add(s);
+    includeSets(liftSessions(history, exercise));
   }
   const last = history.filter(s => selected.has(s));
   const earlier = related(history.filter(s => !selected.has(s)), question,
     s => `${s.date} ${s.sport} ${s.sets?.map(set => set.exercise).join(" ") ?? ""} ${"feedback" in s ? s.feedback : ""}`, 4);
-  const previous = state.archive.at(-1);
+  const previous = reviews.at(-1);
   // The detailed history and the matched result point to the same recorded sets.
   const shownSets = new Set([...last, ...earlier].map(s => s.sets));
-  const trends = state.archive.slice(-reviewWeeks).map(w => {
-    const sessions = weekReview(w, athlete, state).sessions;
+  const trends = reviews.map(w => {
+    const { sessions } = w;
     const unreportedSessions = sessions.filter(s => s.status === "unknown").map(({ sport, day }) => ({ sport, day }));
     return {
       week: w.week,
@@ -234,7 +244,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   return {
     recent, last, earlier, trends, pastEndurance: enduranceHistory(history, since, state.week),
     ...(historicalFeedback.length && { historicalFeedback }),
-    previousWeek: previous ? weekReview(previous, athlete, state) : null,
+    previousWeek: previous ?? null,
     thisWeek: days.map(day => ({ day, date: sessionDate(state.week, day) })),
   };
 }

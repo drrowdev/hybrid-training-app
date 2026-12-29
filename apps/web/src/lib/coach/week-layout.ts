@@ -1,4 +1,4 @@
-import { authoredRange } from "@hta/domain";
+import { authoredRange, weeklySportMinutes } from "@hta/domain";
 import { movementReviewSchema, previewCatalog, type MovementReview } from "./movement-review";
 import { EXERCISE_AUTHORITY_RULE, PRACTICE_REVIEW } from "./coach-prompts";
 import { PLAN_FROM_EVIDENCE } from "./performance";
@@ -863,7 +863,7 @@ export function weeklyTime(sessions: readonly Pick<LayoutSession, "modality" | "
     const planned = sessions.filter((session) => session.modality === kind).reduce((n, session) => n + session.minutes, 0);
     const external = facts.externalPrograms?.find((program) => program.modality === kind && program.basis === "stated");
     const accounted = planned + (facts.doneMinutes?.[kind] ?? 0);
-    const used = Math.max(accounted, external?.minutesPerWeek ?? 0, facts.fixedMinutes?.[kind] ?? 0);
+    const used = weeklySportMinutes(accounted, external?.minutesPerWeek, facts.fixedMinutes?.[kind]);
     reserved[kind] = used - accounted;
     total += used;
   }

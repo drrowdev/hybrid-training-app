@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { addDaysISO, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
 import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
 
@@ -51,6 +52,7 @@ export const evidence = z.strictObject({
     title: text, date, sport: text, completion: z.enum(["unknown", "marked complete"]),
   })).optional(),
   weeklyLimit: duration.nullable(),
+  fixedMinutes: z.record(text, z.number().positive()).optional(),
   preferences: z.array(text),
   external: z.array(external),
   absences: z.array(z.object({ modality: text.optional(), from: date, until: date })),
@@ -312,20 +314,31 @@ function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evid
 
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
-  const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
-    const logged = observed.filter(s => s.sport === p.sport).reduce((sum, s) => sum + (s.minutes ?? 0), 0);
-    return { sport: p.sport, date: undefined, minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
-  })];
-  const minutes = draft.sessions.reduce((sum, s) => {
-    if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
-    return sum + (completed(state, s)?.minutes ?? s.minutes);
-  }, 0);
+  const held = [...booked(athlete, state.week), ...observed];
+  const external = outside(athlete, state);
+  const accounted = new Map<string, number>();
+  for (const s of held) accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (s.minutes ?? 0));
+  for (const s of draft.sessions) {
+    if (athlete.live && fixedWork(athlete, state, s, observed)) continue;
+    accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
+  }
+  let scheduled = 0;
+  const reserved: { sport: string; minutes: number; outside: boolean }[] = [];
+  const fixed = new Map(Object.entries(athlete.fixedMinutes ?? {}));
+  const kinds = new Set([...accounted.keys(), ...external.map(p => p.sport), ...fixed.keys()]);
+  for (const kind of kinds) {
+    const used = accounted.get(kind) ?? 0;
+    const program = external.find(p => p.sport === kind);
+    const minutes = weeklySportMinutes(used, program?.minutes, fixed.get(kind));
+    scheduled += minutes;
+    if (minutes > used) reserved.push({ sport: kind, minutes: minutes - used, outside: !!program });
+  }
   const logged = loggedMinutes(athlete, observed, state.results);
-  const scheduled = minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
-  const untimed = held.find(b => b.minutes === null);
+  const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
-    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
+    reserved,
     logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
@@ -427,18 +440,23 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
 }
 
 export class PlanningBlocked extends Error {
-  constructor(readonly untimed?: { sport: string; date: string | undefined }) {
-    super(untimed ? "Add the missing training time to check your weekly limit."
-      : "Review the limitations in your training record before planning.");
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined }) {
+    super(message);
   }
 }
 
-/** DC-D5: retain the preview's conservative limitation gate. Check the week being planned. */
+export function committedTime(athlete: Evidence, state: Journal) {
+  return total(athlete, state, { sessions: state.results.map(r => r.session) });
+}
+
+/** DC-D5, DC-K4: check the target week before requesting work that could never fit. */
 export function planningBlocker(athlete: Evidence, target: Journal) {
-  if (athlete.limitations.length) return new PlanningBlocked();
+  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.");
   if (athlete.weeklyLimit === null) return null;
-  const { untimed } = total(athlete, target, { sessions: [] });
-  return untimed ? new PlanningBlocked(untimed) : null;
+  const time = committedTime(athlete, target);
+  if (time.untimed) return new PlanningBlocked("Add the missing training time to check your weekly limit.", time.untimed);
+  // A logged overrun alone still allows a review to remove all remaining work.
+  return time.aboveLimit && time.minutes > time.logged ? new PlanningBlocked(overLimit(time, athlete)) : null;
 }
 
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
@@ -638,12 +656,32 @@ function withdraw(state: Journal, lines: string[], keys = reminderLines(state)) 
 
 /** The journal keeps the exchange for display. A withdrawn correction must not revive a superseded answer. */
 export function recalledAnswers(state: Journal, keys: string[]) {
-  const hidden = new Set(state.messages.flatMap((m, i) => m.role === "athlete" && m.withdrawn ? [keys[i]] : []));
+  const replies = new Map<string, number[]>();
+  state.messages.forEach((m, i) => {
+    const key = keys[i]!;
+    if (m.role !== "athlete" || key === m.text) return;
+    const indices = replies.get(key) ?? [];
+    indices.push(i);
+    replies.set(key, indices);
+  });
+  // Pair equal replies in order. A missing legacy exchange must not shift any other question.
+  const lines = state.answers.map(a => answerLine(a.week, a.text, a.answer));
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const exchanges = lines.map(line => {
+    const indices = replies.get(line) ?? [];
+    if (indices.length !== counts.get(line)) return indices;
+    counts.set(line, indices.length - 1);
+    return [indices.shift()!];
+  });
   const retired = new Map<string, number>();
-  state.answers.forEach((a, i) => { if (hidden.has(answerLine(a.week, a.text, a.answer))) retired.set(a.text, i); });
+  state.answers.forEach((a, i) => {
+    if (exchanges[i]!.some(index => state.messages[index]?.withdrawn)) retired.set(a.text, i);
+  });
+  const hidden = new Set<number>();
   const answers = state.answers.filter((a, i) => {
     if (i > (retired.get(a.text) ?? -1)) return true;
-    hidden.add(answerLine(a.week, a.text, a.answer));
+    for (const index of exchanges[i]!) hidden.add(index);
     return false;
   });
   return { answers, hidden };
@@ -671,5 +709,5 @@ export function rememberMessage(state: Journal, index: number, keep: boolean): J
   const next = closeDraft(state, "superseded");
   if (!keep) return { ...next, reminders, ...withdraw(state, [line], keys) };
   return { ...next, reminders: [...reminders, line],
-    messages: state.messages.map((m, i) => m.role === "athlete" && keys[i] === line ? { ...m, withdrawn: false } : m) };
+    messages: state.messages.map((m, i) => i === index ? { ...m, withdrawn: false } : m) };
 }

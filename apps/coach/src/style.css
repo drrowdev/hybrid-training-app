@@ -83,6 +83,8 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .steps li span { flex: none; color: var(--cp-accent); font-weight: 600; font-size: .875rem; }
 .steps label { margin: 0; font-weight: 400; width: 100%; cursor: pointer; }
 .workout .line:last-child { margin: 4px -12px -12px; }
+.workout-actions { flex-wrap: wrap; row-gap: 0; }
+.workout-actions label { order: 1; flex-basis: 100%; margin: 8px 12px 12px; }
 .row { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
 .row small { display: block; font-weight: 400; }
 .row button { text-align: left; padding: 8px 0; }
@@ -195,6 +197,7 @@ dialog::backdrop { background: var(--cp-panel); }
   .days { margin: 4px 0 16px; }
   .days button { padding: 4px 0 8px; }
   .workout { padding: 16px; }
+  .workout-actions :is(a, button, textarea) { scroll-margin-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .duration { font-size: 2.5rem; }
   .segments { margin-top: 16px; }
   .steps li { padding-block: 12px; }

@@ -7,6 +7,11 @@ export interface TrainingCommitment {
   state: "scheduled" | "started" | "completed" | "rest" | "paused";
 }
 
+/** A stated weekly commitment covers work in that sport, not time in addition to the same work. */
+export function weeklySportMinutes(accounted: number, external?: number | null, fixed?: number) {
+  return Math.max(accounted, external ?? 0, fixed ?? 0);
+}
+
 export function trainingWorkoutDates(scheduledDate: string, performedDate: string | null, completed: boolean) {
   return {
     date: performedDate ?? scheduledDate,

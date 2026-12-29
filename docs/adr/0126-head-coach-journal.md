@@ -25,7 +25,7 @@ whether consultations are configured; when they are off it still syncs
 records and preserves due reviews without claiming a model request.
 The shared brief includes the prior twelve weeks of dated session summaries
 and the latest fourteen workouts in detail, supplemented by the last two
-recent sessions and set records per sport where available. They are views
+recent sessions and last four set records per sport where available. They are views
 of the same work, not additional load. The most recent set record per sport
 remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
@@ -105,6 +105,24 @@ For any live next-week request, mark the current week as still in
 progress. Show its remaining bookings separately from completed work
 and the new week's reserved time.
 
+Starting a scheduled swim creates an unfinished session. Keep the
+booking on its scheduled day while the linked session is open and
+the plan is active. Do not count it as performed training. Drop the
+reservation when the workout is skipped or the session is completed
+or deleted. The session link stays out of the model brief.
+
+## Counting reserved time
+
+Use the same weekly calculation as the existing planner. For each
+sport count the greater of the work already accounted for (observed,
+booked and newly proposed), the athlete's outside-program minutes, and
+the sum of commitments the athlete marked fixed. Do not add a booked
+swim on top of a weekly swimming commitment. A regular preference
+without a fixed commitment does not reserve time. A missing duration
+stays unknown. Delegation releases the outside program's reservation,
+not a separate fixed commitment. Only the same sport can use its
+reserved minutes; no day or completed workout is inferred.
+
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load
@@ -173,6 +191,10 @@ Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier
 answers to that question stay out of recent chat as well as answer recall.
+If the athlete later gives the same answer to the same question in
+the same week, use the new exchange only. Match replies in journal
+order; when older entries cannot be paired, keep ambiguous withdrawn
+answers out. Saving a reply again restores only the selected message.
 
 Keep a draft reply through a refresh of the same open question, but
 never transfer it to a new one, even if the wording repeats. A draft
@@ -180,8 +202,11 @@ workout note belongs to the confirmed sources, not just the prescription.
 Changing the match starts a new note. Neither draft enters the journal
 before the athlete submits it.
 
-For each eligible main lift the brief also keeps the last two sessions
-that contain that exact exercise, across sports. A session already in
+For each eligible main lift the brief also keeps the last four sessions
+within those twelve weeks containing that exact exercise, across sports.
+Keep at least the last two when available even if older. The two latest
+results can be identical after very different training histories, even
+before the first approved week. A session already in
 the detailed history appears there only once. Before an unmatched lift,
 Today can show the sets from its most recent earlier training date.
 These are dated measurements, not substitutes for a missing load or
@@ -287,7 +312,11 @@ to Events for edits to the event record.
 Check the existing limitation and weekly time gates against the target
 week before claiming the journal. An automatic review that cannot plan
 syncs the new evidence and stays due. A direct planning request returns
-422 with a fixed reason, not a provider error or a copy of the record.
+422 with the reason, not a provider error or a copy of the record.
+If completed training and unavoidable commitments together already
+exceed the athlete's limit, show the total and limit before inference.
+A recorded overrun alone still permits removing remaining sessions.
+At the limit a reserved sport can still use its own time.
 Discussion does not prescribe work and remains available when enabled.
 The preview's blanket limitation gate is stricter than DC-D5; this
 changes when the check runs, not what training it allows.
@@ -320,3 +349,21 @@ but removing or changing the goal still calls for review. A journal
 without an approval basis still uses the date and time checks until
 the next acceptance. No backfill. A rollback after a new acceptance
 must retain the reader for the optional `approvedGoals` field.
+
+## Manual workout transfer
+
+Copy the dated instructions and prescribed loads of a current or
+upcoming approved workout from Today. Do not copy workout identifiers,
+saved maxes, prior sets or feedback. The signed-in view does not offer
+transfer while syncing or reviewing, for a pending proposal, a matched
+or skipped session, or when limitations need review. A denied clipboard
+write exposes the same selectable text as the scheduled swim control.
+This is a manual handoff, not an upload to a watch or calendar.
+
+## Returning after a gap
+
+When the approved week is past, Today shows the current local week’s
+logs, bookings and external training instead of presenting the last
+prescription as upcoming work. An empty day is not prescribed rest.
+The previous plan stays in Training for review and matching. A change
+of local date resets the day selection without rewriting the journal.

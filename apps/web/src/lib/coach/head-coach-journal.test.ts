@@ -113,6 +113,18 @@ describe("prospective evaluation", () => {
     expect((await store.read())?.version).toBe(before?.version);
   });
 
+  it("DC-K4: preserves the claim when a booking plus outside work alone exceeds the stated limit", async () => {
+    const { store, model, request } = afterTrial();
+    const before = await store.read();
+    const athlete = { ...off.athlete, weeklyLimit: 90, external: [{ sport: "bike", days: [], minutes: 60 }],
+      bookings: [{ date: "2027-02-16", sport: "swim", title: "Booked", minutes: 35 }] };
+    await expect((await request(liveRecord(athlete, "fixture"))).run()).rejects.toThrow(PlanningBlocked);
+    expect(await store.read()).toEqual(before);
+    expect(model).not.toHaveBeenCalled();
+    await (await request(liveRecord({ ...athlete, weeklyLimit: 95 }, "fixture"))).run();
+    expect(model).toHaveBeenCalledOnce();
+  });
+
   it("DC-D5: a blocked upcoming week costs nothing; provider failure consumes the authorization", async () => {
     const { store, model, request } = afterTrial();
     const before = await store.read();

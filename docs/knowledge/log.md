@@ -8019,3 +8019,44 @@ after the first trial has been superseded. The journal keeps its
 decisions and the forecast cannot be accepted from the app.
 The single pre-inference claim needs no cleanup write. Distinguish
 the unfinished week and its upcoming bookings from completed training.
+
+## [2026-12-29] fix | Count booked work once against same-sport commitments
+
+ADR 0126, DC-K4. Share the weekly sport calculation across planners.
+Reserve stated fixed time, not all preferences, and distinguish time
+that a particular sport can use from unallocated weekly minutes.
+
+## [2026-12-29] feat | Copy an approved Head Coach workout
+
+ADR 0126. The signed-in Today view shares the scheduled swim clipboard
+control and manual fallback. Transfer the workout, not the training record.
+
+## [2026-12-29] fix | Show the sets leading up to a plateau
+
+ADR 0126. Before the first approval, a busy fortnight could leave only
+two identical results in the brief despite opposite earlier changes in
+lift loads or station times. Keep four recent set exposures per sport
+and per eligible main lift. Do not infer progress from a change alone.
+
+## [2026-12-29] fix | Keep a swim booked while it is in progress
+
+ADR 0126, DC-K4. Starting a swim used to free its day and minutes for
+another workout before a result existed. Keep the reservation while
+the session is open, separately from completed training.
+
+## [2026-12-29] fix | Check the minimum weekly time before asking for a plan
+
+ADR 0126, DC-K4. When even an empty proposal cannot fit a stated
+limit, preserve the review and any one-shot authorization. A week
+over the limit solely from completed work can still be adjusted.
+
+## [2026-12-29] fix | Return to the current week after a training gap
+
+ADR 0126. Today uses the athlete's current week after the approved
+week ends. The previous plan remains available under Training. Opening
+Today does not manufacture a new week or mark absent workouts missed.
+
+## [2026-12-29] fix | Distinguish a fresh answer from a forgotten one
+
+ADR 0126, DC-K4. Repeating an answer in the same week now supplies
+fresh context without restoring the advice attached to the old reply.
