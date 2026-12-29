@@ -8156,3 +8156,9 @@ is uncertain.
 ADR 0126. An earlier tab rejects an extra field inside the watch
 intervals. Keep recovery duration in the server review and change
 detection without changing the browser's interval format.
+
+## [2026-12-29] feat | Show weekly time and prior sets before approval
+
+ADR 0126, ADR 0123, DC-K4. A Coach draft compares its planned total
+with the last ended week's logged minutes and shows earlier sets for
+proposed main lifts. Display only.
