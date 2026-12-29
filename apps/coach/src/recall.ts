@@ -198,6 +198,8 @@ export function performance(athlete: Evidence, state: Journal, question: string)
   for (const sport of new Set(history.map(s => s.sport))) {
     const entries = history.filter(s => s.sport === sport);
     const active = entries.filter(s => s.date >= since);
+    for (const s of entries.filter(s => s.reportedResult?.competition).slice(-comparisonSessions)) selected.add(s);
+    for (const s of active) if (s.reportedResult) selected.add(s);
     const latestSets = entries.findLast(s => s.sets?.length);
     if (latestSets) selected.add(latestSets);
     for (const s of active.slice(-comparisonSessions)) selected.add(s);

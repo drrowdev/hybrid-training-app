@@ -31,7 +31,7 @@ import { catalogFor } from "./movement-review";
 import { catalogLines } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, REPLY_MAX_CHARS, sayingOf, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
-import { possibleRecordedResult, recordings, resolveActivity } from "./activity-result";
+import { matchesRecording, possibleRecordedResult, recordings, resolveActivity } from "./activity-result";
 import { activeInjuriesOf, avoidFromInjuries, injuryName, injuryReach, injuryRef, isInjuryTell, type ActiveInjury } from "./injuries";
 import { statedPoolOf } from "./swim-facts";
 import { swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
@@ -216,10 +216,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     const shown = tell.kind === "change-event" ? labelled(tell, eventsFromIntake(told)) : tell;
     try {
       if (tell.kind === "activity-result") {
-        const matched = recordings(raw, watchRulesFromIntake(intake), tell.date).filter((row) => row.activityId === tell.activityId);
-        const current = matched[0];
-        if (matched.length !== 1 || !current || current.startedAt !== tell.startedAt || current.originalSport !== tell.originalSport ||
-          current.date !== tell.date || current.time !== tell.time || current.recordedSeconds !== tell.recordedSeconds) {
+        if (!matchesRecording(tell, recordings(raw, watchRulesFromIntake(intake), tell.date))) {
           throw new TellError("The Garmin activity changed. Please select it again.");
         }
       }

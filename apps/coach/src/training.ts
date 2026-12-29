@@ -18,6 +18,10 @@ export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   mayBeSetSpan: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
+  reportedResult: z.strictObject({
+    competition: z.boolean(), finishSeconds: z.number().nonnegative().optional(),
+    splits: z.array(z.strictObject({ label: text, seconds: z.number().nonnegative() })),
+  }).optional(),
   watch: z.strictObject({
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),
@@ -49,7 +53,7 @@ export const evidence = z.strictObject({
     }).optional(),
   })),
   recentEvents: z.array(z.object({
-    title: text, date, sport: text, completion: z.enum(["unknown", "marked complete"]),
+    title: text, date, sport: text, completion: z.enum(["unknown", "marked complete", "reported finish"]),
   })).optional(),
   weeklyLimit: duration.nullable(),
   fixedMinutes: z.record(text, z.number().positive()).optional(),

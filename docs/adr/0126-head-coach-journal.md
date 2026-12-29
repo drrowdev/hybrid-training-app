@@ -298,6 +298,16 @@ results. Match by date, name and compatible sport. When the sources
 conflict, the Coach can ask rather than treating a default as a decision.
 No event notes, result details or arbitrary lift names are selected.
 
+An athlete-confirmed activity result in the intake is distinct from
+the saved event's free-form result. Recheck the associated recording
+before using its corrected sport or result. Attach the competition
+flag, stated finish and ordered split times to that workout, without
+its source identifier, free-form details or an extra dose of training.
+Only a reported competition finish matching the event's local day,
+sport and name resolves an otherwise unknown finish. Keep recent
+reports and the two latest competitions per sport available in the
+detailed history, outside weekly totals when older.
+
 Interactive first planning can ask a question instead of inventing a
 priority or forcing a week. The question retains the selected days for
 that week only. The one-shot trial still requires a proposal, since

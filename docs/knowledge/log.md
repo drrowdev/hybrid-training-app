@@ -8060,3 +8060,9 @@ Today does not manufacture a new week or mark absent workouts missed.
 
 ADR 0126, DC-K4. Repeating an answer in the same week now supplies
 fresh context without restoring the advice attached to the old reply.
+
+## [2026-12-29] fix | Keep reported race splits with the recorded workout
+
+ADR 0126, DC-K4. Previously two identical recordings were indistinguishable
+even when one had a confirmed race finish and splits. Recheck the source
+before applying the report. Its times do not add a second workout.

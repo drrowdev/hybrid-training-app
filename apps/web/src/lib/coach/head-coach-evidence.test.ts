@@ -422,6 +422,50 @@ describe("head coach live record", () => {
     expect(goals.flatMap(g => g.date ?? [])).toEqual(["2027-02-01"]);
   });
 
+  it("DC-K4: distinguishes a reported race and ordered splits from the same ordinary recording", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    const date = "2027-01-09";
+    const result = { kind: "activity-result", date, time: "00:30", startedAt: "2027-01-08T22:30:00.000Z",
+      activityId: "8", recordedAs: "run", modality: "run", originalSport: "running", recordedSeconds: 1800,
+      competition: true, title: "Club run", reportedOn: "2027-01-10", finish: "29:40",
+      details: [{ label: "Contact", value: "PRIVATE" }],
+      splits: [{ label: "First", time: "13:10" }, { label: "Second", time: "16:30" }] };
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" })] };
+    const brief = async (report: Row) => {
+      intake.activityResults = [report];
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete));
+    };
+    const training = await brief({ ...result, competition: false, finish: undefined, splits: [] });
+    const race = await brief(result);
+    expect(race.last).not.toEqual(training.last);
+    expect(race.recent.map(w => w.minutes)).toEqual(training.recent.map(w => w.minutes));
+    expect(training.recentEvents?.[0]?.completion).toBe("unknown");
+    expect(race.recentEvents?.[0]?.completion).toBe("reported finish");
+    expect(race.last.at(-1)).toMatchObject({ minutes: 30, reportedResult: {
+      competition: true, finishSeconds: 1780, splits: [{ label: "First", seconds: 790 }, { label: "Second", seconds: 990 }],
+    } });
+    expect(readEvidence(capture(rows)).history.at(-1)).toMatchObject({ reportedResult: { finishSeconds: 1780 } });
+    expect(JSON.stringify(race)).not.toMatch(/PRIVATE|activityId|startedAt|originalSport/);
+    const corrected = await brief({ ...result, splits: result.splits.toReversed() });
+    expect(corrected.last).not.toEqual(race.last);
+    for (const change of [{ activityId: "9" }, { reportedOn: "2027-01-11" }, { startedAt: "2027-01-08T23:30:00Z" },
+      { recordedSeconds: 1750 }, { originalSport: "indoor_cardio" }]) {
+      const other = await brief({ ...result, modality: "hyrox", ...change });
+      expect(other.last.at(-1)?.sport).toBe("run");
+      expect(other.last.at(-1)).not.toHaveProperty("reportedResult");
+      expect(other.recentEvents?.[0]?.completion).toBe("unknown");
+    }
+    expect((await brief({ ...result, finish: undefined })).recentEvents?.[0]?.completion).toBe("unknown");
+    expect((await brief({ ...result, title: "Another race" })).recentEvents?.[0]?.completion).toBe("unknown");
+    const mixed = await brief({ ...result, modality: "hyrox" });
+    expect(mixed.last.at(-1)).toMatchObject({ sport: "hyrox", reportedResult: { finishSeconds: 1780 } });
+    expect(mixed.recentEvents?.[0]?.completion).toBe("unknown");
+    rows.sessions!.push(owned({ id: watchSessionIdOf(8), deleted_at: "2027-01-10T10:00:00Z" }));
+    expect((await brief(result)).recentEvents?.[0]?.completion).toBe("unknown");
+  });
+
   it("keeps recent race evidence apart from a deadline and never infers a finish from the calendar", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;
