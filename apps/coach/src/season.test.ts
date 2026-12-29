@@ -334,6 +334,53 @@ describe("evidence-backed revisions", () => {
     await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
   });
 
+  it("DC-K4: a block review can cite repeated reported misses, but not silence or a withdrawn skip", async () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-21", history: [] };
+    const state = walkthrough();
+    const ride = { ...state.accepted!.sessions[3]!, id: crypto.randomUUID() };
+    const run = { ...state.accepted!.sessions[0]!, id: crypto.randomUUID() };
+    state.archive = [{ week: state.week, plan: { ...state.accepted!, sessions: [ride] }, results: [] }];
+    state.week = "2027-02-15";
+    state.accepted = { ...state.accepted!, sessions: [run] };
+    const first = reportSkip(athlete, state, ride.id, "Travel");
+    const both = reload(reportSkip(athlete, first, run.id, "Travel again"));
+    const brief = context(athlete, planningState(both, "next", undefined, athlete));
+    expect(brief.trends.map(w => w.outcomes[0]?.status)).toEqual(["skipped", "skipped"]);
+    expect(brief.recent.every(w => w.minutes === null)).toBe(true);
+    expect(brief.previousWeek?.recordedMinutes).toBe(0);
+    const review = (current: Journal) => consult({ athlete, state: current, action: "next", question: "Review" },
+      async () => {
+        const output = nextReply(20);
+        return { ...output, proposal: { ...output.proposal, revision: {
+          scope: "block", weeks: ["2027-02-08", "2027-02-15"], reason: "Two travel disruptions", blockThrough: "2027-03-01",
+        } } };
+      });
+    await expect(review(first)).rejects.toThrow();
+    const answer = await review(both);
+    const proposed = respond(athlete, both, "Review", answer, "next");
+    expect(proposed.pending?.revision?.weeks).toEqual(["2027-02-08", "2027-02-15"]);
+    expect(proposed.accepted).toEqual(both.accepted);
+    const corrected = reportSkip(athlete, proposed, ride.id, null);
+    expect(corrected.pending).toBeNull();
+    await expect(review(corrected)).rejects.toThrow();
+  });
+
+  it("DC-K4: a current-week skip supports a season change only from the workout's local day", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09", history: [] };
+    const state = walkthrough();
+    const lift = { ...state.accepted!.sessions[1]!, id: crypto.randomUUID() };
+    state.accepted = { ...state.accepted!, sessions: [lift] };
+    const missed = reportSkip(athlete, state, lift.id, "");
+    const propose = (asOf: string) => respond({ ...athlete, asOf }, missed, "Reconsider strength", {
+      message: "Change the order of the blocks.", proposal: { ...state.accepted!, sessions: [],
+        revision: { scope: "season", weeks: [state.week], reason: "Missed strength", blockThrough: "2027-03-01" } },
+    }, "adjust");
+    expect(() => propose(state.week)).toThrow();
+    const draft = propose(athlete.asOf);
+    expect(draft.pending?.revision?.scope).toBe("season");
+    expect(total(athlete, draft, draft.pending!).minutes).toBe(0);
+  });
+
   it("DC-K4: remembers the approved block across ordinary weeks without re-proposing or extending it", async () => {
     const approved = { ...basis, scope: "block", blockThrough: "2027-03-14" };
     const open = await propose(approved);

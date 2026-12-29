@@ -242,6 +242,11 @@ use the individual observations.
 
 ## Missed workouts
 
+A block or season change can cite a week with a reported skip even
+when nothing was logged. A skip is evidence of a missed prescription,
+not training. An unreported workout or a withdrawn skip cannot support
+the change. Use the date of the approved workout, not the reporting date.
+
 An athlete can mark an approved workout as skipped on or after its
 local day, including in a past week. The optional journal entry holds
 the workout reference and an optional reason. It is not a result, a

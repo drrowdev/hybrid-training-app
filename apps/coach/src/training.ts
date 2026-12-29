@@ -506,12 +506,15 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   if (missingGoalDate(athlete, state.week, candidate.phases)) throw Error("The proposal is missing a goal date.");
   if (candidate.revision) {
     const revision = candidate.revision;
-    const recorded = new Set([...state.archive.filter(w => w.results.length).map(w => w.week),
-      ...(state.results.length ? [state.week] : [])]);
+    const recorded = new Set<string>();
+    for (const { week, plan, results } of [...state.archive, { week: state.week, plan: state.accepted, results: state.results }]) {
+      if (results.length || plan?.sessions.some(s => skipped(state, s) && sessionDate(week, s.day) <= athlete.asOf))
+        recorded.add(week);
+    }
     for (const s of athlete.history) {
       if (s.date <= athlete.asOf) recorded.add(weekOf(s.date));
     }
-    if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training.");
+    if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training or a reported skip.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
   }
   const observed = observations(athlete, state.week);

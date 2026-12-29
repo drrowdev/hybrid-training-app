@@ -8108,3 +8108,10 @@ and show the available schedule when editing preferences.
 ADR 0126. A lost response could leave the same request ready to send
 again beside its saved answer. Check the new journal exchange before
 clearing the draft, including after an in-progress review finishes.
+
+## [2026-12-29] fix | Allow a review to cite reported misses
+
+ADR 0126, DC-K4. The signed-in Coach could see explicitly skipped
+workouts but could not cite those weeks in a block or season change
+unless something else was logged. Use the approved workout's week
+without treating a miss as training or silence as a miss.
