@@ -15,18 +15,38 @@ import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { deleteBlock, previewTrainingRestore, resumeBlock, type PlannedMovePreview } from "@/lib/planner/actions";
+import type { BlockWithCompletionStats } from "@/lib/planner/queries";
 import { ProgramDialog } from "@/components/program/ProgramDialog";
+import { ProgramHistorySummary } from "@/components/program/ProgramHistory";
 import { dispatchUndoBanner } from "@/components/trash/UndoBanner";
 import { useConfirmBlockDeletion } from "@/components/program/BlockHistoryList";
+
+type HistoryBlock = Pick<BlockWithCompletionStats, "id" | "archetypeName" | "startedOn" | "endedOn" | "status" | "canResume">;
+
+export function BlockHistorySummary({ block }: { block: HistoryBlock }) {
+  // Apply confirmation only to the initiating snapshot. A fresh server row wins.
+  const [resumed, setResumed] = useState<HistoryBlock>();
+  const status = resumed === block ? "active" : block.status;
+  // Key the menu by status so the old transition cannot keep the new actions disabled.
+  return <ProgramHistorySummary name={block.archetypeName} startedOn={block.startedOn}
+    endedOn={status === "active" ? null : block.endedOn}
+    status={<span data-testid="block-status-badge" data-status={status}>
+      {status === "active" ? "Active" : status === "completed" ? "Completed" : "Ended"}
+    </span>}
+    actions={<DeleteBlockMenu key={status} blockId={block.id} archetypeName={block.archetypeName}
+      canResume={status === "archived" && block.canResume} onResumed={() => setResumed(block)} />} />;
+}
 
 export function DeleteBlockMenu({
   blockId,
   archetypeName,
   canResume = false,
+  onResumed,
 }: {
   blockId: string;
   archetypeName: string;
   canResume?: boolean;
+  onResumed?: () => void;
 }): React.ReactElement {
   const router = useRouter();
   const confirmDeletion = useConfirmBlockDeletion();
@@ -84,10 +104,13 @@ export function DeleteBlockMenu({
       const result = await resumeBlock(blockId, {
         revision: review.revision, requestId: review.requestId, acceptOverlap,
       });
-      if (result.error !== undefined) { setError(result.error); return; }
-      setPreview(null);
-      setOpen(false);
-      router.refresh();
+      if (!result.ok) { setError(result.error); return; }
+      // resumeBlock revalidates History, but its route transition can still be suspended.
+      flushSync(() => {
+        setPreview(null);
+        setOpen(false);
+        onResumed?.();
+      });
     });
   };
 

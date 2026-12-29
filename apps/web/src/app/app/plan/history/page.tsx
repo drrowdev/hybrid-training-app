@@ -17,8 +17,8 @@ import {
   getAllBlocksWithCompletionStats,
   type BlockWithCompletionStats,
 } from "@/lib/planner/queries";
-import { DeleteBlockMenu } from "@/components/trash/DeleteBlockMenu";
-import { ProgramHistory, ProgramHistorySummary } from "@/components/program/ProgramHistory";
+import { BlockHistorySummary } from "@/components/trash/DeleteBlockMenu";
+import { ProgramHistory } from "@/components/program/ProgramHistory";
 import { BlockHistoryList } from "@/components/program/BlockHistoryList";
 import styles from "@/components/program/ProgramBuilder.module.css";
 import { groupBlocksByMonth } from "@/lib/plan/history-grouping";
@@ -193,11 +193,8 @@ function BlockHistoryRow({
         data-archetype={block.archetype}
       >
         <summary className={styles.historyRow}>
-          <ProgramHistorySummary name={block.archetypeName} startedOn={block.startedOn} endedOn={block.endedOn}
-            status={<span data-testid="block-status-badge" data-status={block.status}>
-              {block.status === "active" ? "Active" : block.status === "completed" ? "Completed" : "Ended"}
-            </span>}
-            actions={<DeleteBlockMenu blockId={block.id} archetypeName={block.archetypeName} canResume={block.canResume} />} />
+          <BlockHistorySummary block={{ id: block.id, archetypeName: block.archetypeName,
+            startedOn: block.startedOn, endedOn: block.endedOn, status: block.status, canResume: block.canResume }} />
         </summary>
         <div style={{ display: "grid", gap: 4, padding: "4px 20px 12px" }}>
             {customized ? (

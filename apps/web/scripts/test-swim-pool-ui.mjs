@@ -51,7 +51,7 @@ try {
         import { ThisWeekRail } from "./src/components/plan/ThisWeekRail";
         import { ScheduleRestoreButton } from "./src/components/program/ScheduleRestoreButton";
         import { TrashItemRow } from "./src/components/trash/TrashItemRow";
-        import { DeleteBlockMenu } from "./src/components/trash/DeleteBlockMenu";
+        import { BlockHistorySummary, DeleteBlockMenu } from "./src/components/trash/DeleteBlockMenu";
         import { PlanProgramActions } from "./src/components/plan/PlanProgramActions";
         import { PlanRedesign } from "./src/components/plan/PlanRedesign";
         import { ProgramSwitcher } from "./src/components/program/ProgramSwitcher";
@@ -822,16 +822,20 @@ try {
         window.commitRestore = async review => {
           window.restoreSaves.push(review);
           if (window.restoreMode === "error") throw new Error("Could not restore.");
+          if (window.restoreMode === "pending") await new Promise(resolve => { window.finishResume = resolve; });
         };
         window.restoreBlock = async (_id, review) => {
           try { await window.commitRestore(review); return { ok: true }; }
           catch (error) { return { ok: false, error: error.message }; }
         };
+        window.showResumeHistory = endedOn => root.render(<main className={styles.page} key={key}>
+          <BlockHistorySummary block={{ id: "00000000-0000-4000-8000-000000000012", archetypeName: "Strength",
+            startedOn: "2026-09-14", endedOn, status: "archived", canResume: true }} />
+        </main>);
         window.showRestore = (kind, overlap = true) => {
           window.restorePreviews = []; window.restoreSaves = []; window.restoreOverlap = overlap; window.restoreMode = "error";
-          root.render(<main className={styles.page} key={++key}>{kind === "resume"
-            ? <DeleteBlockMenu blockId="00000000-0000-4000-8000-000000000012" archetypeName="Strength" canResume />
-            : kind === "block"
+          if (kind === "resume") { ++key; window.showResumeHistory("2026-09-21"); return; }
+          root.render(<main className={styles.page} key={++key}>{kind === "block"
             ? <ul style={{ margin: 0, padding: 0 }}><TrashItemRow kind="block" id="00000000-0000-4000-8000-000000000012"
                 title="Strength and running" subtitle="Started 2026-09-14" confirmToken="Strength and running" deletedAt="2026-09-14" /></ul>
             : <ScheduleRestoreButton kind="workout" id="00000000-0000-4000-8000-000000000013" label="Un-skip"
@@ -2175,7 +2179,9 @@ try {
     assert.deepEqual(await page.evaluate(() => window.historyDeletionCalls), ["hybrid"]);
     await page.evaluate(() => window.resolveHistoryDeletion());
     await expect(historyRow).toHaveCount(0);
+    const beforeResume = await page.evaluate(() => window.refreshCount ?? 0);
     await page.evaluate(() => window.showRestore("resume"));
+    const resumeStatus = page.getByTestId("block-status-badge");
     await page.getByTestId("block-actions-trigger").click();
     await page.getByRole("menuitem", { name: "Resume program", exact: true }).click();
     const resumeDialog = page.getByRole("dialog", { name: "Resume program", exact: true });
@@ -2185,15 +2191,31 @@ try {
     await resumeDialog.getByRole("checkbox").check();
     await resumeDialog.getByRole("button", { name: "Resume program", exact: true }).click();
     await expect(resumeDialog.getByRole("alert")).toBeVisible();
+    await expect(resumeStatus).toHaveAttribute("data-status", "archived");
     await resumeDialog.getByRole("button", { name: "Review again", exact: true }).click();
     await page.getByRole("menuitem", { name: "Resume program", exact: true }).click();
     await expect(resumeDialog.getByRole("checkbox")).not.toBeChecked();
     await resumeDialog.getByRole("checkbox").check();
-    await page.evaluate(() => { window.restoreMode = "success"; });
+    await page.evaluate(() => { window.restoreMode = "pending"; });
     await resumeDialog.getByRole("button", { name: "Resume program", exact: true }).click();
+    await expect(resumeDialog.getByRole("button", { name: "Resume program", exact: true })).toBeDisabled();
+    await expect(resumeStatus).toHaveAttribute("data-status", "archived");
+    await expect(page.getByText("14 Sept · 21 Sept", { exact: true })).toBeVisible();
+    await page.evaluate(() => window.finishResume());
     await expect(resumeDialog).toHaveCount(0);
+    await expect(resumeStatus).toHaveAttribute("data-status", "active");
+    await expect(page.getByText("14 Sept", { exact: true })).toBeVisible();
+    await page.getByTestId("block-actions-trigger").click();
+    await expect(page.getByRole("menuitem", { name: "Resume program", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("delete-block-menu-item")).toBeEnabled();
+    await page.evaluate(() => window.showResumeHistory("2026-09-24"));
+    await expect(resumeStatus).toHaveAttribute("data-status", "archived");
+    await expect(page.getByText("14 Sept · 24 Sept", { exact: true })).toBeVisible();
+    await page.getByTestId("block-actions-trigger").click();
+    await expect(page.getByTestId("resume-block-menu-item")).toBeEnabled();
     assert.equal(await page.evaluate(() => window.restoreSaves.length), 2);
     assert.deepEqual(await page.evaluate(() => window.restorePreviews.map(input => input.kind)), ["resume", "resume"]);
+    assert.equal(await page.evaluate(() => window.refreshCount ?? 0), beforeResume);
     await page.evaluate(() => window.showProgramEnd());
     await page.getByTestId("program-actions-more").click();
     await expect(page.getByRole("menuitem", { name: "Add recovery week", exact: true })).toHaveCount(0);
