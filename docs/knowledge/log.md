@@ -8133,3 +8133,9 @@ whether a reply arrived. Do not resend or show the old record offline.
 ADR 0126, DC-K4. A conflicting booking or tighter weekly limit can
 require a review before another workout arrives. Check the approved
 week and season without starting a consultation or changing the plan.
+
+## [2026-12-29] fix | Distinguish recovery between running and cycling intervals
+
+ADR 0126. Equal work and overall duration can hide different rest
+periods. Keep a measured recovery total separate from the work splits.
+Neither changes weekly minutes nor establishes effort.

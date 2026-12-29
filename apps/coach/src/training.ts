@@ -25,6 +25,7 @@ const history = z.object({
   watch: z.strictObject({
     intervals: z.strictObject({
       repeats: duration, workSeconds: z.number().positive().optional(), workMetres: z.number().positive().optional(),
+      recoverySeconds: z.number().positive().optional(),
     }).optional(),
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
     poolLengthM: z.number().positive().optional(), openWater: z.literal(true).optional(),

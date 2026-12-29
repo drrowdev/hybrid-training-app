@@ -314,6 +314,11 @@ unit. A split pattern does not establish effort. A missing pattern
 does not establish an easy workout, and a programmed repeat is not
 evidence it was performed.
 
+Keep one measured recovery or rest duration separate from timed work
+when both fit the recording. Do not add potentially overlapping recovery
+summaries, estimate rest from the remainder or count it as more training.
+Reject a work distance above a known recording total, as for duration.
+
 Completed Quick HYROX circuits and runs with stations have a single
 cardio log. The Head Coach reads the format tag and the corresponding
 timed block together to recognise mixed work, never the workout title

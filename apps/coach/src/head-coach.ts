@@ -16,7 +16,7 @@ Use the dated training record and athlete feedback, not assumptions about fitnes
 Don't mistake plans, previous advice, missing data or skipped work for training. State uncertainty.
 Check events around the start of the week. An event date does not prove participation. Even a marked completion does not establish effort, results or recovery. Never add events to recorded training totals.
 reportedResult is the athlete's account of that recording. Its finish and ordered splits are not additional work, a measure of effort or proof of recovery.
-watch.intervals sums the recorded work splits, excluding recoveries. It shows structure, not effort. Missing splits do not imply easy work.
+watch.intervals gives recorded work totals and, separately, total recovery time when known. Compare both. These are parts of one session, not extra work or proof of effort. Missing splits do not imply easy work.
 Recent weekly minutes count known durations only. Summaries, detailed workouts and reviews overlap; never add them together. pastEndurance shows older long sessions, not current capacity.
 An inProgress week covers only training so far. Do not infer a decline from its partial total. bookingsBeforeWeek are planned, not completed or part of the new week's budget.
 When mayBeSetSpan is true, minutes may cover only the time between logged sets. Treat them and totals using them as estimates, not evidence of a shortened workout.

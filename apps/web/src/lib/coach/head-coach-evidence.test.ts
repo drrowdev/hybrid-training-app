@@ -681,8 +681,22 @@ describe("head coach live record", () => {
     const plain = await observed([]);
     const intervals = await observed([work, recovery]);
     expect(intervals).not.toEqual(plain);
+    const shorter = await observed([work, { ...recovery, duration: 240 }]);
+    expect(shorter).not.toEqual(intervals);
+    expect(shorter).toMatchObject({ minutes: 45, metres: 8000, watch: {
+      intervals: { repeats: 6, workSeconds: 1080, workMetres: 4800, recoverySeconds: 240 },
+    } });
+    expect(shorter?.effort).toBe(sport === "running" ? 6 : undefined);
+    expect(intervals?.effort).toBe(shorter?.effort);
+    const ambiguous = await observed([work, recovery, { ...recovery, splitType: "INTERVAL_REST" }]);
+    expect(ambiguous?.watch?.intervals).toEqual({ repeats: 6, workSeconds: 1080, workMetres: 4800 });
+    for (const duration of [undefined, 0, -1, 1800]) {
+      const partial = await observed([work, { ...recovery, duration }]);
+      expect(partial?.watch?.intervals).toEqual({ repeats: 6, workSeconds: 1080, workMetres: 4800 });
+    }
+    expect(await observed([{ ...work, distance: 9000 }, recovery])).toEqual(plain);
     expect(intervals).toMatchObject({ minutes: 45, metres: 8000, watch: {
-      intervals: { repeats: 6, workSeconds: 1080, workMetres: 4800 },
+      intervals: { repeats: 6, workSeconds: 1080, workMetres: 4800, recoverySeconds: 720 },
     } });
     expect(JSON.stringify(intervals)).not.toMatch(/averageHR|maxHR|hard|laps/);
     expect(await observed([work])).toEqual(plain);
