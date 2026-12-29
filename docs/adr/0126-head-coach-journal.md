@@ -392,3 +392,9 @@ logs, bookings and external training instead of presenting the last
 prescription as upcoming work. An empty day is not prescribed rest.
 The previous plan stays in Training for review and matching. A change
 of local date resets the day selection without rewriting the journal.
+
+Approving next week early keeps the current local week's workouts on
+Today until Monday. Read that week's approval, including its original
+workout identities, for matches, skips and manual transfer. Recheck
+dated constraints without applying next week's availability. The next
+approval is accessible by date; switching weeks is a local view change.

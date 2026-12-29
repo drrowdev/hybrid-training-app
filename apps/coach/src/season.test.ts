@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -590,6 +590,26 @@ describe("season continuity", () => {
     expect(resumed.archive.map(w => w.week)).toEqual([base.week]);
     expect(resumed.accepted?.sessions.map(s => s.day)).toEqual(["Thu"]);
     expect(() => decide(draft, true, { ...athlete, asOf: "2027-03-08" })).toThrow();
+  });
+
+  it("DC-K4: approving early keeps today's prescription and skip separate until the local week rolls over", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-13" };
+    const state = walkthrough();
+    const ride = { ...state.accepted!.sessions[3]!, id: crypto.randomUUID() };
+    state.regularDays = ["Mon", "Wed"];
+    state.accepted = { ...state.accepted!, sessions: [ride] };
+    const nextRide = { ...ride, id: crypto.randomUUID(), day: "Mon" as const };
+    const future = { ...state.accepted, sessions: [nextRide] };
+    const early = reload(decide({ ...state, pending: future,
+      draft: { week: "2027-02-15", reason: "Next week", available: ["Mon"] } }, true, athlete));
+    expect(thisWeeksApproval(early, athlete)?.plan.sessions).toEqual([ride]);
+    expect(thisWeeksApproval(early, athlete)?.warning).toBeNull();
+    expect(thisWeeksApproval(early, { ...athlete, absences: [{ from: athlete.asOf, until: athlete.asOf }] })?.warning).toBeTruthy();
+    const skipped = reportSkip(athlete, early, ride.id, "Away");
+    expect(skipped.skips).toEqual([{ sessionId: ride.id, reason: "Away" }]);
+    expect(skipped.accepted?.sessions).toEqual([nextRide]);
+    expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-15" })).toBeUndefined();
+    expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-07" })).toBeUndefined();
   });
 
   it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {

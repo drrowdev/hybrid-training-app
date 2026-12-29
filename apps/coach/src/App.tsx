@@ -2,7 +2,7 @@ import { Activity, useEffect, useRef, useState, type ComponentType } from "react
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
-  reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
+  reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, thisWeeksApproval, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions } from "./record";
@@ -261,8 +261,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const upcoming = isNextDraft(state, athlete);
   const preview = upcoming ? planningState(state, "adjust", undefined, athlete) : state;
   const resuming = !!current && !!live && nextWeek(state) <= athlete.asOf;
-  const todayWeek = resuming ? nextWeek(state, athlete) : state.week;
-  const todayPlan = resuming ? null : current;
+  const thisWeek = thisWeeksApproval(state, athlete);
+  const earlier = thisWeek && !(selection?.week === state.week && selection.asOf === athlete.asOf);
+  const todayWeek = earlier ? thisWeek.week : resuming ? nextWeek(state, athlete) : state.week;
+  const todayPlan = earlier ? thisWeek.plan : resuming ? null : current;
   const day = selection?.week === todayWeek && selection.asOf === athlete.asOf ? selection.day
     : days.find(d => sessionDate(todayWeek, d) === live?.athlete.asOf) ?? "Mon";
   const setDay = (day: Session["day"]) => selectDay({ week: todayWeek, asOf: athlete.asOf, day });
@@ -289,8 +291,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
   const due = canConsult && !busy && !workout && reviewReady(state, athlete);
   const blocked = due && reviewBlocker(state, athlete);
-  const warning = current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
-    && remainingConflict(athlete, state, current);
+  const warning = earlier && page === "Today" ? thisWeek.warning
+    : current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
+      && remainingConflict(athlete, state, current);
   const summary = plan && total(athlete, preview, plan);
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {
@@ -519,7 +522,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       </div>}
       <Activity mode={page === "Today" ? "visible" : "hidden"}><div className="spread">
         <section>
-          <div className="line"><h2>{live && date !== athlete.asOf ? "Training" : "Today"}</h2><span>{!live && "Preview · "}{stamp(date)} {date.slice(0, 4)}</span></div>
+          <div className="line"><h2>{live && date !== athlete.asOf ? "Training" : "Today"}</h2><span>{!live && "Preview · "}{fullDate(date)}</span>
+            {thisWeek && <button onClick={() => selectDay(earlier ? { week: state.week, day: "Mon", asOf: athlete.asOf } : undefined)}>
+              {earlier ? `Week of ${stamp(state.week)}` : "This week"}
+            </button>}
+          </div>
           <div className="days">{days.map(d =>
             <button key={d} onClick={() => setDay(d)} aria-pressed={d === day}>
               {d}<strong>{Number(sessionDate(todayWeek, d).slice(-2))}</strong>
@@ -538,16 +545,20 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout"><h2>{bookingTitle(b)}</h2><p>Booked · {b.minutes ? `About ${time(b.minutes)}` : time(null)}</p></article>)}
           {!current && !draft && intro}
           {todayPlan?.sessions.map(s =>
-            <Activity key={state.week + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={live} date={sessionDate(state.week, s.day)}
-              save={log} matched={linkedWorkout(athlete, state, state.week, s)}
-              draft={draftFor(workout, state.week, s)} begin={skipping => begin(s, skipping)} change={writeWorkout} frozen={stale}
-              discuss={canConsult ? () => ask("discuss", completed(state, s) || skipped(state, s) || linkedWorkout(athlete, state, state.week, s) ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`) : undefined} />{match(state.week, s)}</Activity>)}
+            <Activity key={todayWeek + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy} live={live} date={sessionDate(todayWeek, s.day)}
+              save={log} matched={linkedWorkout(athlete, state, todayWeek, s)}
+              draft={draftFor(workout, todayWeek, s)} begin={skipping => begin(s, skipping)} change={writeWorkout} frozen={stale}
+              discuss={canConsult ? () => {
+                const when = earlier ? fullDate(sessionDate(todayWeek, s.day)) : s.day;
+                ask("discuss", completed(state, s) || skipped(state, s) || linkedWorkout(athlete, state, todayWeek, s)
+                  ? `Review my ${s.title} on ${when}. What changes, if anything?` : `What is the purpose of ${s.title} on ${when}?`);
+              } : undefined} />{match(todayWeek, s)}</Activity>)}
           {current && !todayPlan?.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&
             <article className="workout"><h1>{pastDay(athlete, todayWeek, day) ? "No log" : resuming ? "No workout planned" : "Rest day"}</h1>
-              {canConsult && !resuming && <button onClick={() => ask("adjust", "")}>Adjust the week</button>}</article>}
-          {canConsult && current && !draft && (resuming ? !blocked : !unlogged) && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
+              {canConsult && !resuming && !earlier && <button onClick={() => ask("adjust", "")}>Adjust the week</button>}</article>}
+          {canConsult && current && !draft && !earlier && (resuming ? !blocked : !unlogged) && <button className="primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
         </section>
-        <aside><div className="line"><h2>This week</h2><button onClick={() => navigate("Training")}>{resuming && !draft ? "Previous plan" : "View plan"}</button></div>
+        <aside><div className="line"><h2>{live && todayWeek > athlete.asOf ? `Week of ${stamp(todayWeek)}` : "This week"}</h2><button onClick={() => navigate("Training")}>{resuming && !draft ? "Previous plan" : earlier && !draft ? "Next plan" : "View plan"}</button></div>
           {todayPlan || held.length || liveWork.length || external.some(p => p.days.length) ? schedule(todayPlan?.sessions ?? [], false) : <p>No approved workouts.</p>}
           {todayPlan && <p className="focus">{todayPlan.block}</p>}
         </aside>

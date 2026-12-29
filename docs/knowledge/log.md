@@ -8078,3 +8078,9 @@ the weekly evidence and matched review without classifying effort.
 ADR 0126. Equally long bookings can prescribe very different work.
 Carry main-set distance by planned effort without changing the time
 reservation or adding a result.
+
+## [2026-12-29] fix | Keep this week's workouts visible after early approval
+
+ADR 0126, DC-K4. Opening Today after approving next week no longer
+loses the weekend's prescription. Keep actions with the selected
+week's workout and advance with the athlete's local date.

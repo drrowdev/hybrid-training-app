@@ -166,6 +166,18 @@ export function weekOf(date: string) {
   return addDaysISO(date, -((weekdayOfISO(date) + 6) % 7));
 }
 
+/** Accepting the next week moves today's approval into the archive, not out of the schedule. */
+export function thisWeeksApproval(state: Journal, athlete: Evidence) {
+  if (!athlete.live || state.week <= athlete.asOf) return;
+  const week = weekOf(athlete.asOf);
+  const approved = state.archive.find(w => w.week === week);
+  if (!approved) return;
+  // Archived weeks retain the approved days, not the full one-off availability selection.
+  const { plan, results } = approved;
+  const view = { ...state, week, accepted: plan, results, available: plan.sessions.map(s => s.day) };
+  return { week, plan, warning: remainingConflict(athlete, view, plan) };
+}
+
 export function start(athlete: Evidence): Journal {
   const week = addDaysISO(weekOf(athlete.asOf), 7);
   return { week, accepted: null, pending: null, available: [...days], reminders: [], delegated: [], results: [], messages: [], archive: [], decisions: [], answers: [], links: [] };
