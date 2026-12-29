@@ -78,7 +78,7 @@ function configuredTarget(env: Record<string, string | undefined>) {
 export async function liveConsult(deps: {
   record: ReturnType<typeof liveRecord>; identity: string[]; intake: Record<string, unknown>; env: Record<string, string | undefined>;
   store: Pick<CoachStore, "spentInMonth">; replies: Pick<ReplyStore, "keepCost">;
-  deadline: number; send?: ProviderDeps["send"]; trial?: boolean;
+  deadline: number; send?: ProviderDeps["send"]; trial?: boolean | { meter: ReturnType<typeof trialMeter>; clarification: string };
 }, body: unknown) {
   const { record, identity, env, deadline } = deps;
   const { athlete } = record;
@@ -89,9 +89,10 @@ export async function liveConsult(deps: {
     throw Error("Simulation results are not live training.");
   }
   if (deps.trial && (data.action !== "plan" || data.mode !== "manual")) return { disabled: true } as const;
-  const config = headCoachConfig(env, deps.trial);
+  const config = headCoachConfig(env, !!deps.trial);
   if (!config) return { disabled: true } as const;
-  const meter = deps.trial ? trialMeter(config, deps.send) : undefined;
+  const comparison = typeof deps.trial === "object" ? deps.trial : undefined;
+  const meter = comparison?.meter ?? (deps.trial ? trialMeter(config, deps.send) : undefined);
   const send = meter?.send ?? deps.send;
   const model = textModel(async (system, content) => {
     const prepared = briefing(athlete, identity, deps.intake, content);
@@ -99,7 +100,8 @@ export async function liveConsult(deps: {
     const ledger = storedLedger(deps.store, amount => { billed += amount; });
     try {
       const result = await askUntil(deadline)({ ...config, maxOutputTokens: 12000 }, {
-        system, task: "Use the Head Coach training brief for this decision.", prepared,
+        system: comparison ? `${system}\n${comparison.clarification}` : system,
+        task: "Use the Head Coach training brief for this decision.", prepared,
         day: athlete.asOf, stage: "programme",
       }, { ledger, ...(send && { send }) });
       return result.text;

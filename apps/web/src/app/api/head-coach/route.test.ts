@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { example, sampleOutlook } from "../../../../../coach/src/sample";
+import { example, sampleOutlook, walkthrough } from "../../../../../coach/src/sample";
+import { days, start } from "../../../../../coach/src/training";
+import { headOf } from "@/lib/coach/accepted-roadmap";
+import { JournalConflict, trialQuestion } from "@/lib/coach/head-coach-journal";
+import { projectEvidence } from "@/lib/coach/head-coach-projection";
+import { AS_OF, events, intake, intakeOf, raw, roadmap } from "@/lib/coach/reply-fixtures";
+import { swimPlanRows } from "@/lib/coach/swim-plan-fixtures";
 import { forecastBinding, trialBinding } from "@/lib/coach/head-coach-trial";
-import { GET, POST } from "./route";
+import { GET as getRoute, POST } from "./route";
 
 const owner = "11111111-1111-4111-8111-111111111111";
 const mocks = vi.hoisted(() => ({
   user: vi.fn(), state: vi.fn(), read: vi.fn(), admin: vi.fn(), send: vi.fn(),
-  journal: vi.fn(), replace: vi.fn(), keepCost: vi.fn(),
+  journal: vi.fn(), replace: vi.fn(), rotate: vi.fn(), keepCost: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   getAuthUser: mocks.user, createClient: async () => ({ role: "signed-in" }), createAdmin: mocks.admin,
@@ -18,20 +24,87 @@ vi.mock("@/lib/coach/coach-store", async load => ({
 vi.mock("@/lib/coach/provider", async load => {
   const provider = await load<typeof import("@/lib/coach/provider")>();
   // The normal path falls back to a module-local sender; the trial supplies its own meter.
-  const askUntil: typeof provider.askUntil = deadline => (config, call, deps) =>
-    provider.askUntil(deadline)(config, call, { ...deps, send: deps.send ?? mocks.send });
+  const askUntil: typeof provider.askUntil = (deadline, ask) => (config, call, deps) =>
+    provider.askUntil(deadline, ask)(config, call, { ...deps, send: deps.send ?? mocks.send });
   return { ...provider, nodeSend: mocks.send, askUntil };
 });
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ keepCost: mocks.keepCost }) }));
 vi.mock("@/lib/coach/head-coach-record", () => ({ readHeadCoachRecord: mocks.read }));
 vi.mock("@/lib/coach/head-coach-journal", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/coach/head-coach-journal")>(),
-  journalStore: () => ({ read: mocks.journal, replace: mocks.replace }),
+  journalStore: () => ({ read: mocks.journal, replace: mocks.replace, rotate: mocks.rotate }),
 }));
 
+const GET = () => getRoute(new Request("https://example.test/api/head-coach"));
 const post = (body: unknown, origin = "https://example.test") => POST(new Request("https://example.test/api/head-coach", {
   method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
 }));
+
+const url = "https://example.test/api/head-coach?comparison=1";
+const ready = () => getRoute(new Request(url));
+const compare = (body: unknown = {}, origin = "https://example.test") => POST(new Request(url, {
+  method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
+}));
+
+function comparison(goals = intake) {
+  vi.stubEnv("COACH_MONTHLY_CAP_USD", "3");
+  vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+  vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+  const week = "2027-01-18";
+  const original = { ...goals, availability: { provenance: "reported", maxWeeklyMinutes: 420 },
+    runSchedule: { provenance: "reported", source: "Private club", days: ["Wed", "Fri"] },
+    restrictions: { provenance: "reported", none: true, reportedOn: AS_OF } };
+  const sets = (raw.set_logs as { movement: { slug: string } }[]).map(s => ({ ...s, movement_id: s.movement.slug }));
+  const activities = (raw.garmin_activities as { duration_s: number; started_at: string; sport: string; garmin_activity_id: number }[])
+    .map(({ started_at, duration_s, sport, garmin_activity_id }) => ({ started_at, duration_s, sport, garmin_activity_id }));
+  for (const [i, sport] of ["walking", "other", "running", "running"].entries())
+    activities.push({ garmin_activity_id: i + 1, started_at: `${AS_OF}T0${i}:00:00Z`, sport, duration_s: 635 });
+  const tables = {
+    profiles: [{ timezone: "UTC" }], movements: [...new Set(sets.map(s => s.movement_id))].map(slug => ({
+      id: slug, slug, display_name: slug, is_compound: true,
+    })), sessions: raw.sessions as Record<string, unknown>[], set_logs: sets, garmin_activities: activities,
+    training_maxes: [{ movement_id: "bench-press-flat", one_rm_kg: 100 }], cardio_logs: [], coach_memory: [],
+    planned_sessions: [], limitations: [], priority_events: [], ...swimPlanRows({ start: week, weekdays: [2] }),
+  };
+  const read = (capturedAt = `${AS_OF}T18:00:00Z`) => {
+    const project = (input: Record<string, unknown>) => projectEvidence(capturedAt, input, tables, key => `private:${key}`);
+    return { athlete: project(original), identity: ["Private name"], source: { project, tables, capturedAt } };
+  };
+  const state = start(example);
+  state.week = "2027-01-11";
+  state.delegated = ["run"];
+  const reason = "Private advice";
+  state.decisions = [{ outcome: "superseded", week: state.week, reason, proposal: walkthrough().accepted! }];
+  state.messages = [{ role: "athlete", week: state.week, action: "plan", text: trialQuestion },
+    { role: "coach", week: state.week, action: "plan", text: reason }];
+  const saved = { version: crypto.randomUUID(), definition: { state, basis: "old", training: "old", asOf: state.week } };
+  mocks.journal.mockResolvedValue(saved);
+  let version = saved.version;
+  mocks.rotate.mockImplementation(async expected => {
+    if (expected !== version) throw new JournalConflict();
+    version = crypto.randomUUID();
+    mocks.journal.mockResolvedValue({ ...saved, version });
+  });
+  mocks.state.mockResolvedValue({ shared: true, intake: original, roadmap: { ...roadmap, tradeoffs: ["Private roadmap"] } });
+  mocks.read.mockImplementation(async () => read());
+  const wire = (text: unknown, usage: unknown = { input_tokens: 1000, output_tokens: 500 }) => ({
+    status: 200, headers: {}, text: JSON.stringify({ status: "completed", model: "gpt-6-2-sol", usage,
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(text) }] }] }),
+  });
+  const milestones = Object.fromEntries(read().athlete.goals.map(g => [g.date,
+    { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]));
+  const forecast = { message: "New plan", followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
+    recoveryWeek: false, week: Object.fromEntries(days.map(day => [day, []])) } };
+  const season = { id: "new", phases: headOf(roadmap.roadmap).intents, assumptions: [], tradeoffs: [] };
+  const run = { modality: "run", title: "Easy run", minutes: 45, intensity: "easy",
+    parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 2700 }] }] };
+  const layout = { days: { Wed: [run], Fri: [run] }, reasons: ["Run twice."] };
+  mocks.send.mockImplementation(async ({ body }) => {
+    const { max_output_tokens: max } = JSON.parse(body);
+    return wire(max === 12000 ? forecast : max === 16000 ? season : layout);
+  });
+  return { tables, original, state, saved, week, read, wire, forecast };
+}
 
 describe("Head Coach access", () => {
   beforeEach(() => {
@@ -45,6 +118,130 @@ describe("Head Coach access", () => {
     mocks.journal.mockResolvedValue(null);
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+  it("DC-K4: matches one dated comparison from the signed-in record without keeping either proposal", async () => {
+    const { week, original, saved, tables, read } = comparison();
+    const before = structuredClone({ original, saved, tables });
+    const probe = await ready();
+    expect(probe.headers.get("X-Head-Coach-Comparison")).toBe("unbound");
+    const data = await probe.json();
+    expect(data).toEqual({ eligible: true, week, selector: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect((await compare()).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", data.selector);
+    mocks.read.mockResolvedValueOnce(read(`${AS_OF}T18:01:00Z`));
+    expect((await ready()).headers.get("X-Head-Coach-Comparison")).toBe("bound");
+    expect(mocks.admin).not.toHaveBeenCalled();
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    const result = await (await compare()).json();
+    expect(result).toMatchObject({ status: "complete", week, head: { attempts: 1, upperMicros: 9000,
+      proposal: { message: "New plan" } }, legacy: { proposal: { layout: { weekStart: week, days: {
+        Tue: [{ setBy: "swim_plan" }], Wed: [{ modality: "run" }],
+      } } } } });
+    expect(result.legacy.upperMicros).toBe(result.legacy.attempts * 9000);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.rotate.mock.calls).toEqual([[saved.version]]);
+    expect(mocks.rotate.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]!);
+    expect({ original, saved, tables }).toEqual(before);
+    expect(mocks.keepCost).toHaveBeenCalledTimes(3);
+    const requests = mocks.send.mock.calls.map(([r]) => JSON.parse(r.body));
+    const common = requests.map(r => r.instructions.split("\n").at(-1));
+    expect(new Set(common).size).toBe(1);
+    expect(JSON.parse(common[0]).recent.at(-1)).toMatchObject({ training: 314, walk: 11, other: 11, partial: true });
+    const briefs = requests.map(r => JSON.parse(r.input.split("Athlete context:\n")[1]).brief);
+    const head = briefs.find(b => b.kind === "head-coach").garmin;
+    const layout = briefs.find(b => b.training?.week);
+    expect(head).toMatchObject({ weekStartingMonday: week, weeklyLimit: 420, externallyProgrammed: [], decisions: [], conversation: [] });
+    expect(layout.training.week).toMatchObject({ weekStart: week, statedWeeklyMinutes: head.weeklyLimit,
+      running: { plannedBy: "Coach", preferredDays: [{ day: "Wed" }, { day: "Fri" }] },
+      swims: { sessions: [{ date: head.fixedBookings[0].date, minutes: head.fixedBookings[0].minutes }] },
+      strengthLoading: { targets: { "bench-press-flat": { oneRmKg: 100 } } } });
+    expect(layout.garmin.recent.weeklyMinutes.at(-1)).toBe(314);
+    expect(JSON.stringify(requests)).not.toMatch(/Private (advice|name|club|roadmap)|private:|synthetic-only/);
+    expect((await compare()).status).toBe(503);
+    expect(mocks.send).toHaveBeenCalledTimes(requests.length);
+  });
+
+  it("DC-K4: keeps a past race in history without requiring the prospective season to cover it", async () => {
+    const past = { name: "Winter 5 km", date: "2026-12-12", kind: "run", priority: "B", provenance: "reported" };
+    const { week } = comparison(intakeOf([past, ...events]));
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await ready()).json()).selector);
+    const result = await (await compare()).json();
+    expect(result).toMatchObject({ status: "complete", legacy: { proposal: { layout: { weekStart: week } } } });
+    const briefs = mocks.send.mock.calls.map(([r]) => JSON.parse(JSON.parse(r.body).input.split("Athlete context:\n")[1]).brief);
+    expect(briefs.find(b => b.kind === "head-coach").garmin.recentEvents).toMatchObject([{ date: past.date }]);
+    expect(briefs.find(b => b.training?.week).training.week.events.map((e: { date: string }) => e.date))
+      .toEqual(events.map(e => e.date));
+  });
+
+  it("DC-D5, DC-K4: refuses unmatched inputs, accepted plans and stale comparison claims before spending", async () => {
+    const { state, saved, original, read, tables } = comparison();
+    const { selector } = await (await ready()).json();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", selector);
+    expect((await compare({ week: "2027-01-25" })).status).toBe(422);
+    expect((await getRoute(new Request(`${url}&week=2027-01-25`))).status).toBe(422);
+    expect((await compare({}, "https://other.test")).status).toBe(403);
+    mocks.user.mockResolvedValueOnce({ data: { user: { id: "other" } } });
+    expect((await ready()).status).toBe(403);
+    mocks.state.mockResolvedValueOnce({ shared: false });
+    expect((await compare()).status).toBe(403);
+    for (const update of [{ delegated: [] }, { regularDays: ["Wed"] }, { reminders: ["New constraint"] },
+      { accepted: walkthrough().accepted }]) {
+      mocks.journal.mockResolvedValueOnce({ ...saved, definition: { ...saved.definition, state: { ...state, ...update } } });
+      expect((await compare()).status).toBe(503);
+    }
+    mocks.read.mockResolvedValueOnce({ ...read(), athlete: { ...read().athlete, limitations: ["Active restriction"] } });
+    expect(await (await ready()).json()).toEqual({ eligible: false, week: null, selector: null });
+    original.availability.maxWeeklyMinutes++;
+    expect((await compare()).status).toBe(503);
+    original.availability.maxWeeklyMinutes--;
+    tables.garmin_activities.at(-1)!.duration_s++;
+    expect((await compare()).status).toBe(503);
+    tables.garmin_activities.at(-1)!.duration_s--;
+    mocks.journal.mockResolvedValueOnce({ ...saved, version: crypto.randomUUID() });
+    expect((await compare()).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    expect((await compare()).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "0");
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    mocks.rotate.mockRejectedValueOnce(new JournalConflict());
+    expect((await compare()).status).toBe(409);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.keepCost).not.toHaveBeenCalled();
+  });
+
+  it("honours the monthly ledger on both arms and reports a consumed, unpaid comparison", async () => {
+    comparison();
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "0.01");
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await ready()).json()).selector);
+    expect(await (await compare()).json()).toMatchObject({ status: "failed",
+      head: { attempts: 0, upperMicros: 0, failure: "over_budget" },
+      legacy: { attempts: 0, upperMicros: 0, failure: "season_over_budget" } });
+    expect(mocks.rotate).toHaveBeenCalledOnce();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.keepCost).not.toHaveBeenCalled();
+  });
+
+  it.each(["transport", "usage", "invalid"] as const)("consumes one claim and never falls back to a baseline after %s failure", async issue => {
+    const { saved, wire, forecast } = comparison();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await ready()).json()).selector);
+    mocks.send.mockImplementation(async ({ body }) => {
+      if (JSON.parse(body).max_output_tokens === 12000) return wire(forecast);
+      if (issue === "transport") throw Error("Private transport details");
+      return issue === "usage" ? wire({}, { input_tokens: 1000, output_tokens: 500, total_tokens: 2 }) : wire({ phases: [] });
+    });
+    const receipt = await (await compare()).json();
+    expect(receipt).toMatchObject({ status: "partial", head: { attempts: 1, upperMicros: 9000 },
+      legacy: { attempts: 1, upperMicros: issue === "invalid" ? 9000 : null, failure: expect.any(String) } });
+    expect(receipt.legacy).not.toHaveProperty("proposal");
+    expect(JSON.stringify(receipt)).not.toContain("Private");
+    expect((await compare()).status).toBe(503);
+    expect(mocks.rotate.mock.calls).toEqual([[saved.version]]);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(mocks.keepCost).toHaveBeenCalledTimes(issue === "transport" ? 1 : 2);
+  });
 
   it("requires the feature, owner and sharing before reading history", async () => {
     vi.stubEnv("HEAD_COACH_ENABLED", "0");

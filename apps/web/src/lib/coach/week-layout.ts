@@ -233,6 +233,13 @@ function cannotIn(unavailable: readonly Unavailable[], weekStart: string): Recor
   return out;
 }
 
+export function layoutGoals(events: Revision["facts"]["events"], weekStart: string) {
+  return {
+    ongoing: events.filter(event => isOngoingGoal(event) && (!event.from || event.from <= weekStart)),
+    dated: events.filter(event => !isOngoingGoal(event) && event.date >= weekStart).slice(0, 3),
+  };
+}
+
 export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const { head, weekStart, today } = input;
   const week = head.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
@@ -250,8 +257,9 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
     return applying.length ? [{ modality, maxMinutes, ...(from && { from }), ...(until && { until }), days: applying.map(({ day }) => day) }] : [];
   });
   const held = head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? minutesOf(head.facts.held) : null;
-  const ongoingGoals = head.facts.events.filter((event) => isOngoingGoal(event) && (!event.from || event.from <= weekStart)).map(ongoingGoalBrief);
-  const events = head.facts.events.filter((event) => !isOngoingGoal(event) && event.date >= weekStart).slice(0, 3).map((event) => ({
+  const goals = layoutGoals(head.facts.events, weekStart);
+  const ongoingGoals = goals.ongoing.map(ongoingGoalBrief);
+  const events = goals.dated.map((event) => ({
     ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway: daysBetweenYmd(today, event.date), ...(event.date <= end ? { inWeek: true } : {}),
   }));
   const runs = input.externalRuns;

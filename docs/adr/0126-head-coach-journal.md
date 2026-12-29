@@ -133,6 +133,42 @@ reservation. It is not measured effort. Omit the breakdown when the
 lengths disagree or the main effort is unknown. Keep the original
 title, drills and set instructions out of the brief.
 
+## Matched prospective comparisons
+
+For each of two consecutive prospective weeks, the operator reserves
+$1.50 of the $3 experiment budget before binding that week. The server
+does not schedule runs or keep a new experiment ledger. With regular
+coaching off, the signed-in owner can probe `GET /api/head-coach?comparison=1`.
+It returns only `eligible`, `week`, `selector` and the header
+`X-Head-Coach-Comparison: bound|unbound`. This read neither checks
+provider connectivity nor reserves monthly spend.
+
+Set `HEAD_COACH_TRIAL_BINDING` to that one selector, verify `bound`,
+then POST `{}` to the same URL with the app's origin and JSON content
+type. The selector binds the comparison, owner scope, evidence revision,
+journal version, week, intake and underlying records, not the capture
+clock. Recheck on POST and atomically rotate **only** the journal version
+before any inference. Clear the selector after the attempt. Never rebind
+the same week following a timeout, failure or partial result.
+
+Use the forecast gate, including DC-D5 and DC-K4. Compare only matching
+availability, goals, bookings, restrictions and activity records. A run
+assigned elsewhere needs existing delegation; remove that ownership on a
+copy, keeping preferred days. Both planners get the same dated training
+totals, with walking and other time separate. Keep their native details.
+Use no previous advice. S×C starts with a fresh baseline, validates a
+redrawn season and lays out the week in memory. Neither arm writes a plan,
+proposal, decision, calendar entry or workout.
+
+Both arms share the route deadline and monthly accounting. EU Sol only:
+$0.50 for Head Coach and $1 for S×C including corrections. Check the
+complete UTF-8 wire bound before each send. Unconfirmed usage stops
+further sends; an already in-flight request can finish. HTTP 200 reports
+`complete`, `partial` or `failed`, not acceptance. Each arm reports
+`attempts`, `upperMicros` (null if unknown), and its proposal or failure.
+Keep the full reservation on uncertainty. The two-week limit is enforced
+by the operator's two reservations and exact one-use selectors.
+
 ## Counting reserved time
 
 Use the same weekly calculation as the existing planner. For each
