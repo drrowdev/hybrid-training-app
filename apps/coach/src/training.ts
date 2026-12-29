@@ -311,7 +311,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed, ...outside(athlete, state).map(p => {
     const logged = observed.filter(s => s.sport === p.sport).reduce((sum, s) => sum + (s.minutes ?? 0), 0);
-    return { minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
+    return { sport: p.sport, date: undefined, minutes: p.minutes === null ? null : Math.max(0, p.minutes - logged) };
   })];
   const minutes = draft.sessions.reduce((sum, s) => {
     if (athlete.live && fixedWork(athlete, state, s, observed)) return sum;
@@ -319,9 +319,10 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   }, 0);
   const logged = loggedMinutes(athlete, observed, state.results);
   const scheduled = minutes + held.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+  const untimed = held.find(b => b.minutes === null);
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
-    unknown: held.some(b => b.minutes === null),
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
     logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
@@ -395,9 +396,25 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
   return !scheduleConflict(athlete, state, remaining);
 }
 
+export class PlanningBlocked extends Error {
+  constructor(readonly untimed?: { sport: string; date: string | undefined }) {
+    super(untimed ? "Add the missing training time to check your weekly limit."
+      : "Review the limitations in your training record before planning.");
+  }
+}
+
+/** DC-D5: retain the preview's conservative limitation gate. Check the week being planned. */
+export function planningBlocker(athlete: Evidence, target: Journal) {
+  if (athlete.limitations.length) return new PlanningBlocked();
+  if (athlete.weeklyLimit === null) return null;
+  const { untimed } = total(athlete, target, { sessions: [] });
+  return untimed ? new PlanningBlocked(untimed) : null;
+}
+
 /** Only new work is generated. Completed sessions and fixed bookings are owned by the record. */
 export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan): Plan {
-  if (athlete.limitations.length) throw Error("Review the active limitations before planning in this prototype.");
+  const blocker = planningBlocker(athlete, state);
+  if (blocker) throw blocker;
   let from = state.week;
   for (const phase of candidate.phases) {
     if (phase.through < from) throw Error("The proposed phases are out of order.");
@@ -442,7 +459,6 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const sessions = [...protectedWork, ...added].sort(order);
   const next: Plan = { ...rest, sessions, ...(sessions.some(s => s.lifts) && { loading: position }) };
   const time = total(athlete, state, next);
-  if (athlete.weeklyLimit !== null && time.unknown) throw Error("Enter the missing training time in My record to check your weekly limit.");
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
     throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
@@ -496,6 +512,11 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 
 export function reviewReady(state: Journal) {
   return !!state.reviewDue && !state.question && !state.pending;
+}
+
+export function reviewBlocker(state: Journal, athlete: Evidence) {
+  const action = reviewAction(state, athlete);
+  return action === "discuss" ? null : planningBlocker(athlete, planningState(state, action, undefined, athlete));
 }
 
 export function answerAction(state: Journal, athlete?: Evidence): Action {

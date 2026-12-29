@@ -2,7 +2,7 @@ import { Activity, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, rememberMessage, reminderLines, reply, respond,
-  reviewAction, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
+  reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp } from "./record";
@@ -271,6 +271,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     ? <a href={`/app/swim/${b.id}`}>{b.title}</a> : b.title;
   const external = outside(athlete, state);
   const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
+  const due = canConsult && !busy && !workout && reviewReady(state);
+  const blocked = due && reviewBlocker(state, athlete);
   const summary = plan && total(athlete, preview, plan);
   const navigate = (next: Page) => { setPage(next); window.scrollTo(0, 0); };
   useEffect(() => {
@@ -368,7 +370,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   function log(entry: Result) {
     const next = recordResult(state, entry);
     const record = { athlete, sample, state: next };
-    if (saveLocal(next, record) && reviewReady(next)) void send("automatic", record);
+    if (saveLocal(next, record) && reviewReady(next) && !reviewBlocker(next, athlete)) void send("automatic", record);
   }
   function answerPrompt() {
     setAnswering(true);
@@ -482,7 +484,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
         : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-      {canConsult && !busy && !workout && reviewReady(state) && <button onClick={() => void send("automatic")}>Review training</button>}
+      {due && (blocked ? <p role="status">{blocked.untimed
+        ? `${sportName(blocked.untimed.sport)} · ${blocked.untimed.date ? fullDate(blocked.untimed.date) : "Planned elsewhere"}. ${blocked.message}`
+        : blocked.message}</p>
+        : <button onClick={() => void send("automatic")}>Review training</button>)}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchWorkout, noteWorkout, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
+import { changePreferences, decide, journal, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { trialBinding } from "./head-coach-trial";
@@ -94,6 +94,11 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
         kind: "consult", action: "plan", mode: "manual", available: state.available,
         question: "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.",
       } : command;
+      if (intent.action !== "discuss") {
+        const target = planningState(state, intent.action, intent.available, athlete, intent.mode);
+        const blocker = planningBlocker(athlete, target);
+        if (blocker) throw blocker;
+      }
       // Claim before inference. Concurrent devices cannot both pay for the same review.
       const claim = await store.replace(version, { ...content, leaseUntil: deadline });
       let next: Journal;

@@ -7954,3 +7954,9 @@ proposal-only.
 ADR 0126. Show the priorities, expected time and targets that inform
 planning. Show both sources when priorities disagree and link to Events
 for corrections to saved events.
+
+## [2026-12-28] fix | Keep blocked training reviews due
+
+ADR 0126. Check the week being planned before reserving a consultation.
+When a limitation or missing time prevents planning, sync results
+without requesting a review. Leave the approved week intact.

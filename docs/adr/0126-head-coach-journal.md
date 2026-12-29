@@ -221,3 +221,13 @@ there is no follow-up consultation under that authorization.
 My record shows the stated expected time and saved event targets. If
 the priorities differ, it names both sources. The signed-in view links
 to Events for edits to the event record.
+
+## Planning preflight
+
+Check the existing limitation and weekly time gates against the target
+week before claiming the journal. An automatic review that cannot plan
+syncs the new evidence and stays due. A direct planning request returns
+422 with a fixed reason, not a provider error or a copy of the record.
+Discussion does not prescribe work and remains available when enabled.
+The preview's blanket limitation gate is stricter than DC-D5; this
+changes when the check runs, not what training it allows.
