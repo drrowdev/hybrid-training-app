@@ -8025,3 +8025,8 @@ the unfinished week and its upcoming bookings from completed training.
 ADR 0126, DC-K4. Share the weekly sport calculation across planners.
 Reserve stated fixed time, not all preferences, and distinguish time
 that a particular sport can use from unallocated weekly minutes.
+
+## [2026-12-29] feat | Copy an approved Head Coach workout
+
+ADR 0126. The signed-in Today view shares the scheduled swim clipboard
+control and manual fallback. Transfer the workout, not the training record.

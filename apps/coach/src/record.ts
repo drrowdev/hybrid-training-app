@@ -1,4 +1,5 @@
-import { labels, type Evidence, type RecordedSet } from "./training";
+import { labels, type Evidence, type RecordedSet, type Session } from "./training";
+import { liftDose } from "./strength";
 import { clock } from "./execution";
 
 export const setDetails = (set: RecordedSet) => [
@@ -11,6 +12,25 @@ export const stamp = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateStri
 export const fullDate = (iso: string) => `${stamp(iso)} ${iso.slice(0, 4)}`;
 export const sportName = (sport: string) => Object.entries(labels).find(([key]) => key === sport)?.[1] ?? sport.replaceAll("_", " ");
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
+export function workoutInstructions(date: string, item: Session) {
+  const sport = labels[item.sport];
+  let elapsed = 0;
+  const steps = item.steps.map((step, i) => {
+    const minutes = item.stepMinutes?.[i];
+    if (!minutes) return `${i + 1}. ${step}`;
+    const from = elapsed;
+    elapsed += minutes * 60;
+    return `${clock(from)}–${clock(elapsed)} · ${step}`;
+  });
+  return [
+    `${fullDate(date)} · ${sport} · ${item.minutes} min`,
+    item.title !== sport && item.title,
+    item.purpose,
+    item.lifts?.map(l => `${l.exercise}: ${liftDose(l)} · ${l.kg} kg`).join("\n"),
+    steps.join("\n"),
+  ].filter(Boolean).join("\n\n");
+}
 
 function period(from?: string, until?: string) {
   if (from && until) return from === until ? fullDate(from) : `${fullDate(from)} – ${fullDate(until)}`;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DeleteSessionButton } from "@/components/trash/DeleteSessionButton";
+import { CopyWorkout } from "@/components/ui/CopyWorkout";
 import { skipSwimWorkout, applySwimPoolEdit } from "@/lib/swim/actions";
 import { formatSwimTime } from "@/lib/swim/time";
 import { nextConfirmedView, swimInstructions, type SwimWorkoutView } from "@/lib/swim/view-types";
@@ -13,28 +14,6 @@ import { createRequestGate } from "@/lib/swim/hub-request";
 import { SWIM_REFRESH_WARNING } from "@/lib/swim/action-feedback";
 import { SWIM_TRAINING_LABEL } from "@/lib/swim/activity-presentation";
 import styles from "./Swim.module.css";
-
-function CopySwim({ workout }: { workout: SwimWorkoutView }) {
-  const [status, setStatus] = useState<"idle" | "copying" | "copied" | "manual">("idle");
-  async function copy() {
-    setStatus("copying");
-    try {
-      await navigator.clipboard.writeText(swimInstructions(workout));
-      setStatus("copied");
-    } catch {
-      setStatus("manual");
-    }
-  }
-  return <>
-    <button type="button" className={styles.secondary} onClick={copy} disabled={status === "copying"} aria-live="polite">
-      {status === "copied" ? "Copied" : "Copy workout"}
-    </button>
-    {status === "manual" && <label className={styles.field}>
-      <span role="alert">Couldn’t copy. Select the text and copy it manually.</span>
-      <textarea readOnly rows={6} onFocus={e => e.currentTarget.select()} value={swimInstructions(workout)} />
-    </label>}
-  </>;
-}
 
 export function WorkoutScreen({ workout: incomingWorkout }: { workout: SwimWorkoutView }) {
   const router = useRouter();
@@ -58,7 +37,8 @@ export function WorkoutScreen({ workout: incomingWorkout }: { workout: SwimWorko
         {workout.trainingStatus && <p className={styles.status}>{SWIM_TRAINING_LABEL[workout.trainingStatus]}</p>}
         {workout.calibrationLabel && <p className={styles.muted}>{workout.calibrationLabel}</p>}
         {scheduled && !workout.provisional && !workout.deleted && !workout.sourceGone && workout.steps.length > 0 &&
-          <CopySwim key={`${workout.id}:${workout.revision}`} workout={workout} />}
+          <CopyWorkout key={`${workout.id}:${workout.revision}`} text={swimInstructions(workout)}
+            buttonClass={styles.secondary} fieldClass={styles.field} />}
         {workout.poolEditing && <PoolEditor key={`${workout.id}:${workout.revision}:${workout.poolEditing.revision}`}
           context={workout.poolEditing} busy={pending || poolBusy || courseBusy} onApply={(preview) => {
             setError(null); setWarning(null);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CopyWorkout } from "../../components/ui/CopyWorkout";
 import { App } from "../../../../coach/src/App";
 import { liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
 import { planningState, reviewAction, reviewBlocker, reviewReady } from "../../../../coach/src/training";
@@ -87,7 +88,7 @@ export function LiveCoach() {
   }
   return <div className="head-coach">
     {record && error && <p role="alert">{error}</p>}
-    {record ? <App key={record.scope} live={{ ...record, commit }} /> : <main>
+    {record ? <App key={record.scope} live={{ ...record, commit, CopyWorkout }} /> : <main>
       {error ? <><p role="alert">{error}</p><button onClick={() => location.reload()}>Reload</button></> :
         <p role="status">Loading training…</p>}
     </main>}

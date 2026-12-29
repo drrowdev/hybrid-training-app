@@ -1,11 +1,11 @@
-import { Activity, useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState, type ComponentType } from "react";
 import { z } from "zod/v4";
 import { actions, answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outlookMinutes, outside, pastDay, planningState, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, total, workoutLink, type Journal, type Result, type ReviewMode, type Session } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp } from "./record";
+import { absenceText, fullDate, goalDates, goalDetails, limitText, setDetails, sportName, stamp, workoutInstructions } from "./record";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
@@ -18,7 +18,7 @@ import "./style.css";
 const saved = z.strictObject({ athlete: evidence, state: journal, sample: z.boolean(), workout: workoutDraft.optional() });
 type Saved = z.infer<typeof saved>;
 const localKey = "head-coach.private.v1";
-type Connection = Live & { commit: (command: Command) => Promise<Live> };
+type Connection = Live & { commit: (command: Command) => Promise<Live>; CopyWorkout: ComponentType<{ text: string }> };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
 const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
@@ -98,7 +98,13 @@ function Workout({ item, logged, save, discuss, busy, live, matched, date, draft
         onChange={e => change({ ...draft, checked: e.target.checked ? [...done, i] : done.filter(n => n !== i) })} />{step}</label>
         : <><span>{String(i + 1).padStart(2, "0")}</span>{step}</>}
     </li>)}</ol>
-    {live ? ((!matched && !missed) || discuss) && <div className="line">{!matched && !missed && <a href="/app/log">Log workout</a>}{discuss && <button onClick={discuss}>Discuss workout</button>}</div> : logged ? <>
+    {live ? ((!matched && !missed) || discuss) && <div className="line workout-actions"
+      onFocus={e => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" }); }}>
+      {!matched && !missed && <a href="/app/log">Log workout</a>}
+      {!busy && !live.sync && !live.state.pending && !missed && !workoutLink(live.state, item) &&
+        date >= live.athlete.asOf && !live.athlete.limitations.length && <live.CopyWorkout text={workoutInstructions(date, item)} />}
+      {discuss && <button onClick={discuss}>Discuss workout</button>}
+    </div> : logged ? <>
       {logged.effort && <p>Workout effort {logged.effort}/10</p>}
       {logged.sets.length > 0 && <ol className="logged" aria-label="Logged sets">{logged.sets.map((set, i) =>
         <li key={i}><div><strong>{set.exercise}</strong><span>{setDetails(set)}</span></div></li>)}</ol>}

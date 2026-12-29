@@ -332,3 +332,13 @@ but removing or changing the goal still calls for review. A journal
 without an approval basis still uses the date and time checks until
 the next acceptance. No backfill. A rollback after a new acceptance
 must retain the reader for the optional `approvedGoals` field.
+
+## Manual workout transfer
+
+Copy the dated instructions and prescribed loads of a current or
+upcoming approved workout from Today. Do not copy workout identifiers,
+saved maxes, prior sets or feedback. The signed-in view does not offer
+transfer while syncing or reviewing, for a pending proposal, a matched
+or skipped session, or when limitations need review. A denied clipboard
+write exposes the same selectable text as the scheduled swim control.
+This is a manual handoff, not an upload to a watch or calendar.
