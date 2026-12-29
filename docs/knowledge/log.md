@@ -7976,3 +7976,8 @@ the question. Omit withdrawn feedback and ambiguous matches.
 
 ADR 0126. Show when a later absence, limitation or time limit affects
 the remaining week, even without a new result or model request.
+
+## [2026-12-28] chore | Read the optional goals behind an approval
+
+ADR 0126. Ship a compatible reader before writing the goal basis, so a
+rollback can still open the journal and preserve it across edits.

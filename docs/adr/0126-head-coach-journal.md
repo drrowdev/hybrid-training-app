@@ -244,3 +244,7 @@ Today and Training check the remaining approved work against the
 current record even when no result arrived and coaching is off. A
 conflict warns without scheduling a consultation or changing the plan.
 Elapsed, skipped and already observed work is not rescheduled.
+
+Roll out the optional `approvedGoals` journal reader before the writer.
+It preserves a later approval's goal basis across unrelated edits.
+The reader alone does not infer the goals of an earlier approval.

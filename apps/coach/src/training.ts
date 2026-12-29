@@ -127,6 +127,7 @@ const question = z.strictObject({ text, week: date, action: z.enum(actions) });
 export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
+  approvedGoals: evidence.shape.goals.optional(),
   available: availability, regularDays: availability.optional(), reminders: z.array(text),
   draft: z.strictObject({ week: date, available: availability, reason: text }).optional(),
   delegated: z.array(text),
@@ -568,6 +569,8 @@ export function decide(state: Journal, accept: boolean, athlete?: Evidence): Jou
     throw Error("This proposal belongs to a different week.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
   const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
+  // This reader can preserve a later writer's goal basis, but cannot transfer it to another approval.
+  if (accept) delete next.approvedGoals;
   return { ...next, accepted: accept ? state.pending : state.accepted,
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
 }

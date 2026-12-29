@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import type { Command } from "../../../../coach/src/live";
+import { liveSnapshot, type Command } from "../../../../coach/src/live";
 import { PlanningBlocked } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
@@ -27,6 +27,19 @@ function fixture() {
 }
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: a reader reopening a newer approval preserves its goals across unrelated edits", async () => {
+    const { store, state, submit } = fixture();
+    const goals = [{ ...example.goals[0]!, statedPriority: "C" as const }];
+    state.approvedGoals = goals;
+    const reopen = async () => liveSnapshot.parse(JSON.parse(JSON.stringify(snapshot(record, await store.read(), Date.now()))));
+    expect((await reopen()).state.approvedGoals).toEqual(goals);
+    const model = vi.fn();
+    await handleJournal(store, record, submit({ kind: "preferences", available: state.available,
+      delegated: [], reminders: ["Bring goggles"] }), model, Date.now());
+    expect((await reopen()).state.approvedGoals).toEqual(goals);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("DC-K4: records and undoes a missed workout across devices while consultations are off", async () => {
     const { store, state } = fixture();
     const sessionId = randomUUID();
