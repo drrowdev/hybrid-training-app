@@ -90,6 +90,44 @@ describe("live Head Coach provider boundary", () => {
     for (const [request] of send.mock.calls) expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
   });
 
+  it("keeps personal lift labels out of both the plan contract and correction while applying the right saved max", async () => {
+    const { deps, body, send } = fixture();
+    const exercise = "Synthetic Name front squat";
+    const record = liveRecord({ ...example, maxes: [{ exercise, kg: 100, loadable: true }] }, "synthetic", true);
+    const workout = { sport: "strength", minutes: 40, purpose: "Lift", steps: ["Work smoothly"] };
+    send.mockImplementation(async request => {
+      const { input } = JSON.parse(request.body);
+      const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+      const brief = data.request ?? data;
+      const label = brief.strengthChoices.continue[0].exercise;
+      const proposal = { progression: "Build", reassess: "Check the sets", recoveryWeek: false,
+        week: { Mon: [], Tue: [{ ...workout, lifts: [data.request ? label : "Unavailable lift"] }], Thu: [], Sat: [] } };
+      return { status: 200, headers: {}, text: JSON.stringify({
+        status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null }) }] }],
+      }) };
+    });
+    const result = await liveConsult({ ...deps, record }, { ...body, action: "adjust", revision: record.revision });
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [request] of send.mock.calls) expect(request.body).not.toContain("Synthetic Name");
+    expect(result.reply?.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise, kg: 75 }]);
+  });
+
+  it("does not offer a bar weight when two names become identical after sharing", async () => {
+    const { deps, body, send } = fixture();
+    const record = liveRecord({ ...example, maxes: [
+      { exercise: "one@example.com press", kg: 80, loadable: true },
+      { exercise: "two@example.com press", kg: 55, loadable: true },
+      { exercise: "Back squat", kg: 100, loadable: true },
+    ] }, "synthetic", true);
+    await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief.strengthChoices.continue).toMatchObject([{ exercise: "Back squat", kg: 75 }]);
+    expect(brief.maxes).toHaveLength(3);
+    expect(input).not.toContain("@example.com");
+  });
+
   it("DC-K4: holds an untimed outside sport until delegated, then sends cross-sport evidence without source IDs", async () => {
     const { deps, body, send } = fixture();
     const pastRide = { date: "2026-08-15", sport: "bike", minutes: 205, metres: 69000, watch: { ascentM: 720, averageWatts: 160 } };

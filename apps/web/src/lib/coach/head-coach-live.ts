@@ -7,9 +7,10 @@ import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
+import { EXPLANATION_CHARS } from "./figure";
 import { isHeadCoachTarget, TrialLimit, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
-import { prepareModelPayload } from "./outbound";
+import { prepareModelPayload, scrubText } from "./outbound";
 import { askUntil, type ProviderDeps } from "./provider";
 import type { ReplyStore } from "./reply-store";
 
@@ -113,6 +114,7 @@ export async function liveConsult(deps: {
       }
     }
   });
-  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive");
+  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive",
+    name => scrubText(name, identity, EXPLANATION_CHARS));
   return { reply, trial: meter?.summary() } as const;
 }

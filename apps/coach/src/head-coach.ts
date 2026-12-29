@@ -40,9 +40,15 @@ reservedForSport is time already held for a fixed weekly commitment. Only work i
 Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. When every step is timed in whole minutes, include stepMinutes, one duration per step including repeats and rests, totalling the session. Otherwise omit stepMinutes. On changes preserve the season and unrelated work unless the evidence calls for a change.
 End with a single sentence explaining the trade-off, not another schedule.`;
 
-export function context(athlete: Evidence, state: Journal, question = "") {
+// The response schema travels separately from the brief. Only a unique shared name can select a saved max.
+function liftChoices(athlete: Evidence, shareName: (name: string) => string = name => name) {
+  const shared = athlete.maxes.map(m => ({ ...m, original: m.exercise, exercise: shareName(m.exercise) }));
+  return new Map(loadableMaxes(shared).map(m => [m.exercise, m.original]));
+}
+
+export function context(athlete: Evidence, state: Journal, question = "", choices = liftChoices(athlete)) {
   const { history, bookings, external, ...facts } = athlete;
-  const names = loadableMaxes(athlete.maxes).map(m => m.exercise);
+  const names = [...choices.values()];
   const { week, lastPlannedWeek, repeatWeek } = liftProgress(athlete, state);
   const doses = (week: number, recovery = false) => prescribeLifts(athlete.maxes, names, { week, recovery });
   const used = committedTime(athlete, state);
@@ -90,7 +96,7 @@ export function context(athlete: Evidence, state: Journal, question = "") {
 
 const discussion = z.strictObject({ message: z.string().trim().min(1), followUp: followUp.optional() });
 
-function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]) {
+function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"], exercises: ReadonlyMap<string, string>) {
   const dates = [...new Set(athlete.goals.flatMap(g => g.date && g.date >= state.week ? [g.date] : []))].sort();
   const phase = plan.shape.phases.element.extend({
     outlook: outlook.refine(value => athlete.weeklyLimit === null || outlookTime(athlete, state, value).minutes <= athlete.weeklyLimit,
@@ -103,12 +109,13 @@ function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"]
       const { buildUp, ...end } = entries[through]!;
       return [...buildUp, { ...end, through }];
     })) : z.array(phase).min(1);
-  const lifts = loadableMaxes(athlete.maxes).map(m => m.exercise);
+  const lifts = [...exercises.keys()];
+  const liftName = z.enum(lifts).transform(label => exercises.get(label)!);
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
     if (!choices.length) return [];
     const base = session.omit({ day: true, title: true, id: true, lifts: true }).extend({ sport: z.enum(choices) });
-    const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(z.enum(lifts)).max(4).nullish() }) : base);
+    const workouts = z.array(lifts.length ? base.extend({ lifts: z.array(liftName).max(4).nullish() }) : base);
     return [[day, athlete.allowsDoubles === false ? workouts.max(1) : workouts] as const];
   });
   const week = z.strictObject(Object.fromEntries(slots));
@@ -160,7 +167,8 @@ function countedSets(sets: NonNullable<Evidence["history"][number]["sets"]>) {
   return rows;
 }
 
-export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive") {
+export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive",
+  shareName?: (name: string) => string) {
   const { athlete, question, action } = input;
   const automatic = input.mode === "automatic";
   if (automatic && (!reviewReady(input.state, athlete) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
@@ -177,7 +185,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const recallQuery = input.mode === "answer" && state.question ? `${state.question.text} ${question}` : question;
   const previousGoals = changedGoals(athlete, state);
   const reviewTask = previousGoals ? "Review changed goals" : state.reviewDue ? "Review new results" : "Review the approved plan against current availability and limits";
-  const data = JSON.stringify({ ...context(athlete, state, recallQuery),
+  const exercises = liftChoices(athlete, shareName);
+  const data = JSON.stringify({ ...context(athlete, state, recallQuery, exercises),
     ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),
     ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: reviewTask } : { question }) },
     (key, value) => {
@@ -192,7 +201,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
     return { ...fields.parse(output), proposal: null };
   }
   const conflict = carry.length || previousGoals ? seasonConflict(athlete, state, carry, previousGoals) : null;
-  const format = proposalFormat(athlete, state, conflict ? [] : carry);
+  const format = proposalFormat(athlete, state, conflict ? [] : carry, exercises);
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);
   const newWeek = advancing || (action === "plan" && !input.state.accepted);
@@ -214,7 +223,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
     : carry.length ? `Follow approvedPhases and the current approvedBlock through its end unless accumulated outcomes warrant changing course. Distinguish an isolated disruption from repeated evidence across weeks. Leave revision null for ordinary weekly changes. For a block or season revision cite week-start dates with relevant recorded training or explicit skips, give a reason and the proposed block end. A block change preserves the approved phases. A season change must give all remaining milestones and preserve the dated goals. ${season}` : season;
   const decision = reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null." : "";
-  const lifting = loadableMaxes(athlete.maxes).length
+  const lifting = exercises.size
     ? `Choose main lifts by name from strengthChoices. Leave their numbers out of steps. A saved max is a reference, not proof of current ability; updatedOn is a record change, not a test date. Check recent sets and feedback. ${liftProgress(athlete, state).repeatWeek
       ? "After a gap in planned lifts, compare intervening training before choosing returnToLifting: continue, repeat or lighter. Explain the choice. If unsure, ask and omit the affected lifts."
       : "Set recoveryWeek true only for a lighter week."}` : "";

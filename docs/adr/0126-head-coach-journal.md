@@ -160,6 +160,12 @@ wave week next. A name shared by two saved maxes is not loaded, nor is a max
 so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.
 
+The signed-in model's response schema lists lift choices separately
+from the brief. Apply the same identity removal to both, including
+corrections. Resolve a unique shared label back to the original lift
+locally. If two names coincide after removal, keep the reported maxes
+as context without offering either as a load choice.
+
 ## The training record view
 
 My record and the first-plan card label `blockThrough` as a fitness block.

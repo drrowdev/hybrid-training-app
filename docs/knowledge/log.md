@@ -8139,3 +8139,8 @@ week and season without starting a consultation or changing the plan.
 ADR 0126. Equal work and overall duration can hide different rest
 periods. Keep a measured recovery total separate from the work splits.
 Neither changes weekly minutes nor establishes effort.
+
+## [2026-12-29] fix | Use the same lift labels in both parts of the request
+
+ADR 0126. Apply identity removal to the response schema as well as
+the brief. Only an unambiguous label selects a saved lift and load.
