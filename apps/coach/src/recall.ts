@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { booked, changedGoals, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -67,7 +67,7 @@ export function conversation(state: Journal, question: string) {
 
 /** Ordinary weeks carry the season, not a second copy of the decision that changed the block. */
 export function approvedBlock(athlete: Evidence, state: Journal, current = state.accepted ?? state.archive.at(-1)?.plan) {
-  if (!current) return;
+  if (!current || changedGoals(athlete, state)) return;
   const remaining = (p: Plan) => JSON.stringify(p.phases.filter(phase => phase.through >= state.week));
   const season = remaining(current);
   for (let i = state.decisions.length - 1; i >= 0; i--) {
@@ -96,6 +96,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
       status: actual ? "linked" : missed || entry?.minutes === 0 ? "skipped" : entry ? "completed" : "unknown",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
+      mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch,
@@ -133,8 +134,9 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch }: TrainingEntry) {
-  return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, mayBeSetSpan }: TrainingEntry) {
+  return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
+    ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }) };
 }
 
@@ -207,6 +209,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
       outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
+        mayBeSetSpan: s.mayBeSetSpan,
         metres: s.metres, watch: s.watch,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, prescribedLifts: s.lifts }),

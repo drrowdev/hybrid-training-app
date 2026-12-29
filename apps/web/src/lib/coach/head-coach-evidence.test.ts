@@ -76,7 +76,7 @@ describe("head coach evidence", () => {
       preferences: ["Mornings only"],
       limitations: [],
       history: [
-        { date: "2027-01-05", sport: "strength", minutes: 60, effort: 7, sets: [{ exercise: "Back squat", reps: 5, kg: 100 }, { exercise: "Back squat", reps: 5, kg: 100 }] },
+        { date: "2027-01-05", sport: "strength", minutes: 60, mayBeSetSpan: true, effort: 7, sets: [{ exercise: "Back squat", reps: 5, kg: 100 }, { exercise: "Back squat", reps: 5, kg: 100 }] },
         { date: "2027-01-09", sport: "run", minutes: 30, metres: 5000 },
       ],
       bookings: [{ date: "2027-01-12", sport: "swim", title: "Pool swim", minutes: null }],
@@ -303,6 +303,24 @@ describe("head coach live record", () => {
     expect(await onDay()).toMatchObject([{ sport: "hyrox", minutes: 31 }]);
     (rows.coach_state![0]!.intake as Row).watchClassification = [reported({ sport: "indoor_cardio", otherwise: "strength", classes: [] })];
     expect(await onDay()).toMatchObject([{ sport: "strength", minutes: 31 }]);
+  });
+
+  it("distinguishes possible set timing from a watch recording even when the minutes are identical", async () => {
+    const rows = record();
+    const readLift = async () => {
+      const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+      return context(athlete, start(athlete)).recent.flatMap(w => w.sessions).find(s => s.date === "2027-01-05");
+    };
+    rows.set_logs![1]!.skipped = true;
+    expect(await readLift()).toMatchObject({ minutes: 60, mayBeSetSpan: true });
+    rows.set_logs![2]!.skipped = true;
+    expect(await readLift()).not.toHaveProperty("mayBeSetSpan");
+    rows.set_logs![1]!.skipped = false;
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 89, started_at: "2027-01-05T10:02:00Z",
+      sport: "strength_training", duration_s: 3600 }));
+    const paired = await readLift();
+    expect(paired?.minutes).toBe(60);
+    expect(paired).not.toHaveProperty("mayBeSetSpan");
   });
 
   it("does not report a possible set average as the athlete's workout effort, even after watch pairing", async () => {

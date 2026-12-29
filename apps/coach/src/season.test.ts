@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const nextReply = (minutes: number) => ({
@@ -238,6 +238,71 @@ describe("confirmed training", () => {
 });
 
 describe("evidence-backed revisions", () => {
+  const race = { title: "Coastal marathon", date: "2027-06-20", sport: "run", statedPriority: "A" as const };
+  const baseline = { ...example, goals: [race, example.goals[0]!] };
+  function approveSeason() {
+    const state = walkthrough();
+    const proposal = { ...state.accepted!, block: "Marathon build" };
+    return reload(decide(respond(baseline, state, "Plan", { message: "Race build", proposal }), true, baseline));
+  }
+
+  it.each([
+    { title: "Lake crossing", sport: "swim" }, { statedPriority: "C" as const },
+    { eventRecord: { targetTime: "3:45:00" } }, { targetOnly: true as const }, null,
+  ])("DC-K4: revisits the season when a goal changes without a new date: %j", async edit => {
+    const state = approveSeason();
+    const athlete = { ...baseline, goals: [...(edit ? [{ ...race, ...edit }] : []), baseline.goals[1]!] };
+    const request = { athlete, state, question: "Next week", action: "next" as const };
+    await expect(consult(request, async () => nextReply(20))).rejects.toThrow();
+    await expect(consult({ ...request, state: { ...state, reviewDue: true }, action: "adjust", mode: "automatic" },
+      async () => ({ decision: "keep", message: "Same", proposal: null, followUp: null }))).rejects.toThrow();
+    const revised = await consult(request, async (_, raw) => {
+      const data = JSON.parse(raw);
+      expect(data.goals).toEqual(athlete.goals);
+      expect(data.previousGoals).toEqual(baseline.goals);
+      expect(data.approvedBlock).toBeUndefined();
+      expect(data.approvedPhases).toBeUndefined();
+      return { ...nextReply(25), proposal: { ...nextReply(25).proposal,
+        milestones: edit ? milestones : { "2027-04-18": milestones["2027-04-18"] } } };
+    });
+    const draft = reload(respond(athlete, state, request.question, revised, "next"));
+    expect(decide(draft, false, athlete).accepted).toEqual(state.accepted);
+    const accepted = reload(decide(draft, true, athlete));
+    expect((await consult({ ...request, state: accepted }, async () => nextReply(30))).proposal?.phases).toEqual(accepted.accepted?.phases);
+  });
+
+  it("DC-K4: an ongoing goal outlasts its first block and still triggers review on change or removal", () => {
+    const goal = { title: "Swim endurance", sport: "swim", date: null, blockThrough: "2027-02-14" };
+    const athlete = { ...baseline, goals: [...baseline.goals, goal] };
+    const state = walkthrough();
+    const approved = reload(decide({ ...state, pending: state.accepted }, true, athlete));
+    const later = { ...athlete, asOf: "2027-02-15", live: true as const };
+    expect(reviewReady(approved, later)).toBe(false);
+    expect(reviewReady(approved, { ...later, goals: [...baseline.goals, { ...goal, title: "Swim technique" }] })).toBe(true);
+    expect(reviewReady(approved, { ...later, goals: baseline.goals })).toBe(true);
+  });
+
+  it("DC-K4: a first approval after the initial block keeps the ongoing objective, not a past deadline", () => {
+    const goal = { title: "Maintain strength", sport: "strength", date: null, blockThrough: "2027-01-31" };
+    const deadline = { title: "January target", sport: "run", date: goal.blockThrough, targetOnly: true as const };
+    const athlete = { ...baseline, goals: [goal, deadline, ...baseline.goals] };
+    const state = walkthrough();
+    const approved = reload(decide({ ...state, pending: state.accepted }, true, athlete));
+    expect(approved.approvedGoals).toEqual([goal, ...baseline.goals]);
+    expect(context(athlete, approved).goals).toEqual(approved.approvedGoals);
+    expect(reviewReady(approved, athlete)).toBe(false);
+  });
+
+  it("DC-K4: reordering goals, dropping a past event and opening a legacy approval do not force a rebuild", async () => {
+    const state = approveSeason();
+    const carry = (current: Journal, athlete: Evidence) => consult({ athlete, state: current, question: "Next week", action: "next" },
+      async () => nextReply(20));
+    expect((await carry(state, { ...baseline, goals: [...baseline.goals].reverse() })).proposal?.phases).toEqual(state.accepted?.phases);
+    const after = { ...baseline, live: true as const, asOf: "2027-04-19", goals: [race] };
+    expect((await carry(state, after)).proposal?.phases).toHaveLength(1);
+    expect((await carry(walkthrough(), baseline)).proposal?.phases).toEqual(walkthrough().accepted?.phases);
+  });
+
   const milestones = {
     "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", outlook: sampleOutlook, buildUp: [] },
     "2027-06-20": { focus: "Cycling", rationale: "Shift priority", outlook: sampleOutlook, buildUp: [] },
@@ -356,6 +421,48 @@ describe("evidence-backed revisions", () => {
 });
 
 describe("season continuity", () => {
+  const clarify = { message: "Check travel", followUp: "Do you have access to a pool?", proposal: null };
+  const answerWeek = (s: Journal) => planningState(s, answerAction(s), s.available, example, "answer");
+
+  it("DC-K4: a change to usual days replaces stale days on an open question, but a reminder edit does not", () => {
+    const state = walkthrough();
+    const asked = respond(example, state, "Next", clarify, "next", ["Wed", "Fri"]);
+    const edit = (available: Journal["available"]) => reload(changePreferences(asked, { available, reminders: ["Outdoors"], delegated: [] }));
+    expect(answerWeek(edit(state.available)).available).toEqual(["Wed", "Fri"]);
+    expect(answerWeek(edit(["Mon", "Wed"])).available).toEqual(["Mon", "Wed"]);
+  });
+
+  it("DC-K4: the latest proposal for the same week supersedes the question's original days", async () => {
+    const state = walkthrough();
+    const asked = respond(example, state, "Next", clarify, "next", ["Wed", "Fri"]);
+    const draft = reload(respond(example, asked, "Only Monday", { message: "Monday", proposal: {
+      ...state.accepted!, sessions: [state.accepted!.sessions[0]!],
+    } }, "next", ["Mon"]));
+    const answer = await consult({ athlete: example, state: draft, action: answerAction(draft), mode: "answer",
+      question: "No", available: draft.available }, async (_, raw) => {
+      expect(JSON.parse(raw).availableDays).toEqual(["Mon"]);
+      return { decision: "keep", message: "Monday", proposal: null, followUp: null };
+    });
+    expect(respond(example, draft, "No", answer, "adjust", undefined, "answer").pending).toEqual(draft.pending);
+  });
+
+  it("DC-K4: a sync retires the proposal but not travel days attached to its open question", async () => {
+    const state = walkthrough();
+    state.available = ["Mon", "Wed", "Fri", "Sat"];
+    const proposed = respond(example, state, "Travel", { ...clarify, proposal: {
+      ...state.accepted!, sessions: [state.accepted!.sessions[0]!],
+    } }, "next", ["Mon", "Wed"]);
+    const synced = reload(refreshRecord(proposed, true));
+    expect(synced.pending).toBeNull();
+    expect(answerWeek(synced).available).toEqual(["Mon", "Wed"]);
+    const request = { athlete: example, state: synced, action: answerAction(synced), mode: "answer" as const,
+      question: "Yes", available: state.available };
+    await expect(consult(request, async () => ({ decision: "revise", message: "Friday", followUp: null,
+      proposal: { ...nextReply(20).proposal, week: { Mon: [], Wed: [], Fri: nextReply(20).proposal.week.Mon } } }))).rejects.toThrow();
+    expect(synced.accepted).toEqual(state.accepted);
+    expect(planningState(synced, "next").available).toEqual(state.available);
+  });
+
   it("DC-K4: clarifies competing goals before a first plan, preserving the selected days and the approval decision", async () => {
     const athlete: Evidence = { ...example, goals: [
       { title: "Lakeside ride", date: "2027-06-20", sport: "bike", statedPriority: "B", eventRecord: { priority: "A" } },

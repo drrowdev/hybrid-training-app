@@ -31,6 +31,12 @@ remains available even outside that window. Follow-up retrieval uses both
 the open question and the answer. The combined watch and manual brief uses
 the Garmin sharing tier under ADR 0096.
 
+The signed-in reader exhausts the history pages or fails the read. A
+total matching one page is not evidence of truncation. Keep the cap
+check for bounded exports. In the model's context summary, separate
+fitness deadlines and ongoing blocks from competition counts, just as
+in the detailed goals.
+
 Ongoing goals retain their original block dates without adding a race.
 Course distances carry their stated or standard basis. The signed-in
 reader uses dated swim profile facts alongside reported intake, keeping
@@ -112,6 +118,10 @@ and local record update date, when known, are not proof of a recent test.
 For a new week the Coach can ask for missing information before proposing
 any workouts. A question can carry that week's availability until the
 athlete answers. It does not change the approved week or regular days.
+While a proposal for that week is open, its days take precedence. If
+a sync retires the proposal, carry its days with the open question.
+An explicit change to usual days replaces the selection; changing
+only a reminder does not. Discussion never sets planning days.
 
 The brief distinguishes scheduled events before the requested week from
 recent events. A prior event in the training window is unconfirmed unless
@@ -135,6 +145,12 @@ Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier
 answers to that question stay out of recent chat as well as answer recall.
+
+Keep a draft reply through a refresh of the same open question, but
+never transfer it to a new one, even if the wording repeats. A draft
+workout note belongs to the confirmed sources, not just the prescription.
+Changing the match starts a new note. Neither draft enters the journal
+before the athlete submits it.
 
 For each eligible main lift the brief also keeps the last two sessions
 that contain that exact exercise, across sports. A session already in
@@ -211,6 +227,14 @@ value as `unverifiedLogRpe` and leave workout effort unknown. A separate
 watch rating or athlete response still supplies workout effort. Individual
 working-set ratings remain attached to the sets.
 
+The same completion routine can store the interval between the first
+and last non-skipped set as the session duration. With two or more
+such sets and no paired watch, flag a positive log duration as
+`mayBeSetSpan`. The record cannot distinguish an edited duration from
+that interval. Keep the logged minutes in weekly arithmetic, mark the
+time and totals as estimates, and do not infer that a workout was cut
+short. Watch durations take precedence; unknown time stays unknown.
+
 ## Event priority and targets
 
 Carry only priorities and expected durations explicitly reported in the
@@ -248,3 +272,23 @@ Elapsed, skipped and already observed work is not rescheduled.
 Roll out the optional `approvedGoals` journal reader before the writer.
 It preserves a later approval's goal basis across unrelated edits.
 The reader alone does not infer the goals of an earlier approval.
+
+## What the approved season was for
+
+On acceptance, keep the goals used for that week and beyond once in the
+journal, separate from the model's proposal. Compare remaining goals
+without regard to order. Replacing or removing an event, changing a
+priority, target or course, or changing between an event and a fitness
+deadline can invalidate a season even when its milestone dates still fit.
+Label the former goals as previous, withhold the old block as guidance,
+and require new phases before the old season can be replaced. A goal
+edit alone offers review without starting a consultation. Declining
+leaves the approved plan and its original goals intact.
+
+Past events and elapsed fitness deadlines drop out on both sides.
+An ongoing goal stays in the brief and the approval after its first
+block ends. Passing that date alone does not require a new season,
+but removing or changing the goal still calls for review. A journal
+without an approval basis still uses the date and time checks until
+the next acceptance. No backfill. A rollback after a new acceptance
+must retain the reader for the optional `approvedGoals` field.

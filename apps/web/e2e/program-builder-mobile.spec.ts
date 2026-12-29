@@ -186,7 +186,8 @@ function observeNativeUi(
   const refreshing = new Set<Request>();
   let refreshes = 0;
   if (state.case === "m19") Object.assign(state, { refresh: "not-observed", refreshes: "none", script: "none" });
-  const publish = () => diagnosticAnnotation("native-ui-failure", JSON.stringify(state));
+  let early: Extract<NativeUiFailure, { case: "m19" }> | undefined;
+  const publish = () => diagnosticAnnotation("native-ui-failure", JSON.stringify({ ...state, early }));
   const action = (request: Request) => request.method() === "POST" &&
     new URL(request.url()).origin === new URL(page.url()).origin &&
     new URL(request.url()).pathname === (caseId === "m8" || caseId === "m9" ? "/app/plan" :
@@ -294,10 +295,11 @@ function observeNativeUi(
   };
   return {
     capture,
-    async recordFailure() {
+    async recordFailure(phase: "early" | "failure" = "failure") {
       await capture();
       try { state = nativeUiFailureSchema.parse({ ...state, record: await readRecord() }); }
       catch { state.record = "unavailable"; }
+      if (phase === "early" && state.case === "m19") early = { ...state };
       publish();
     },
     dispose() {
@@ -1419,6 +1421,7 @@ test.describe("Modular program builder", () => {
       await page.getByTestId("program-actions-more").click();
       await page.getByTestId("program-actions-end").click();
       await page.getByTestId("end-block-confirm").click();
+      await expect(page).toHaveURL(/\/app\/programs$/);
       await expect.poll(async () => {
         const result = await actor.from("training_blocks").select("status").eq("id", program.block_id).single();
         expect(result.error).toBeNull(); return result.data?.status;
@@ -1446,9 +1449,9 @@ test.describe("Modular program builder", () => {
         return read.error ? "unavailable" : !read.data ? "absent" :
           status === "active" || status === "archived" || status === "completed" ? status : "unavailable";
       });
-      // A case timeout closes the page before a catch can read it, so a slow resume is also sampled early.
+      // Teardown can abort both requests and delete the user. Preserve the live sample separately.
       let sample: Promise<void> | undefined;
-      const sampler = setTimeout(() => { sample = resumed.recordFailure(); }, test.info().timeout / 3);
+      const sampler = setTimeout(() => { sample = resumed.recordFailure("early"); }, test.info().timeout / 3);
       try {
         await dialog.getByRole("button", { name: "Resume program", exact: true }).click();
         await expect(dialog).toHaveCount(0);
@@ -1460,11 +1463,14 @@ test.describe("Modular program builder", () => {
         expect(instance.error).toBeNull(); expect(instance.data?.status).toBe("active");
         // The dialog closes before the refreshed History row arrives.
         await expect(history.getByTestId("block-status-badge")).toHaveAttribute("data-status", "active", { timeout: test.info().timeout });
+      } catch (error) {
         clearTimeout(sampler);
         await sample;
-        clearNativeUiObservation();
-      } catch (error) { await resumed.recordFailure(); throw error; }
-      finally { clearTimeout(sampler); resumed.dispose(); }
+        await resumed.recordFailure();
+        throw error;
+      } finally { clearTimeout(sampler); resumed.dispose(); }
+      await sample;
+      clearNativeUiObservation();
       await page.goto("/app/programs");
       await expect(page.getByRole("region", { name: "Programs", exact: true }).getByText("Finish this week", { exact: true })).toBeVisible();
       await page.goto("/app");
@@ -1674,6 +1680,7 @@ test.describe("Modular program builder", () => {
       stage("m13-07"); await page.getByTestId("movement-focus-log-button").click();
       await expect.poll(async () => (await loggedSets(actor, sessionId)).length).toBe(1);
       await page.getByRole("button", { name: /^Finish session/ }).click();
+      await expect(page).toHaveURL(new RegExp(`/app/sessions/${sessionId}\\?completed=1$`));
       await expect.poll(async () => {
         const result = await actor.from("sessions").select("completed_at").eq("user_id", freshUser.userId).eq("id", sessionId).single();
         expect(result.error).toBeNull(); return result.data?.completed_at !== null && result.data?.completed_at !== undefined;

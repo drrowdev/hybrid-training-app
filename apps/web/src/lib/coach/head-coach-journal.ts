@@ -88,7 +88,7 @@ export async function handleJournal(store: ReturnType<typeof journalStore>, reco
           || state.accepted || state.pending || state.decisions.length || state.question || state.messages.length)
           throw new CoachingDisabled();
       } else if (!current.canConsult) throw new CoachingDisabled();
-      else if (command.mode === "automatic" && (!reviewReady(state) || command.action !== reviewAction(state, athlete)))
+      else if (command.mode === "automatic" && (!reviewReady(state, athlete) || command.action !== reviewAction(state, athlete)))
         throw new JournalConflict();
       const intent: Consultation = trial ? {
         kind: "consult", action: "plan", mode: "manual", available: state.available,

@@ -41,6 +41,18 @@ const nativeCalendar = z.object({
   weekLink: z.enum(["none", "one", "multiple"]),
   dayLink: z.enum(["none", "one", "multiple"]),
 }).strict();
+const resumeSnapshot = z.object({
+  case: z.literal("m19"),
+  page: z.enum(["history", "auth", "not-found", "error", "offline", "other", "unavailable"]),
+  control: z.enum(["row-absent", "row-multiple", "badge-absent", "badge-active", "badge-archived", "badge-completed", "unavailable"]),
+  trigger: z.enum(["enabled", "disabled", "absent", "unavailable"]),
+  // "pending" until the response body has finished, not only its headers.
+  request: nativeRequest,
+  refresh: nativeRequest,
+  refreshes: z.enum(["none", "one", "multiple", "unavailable"]),
+  script: z.enum(["none", "error", "unavailable"]),
+  record: z.enum(["active", "archived", "completed", "absent", "unavailable"]),
+}).strict();
 export const nativeUiFailureSchema = z.discriminatedUnion("case", [
   z.object({
     case: z.literal("m8"),
@@ -75,18 +87,7 @@ export const nativeUiFailureSchema = z.discriminatedUnion("case", [
     request: nativeRequest,
     record: z.enum(["present", "absent", "unavailable"]),
   }).strict(),
-  z.object({
-    case: z.literal("m19"),
-    page: z.enum(["history", "auth", "not-found", "error", "offline", "other", "unavailable"]),
-    control: z.enum(["row-absent", "row-multiple", "badge-absent", "badge-active", "badge-archived", "badge-completed", "unavailable"]),
-    trigger: z.enum(["enabled", "disabled", "absent", "unavailable"]),
-    // "pending" until the response body has finished, not only its headers.
-    request: nativeRequest,
-    refresh: nativeRequest,
-    refreshes: z.enum(["none", "one", "multiple", "unavailable"]),
-    script: z.enum(["none", "error", "unavailable"]),
-    record: z.enum(["active", "archived", "completed", "absent", "unavailable"]),
-  }).strict(),
+  resumeSnapshot.extend({ early: resumeSnapshot.optional() }),
 ]);
 export type NativeUiFailure = z.infer<typeof nativeUiFailureSchema>;
 

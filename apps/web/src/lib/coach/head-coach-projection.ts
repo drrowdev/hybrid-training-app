@@ -295,10 +295,15 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
   const marks = marksFromExport(raw);
   const timeZone = profileTimeZone(raw);
   const mixed = mixedSessions(tables);
-  // Completion can populate session_rpe from rated sets, including warm-ups (0148).
-  // There is no provenance flag, so never promote a possible aggregate to a workout rating.
-  const ratedSets = new Set(tables.set_logs!.filter(row => row.skipped !== true && row.rpe != null &&
-    positive(row.weight_kg) && positive(row.reps)).map(row => row.session_id));
+  // Completion (0148) can derive duration from the first and last set and RPE from rated sets.
+  // Warm-ups count. A later manual edit has no provenance flag, so neither derivation is certain.
+  const setCounts = new Map<unknown, number>();
+  const ratedSets = new Set<unknown>();
+  for (const row of tables.set_logs!) {
+    if (row.skipped === true) continue;
+    setCounts.set(row.session_id, (setCounts.get(row.session_id) ?? 0) + 1);
+    if (row.rpe != null && positive(row.weight_kg) && positive(row.reps)) ratedSets.add(row.session_id);
+  }
   const out: HeadCoachEvidence["history"] = [];
   for (const source of fusedSessionsWithSources(raw, rules)) {
     const { day, activity, session } = source;
@@ -328,6 +333,7 @@ function historyOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string, 
     const start = text(activity?.started_at) || text(session?.performed_at);
     out.push({
       date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
+      ...(!activity && session && positive(session.duration_min) && (setCounts.get(session.id) ?? 0) >= 2 && { mayBeSetSpan: true as const }),
       ...(watch && { watch }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),

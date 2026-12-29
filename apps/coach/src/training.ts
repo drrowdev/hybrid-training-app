@@ -15,6 +15,7 @@ export const recordedSet = set.partial({ reps: true }).extend({
 }).refine(s => s.reps !== undefined || s.seconds !== undefined || s.metres !== undefined || s.kg !== undefined);
 export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
+  mayBeSetSpan: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
   watch: z.strictObject({
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
@@ -325,7 +326,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
     unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
-    logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
+    logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
 
@@ -333,7 +334,24 @@ function missingGoalDate(athlete: Evidence, week: string, phases: Plan["phases"]
   return athlete.goals.some(g => g.date && g.date >= week && !phases.some(p => p.through === g.date));
 }
 
-export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"]) {
+/** blockThrough ends the first training block, not the ongoing objective. */
+export function relevantGoals(goals: Evidence["goals"], from: string) {
+  return goals.filter(g => !g.date || g.date >= from);
+}
+
+/** Compare the remaining goals, not the order they were read or the passage of a race date. */
+export function changedGoals(athlete: Evidence, state: Journal, week = state.week) {
+  if (!state.approvedGoals) return;
+  const from = athlete.asOf > week ? athlete.asOf : week;
+  const previous = relevantGoals(state.approvedGoals, from);
+  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => JSON.stringify(g)).sort();
+  const before = key(previous);
+  const now = key(relevantGoals(athlete.goals, from));
+  return before.length !== now.length || before.some((g, i) => g !== now[i]) ? previous : undefined;
+}
+
+export function seasonConflict(athlete: Evidence, week: string, phases: Plan["phases"], previousGoals?: Evidence["goals"]) {
+  if (previousGoals) return "Your goals have changed since you approved this season.";
   if (missingGoalDate(athlete, week, phases)) return "The season is missing a goal date.";
   const limit = athlete.weeklyLimit;
   if (limit !== null && phases.some(p => p.through >= week && p.outlook && outlookMinutes(p.outlook) > limit))
@@ -388,19 +406,24 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   return null;
 }
 
+function overLimit(time: ReturnType<typeof total>, athlete: Evidence) {
+  return `The week totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+}
+
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
   const observed = observations(athlete, state.week);
   const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
-    return `The week totals ${scheduled.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+    return overLimit(scheduled, athlete);
   return scheduleConflict(athlete, state, remaining);
 }
 
 export function canKeepWeek(athlete: Evidence, state: Journal) {
   const existing = state.draft?.week === state.week ? state.pending : state.accepted;
-  return !!existing && !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
+  return !!existing && (existing !== state.accepted || !changedGoals(athlete, state)) &&
+    !seasonConflict(athlete, state.week, existing.phases) && !remainingConflict(athlete, state, existing);
 }
 
 export class PlanningBlocked extends Error {
@@ -468,7 +491,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const time = total(athlete, state, next);
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
-    throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
+    throw Error(overLimit(time, athlete));
   return next;
 }
 
@@ -490,7 +513,9 @@ export function planningState(state: Journal, action: Action, available?: Journa
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const week = target ? nextWeek(state, athlete) : state.week;
-  const askedDays = mode === "answer" && state.question?.week === week ? state.question.available : undefined;
+  const askedDays = mode === "answer" && state.question?.week === week
+    ? state.draft?.week === week ? state.draft.available : state.question.available
+    : undefined;
   const chosen = askedDays ?? available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
   if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
   if (!state.accepted) throw Error("Accept a plan before starting another week.");
@@ -504,6 +529,9 @@ export function planningState(state: Journal, action: Action, available?: Journa
 function closeDraft(state: Journal, outcome: Journal["decisions"][number]["outcome"]): Journal {
   if (!state.pending) return state;
   const { draft, pending, ...rest } = state;
+  // A sync may retire the proposal while its question is still open.
+  if (draft && rest.question?.week === draft.week && rest.question.action !== "discuss")
+    rest.question = { ...rest.question, available: draft.available };
   return { ...rest, pending: null, decisions: [...state.decisions, {
     week: draft?.week ?? state.week, proposal: pending, reason: draft?.reason, outcome,
   }] };
@@ -517,8 +545,8 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
   return state.accepted.sessions.every(s => completed(state, s)) ? "next" : "adjust";
 }
 
-export function reviewReady(state: Journal) {
-  return !!state.reviewDue && !state.question && !state.pending;
+export function reviewReady(state: Journal, athlete: Evidence) {
+  return !state.question && !state.pending && (!!state.reviewDue || !!(state.accepted && changedGoals(athlete, state)));
 }
 
 export function reviewBlocker(state: Journal, athlete: Evidence) {
@@ -538,7 +566,7 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
-  if (mode === "automatic" && !reviewReady(state)) throw Error("This review is no longer current.");
+  if (mode === "automatic" && !reviewReady(state, athlete)) throw Error("This review is no longer current.");
   const target = planningState(state, action, available, athlete, mode);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
@@ -551,8 +579,11 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     delete next.question;
   }
   if (response.followUp && !next.question) {
-    next.question = { text: response.followUp, week: target.week, action,
-      ...(!response.proposal && (target.week !== state.week || (action === "plan" && !state.accepted)) && { available: target.available }) };
+    next.question = { text: response.followUp, week: target.week, action };
+  }
+  if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {
+    const { available: _, ...prompt } = next.question;
+    next.question = next.draft?.week === target.week ? prompt : { ...prompt, available: target.available };
   }
   if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
   const messages = [...state.messages];
@@ -569,9 +600,8 @@ export function decide(state: Journal, accept: boolean, athlete?: Evidence): Jou
     throw Error("This proposal belongs to a different week.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
   const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
-  // This reader can preserve a later writer's goal basis, but cannot transfer it to another approval.
-  if (accept) delete next.approvedGoals;
   return { ...next, accepted: accept ? state.pending : state.accepted,
+    ...(accept && athlete && { approvedGoals: relevantGoals(athlete.goals, week) }),
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };
 }
 
@@ -623,7 +653,11 @@ export function changePreferences(state: Journal, updates: Pick<Journal, "availa
   const retired = state.reminders.filter(line => !updates.reminders.includes(line));
   const regular = state.regularDays ?? state.available;
   const daysChanged = days.some(day => regular.includes(day) !== updates.available.includes(day));
-  return { ...closeDraft(state, "superseded"), ...updates, regularDays: updates.available,
+  const next = closeDraft(state, "superseded");
+  return { ...next, ...updates, regularDays: updates.available,
+    ...(daysChanged && next.question && next.question.action !== "discuss" && {
+      question: { ...next.question, available: updates.available },
+    }),
     available: daysChanged ? updates.available : state.available,
     ...withdraw(state, retired) };
 }

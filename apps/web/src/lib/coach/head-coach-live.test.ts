@@ -128,6 +128,32 @@ describe("live Head Coach provider boundary", () => {
     expect(input).not.toMatch(/private-watch-ref|old-watch-ref/);
   });
 
+  it("does not flag a complete thousand-session history as a truncated export", async () => {
+    const { deps, body, send } = fixture();
+    const history = Array.from({ length: 1000 }, (_, i) => ({
+      date: new Date(Date.UTC(2027, 1, 7 - i)).toISOString().slice(0, 10), sport: "walk", minutes: 30,
+    }));
+    const record = liveRecord({ ...example, history }, "synthetic", true);
+    await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const { context } = JSON.parse(input.split("Athlete context:\n")[1]);
+    expect(context.history).toMatchObject({ status: "known", value: { loggedRows: 1000, completedLast28Days: 28 } });
+    expect(context.questions).not.toContainEqual(expect.objectContaining({ code: "history_incomplete" }));
+  });
+
+  it("counts a dated fitness target and an ongoing block as goals, not competitions", async () => {
+    const { deps, body, send } = fixture();
+    const goals = [{ title: "Steady swim", sport: "swim", date: "2027-04-18", targetOnly: true },
+      { title: "Strength", sport: "strength", date: null, blockThrough: "2027-06-20" }];
+    const record = liveRecord({ ...example, goals }, "synthetic", true);
+    await liveConsult({ ...deps, record }, { ...body, revision: record.revision });
+    const { input } = JSON.parse(send.mock.calls[0]![0].body);
+    const { context, brief } = JSON.parse(input.split("Athlete context:\n")[1]);
+    expect(context.goals).toMatchObject({ status: "known", value: { events: 0, fitnessTargets: 2 } });
+    expect(context.questions).not.toContainEqual(expect.objectContaining({ code: "set_goal" }));
+    expect(brief.garmin.goals).toEqual(goals);
+  });
+
   it("counts only identical consecutive sets in the outbound brief without changing the underlying work", async () => {
     const { deps, body, send } = fixture();
     const set = { exercise: "Front squat", kg: 65, reps: 5, rpe: 7 };
