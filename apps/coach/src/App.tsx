@@ -657,9 +657,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <summary>Review of {stamp(state.week)}{!live && unlogged > 0 && ` · ${unlogged} unreported`}</summary>
             <p>{state.draft?.reason}</p>
             <table><caption>{live ? "Training time" : "Coach workouts"}</caption>
-              <tbody><tr><th scope="row">{live ? "Previous workouts" : "Previous plan"}</th><td>{time(comparison.prescribedMinutes)}</td></tr>
+              <tbody><tr><th scope="row">{live ? "Planned by Coach" : "Previous plan"}</th><td>{time(comparison.prescribedMinutes)}</td></tr>
                 <tr><th scope="row">{unfinished ? "Logged so far" : "Logged"}</th><td>{loggedTime(comparison)}</td></tr>
-                <tr><th scope="row">{live ? "Proposed workouts" : "Proposed"}</th><td>{time(prescribedMinutes(plan))}</td></tr></tbody></table>
+                {!live && <tr><th scope="row">Proposed</th><td>{time(prescribedMinutes(plan))}</td></tr>}</tbody></table>
           </details>}
           {draft && state.delegated.length > 0 && <p>Coach plans: {state.delegated.map(sportName).join(", ")}</p>}
           <p className="focus">{plan.block}</p>{schedule(plan.sessions, true)}

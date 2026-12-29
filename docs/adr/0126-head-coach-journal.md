@@ -472,6 +472,6 @@ as the heading, beside the minutes logged in the last calendar week
 that has ended, both dated. The difference is stated only when both
 weeks are fully timed, neither is estimated and something was logged.
 It carries no limit or verdict (ADR 0123, DC-K4). The earlier plan's
-review lists workouts only and says so, and calls an unfinished week's
-log "so far". Proposed main lifts show the sets logged before their
-session date, or that none were found.
+review gives only Coach's planned time, named as such, and the log,
+"so far" while that week is unfinished. Proposed main lifts show the
+sets logged before their session date, or that none were found.
