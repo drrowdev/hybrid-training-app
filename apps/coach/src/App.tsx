@@ -181,6 +181,9 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
       <label className="check"><input type="checkbox" checked={delegated.includes(p.sport)}
         onChange={e => setDelegated(e.target.checked ? [...delegated, p.sport] : delegated.filter(s => s !== p.sport))} />
         Let Coach plan: {sportName(p.sport)}</label>
+      {athlete.live && !delegated.includes(p.sport) && <p>
+        {p.days.length > 0 && `${p.days.join(", ")} · `}{p.minutes === null ? "Weekly time unknown" : `${time(p.minutes)} a week`}
+      </p>}
       {!athlete.live && !delegated.includes(p.sport) && <label>{sportName(p.sport)} · {p.days.join(", ")} weekly minutes
         <input type="number" min="1" value={p.minutes ?? ""} onChange={e => setAthlete({ ...athlete,
           external: athlete.external.map((entry, n) => n === i ? { ...entry, minutes: Number(e.target.value) || null } : entry) })} /></label>}
@@ -193,9 +196,10 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
     <label>Remember for future plans<textarea rows={reminders.includes("\n") ? 5 : 3} value={reminders} onChange={e => setReminders(e.target.value)} /></label>
     <button className="primary" disabled={!available.length} onClick={() => {
       if (!evidence.safeParse(athlete).success) return setError("Enter whole minutes greater than zero.");
-      if (athlete.weeklyLimit && athlete.external.some(p => !delegated.includes(p.sport) && !p.minutes))
-        return setError(athlete.live ? "Set the outside workout time in your training record or let Coach plan it." : "Enter weekly minutes for outside workouts or let Coach plan them.");
-      const updates = { available, delegated, reminders: reminders === state.reminders.join("\n") ? state.reminders : lines(reminders) };
+      if (!athlete.live && athlete.weeklyLimit && athlete.external.some(p => !delegated.includes(p.sport) && !p.minutes))
+        return setError("Enter weekly minutes for outside workouts or let Coach plan them.");
+      const updates = { available, delegated: delegated.filter(s => athlete.external.some(p => p.sport === s)),
+        reminders: reminders === state.reminders.join("\n") ? state.reminders : lines(reminders) };
       const changed = available !== (state.regularDays ?? state.available) || delegated !== state.delegated ||
         reminders !== state.reminders.join("\n") || preferences !== athlete.preferences.join("\n") || athlete !== data.athlete;
       if (changed && state.pending && !confirm("Discard the proposal and save these preferences?")) return;

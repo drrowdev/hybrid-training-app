@@ -142,6 +142,25 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: allows taking back an untimed outside sport without buying a plan or bypassing the weekly limit", async () => {
+    const { store, state } = fixture();
+    state.delegated = ["run"];
+    const live = liveRecord({ ...example, external: [{ sport: "run", days: ["Wed"], minutes: null }] }, "fixture", true);
+    const model = vi.fn();
+    const post = (version: string | null, command: Command) =>
+      handleJournal(store, live, { version, revision: live.revision, command }, model, Date.now() + 10000);
+    const saved = await post((await store.read())!.version, {
+      kind: "preferences", available: state.available, delegated: [], reminders: ["Prefer a quiet trail"],
+    });
+    expect(saved.state.delegated).toEqual([]);
+    expect(saved.state.reminders).toEqual(["Prefer a quiet trail"]);
+    expect(saved.state.accepted).toEqual(state.accepted);
+    await expect(post(saved.version, { kind: "consult", action: "adjust", mode: "manual",
+      available: state.available, question: "Change my week" })).rejects.toThrow(PlanningBlocked);
+    expect((await store.read())?.version).toBe(saved.version);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("DC-K4: a reader reopening a newer approval preserves its goals across unrelated edits", async () => {
     const { store, state, submit } = fixture();
     const goals = [{ ...example.goals[0]!, statedPriority: "C" as const }];

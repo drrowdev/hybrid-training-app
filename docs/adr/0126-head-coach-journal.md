@@ -133,6 +133,11 @@ stays unknown. Delegation releases the outside program's reservation,
 not a separate fixed commitment. Only the same sport can use its
 reserved minutes; no day or completed workout is inferred.
 
+The signed-in athlete can withdraw delegation and edit reminders
+even when an outside sport's time is unknown. Save only selections
+for current outside programmes. Missing time is a planning constraint,
+not a reason to prevent preference changes.
+
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load

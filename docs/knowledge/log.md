@@ -8096,3 +8096,9 @@ against the same weekly limit without repeating one-off bookings.
 ADR 0126. The workout reader supported timed steps but the proposal
 format rejected them. Accept validated timings and show the same
 elapsed ranges when reviewing, following and copying the workout.
+
+## [2026-12-29] fix | Let the athlete take a sport back
+
+ADR 0126, DC-K4. Missing outside training time blocked withdrawing
+delegation and changing unrelated reminders. Keep the planning gate
+and show the available schedule when editing preferences.
