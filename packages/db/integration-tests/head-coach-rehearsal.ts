@@ -145,6 +145,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
         set_kind: "main", reps: 5, weight_kg: 80, rpe })),
     });
     assert.equal(inserted.error, null);
+    await sql`UPDATE public.set_logs SET created_at = CASE WHEN rpe=6 THEN '2027-01-06T09:12:00Z'::timestamptz
+      ELSE '2027-01-06T09:32:00Z'::timestamptz END WHERE session_id=${lift}`;
     const finished = await own.rpc("complete_training_session_with_transition", {
       p_session_id: lift, p_notes: null, p_completion_entry_id: randomUUID(),
     });
@@ -153,6 +155,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const through = new Date(Math.max(Date.parse("2027-01-06"), Date.parse(String(result!.completed_at)) + 86400000));
     const rated = (await load(through.toISOString().slice(0, 10))).athlete.history.find(s => s.sport === "strength");
     assert.equal(rated?.unverifiedLogRpe, 7);
+    assert.equal(rated.minutes, 20);
+    assert.equal(rated.mayBeSetSpan, true);
     assert.equal(rated.effort, undefined);
     assert.deepEqual(rated.sets?.map(s => s.rpe), [6, 8]);
     assert.equal((await sql`SELECT count(*)::int AS n FROM public.planned_sessions WHERE user_id=${owner}`)[0]!.n, 0);

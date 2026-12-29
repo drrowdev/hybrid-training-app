@@ -96,6 +96,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       day: s.day, sport: s.sport, plannedMinutes: s.minutes, purpose: s.purpose, steps: s.steps, lifts: s.lifts,
       status: actual ? "linked" : missed || entry?.minutes === 0 ? "skipped" : entry ? "completed" : "unknown",
       actualDate: actual?.date, actualMinutes: actual?.minutes ?? entry?.minutes ?? (missed ? 0 : null),
+      mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch,
@@ -133,8 +134,9 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch }: TrainingEntry) {
-  return { date, sport, minutes, ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, mayBeSetSpan }: TrainingEntry) {
+  return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
+    ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }) };
 }
 
@@ -207,6 +209,7 @@ export function performance(athlete: Evidence, state: Journal, question: string)
       outcomes: sessions.filter(s => s.status !== "unknown").map(s => ({
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
+        mayBeSetSpan: s.mayBeSetSpan,
         metres: s.metres, watch: s.watch,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, prescribedLifts: s.lifts }),

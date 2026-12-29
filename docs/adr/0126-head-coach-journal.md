@@ -215,6 +215,14 @@ value as `unverifiedLogRpe` and leave workout effort unknown. A separate
 watch rating or athlete response still supplies workout effort. Individual
 working-set ratings remain attached to the sets.
 
+The same completion routine can store the interval between the first
+and last non-skipped set as the session duration. With two or more
+such sets and no paired watch, flag a positive log duration as
+`mayBeSetSpan`. The record cannot distinguish an edited duration from
+that interval. Keep the logged minutes in weekly arithmetic, mark the
+time and totals as estimates, and do not infer that a workout was cut
+short. Watch durations take precedence; unknown time stays unknown.
+
 ## Event priority and targets
 
 Carry only priorities and expected durations explicitly reported in the

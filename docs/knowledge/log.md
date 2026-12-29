@@ -7992,3 +7992,9 @@ newer proposal or explicit day change replace a stale selection.
 ADR 0126. Compare remaining goals with those at approval, including
 same-date replacements and priority changes. Offer review without a
 new result or automatic request. Keep the old decision until approval.
+
+## [2026-12-29] fix | Distinguish set timing from measured workout time
+
+ADR 0126. A disposable replay of completion 0148 stored 20 minutes
+for sets logged at 09:12 and 09:32. Mark such durations as estimates
+when no watch supplies the time, without changing weekly arithmetic.

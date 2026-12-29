@@ -15,6 +15,7 @@ export const recordedSet = set.partial({ reps: true }).extend({
 }).refine(s => s.reps !== undefined || s.seconds !== undefined || s.metres !== undefined || s.kg !== undefined);
 export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
+  mayBeSetSpan: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
   watch: z.strictObject({
     recordedSeconds: z.number().positive().optional(), movingSeconds: z.number().positive().optional(),
@@ -325,7 +326,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   return {
     minutes: scheduled, aboveLimit: athlete.weeklyLimit !== null && scheduled > athlete.weeklyLimit,
     unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: untimed.date },
-    logged, overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
+    logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
 
@@ -404,13 +405,17 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   return null;
 }
 
+function overLimit(time: ReturnType<typeof total>, athlete: Evidence) {
+  return `The week totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+}
+
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
   const observed = observations(athlete, state.week);
   const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
-    return `The week totals ${scheduled.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+    return overLimit(scheduled, athlete);
   return scheduleConflict(athlete, state, remaining);
 }
 
@@ -485,7 +490,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const time = total(athlete, state, next);
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
-    throw Error(`The week totals ${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`);
+    throw Error(overLimit(time, athlete));
   return next;
 }
 
