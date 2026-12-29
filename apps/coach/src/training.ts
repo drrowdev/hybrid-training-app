@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { ProposalError } from "./proposal-repair";
 import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
@@ -444,12 +445,12 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return `${labels[s.sport]} on ${s.day} conflicts with your schedule.`;
-    if (athlete.allowsDoubles === false && occupied.has(when)) return `Only one workout is allowed on ${s.day}.`;
+      return new ProposalError("unavailable", `${labels[s.sport]} on ${s.day} conflicts with your schedule.`);
+    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${s.day}.`);
     occupied.add(when);
     for (const l of athlete.limits) {
       if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
-        return `${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`;
+        return new ProposalError("session_limit", `${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`);
     }
   }
   return null;
@@ -466,7 +467,7 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
     return overLimit(scheduled, athlete);
-  return scheduleConflict(athlete, state, remaining);
+  return scheduleConflict(athlete, state, remaining)?.message ?? null;
 }
 
 export function canKeepWeek(athlete: Evidence, state: Journal) {
@@ -501,10 +502,10 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   if (blocker) throw blocker;
   let from = state.week;
   for (const phase of candidate.phases) {
-    if (phase.through < from) throw Error("The proposed phases are out of order.");
+    if (phase.through < from) throw new ProposalError("phase_order", "The proposed phases are out of order.");
     from = addDaysISO(phase.through, 1);
   }
-  if (missingGoalDate(athlete, state.week, candidate.phases)) throw Error("The proposal is missing a goal date.");
+  if (missingGoalDate(athlete, state.week, candidate.phases)) throw new ProposalError("goal_date", "The proposal is missing a goal date.");
   if (candidate.revision) {
     const revision = candidate.revision;
     const recorded = new Set<string>();
@@ -515,20 +516,20 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     for (const s of athlete.history) {
       if (s.date <= athlete.asOf) recorded.add(weekOf(s.date));
     }
-    if (revision.weeks.some(week => !recorded.has(week))) throw Error("The proposed change cites a week without recorded training or a reported skip.");
-    if (revision.blockThrough < state.week || revision.blockThrough >= from) throw Error("The block must fall within the proposed season.");
+    if (revision.weeks.some(week => !recorded.has(week))) throw new ProposalError("revision_evidence", "The proposed change cites a week without recorded training or a reported skip.");
+    if (revision.blockThrough < state.week || revision.blockThrough >= from) throw new ProposalError("block_dates", "The block must fall within the proposed season.");
   }
   const observed = observations(athlete, state.week);
   const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s, observed))
     : state.results.map(r => r.session);
   const conflict = scheduleConflict(athlete, state, candidate.sessions);
-  if (conflict) throw Error(conflict);
+  if (conflict) throw conflict;
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
     if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
-      throw Error("The step times do not match the workout duration.");
+      throw new ProposalError("step_minutes", `The step times do not match the workout duration. Check ${labels[s.sport]} on ${s.day}.`);
     const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
-    if (seen.has(key)) throw Error("The draft repeats a workout.");
+    if (seen.has(key)) throw new ProposalError("duplicate_session", "The draft repeats a workout.");
     seen.add(key);
   }
   const progress = liftProgress(athlete, state);
@@ -539,7 +540,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   // Loads always come from the saved maxes, never from the reply or an imported file.
   const added = candidate.sessions.map(s => {
     if (!s.lifts) return s;
-    if (s.sport !== "strength" && s.sport !== "hyrox") throw Error("Only strength and HYROX workouts can include lifts.");
+    if (s.sport !== "strength" && s.sport !== "hyrox") throw new ProposalError("lift_sport", "Only strength and HYROX workouts can include lifts.");
     return { ...s, lifts: prescribeLifts(athlete.maxes, s.lifts.map(l => l.exercise), position) };
   });
   const { loading: _, ...rest } = candidate;
@@ -548,7 +549,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const time = total(athlete, state, next);
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
-    throw Error(overLimit(time, athlete));
+    throw new ProposalError("weekly_limit", overLimit(time, athlete));
   return next;
 }
 

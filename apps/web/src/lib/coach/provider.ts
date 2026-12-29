@@ -85,7 +85,7 @@ export type CoachResult = {
   manifest: OutboundManifest;
 };
 
-export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "task_too_long" | "bad_image" | "http" | "timeout" | "bad_response";
+export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "meter_refused" | "task_too_long" | "bad_image" | "http" | "timeout" | "bad_response";
 type ProviderFailure = "rate_limited" | "context_limit" | "output_limit" | "filtered" | "unavailable" | "connection" | "rejected" | "malformed" | "empty" | "incomplete";
 
 /** The longest task the provider sends. Longer material belongs in the payload, as data. */
@@ -266,6 +266,11 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
         timeoutMs,
       });
     } catch (error) {
+      if (error instanceof CoachProviderError && error.code === "meter_refused") {
+        // A local refusal made no network attempt and cannot be retried as a dropped connection.
+        stats.attempts = attempt - 1;
+        throw error;
+      }
       const name = error instanceof Error ? error.name : "";
       if (name === "TimeoutError" || name === "AbortError") throw new CoachProviderError("timeout", "The model did not answer in time.");
       // A dropped connection is retried like a busy service; the code names the failure and nothing else.

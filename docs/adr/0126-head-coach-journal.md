@@ -169,6 +169,23 @@ further sends; an already in-flight request can finish. HTTP 200 reports
 Keep the full reservation on uncertainty. The two-week limit is enforced
 by the operator's two reservations and exact one-use selectors.
 
+## Correcting a rejected proposal
+
+As in S×C's weekly layout, regenerate from the original evidence and
+bounded feedback. Do not add the rejected answer to the next request.
+Share repeated schema definitions in the text contract; the local grammar
+still uses inline fields. The replacement must pass the same schema,
+loading and schedule checks. A completed reply with malformed model text
+is a format error, not permission to replay a failed provider request.
+Do not start a correction without the same runway as a season rewrite.
+
+Use the commitment review's diagnostic pattern: record the attempt, issue
+count and a short list of known fields and codes. A comparison keeps these
+in its response even when a later guard stops the correction. No raw keys,
+values, exception text or draft content in diagnostics. A meter refusal is
+not a connection failure or a billable attempt. The monthly and per-arm
+limits, evidence sharing, one-correction rule and approval gates stand.
+
 ## Counting reserved time
 
 Use the same weekly calculation as the existing planner. For each

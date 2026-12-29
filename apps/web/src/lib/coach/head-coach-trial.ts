@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
-import { nodeSend, type AzureConfig, type Send } from "./provider";
+import { CoachProviderError, nodeSend, type AzureConfig, type Send } from "./provider";
 
 export function isHeadCoachTarget(config: AzureConfig) {
   return config.deployment === "gpt-6-2-sol" && (
@@ -18,7 +18,11 @@ export function forecastBinding(scope: string, revision: string, version: string
   return createHash("sha256").update(JSON.stringify(["forecast", scope, revision, version, week])).digest("hex");
 }
 
-export class TrialLimit extends Error {}
+export class TrialLimit extends CoachProviderError {
+  constructor() { super("meter_refused", "The trial meter refused the request."); }
+}
+
+type Refusal = "unconfirmed_usage" | "attempt_limit" | "request" | "input_limit" | "cost_limit" | "identity";
 
 const usage = z.object({
   input_tokens: z.int().positive(),
@@ -49,25 +53,28 @@ function boundedMeter(config: AzureConfig, transport: Send, limit: number, maxAt
   let spent = 0;
   let attempts = 0;
   let blocked = false;
-  let refused = false;
-  function stop(): never {
-    refused = true;
+  let refusal: Refusal | undefined;
+  function stop(reason: Refusal): never {
+    refusal ??= reason;
+    console.warn(JSON.stringify({ event: "head_coach_meter_refused", reason: refusal, attempts, limit, spent }));
     throw new TrialLimit();
   }
   const send: Send = async request => {
-    if (blocked || refused || attempts >= maxAttempts || pair?.stopped) stop();
+    if (blocked || pair?.stopped) stop("unconfirmed_usage");
+    if (refusal || attempts >= maxAttempts) stop("attempt_limit");
     const body = JSON.parse(request.body);
     // Bound text tokens by the full UTF-8 wire size plus framing, not a typical tokens/byte ratio.
     const input = Buffer.byteLength(request.body) + 1024;
     const output = body.max_output_tokens;
     if (!isHeadCoachTarget(config) || request.url !== `${config.baseUrl}/responses` ||
       body.model !== config.deployment || body.store !== false || typeof body.input !== "string" ||
-      typeof body.instructions !== "string" || !Number.isSafeInteger(output) || output <= 0 ||
-      input > 120_000 || spent + cost(input, output) > limit) stop();
+      typeof body.instructions !== "string" || !Number.isSafeInteger(output) || output <= 0) stop("request");
+    if (input > 120_000) stop("input_limit");
+    if (spent + cost(input, output) > limit) stop("cost_limit");
     if (pair) {
       const lower = request.body.toLowerCase();
       if (pair.identity.some(term => term.length > 2 && lower.includes(term.toLowerCase())) ||
-        /[\w.+-]+@[\w.-]+\.\w+|\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/i.test(request.body)) stop();
+        /[\w.+-]+@[\w.-]+\.\w+|\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/i.test(request.body)) stop("identity");
     }
     blocked = true;
     attempts++;
@@ -86,5 +93,5 @@ function boundedMeter(config: AzureConfig, transport: Send, limit: number, maxAt
       if (pair && blocked) pair.stopped = true;
     }
   };
-  return { send, refused: () => refused, summary: () => ({ attempts, upperMicros: blocked ? null : spent }) };
+  return { send, refusal: () => refusal, summary: () => ({ attempts, upperMicros: blocked ? null : spent }) };
 }

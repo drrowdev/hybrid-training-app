@@ -210,6 +210,35 @@ describe("Head Coach access", () => {
     expect(mocks.keepCost).not.toHaveBeenCalled();
   });
 
+  it("retains the initial rejection when the correction is refused before transport", async () => {
+    const { wire, forecast } = comparison();
+    vi.stubEnv("COACH_ROUTINE_PRICE_OUT_PER_MTOK", "21");
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await ready()).json()).selector);
+    const logs = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      let sent = 0;
+      mocks.send.mockImplementation(async ({ body }) => {
+        if (JSON.parse(body).max_output_tokens !== 12000) return wire({ phases: [] });
+        sent++;
+        return wire({ ...forecast, "private-field": "Private advice" }, { input_tokens: 1000, output_tokens: 12000 });
+      });
+      const receipt = await (await compare()).json();
+      expect(sent).toBe(1);
+      expect(receipt.head).toMatchObject({ attempts: 1, upperMicros: 255000,
+        failure: "meter_refused", reason: "cost_limit",
+        validation: [{ attempt: 1, count: 1, failures: [{ field: "reply", code: "unrecognized_keys" }] }] });
+      expect(receipt.head).not.toHaveProperty("proposal");
+      expect(logs.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual(expect.objectContaining({
+        stage: "correction", attempts: 0, outcome: "meter_refused", httpStatus: null,
+      }));
+      expect(JSON.stringify([receipt, logs.mock.calls, warnings.mock.calls])).not.toMatch(/private-field|Private advice|Private club|synthetic-only/);
+    } finally {
+      logs.mockRestore();
+      warnings.mockRestore();
+    }
+  });
+
   it("honours the monthly ledger on both arms and reports a consumed, unpaid comparison", async () => {
     comparison();
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "0.01");

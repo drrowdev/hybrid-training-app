@@ -8183,3 +8183,10 @@ ADR 0126, DC-D5, DC-K4. One owner-bound journal version authorizes
 a matched Head Coach and S×C comparison. Share dated training totals,
 preserve native detail and count both arms against $1.50. Only the
 version and model costs can change. Synthetic evidence only.
+
+## [2026-12-29] fix | Bound Head Coach corrections and retain refusal reasons
+
+ADR 0126, DC-K4. Keep the evidence, not the rejected draft, on one
+correction. Share repeated response definitions and distinguish validation
+from a refused send. Synthetic high-detail replays covered malformed JSON,
+lift cues, timing, unexpected fields and multiple simultaneous errors.

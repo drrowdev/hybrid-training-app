@@ -1,3 +1,4 @@
+import type { Rejection } from "../../../../coach/src/proposal-repair";
 import { acceptCandidate } from "./accepted-roadmap";
 import type { CoachState } from "./coach-state";
 import { storedLedger, type CoachStore } from "./coach-store";
@@ -96,8 +97,8 @@ async function legacyPlan(input: Inputs, deps: Deps, meter: Meter) {
     warnings: draft.warnings, unmatched: draft.unmatched, block: draft.block } };
 }
 
-async function headPlan({ record, intake, fresh, clarification }: Inputs, deps: Deps, meter: Meter) {
-  const result = await liveConsult({ ...deps, record, intake, trial: { meter, clarification } }, {
+async function headPlan({ record, intake, fresh, clarification }: Inputs, deps: Deps, meter: Meter, validation: Rejection[]) {
+  const result = await liveConsult({ ...deps, record, intake, trial: { meter, clarification, validation } }, {
     revision: record.revision, state: fresh, action: "plan", mode: "manual", question: trialQuestion, available: fresh.available,
   });
   return result.reply?.proposal ? { proposal: result.reply } : { failure: "missing_proposal" };
@@ -112,17 +113,19 @@ async function arm(meter: Meter, run: () => Promise<{ proposal: unknown } | { fa
   }
   const usage = meter.summary();
   if (usage.upperMicros === null) return { ...usage, failure: "usage_unknown" };
-  if (meter.refused()) return { ...usage, failure: "meter_refused" };
+  if (meter.refusal()) return { ...usage, failure: "meter_refused", reason: meter.refusal() };
   return { ...usage, ...result };
 }
 
 /** Called only after the journal version has been claimed. Both arms settle before returning a receipt. */
 export async function comparePlans(input: Inputs, deps: Deps) {
   const meters = comparisonMeters(deps.config, deps.identity);
+  const validation: Rejection[] = [];
   const [head, legacy] = await Promise.all([
-    arm(meters.head, () => headPlan(input, deps, meters.head)),
+    arm(meters.head, () => headPlan(input, deps, meters.head, validation)),
     arm(meters.legacy, () => legacyPlan(input, deps, meters.legacy)),
   ]);
   const successes = Number("proposal" in head) + Number("proposal" in legacy);
-  return { week: input.week, status: successes === 2 ? "complete" : successes === 1 ? "partial" : "failed", head, legacy };
+  return { week: input.week, status: successes === 2 ? "complete" : successes === 1 ? "partial" : "failed",
+    head: validation.length ? { ...head, validation } : head, legacy };
 }
