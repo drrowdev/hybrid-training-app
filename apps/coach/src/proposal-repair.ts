@@ -103,7 +103,8 @@ export function stepFacts(value: unknown) {
 /** Only replace a known component when every reported issue belongs to it.
  * The path is selected by code, never supplied by the correction. */
 export function componentRepair(output: unknown, error: ProposalError | z.ZodError, components: {
-  step: (value: unknown) => z.ZodType; outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; purpose: z.ZodType;
+  step: (value: unknown, sport: unknown, steps: unknown[]) => z.ZodType;
+  outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; text: z.ZodType;
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
   explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
   progression: z.ZodType; followUp: z.ZodType; committed: string[];
@@ -159,6 +160,18 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   }
   if (path[0] !== "proposal") return;
   const [, section, index, item, part, position] = path;
+  if (error instanceof ProposalError && error.code === "lift_dose") {
+    if (section === "reassess" || section === "restReason")
+      return replace(2, section, components.text, `Replace only ${section}.`);
+    if (section === "paused" && typeof index === "number" && item === "reason") {
+      const pause = z.object({ sport: components.sport }).safeParse(at(3));
+      if (!pause.success) return;
+      context = { sport: pause.data.sport };
+      return replace(4, "reason", components.text, "Replace only the reason for pausing this sport.");
+    }
+    if ((section === "revision" || section === "changes") && index === "reason")
+      return replace(3, "reason", components.text, `Replace only the reason for ${section}.`);
+  }
   if (section === "milestones" && typeof index !== "number" && Array.isArray(at(2)))
     return replace(2, "milestones", components.milestones, "Replace only the ordered phases.");
   if (section === "milestones" && typeof index === "number") {
@@ -184,11 +197,11 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
     minutes: z.int().positive().safeParse(workout.minutes).data };
   const which = `${index} workout ${item + 1}`;
   if (part === "purpose")
-    return replace(5, "purpose", components.purpose, `Give only the purpose for ${which}.`);
+    return replace(5, "purpose", components.text, `Give only the purpose for ${which}.`);
   if (part === "steps" && typeof position === "number" && path[6] === "restSeconds")
     return replace(7, "restSeconds", z.int().positive(), `Replace only the rest interval of step ${position + 1} of ${which}.`);
   if (part === "steps" && typeof position === "number")
-    return replace(6, "step", components.step(at(6)), `Replace only step ${position + 1} of ${which}.`);
+    return replace(6, "step", components.step(at(6), workout.sport, workout.steps), `Replace only step ${position + 1} of ${which}.`);
   if (part === "stepMinutes" && typeof workout.minutes === "number" && Number.isSafeInteger(workout.minutes)) {
     context.steps = workout.steps.slice(0, 32).map(step => ({
       ...stepFacts(step), ...(typeof step === "string" && { sports: components.mentionedSports(step) }),

@@ -8320,3 +8320,11 @@ Check explicit steps in date order when early outings are capped.
 For approved training, consider same-sport bookings once per week
 without treating estimates as limits or results. Synthetic cases cover
 temporary schedules, overlapping bookings and an active swim phase.
+
+## [2026-12-30] fix | Keep one Head Coach prescription per main lift
+
+ADR 0126, DC-K4. Correct competing loads and named set counts in
+weekly explanations and workout text without reopening the saved-max
+choice. Synthetic cases move a conflict between fields, preserve
+relative accessory work and reject loading an ambiguous mention,
+a duplicate or a movement in a different sport.

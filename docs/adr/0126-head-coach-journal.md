@@ -433,6 +433,20 @@ and choose a technique check. The app alone renders the selected
 wave's bounds and asks about another set only for a range. Reject a
 named main lift prescribed in a text step. Accessory work remains text.
 
+Check new weekly pause, rest, reassessment, revision and edit reasons
+as well as progression, workout purposes and sibling steps. An absolute
+weight or a competing set or rep count for a saved lift calls for a
+correction of that field alone. Keep technique and effort checks. Match
+whole shared or original exercise labels, excluding longer recorded
+accessory names without ignoring the rest of the instruction.
+
+Recognising a conflict is not permission to load a movement. Only a
+unique lift label, optionally with numeric notation, can turn a text
+step into a structured lift in a strength or HYROX workout with room
+for it. Ambiguous prose and duplicate mentions get text-only repairs.
+Keep the existing single correction and recheck the entire proposal;
+never send the rejected text or rewrite a prior approval (DC-K4).
+
 Convert the step in place to text before returning the proposal. This
 keeps timed steps aligned and carries guidance into approval, transfer
 and later review without changing old trials, journals or browser

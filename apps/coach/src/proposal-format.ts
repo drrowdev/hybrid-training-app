@@ -29,6 +29,12 @@ const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/
 const dose = /\d\s*(?:kg|lb|%|[x×]\s*\d)/iu;
 const absoluteLoad = (value: string) => /(?:^|[^\p{L}])(?:kg|kilogram|lb|pound)s?(?!\p{L})/iu.test(value.normalize("NFKC"));
 const liftCountUnit = /\b(?:sets?|reps?|repetitions?)\b/u;
+// In a workout or reassessment, "rep speed" and "last set effort" are checks, not counts.
+const countedWork = /\b(?:sets|reps|repetitions|(?:set|rep|repetition)\s+of)\b|(?:\d\s*|\p{Pd})(?:sets?|reps?|repetitions?)\b/iu;
+function hasDose(value: string) {
+  const normalized = value.normalize("NFKC");
+  return dose.test(normalized) || countedWork.test(normalized);
+}
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
 const weekdays = new Set(days.flatMap((day, i) => [day.toLowerCase(), weekday.format(i * 86_400_000).toLowerCase()]));
 const namesDay = (value: string) => words(value).split(" ").some(word => weekdays.has(word));
@@ -94,14 +100,8 @@ export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evi
   return `${expanded} ${tradeoff}`;
 }
 
-// Use the actual saved labels. A longer accessory name can share words with a main lift.
-function namedLift(value: string, names: readonly string[]) {
-  const line = ` ${words(value)} `;
-  return names.find(name => {
-    const at = line.indexOf(` ${name} `);
-    if (at < 0) return false;
-    return at === 0 || /\d/u.test(line.slice(0, at)) || dose.test(value.normalize("NFKC"));
-  });
+function liftForms(name: string) {
+  return [` ${name} `, ` ${name}${/(?:s|x|ch|sh|z)$/u.test(name) ? "es" : "s"} `];
 }
 
 function coverage(athlete: Evidence, state: Journal, available: Set<string>) {
@@ -147,7 +147,26 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   const phase = plan.shape.phases.element.extend({ outlook: example });
   const milestones = z.array(phase).min(1).describe(`In date order. Include every goal date as a phase end: ${dates.join(", ")}.`);
   const lifts = [...exercises.keys()];
-  const names = [...new Set([...lifts, ...exercises.values()].map(words))].filter(Boolean).sort((a, b) => b.length - a.length);
+  const names = [...new Set([...lifts, ...exercises.values()].map(words))].filter(Boolean).flatMap(liftForms);
+  let accessories: string[] | undefined;
+  function namedLift(value: string, inStep = false) {
+    let line = ` ${words(value)} `;
+    if (!names.some(name => line.includes(name))) return false;
+    // Ignore only the longer recorded label, not a separate instruction in the same step.
+    accessories ??= [...new Set(trainingHistory(athlete, state).flatMap(row => row.sets?.map(s => words(s.exercise)) ?? []))]
+      .filter(label => !names.includes(` ${label} `) && names.some(name => ` ${label} `.includes(name)))
+      .flatMap(liftForms);
+    for (const label of accessories) line = line.replaceAll(label, " _ ");
+    const counted = hasDose(value);
+    return names.some(name => {
+      const at = line.lastIndexOf(name);
+      return at >= 0 && (counted || (inStep && (line.startsWith(name) || /\d/u.test(line.slice(0, at)))));
+    });
+  }
+  function checkDose(line: string, path: PropertyKey[], mainLiftPurpose = false) {
+    if (absoluteLoad(line) || (mainLiftPurpose && hasDose(line)) || namedLift(line))
+      throw new ProposalError("lift_dose", "Keep main lift doses in structured steps. Use qualitative effort or technique here.", path);
+  }
   const step = z.strictObject({ exercise: z.enum(lifts), choice: liftChoice, restSeconds: z.int().positive(), cue });
   const steps = lifts.length ? z.array(z.union([text, step])).min(1) : session.shape.steps;
   const stepMinutes = session.shape.stepMinutes.unwrap().nullable();
@@ -186,11 +205,12 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       const moved = edits.move(value);
       return { ...moved, kept: moved.proposal.sessions, weekSports: new Set([...committed, ...moved.proposal.sessions.map(s => s.sport)]) };
     }
-    if (absoluteLoad(value.progression))
-      throw new ProposalError("lift_dose", "Keep loads in the main lift steps.", ["proposal", "progression"]);
-    if (absoluteLoad(value.reassess))
-      throw new ProposalError("lift_dose", "Use basedOn for recorded loads and the main lift step for proposed loads.");
+    checkDose(value.progression, ["proposal", "progression"]);
+    checkDose(value.reassess, ["proposal", "reassess"]);
+    if (value.restReason) checkDose(value.restReason, ["proposal", "restReason"]);
+    value.paused.forEach((p, i) => checkDose(p.reason, ["proposal", "paused", i, "reason"]));
     const change = "revision" in value ? value.revision : null;
+    if (change) checkDose(change.reason, ["proposal", "revision", "reason"]);
     if (carry.length && (change?.scope === "season") !== !!value.milestones)
       throw new ProposalError("season_review", "Only a season revision replaces the remaining milestones.");
     const choices = new Map<string, LiftChoice>();
@@ -203,14 +223,13 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         throw new ProposalError("lift_sport", `Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
       if (selected.length > 4 || new Set(selected).size !== selected.length)
         throw new ProposalError("lift_selection", "Use at most four main lifts per workout, one step per lift.");
-      if (absoluteLoad(s.purpose) || (dose.test(s.purpose.normalize("NFKC")) && (selected.length || namedLift(s.purpose, names))))
-        throw new ProposalError("lift_dose", "Keep main lift doses out of the workout purpose.", [...path, "purpose"]);
+      checkDose(s.purpose, [...path, "purpose"], selected.length > 0);
       const prescribed: Lift[] = [];
       let rest = 0, estimate = 0;
       const timed = s.steps.reduce((sum, item) => sum + (typeof item === "string" ? stepFacts(item).seconds ?? 0 : 0), 0);
       const steps = s.steps.map((item, j) => {
         if (typeof item === "string") {
-          if (absoluteLoad(item) || namedLift(item, names))
+          if (absoluteLoad(item) || namedLift(item, true))
             throw new ProposalError("lift_dose", "Use a structured main lift or relative effort for accessory work. No absolute loads in text.", [...path, "steps", j]);
           return item;
         }
@@ -274,20 +293,27 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     const final = edit?.proposal ?? proposal;
     if (changes && edits) {
       const scope = new Set([...weekSports, ...edits.editable.filter(row => changes.refs.includes(row.ref)).map(s => s.sport)]);
-      if (absoluteLoad(changes.reason)) throw new ProposalError("lift_dose", "Keep loads in the main lift steps.");
+      checkDose(changes.reason, ["proposal", "changes", "reason"]);
       checkNarrative(changes.reason, scope, final.sessions, ["proposal", "changes", "reason"]);
     }
     checkNarrative(value.progression, weekSports, final.sessions, ["proposal", "progression"]);
     return { proposal: final, kept: edit?.kept ?? [], weekSports, details: [...edit?.details ?? [], ...decisions.lines(), ...notes] };
   }
-  function repairStep(value: unknown) {
-    if (!lifts.length) return text;
-    const match = typeof value === "string" && namedLift(value, names);
-    if (typeof value === "string" && !match) return absoluteLoad(value) ? z.union([text, step]) : text;
-    const label = match ? lifts.find(name => words(name) === match || words(exercises.get(name)!) === match)
-      : z.object({ exercise: step.shape.exercise }).safeParse(value).data?.exercise;
-    if (label) return step.extend({ exercise: z.enum([label]) });
-    return step;
+  function repairStep(value: unknown, kind: unknown, steps: unknown[]) {
+    if (!lifts.length || (kind !== "strength" && kind !== "hyrox")) return text;
+    const selection = z.object({ exercise: step.shape.exercise });
+    let label = selection.safeParse(value).data?.exercise;
+    if (typeof value === "string") {
+      // Only a single, unambiguous exercise label with optional numeric notation selects a lift.
+      const match = words(value.normalize("NFKC").replace(/\b\d+\s*[x×]\s*\d+\b/giu, " ")
+        .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|lb)s?\b/giu, " "));
+      const matches = [...exercises].filter(([shared, original]) => words(shared) === match || words(original) === match);
+      if (!match || matches.length !== 1 || !namedLift(value, true)) return text;
+      label = matches[0]?.[0];
+      const selected = steps.flatMap(s => selection.safeParse(s).data?.exercise ?? []);
+      if (!label || selected.length >= 4 || selected.includes(label)) return text;
+    }
+    return label ? step.extend({ exercise: z.enum([label]) }) : text;
   }
   // Project only validated coordinates and choices, never draft prose or
   // unshared lift labels. Retained sessions already have refs in editable.
@@ -307,7 +333,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   }
   return { format, build, components: {
     lockedWork,
-    step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text, explanation, sport, mentionedSports,
+    step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, text, explanation, sport, mentionedSports,
     progression: fields.progression, committed,
   } };
 }
