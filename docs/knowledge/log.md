@@ -8190,3 +8190,13 @@ ADR 0126, DC-K4. Keep the evidence, not the rejected draft, on one
 correction. Share repeated response definitions and distinguish validation
 from a refused send. Synthetic high-detail replays covered malformed JSON,
 lift cues, timing, unexpected fields and multiple simultaneous errors.
+
+## [2026-12-30] feat | Recall earlier training responses and review the remaining season
+
+ADR 0126, DC-K4. Weekly planning now looks for relevant older workout
+feedback, statements and answers without an explicit question. Check
+the path from observed performance to the remaining phase estimates in
+the same response, even when goals and availability have not changed.
+Offline fixtures covered contrasting feedback, corrections and equal
+swim time with different outcomes. These exercise the contract, not
+the quality of a live model's judgement.

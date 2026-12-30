@@ -201,7 +201,8 @@ describe("live Head Coach provider boundary", () => {
         week: { Mon: [], Tue: [{ ...workout, steps: [step] }], Thu: [], Sat: [] } };
       return { status: 200, headers: {}, text: JSON.stringify({
         status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
-        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null }) }] }],
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null,
+          seasonReview: { decision: "retain", comparison: "No new measurements.", path: "Review after the next lift." } }) }] }],
       }) };
     });
     const result = await liveConsult({ ...deps, record }, { ...body, action: "adjust", revision: record.revision });

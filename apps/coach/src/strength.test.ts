@@ -15,6 +15,7 @@ const liftStep = (exercise: string, recovery = false) => ({
   addSetIf: recovery ? null : "the last rep moves as smoothly as the first.",
 });
 const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength", carry = false) => ({
+  ...(carry && { seasonReview: { decision: "retain", comparison: "No trend established.", path: "Check the next full set." } }),
   message: "Proposed week",
   proposal: {
     ...(carry ? {} : { milestones: {
@@ -261,7 +262,7 @@ describe("main lift loading", () => {
           continue: [{ exercise: "Back squat", kg: 115 }],
           lighter: [{ exercise: "Back squat", kg: 92.5 }],
         });
-        return { message: "Review after the break", proposal: { ...base, returnToLifting } };
+        return { ...output, message: "Review after the break", proposal: { ...base, returnToLifting } };
       });
       const draft = reload(respond(later, trained, input.question, answer, "next"));
       expect(squat(draft).kg).toBe(target);

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 
 type Rule = "json" | "phase_order" | "goal_date" | "revision_evidence" | "block_dates" | "unavailable" | "double" | "session_limit"
-  | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "set_condition" | "weekly_limit";
+  | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "set_condition" | "weekly_limit" | "season_review";
 
 /** Only violations of the model's contract are repairable, not provider or application errors. */
 export class ProposalError extends Error {
@@ -20,6 +20,7 @@ export function parseModelText(text: string): unknown {
 // Like S×C's commitment repair, report only known fields and fixed issue codes. Even keys can contain private text.
 const fields = new Set([
   "decision", "message", "followUp", "proposal", "milestones", "through", "buildUp", "focus", "rationale",
+  "seasonReview", "comparison", "path",
   "outlook", "sports", "sport", "sessions", "minutes", "longestMinutes", "intensity", "checkpoint",
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "addSetIf", "returnToLifting", "recoveryWeek",
@@ -55,7 +56,9 @@ export function explainRejection(error: ProposalError | z.ZodError, attempt: 1 |
     const inner = outer.code === "invalid_union" && outer.path.includes("steps")
       ? outer.errors.flat().find(i => i.path.some(key => typeof key === "string" && fields.has(key))) : undefined;
     const issue = inner ?? outer;
-    const field = issue.path.findLast((key): key is string => typeof key === "string" && fields.has(key)) ?? "reply";
+    const field = issue.path.length === 2 && issue.path[0] === "seasonReview" && issue.path[1] === "decision"
+      ? "seasonReview.decision"
+      : issue.path.findLast((key): key is string => typeof key === "string" && fields.has(key)) ?? "reply";
     const hint = schemaHint(issue, field).slice(0, 120);
     if (hints.has(hint)) continue;
     failures.push({ field, code: issue.code });

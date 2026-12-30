@@ -56,7 +56,7 @@ Use the same per-sport maximum for standing commitments and outside
 programmes in remaining example weeks. Show only the uncovered portion
 as reserved, and respect delegation. A dated booking or a recorded
 session is not a standing commitment.
-An approved phase carries through ordinary weekly updates. If a remaining
+An approved phase can carry through ordinary weekly updates. If a remaining
 phase exceeds a changed standing time limit or misses a current milestone,
 the next proposal must address that conflict. The prior approval stays in
 place until the athlete decides. Earlier plans without these estimates
@@ -360,11 +360,23 @@ week. A single corrected result can still match by source. Unlinking
 removes the note after confirmation. It does not edit any underlying
 measurement, imply an effort rating or start a model call.
 
-Beyond the four most recent archived weeks, a question can retrieve up
-to three relevant workout notes or reasons for skipping. Use the current
-journal and recheck the result against today's record. Include the date
-and observed summary for a match, only the prescription and reason for
-a skip. A correction, unlink or undo takes effect on the next question.
+Beyond the four most recent archived weeks, a question or planning
+decision can retrieve up to three relevant workout notes or reported
+skips. Use the current journal and recheck the result against today's
+record. Include the date and observed summary for a match. A skip
+has a prescription and optional reason, never an observed result.
+A correction, unlink or undo takes effect on the next request.
+
+Manual plans, automatic reviews and planning follow-ups also look up the
+sports in play, without needing the athlete to ask about them. As in
+S×C's review history, select across relevant families before filling
+the remaining slots. Prefer evidence about combinations, including other
+sports recorded on the same or adjacent dates. Those dates do not prove
+an order, an interval or a cause. Keep the best direct lookup and return
+the selection in journal order. Older discussion statements and answered
+questions each retain their own three slots and withdrawal filters.
+This is lexical and record-based selection, not semantic search. A
+discussion alone still looks up only what was asked.
 
 ## Workout rehearsal in the local simulator
 
@@ -557,3 +569,19 @@ Keep earlier reassessment criteria with the outcomes and phase checks
 with the approval in force when the phase ended, including across gaps.
 These are historical intentions, not current goals or evidence that
 the athlete passed a check.
+
+## Reviewing the remaining season
+
+When the approved phases still fit the stated goals and time limit,
+require a season comparison in the same model response before keeping
+or proposing a week. Compare dated outcomes with the remaining example
+weeks and checkpoints. Explain the path from the actual work through
+the block to those estimates, or where the path breaks. Missing evidence
+can leave the assessment uncertain. No numerical trend forces a revision.
+
+Keeping the season or changing only the block carries the estimates
+forward. A decision to replace them needs a season proposal, not a
+block reset. A mismatch uses the existing single correction. The
+assessment is model-only; the athlete gets the decisive comparison in
+the explanation, and the normal approval boundary applies. A changed
+goal or conflicting time limit still follows the separate rebuild path.
