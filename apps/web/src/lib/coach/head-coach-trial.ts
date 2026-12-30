@@ -45,6 +45,19 @@ export const revisionProtocol = {
   headAttempts: 2, legacyAttempts: 3,
 } as const;
 
+export const adaptationProtocol = {
+  version: "adaptation/v1", day: "2026-12-30", until: Date.parse("2026-12-30T20:06:10+02:00"),
+  arms: ["normal", "missed", "harder", "better", "reduced"], limitMicros: 3_000_000, attempts: 2,
+} as const;
+export const armMicros = Math.floor(adaptationProtocol.limitMicros / adaptationProtocol.arms.length);
+
+/** Fixed, disjoint shares: even simultaneous first sends and corrections cannot borrow another arm's budget. */
+export function adaptationMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend) {
+  const group = { stopped: false, identity };
+  return new Map(adaptationProtocol.arms.map(name =>
+    [name, boundedMeter(config, transport, armMicros, adaptationProtocol.attempts, group)]));
+}
+
 /** Independent reservations can run concurrently. A failed send stops further sends on either arm. */
 export function comparisonMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend,
   mode?: "historical" | "revision") {

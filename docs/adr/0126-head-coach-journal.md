@@ -872,3 +872,51 @@ block reset. A mismatch uses the existing single correction. The
 assessment is model-only; the athlete gets the decisive comparison in
 the explanation, and the normal approval boundary applies. A changed
 goal or conflicting time limit still follows the separate rebuild path.
+
+## One matched Head Coach adaptation evaluation
+
+`adaptation/v1` is authorized once on 2026-12-30, ending at 20:06:10
+Europe/Helsinki. It does not reopen `revision/v1` or any earlier budget.
+With routine inference off, the signed-in owner can inspect
+`GET /api/head-coach?comparison=adaptation`. The private, no-store result
+includes eligibility, a selector, real history count, benchmark and
+decision weeks, the five hypothetical doses and day selections, and
+the spend ceilings. GET neither calls the provider nor reserves funds.
+
+Check the snapshot and monthly headroom before binding only that selector
+in `HEAD_COACH_TRIAL_BINDING`. Verify `X-Head-Coach-Comparison: bound`.
+POST `{}` once to that same URL with JSON content type and same origin.
+Rebuild the inputs and check owner, sharing, dates, journal version,
+source tables, intake, evidence, delegation, availability and protocol
+before atomically rotating only the version. Clear the binding after the
+attempt. Never retry or rebind, including on timeout or a partial result.
+
+Use the prospective week without old advice. Honor the explicit running
+handover on a copy and retain preferred days. Choose the latest feasible
+timed run or ride in the recent window with distance and reported effort
+allowing a three-point increase. Avoid bookings and events; respect
+availability, limits and limitations (DC-D5, DC-K4). The benchmark ends
+that Sunday. It supplies no invented season outlook. Use the ordinary
+interactive next-week decision on five independent copies of the record:
+
+- Repeat the measured time, distance and effort under comparable conditions.
+- Report that prescription skipped instead of adding a workout.
+- Raise effort by three on the same ten-point scale, holding work fixed.
+- Cover 5% more distance, rounded to metres, in the same time at the same effort.
+- Keep the repeat unchanged but remove one open day for the target week only.
+
+These are simulation inputs, not coaching rules. Label the simulated
+date, plan, outcome and temporary availability. Leave all other outcomes
+unknown, notably booked swims. Persist no advice, workout or journal
+content. Return the decisions (including questions), simulated differences,
+sanitized failures, attempt counts and cost bounds, not the source record.
+
+Reserve $3 total in five non-transferable $0.60 shares. Each permits
+one EU Sol call and at most one validation correction, no transport
+retries. Before each send check the full UTF-8 request plus framing,
+output ceiling, target and identity. Hold the remaining share against
+the real source month's ledger, not the simulated month. Unconfirmed
+usage stops new sends; let in-flight calls settle under the earlier of
+the route deadline and authorization expiry. A null `upperMicros` means
+retain the reservation, not zero spend. A completed decision may be a
+question rather than a proposal; completion is not quality evidence.

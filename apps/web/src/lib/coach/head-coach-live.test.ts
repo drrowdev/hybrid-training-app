@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook, walkthrough } from "../../../../coach/src/sample";
 import { answerAction, journal, respond } from "../../../../coach/src/training";
 import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
-import { comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
+import { adaptationMeters, comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
 import { INVESTIGATE } from "./performance";
 import type { Send } from "./provider";
 
@@ -260,6 +260,28 @@ describe("live Head Coach provider boundary", () => {
       }
     }
     expect(transport).toHaveBeenCalledTimes(13);
+  });
+
+  it("reserves the five adaptation sends and corrections up to exactly $3, refusing even one extra UTF-8 byte", async () => {
+    const config = headCoachConfig(fixture().deps.env)!;
+    const transport = vi.fn<Send>(async request => ({ status: 200, headers: {}, text: JSON.stringify({
+      model: config.deployment, status: "completed",
+      usage: { input_tokens: Buffer.byteLength(request.body) + 1024, output_tokens: 12000 },
+    }) }));
+    const packet = (bytes: number) => {
+      const body = JSON.stringify({ store: false, model: config.deployment, input: "ä", instructions: "Plan", max_output_tokens: 12000 });
+      return { url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
+        body: body.replace("ä", "ä" + " ".repeat(bytes - Buffer.byteLength(body) - 1024)) };
+    };
+    const meters = [...adaptationMeters(config, [], transport).values()];
+    await Promise.all(meters.map(m => m.send(packet(52000))));
+    await Promise.all(meters.map(m => m.send(packet(52000))));
+    expect(meters.reduce((sum, m) => sum + m.summary().upperMicros!, 0)).toBe(3000000);
+    const excess = adaptationMeters(config, [], transport).get("normal")!;
+    await excess.send(packet(52000));
+    await expect(excess.send(packet(52001))).rejects.toThrow(TrialLimit);
+    expect(excess.refusal()).toBe("cost_limit");
+    expect(transport).toHaveBeenCalledTimes(11);
   });
 
   it("stops both arms after an ambiguous send and counts only actual attempts", async () => {

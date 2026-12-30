@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { z, ZodError } from "zod/v4";
 import { coachStore } from "@/lib/coach/coach-store";
 import { comparisonInputs } from "@/lib/coach/comparison-inputs";
+import { adaptationInputs, evaluateAdaptation } from "@/lib/coach/head-coach-adaptation";
 import { comparePlans } from "@/lib/coach/head-coach-comparison";
 import { forecastConfigured, headCoachConfig, liveConsult, liveRecord } from "@/lib/coach/head-coach-live";
 import { CoachingDisabled, handleJournal, journalStore, JournalConflict, prospectiveWeek, snapshot } from "@/lib/coach/head-coach-journal";
 import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
-import { TrialLimit } from "@/lib/coach/head-coach-trial";
+import { adaptationProtocol, TrialLimit } from "@/lib/coach/head-coach-trial";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore, type ReplyStore } from "@/lib/coach/reply-store";
@@ -32,11 +33,12 @@ async function handle(request: Request, write: boolean) {
   const comparison = url.searchParams.has("comparison") || url.searchParams.has("cutoff");
   const cutoff = url.searchParams.get("cutoff");
   const revisionComparison = url.search === "?comparison=revision";
-  if (comparison && !revisionComparison && url.search !== "?comparison=1" && !historicalQuery(url.searchParams, cutoff, new Date().toISOString()))
+  const adaptation = url.search === "?comparison=adaptation";
+  if (comparison && !adaptation && !revisionComparison && url.search !== "?comparison=1" && !historicalQuery(url.searchParams, cutoff, new Date().toISOString()))
     return json({ error: "Invalid request." }, 422);
   if (write && (request.headers.get("origin") !== url.origin ||
     request.headers.get("content-type") !== "application/json")) return json({ error: "Invalid request." }, 403);
-  const deadline = Date.now() + 285_000;
+  const deadline = Math.min(Date.now() + 285_000, adaptation ? adaptationProtocol.until : Infinity);
   try {
     const { data: { user } } = await getAuthUser();
     if (!user) return json({ error: "Sign in again to load training." }, 401);
@@ -55,6 +57,22 @@ async function handle(request: Request, write: boolean) {
       replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) };
     if (comparison) {
       const saved = await storage.read();
+      if (adaptation) {
+        const terms = [...identity, user.id, user.email ?? ""];
+        const input = saved && forecastConfigured(process.env)
+          ? adaptationInputs(snapshot(record, saved, Date.now()), source, state.intake, user.id, terms) : null;
+        const bound = !!input && input.selector === process.env.HEAD_COACH_TRIAL_BINDING;
+        if (!write) {
+          const response = json(input ? { eligible: true, selector: input.selector, ...input.metadata }
+            : { eligible: false, selector: null, week: null });
+          response.headers.set("X-Head-Coach-Comparison", bound ? "bound" : "unbound");
+          return response;
+        }
+        const config = headCoachConfig(process.env, true);
+        if (!saved || !input || !bound || !config || Date.now() >= deadline) throw new CoachingDisabled();
+        await storage.rotate(saved.version);
+        return json(await evaluateAdaptation(input, { config, env: process.env, identity: terms, deadline, store, replies }));
+      }
       const input = saved && forecastConfigured(process.env)
         ? await comparisonInputs(snapshot(record, saved, Date.now()), source, state.intake, user.id, identity,
           revisionComparison ? "revision" : cutoff ? () => readHeadCoachRecord(own, user.id, state.intake, new Date(cutoff), "historical") : undefined)

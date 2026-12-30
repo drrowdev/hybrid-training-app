@@ -8337,3 +8337,12 @@ question or a conflict outside its scope goes to discussion, not a
 season rewrite. Preserve a separate review due after new results.
 Synthetic cases cover approval timing, declining an edit, changed
 goals, limits, missing or ambiguous records and a return after a gap.
+
+## [2026-12-30] decision | One matched Head Coach adaptation evaluation
+
+ADR 0126, DC-D5, DC-K4. Authorize one separately bound, $3 maximum
+comparison of five hypothetical next-week decisions from the same
+measured benchmark. Preserve bookings and delegated ownership. Only
+the journal version and normal cost accounting may change. Synthetic
+checks cover matched observations, expiry, stale claims, real-month
+reservations, correction bounds and uncertain usage. No live result here.

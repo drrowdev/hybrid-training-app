@@ -54,7 +54,17 @@ function commonTime(raw: Row, intake: Row, athlete: Evidence, week: string) {
     JSON.stringify({ asOf, week, recent });
 }
 
-/** DC-K4: a delegated run is the only ownership change supported by this comparison. */
+/** DC-K4: a delegated run is the only ownership change supported by these comparisons. */
+export function comparisonRecord(source: Source, original: Row, owner: string, evidence: Evidence, delegated: string[]) {
+  const external = isExternallyProgrammed(original, "run");
+  if (!same(delegated, external ? ["run"] : [])) return;
+  const intake = external ? applyTell(original, { kind: "clear-external-program", modality: "run" }, evidence.asOf) : structuredClone(original);
+  if (!same(runScheduleFromIntake(intake), runScheduleFromIntake(original))) return;
+  const record = liveRecord(source.project(intake), owner);
+  if (!same(record.athlete, { ...evidence, external: [] })) return;
+  return { record, intake };
+}
+
 export async function comparisonInputs(current: ReturnType<typeof snapshot>, source: Source, original: Row, owner: string, identity: string[],
   mode?: "revision" | (() => ReturnType<typeof readHeadCoachRecord>)) {
   const target = prospectiveWeek(current);
@@ -69,14 +79,12 @@ export async function comparisonInputs(current: ReturnType<typeof snapshot>, sou
   if (!days.every(day => available.includes(day)) || reminders.length) return;
   if (historical && (week !== weekOf(current.athlete.asOf) || asOf.slice(0, 7) !== current.athlete.asOf.slice(0, 7) ||
     asOf.slice(0, 7) !== source.capturedAt.slice(0, 7) || planningBlocker(evidence, fresh))) return;
-  const external = isExternallyProgrammed(original, "run");
-  if (!same(delegated, external ? ["run"] : [])) return;
-  const intake = external ? applyTell(original, { kind: "clear-external-program", modality: "run" }, asOf) : structuredClone(original);
-  if (!same(runScheduleFromIntake(intake), runScheduleFromIntake(original))) return;
   const inputs = historical?.source ?? source;
-  const record = liveRecord(inputs.project(intake), owner);
+  const matched = comparisonRecord(inputs, original, owner, evidence, delegated);
+  if (!matched) return;
+  const { record, intake } = matched;
   const { athlete } = record;
-  if (!same(athlete, { ...evidence, external: [] }) || planningBlocker(athlete, fresh)) return;
+  if (planningBlocker(athlete, fresh)) return;
 
   const { tables, capturedAt } = inputs;
   const raw = recordOf({ ...tables.profiles[0], display_name: identity[0] }, tables, capturedAt);
