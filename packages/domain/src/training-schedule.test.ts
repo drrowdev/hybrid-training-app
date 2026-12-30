@@ -3,10 +3,19 @@ import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgr
 
 it("DC-K4: count partial increases and reserve easier weeks without assuming more than could have elapsed", () => {
   const terms = { maxStepMinutes: 8, easierWeeks: 2 };
-  expect(progressionMargin(terms, 40, 57, 5)).toMatchObject({ increases: 3, spareWeeks: 0, spareIfOneLost: -1 });
-  expect(progressionMargin(terms, 40, 57, 4, 1)).toMatchObject({ minimumEasierWeeksLeft: 1, spareWeeks: 0 });
-  expect(progressionMargin(terms, 40, 57, 2, 4)).toMatchObject({ minimumEasierWeeksLeft: 0, spareWeeks: -1 });
-  expect(progressionMargin({ ...terms, maxStepMinutes: 9 }, 40, 57, 4)).toMatchObject({ increases: 2, spareWeeks: 0 });
+  const open = (weeks: number) => Array.from({ length: weeks }, () => null);
+  expect(progressionMargin(terms, 40, 57, open(5))).toMatchObject({ increases: 3, spareWeeks: 0, spareIfOneLost: -1 });
+  expect(progressionMargin(terms, 40, 57, open(4), 1)).toMatchObject({ minimumEasierWeeksLeft: 1, spareWeeks: 0 });
+  expect(progressionMargin(terms, 40, 57, open(2), 4)).toMatchObject({ minimumEasierWeeksLeft: 0, spareWeeks: -1 });
+  expect(progressionMargin({ ...terms, maxStepMinutes: 9 }, 40, 57, open(4))).toMatchObject({ increases: 2, spareWeeks: 0 });
+});
+
+it("DC-K4: a short window can cover an easier week but cannot supply a longer outing", () => {
+  const margin = (caps: (number | null)[]) =>
+    progressionMargin({ maxStepMinutes: 8, easierWeeks: 1 }, 24, 45, caps);
+  expect(margin([25, 26, null, null])).toMatchObject({ limitedToMinutes: 42 });
+  expect(margin([29, 18, null, null])).not.toHaveProperty("limitedToMinutes");
+  expect(margin([null, null, null, 18])).not.toHaveProperty("limitedToMinutes");
 });
 
 it("DC-K4: the tightest matching session limit applies through both date boundaries", () => {

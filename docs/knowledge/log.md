@@ -8312,3 +8312,11 @@ progression impossible. Leave same-sport bookings, lighter weeks and
 missing outcomes to judgment. Synthetic cases cover journal reload,
 lost weeks, dated bookings, an ongoing swim phase and declining a
 replacement without changing approved training.
+
+## [2026-12-30] fix | Check Head Coach progressions against dated session limits
+
+ADR 0126, DC-K4. Show regular days separately from this week's choices.
+Check explicit steps in date order when early outings are capped.
+For approved training, consider same-sport bookings once per week
+without treating estimates as limits or results. Synthetic cases cover
+temporary schedules, overlapping bookings and an active swim phase.

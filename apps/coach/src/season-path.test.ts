@@ -27,10 +27,11 @@ it("DC-K4: reconcile only a future example whose long workouts compete for the s
   const shorter = { ...combined, sports: [combined.sports[0]!, { ...combined.sports[1]!, minutes: 80, longestMinutes: 40 }] };
   const result = await consult({ ...request, athlete: limited }, async (_, raw, schema) => {
     const brief = JSON.parse(raw);
+    expect(brief.regularDays).toEqual(request.state.regularDays);
+    expect(brief.availableDays).toEqual(["Mon"]);
     if (!brief.problem) return draft;
     expect(schema.required).toEqual(["outlook"]);
     expect(brief.repairContext.phase).toBe(2);
-    expect(brief.availableDays).toEqual(["Mon"]);
     for (const day of request.state.regularDays) expect(brief.problem).toContain(day);
     return { outlook: shorter };
   });
@@ -143,6 +144,40 @@ it("DC-K4: reconcile the coach's own impossible progression in the affected outl
   expect(approved).toEqual(original);
 });
 
+it("DC-K4: respect a dated cap on the available days without making it a permanent limit", async () => {
+  const cap = { modality: "bike", maxMinutes: 155, from: "2027-02-15", until: "2027-02-28" };
+  const limited = { ...athlete, live: true as const, limits: [cap] };
+  const bridge = { sport: "bike" as const, maxStepMinutes: 15, easierWeeks: 1 };
+  const build = (minutes: number) => {
+    const p = phase("2027-03-07", minutes);
+    return { ...p, outlook: { ...p.outlook, bridge } };
+  };
+  const draft = { message: { why: "Your longer ride felt harder.", tradeoff: "Save speed for later.", basedOn: [] },
+    followUp: null, proposal: { progression: "Build endurance", reassess: "Check the last climb.",
+      milestones: [phase("2027-02-14", 155), build(185), phase("2027-03-14", 40)],
+      paused: [], restReason: null, intent: ["bike"],
+      week: { Sat: [{ sport: "bike", minutes: 85, purpose: "Easy", steps: ["Flat route"], stepMinutes: [85] }] } } };
+  const input = { athlete, state, available: ["Sat" as const], action: "plan" as const, question: "Plan", mode: "manual" as const };
+  const original = await consult(input, async () => draft);
+  const approved = decide(respond(athlete, state, input.question, original, "plan", input.available), true, athlete);
+  expect(reviewReady(approved, limited)).toBe(true);
+  expect(reviewReady(approved, { ...limited, limits: [{ ...cap, until: "2027-02-21" }] })).toBe(false);
+  expect(reviewReady(approved, { ...limited, limits: [{ ...cap, maxMinutes: 170 }] })).toBe(false);
+  expect(reviewReady(approved, { ...limited, limits: [{ ...cap, modality: "swim" }] })).toBe(false);
+  const weekends = { ...limited, limits: [{ ...cap, days: ["Sat" as const] }] };
+  expect(reviewReady(approved, weekends)).toBe(false);
+  expect(reviewReady({ ...approved, regularDays: ["Sat"] }, weekends)).toBe(true);
+  const revised = await consult({ ...input, athlete: limited }, async (_, raw, schema) => {
+    const brief = JSON.parse(raw);
+    if (!brief.problem) return draft;
+    expect(schema.required).toEqual(["outlook"]);
+    expect(brief.repairContext.phase).toBe(2);
+    return { outlook: build(170).outlook };
+  });
+  expect(revised.proposal?.phases[1]?.outlook?.sports[0]?.longestMinutes).toBe(170);
+  expect(revised.proposal?.sessions).toEqual(original.proposal?.sessions);
+});
+
 it("DC-K4: a booked week may cover one step, not two, and shares only dates and durations for judgment", () => {
   const before = phase("2027-02-14", 155);
   const build = phase("2027-03-07", 185);
@@ -161,6 +196,18 @@ it("DC-K4: a booked week may cover one step, not two, and shares only dates and 
     { date: held.date, minutes: 170 }, { date: "2027-02-28", minutes: null },
   ] }]);
   expect(reviewReady(weekends, { ...multiple, absences: [{ from: "2027-03-01", until: "2027-03-07" }] })).toBe(true);
+  const mixed: Journal = { ...weekends, regularDays: ["Mon", "Sat"] };
+  const limited: Evidence = { ...booked, limits: [{ modality: "bike", days: ["Mon"], maxMinutes: 155 }],
+    absences: [{ from: "2027-02-20", until: "2027-02-20" }] };
+  expect(reviewReady(mixed, limited)).toBe(false);
+  expect(seasonBrief(limited, mixed, phases).paths.find(p => p.through === build.through)?.approvedSteps)
+    .toMatchObject({ limitedToMinutes: 170, spareWeeks: 0, includingBookings: { spareWeeks: 0 } });
+  expect(reviewReady(mixed, { ...limited, bookings: [{ ...held, minutes: 30 }] })).toBe(false);
+  expect(reviewReady(mixed, { ...limited, bookings: [{ ...held, sport: "swim" }] })).toBe(true);
+  expect(reviewReady(mixed, { ...limited, absences: [...limited.absences, { from: "2027-03-06", until: "2027-03-06" }] })).toBe(true);
+  expect(reviewReady(mixed, { ...limited, limits: [...limited.limits,
+    { modality: "bike", from: held.date, until: held.date, maxMinutes: 160 }] })).toBe(true);
+  expect(reviewReady(mixed, { ...limited, bookings: [{ ...held, minutes: null }] })).toBe(false);
 });
 
 it("DC-K4 held out: don't treat an earlier estimated swim or a missed week as measured progress", () => {
@@ -177,6 +224,10 @@ it("DC-K4 held out: don't treat an earlier estimated swim or a missed week as me
   expect(path).toMatchObject({ openWeeks: 3, from: { value: 32 }, toMinutes: 50,
     approvedSteps: { increases: 4, maxStepMinutes: 5, easierWeeks: 1, elapsed: 2, minimumEasierWeeksLeft: 0, spareWeeks: -1 } });
   expect(seasonConflict(swimmer, next, [entry])).toBeNull();
+  const capped = { ...swimmer, history: [{ date: "2027-02-17", sport: "swim", minutes: 35 }],
+    limits: [{ modality: "swim", maxMinutes: 35, from: "2027-02-22", until: "2027-02-28" }] };
+  expect(seasonBrief(capped, next, [entry]).paths[0]?.approvedSteps).toMatchObject({ spareWeeks: 0, limitedToMinutes: 45 });
+  expect(seasonConflict(capped, next, [entry])).toBeNull();
   expect(seasonBrief({ ...swimmer, history: [] }, next, [entry]).paths).toEqual([]);
   const { bridge: _, ...old } = entry.outlook;
   const legacy = journal.parse({ ...active, accepted: { ...active.accepted, phases: [{ ...entry, outlook: old }] } });
