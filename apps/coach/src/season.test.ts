@@ -713,6 +713,38 @@ describe("season continuity", () => {
   const clarify = { message: "Check travel", followUp: "Do you have access to a pool?", proposal: null };
   const answerWeek = (s: Journal) => planningState(s, answerAction(s), s.available, example, "answer");
 
+  it("DC-K4: a manual adjustment cannot displace an open question or draft with another standalone question", async () => {
+    const state = walkthrough();
+    const request = { athlete: example, state, action: "adjust" as const, mode: "manual" as const, question: "Review travel" };
+    const ask = { seasonReview, ...clarify };
+    await expect(consult(request, async () => ask)).resolves.toEqual(clarify);
+    await expect(consult(request, async () => ({ ...ask, followUp: null }))).rejects.toThrow();
+    const open = respond(example, state, "Check travel", clarify, "adjust");
+    const draft = respond(example, state, "Review", { message: "Keep the schedule", proposal: state.accepted }, "adjust");
+    for (const existing of [open, draft]) {
+      await expect(consult({ ...request, state: existing }, async () => ask)).rejects.toThrow();
+    }
+  });
+
+  it("held out: clarifying a ride's format can leave the approved week in place without a replacement", async () => {
+    const state = walkthrough();
+    const athlete = { ...example, history: [{ date: "2027-02-06", sport: "bike", minutes: 12, effort: 9 }] };
+    const question = "Should Saturday change after that short, hard ride?";
+    const followUp = "What did the recorded time include?";
+    const reply = await consult({ athlete, state, action: "adjust", mode: "manual", question }, async () =>
+      ({ seasonReview, message: "Check the duration.", followUp, proposal: null }));
+    const asked = reload(respond(athlete, state, question, reply, "adjust"));
+    const answer = "I recorded only the hard intervals, not the rest of the ride.";
+    const action = answerAction(asked);
+    const keep = await consult({ athlete, state: asked, action, mode: "answer", question: answer }, async (_, raw) => {
+      expect(JSON.parse(raw)).toMatchObject({ last: athlete.history, openQuestion: { text: followUp }, answerToOpenQuestion: answer });
+      return { seasonReview, decision: "keep", message: "Keep Saturday.", followUp: null, proposal: null };
+    });
+    const resolved = reload(respond(athlete, asked, answer, keep, action, undefined, "answer"));
+    expect(resolved.question).toBeUndefined();
+    expect(resolved).toMatchObject({ accepted: state.accepted, pending: null, decisions: [], answers: [{ text: followUp, answer }] });
+  });
+
   it("DC-K4: a change to usual days replaces stale days on an open question, but a reminder edit does not", () => {
     const state = walkthrough();
     const asked = respond(example, state, "Next", clarify, "next", ["Wed", "Fri"]);

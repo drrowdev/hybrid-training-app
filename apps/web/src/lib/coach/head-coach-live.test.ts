@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook, walkthrough } from "../../../../coach/src/sample";
+import { answerAction, journal, respond } from "../../../../coach/src/training";
 import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
 import { comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
+import { INVESTIGATE } from "./performance";
 import type { Send } from "./provider";
 
 function fixture() {
@@ -24,6 +26,56 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("DC-K4: asks once before adjusting an approved week and uses the selected days for the draft after an answer", async () => {
+    const { deps, body, send, keepCost } = fixture();
+    const record = liveRecord({ ...example, asOf: "2027-02-10", history: [
+      { date: "2027-02-04", sport: "run", minutes: 30, effort: 9 },
+      { date: "2027-02-08", sport: "run", minutes: 20, effort: 9 },
+    ] }, "synthetic");
+    const question = "Both runs felt unusually hard even after backing off. Adjust the rest of this week.";
+    const followUp = "What effort were you aiming for on those runs?";
+    const available = ["Thu" as const];
+    const answer = "Both were meant to be easy.";
+    const seasonReview = { decision: "uncertain", comparison: "High effort on both runs.", path: "Hold progression." };
+    const proposal = { progression: "Hold", reassess: "Compare effort", week: {
+      Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Conversational effort"] }],
+    } };
+    send.mockImplementation(async request => {
+      const { input } = JSON.parse(request.body);
+      const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+      const output = brief.answerToOpenQuestion
+        ? { seasonReview, decision: "revise", message: "Shorten Thursday.", followUp: null, proposal }
+        : { seasonReview, message: "Check intent before changing Thursday.", followUp, proposal: null };
+      return { status: 200, headers: {}, text: JSON.stringify({
+        status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
+      }) };
+    });
+    const first = await liveConsult({ ...deps, record }, { ...body, revision: record.revision, action: "adjust", question, available });
+    expect(send).toHaveBeenCalledOnce();
+    expect(first.reply).toMatchObject({ followUp, proposal: null });
+    const open = journal.parse(respond(record.athlete, body.state, question, first.reply!, "adjust", available));
+    expect(open).toMatchObject({ accepted: body.state.accepted, pending: null, available: body.state.available,
+      question: { action: "adjust", week: body.state.week, text: followUp, available } });
+    const action = answerAction(open, record.athlete);
+    const second = await liveConsult({ ...deps, record }, { revision: record.revision, state: open, action,
+      mode: "answer", question: answer, available: body.state.available });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(keepCost).toHaveBeenCalledTimes(2);
+    const [request, reply] = send.mock.calls.map(([r]) => JSON.parse(r.body));
+    expect(request.instructions).toContain(INVESTIGATE);
+    expect(reply.instructions).toContain(INVESTIGATE);
+    expect(JSON.parse(reply.input.split("Athlete context:\n")[1]).brief.garmin).toMatchObject({
+      availableDays: available, openQuestion: { text: followUp }, answerToOpenQuestion: answer,
+    });
+    const draft = respond(record.athlete, open, answer, second.reply!, action, body.state.available, "answer");
+    expect(draft.question).toBeUndefined();
+    expect(draft.accepted).toEqual(walkthrough().accepted);
+    expect(draft).toMatchObject({ available: body.state.available, draft: { available },
+      pending: { sessions: [...body.state.accepted!.sessions.slice(0, 2), { day: "Thu", minutes: 15 }] },
+      answers: [{ text: followUp, answer }] });
+  });
+
   it("does not start a full rewrite with only seconds left, but accounts for the initial response", async () => {
     const { deps, body, send, keepCost } = fixture();
     await expect(liveConsult({ ...deps, deadline: Date.now() + 10_000 }, { ...body, action: "adjust" }))
@@ -184,7 +236,10 @@ describe("live Head Coach provider boundary", () => {
     expect(result.reply?.proposal).toMatchObject({ sessions: [] });
     expect(result.trial).toEqual({ attempts: 2, upperMicros: 18000 });
     expect(keepCost).toHaveBeenCalledTimes(2);
-    for (const [request] of send.mock.calls) expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
+    for (const [request] of send.mock.calls) {
+      expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
+      expect(JSON.parse(request.body).instructions).not.toContain(INVESTIGATE);
+    }
   });
 
   it("keeps personal lift labels out of both the plan contract and correction while applying the right saved max", async () => {

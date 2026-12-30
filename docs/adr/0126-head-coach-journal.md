@@ -460,10 +460,18 @@ sport and name resolves an otherwise unknown finish. Keep recent
 reports and the two latest competitions per sport available in the
 detailed history, outside weekly totals when older.
 
-Interactive first planning can ask a question instead of inventing a
-priority or forcing a week. The question retains the selected days for
-that week only. The one-shot trial still requires a proposal, since
-there is no follow-up consultation under that authorization.
+Interactive planning can ask before a first week, a new week or a
+replacement for an approved week. A manual request can open a standalone
+question only when no proposal or question is pending. It carries the
+selected days for that week only. An answer can leave the approval in
+place or lead to a draft for review. The one-shot trial still requires a
+proposal, since there is no follow-up consultation under that authorization.
+
+When effort stays unexpectedly high after easing off, apply the same
+investigation principle as S×C: check intent, format, recorded effort
+and the athlete's latest explanation. Ask only for a missing fact that
+would change a specific decision. Do not repeat an answered question or
+prescribe a workout to find out instead.
 
 My record shows the stated expected time and saved event targets. If
 the priorities differ, it names both sources. The signed-in view links

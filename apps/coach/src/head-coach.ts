@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { INVESTIGATE } from "./performance";
 import { explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
@@ -242,7 +243,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const reviewing = automatic || input.mode === "answer";
   const canKeep = reviewing && canKeepWeek(athlete, state);
   const newWeek = advancing || (action === "plan" && !input.state.accepted);
-  const canClarify = interaction === "interactive" && newWeek && input.mode === "manual" && !input.state.question && !input.state.pending;
+  const canClarify = interaction === "interactive" && input.mode === "manual" && (newWeek || action === "adjust")
+    && !input.state.question && !input.state.pending;
   const proposed = reviewing ? response({
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
   }).superRefine((value, ctx) => {
@@ -268,7 +270,9 @@ Use null revision for weekly changes, block only if outlooks still fit, season t
 For a set range, complete "add another set only if ..." in addSetIf with a specific sign to check after each set. Base it on recent comparable sets and feedback for that lift. Explain the basis in message, not the workout. Without comparable evidence, say so and give a test using today's reps, not assumed capacity. Use null for fixed sets. ${liftProgress(athlete, state).repeatWeek
       ? "After a gap in planned lifts, compare intervening training before choosing returnToLifting: continue, repeat or lighter. Explain the choice. If unsure, ask and omit the affected lifts."
       : "Set recoveryWeek true only for a lighter week."}` : "";
-  const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${decision}`;
+  const investigate = interaction === "interactive" && (reviewing || canClarify)
+    ? `${INVESTIGATE} Compare intended and reported effort, especially when work still feels unusually hard after easing off. Never prescribe a workout in place of asking.\n` : "";
+  const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${action === "adjust" ? "Preserve unaffected sessions." : ""}\n${investigate}${decision}`;
   async function generate(problem?: string): Promise<Reply> {
     const attempt = problem === undefined ? 1 : 2;
     let received = false;
