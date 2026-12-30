@@ -179,7 +179,10 @@ deadline and stop on uncertain usage. The ordinary trial and prospective
 limits do not change. This is not authorization for another future run.
 
 Use `GET /api/head-coach?comparison=historical&cutoff=YYYY-MM-DDTHH:mm:ss.sssZ`
-with literal colons and no other parameters. The instant must precede
+with each key exactly once, in either order, and no other parameters.
+For GET and POST, validate the values after one URL decoding pass:
+Next can serialize `:` as `%3A`. The cutoff must still match the exact
+UTC form above; double encoding is invalid. The instant must precede
 the request in the same UTC billing month. Its local day and today's must
 also fall in that month, and its next Monday must start the week now
 underway. Check the real journal against today's record first, including
