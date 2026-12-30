@@ -1,0 +1,25 @@
+.work {
+  display: grid;
+  gap: 12px;
+  font: 400 14px/1.5 var(--cp-font-sans);
+  overflow-wrap: anywhere;
+  color: var(--cp-text);
+}
+.work p, .work ol { margin: 0; padding: 0; }
+.work ol { display: grid; gap: 8px; }
+.work li { display: grid; grid-template-columns: 7ch minmax(0, 1fr); gap: 10px; }
+.work li span { color: var(--cp-text-soft); font-variant-numeric: tabular-nums; }
+@supports (grid-template-columns: subgrid) {
+  .work ol { grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; }
+  .work li { grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
+.cardio { --cp-text-muted: var(--cp-text-soft); overflow-wrap: anywhere; container: cardio / inline-size; }
+@container cardio (max-width: 400px) {
+  .cardio form { --rpe-columns: 3; }
+}
+.lift { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.lift span { font-variant-numeric: tabular-nums; }
+.preview { display: grid; gap: 20px; max-width: 42rem; margin-inline: auto; }
+.preview article { display: grid; gap: 18px; padding: 20px; }
+.preview h1 { margin: 0; font-size: 1.5rem; }
+.preview form, .preview button { width: 100%; }

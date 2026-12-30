@@ -7,6 +7,7 @@ import { recordClearSwims } from "@/lib/coach/swim-result-auto";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { swimResultWriter } from "@/lib/coach/swim-result-writer";
 import { runMatch } from "@/lib/coach/watch-match-run";
+import { legacyWork } from "@/lib/coach/planner-gate";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
@@ -42,7 +43,7 @@ export async function POST() {
   });
   // Said only when Garmin was asked in this request, so that the page is shown again for a sync that ran and not for one left alone within the gap.
   const sync = synced.ran ? { sync: synced.ok ? "ok" : "failed" } as const : {};
-  const result = await runMatch({
+  const result = await legacyWork(user.id, () => runMatch({
     writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
     today,
     now: new Date(),
@@ -50,7 +51,7 @@ export async function POST() {
       const state = await coachStore(createAdmin(), user.id).state();
       return state ? watchRulesFromIntake(state.intake) : [];
     },
-  });
+  })) ?? { status: "none" as const };
   // The swims are the swimming module's and are recorded whatever came of the rides and runs; a swim that could not be recorded is not a reason to say the rest failed.
   const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
   const swims = await recordClearSwims({

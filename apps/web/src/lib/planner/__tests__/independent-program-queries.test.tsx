@@ -15,6 +15,7 @@ import { selectProgramTarget } from "@/lib/programs/ownership";
 
 const mocks = vi.hoisted(() => ({ client: vi.fn(), schedule: vi.fn() }));
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/coach/planner-gate", () => ({ selectedJournal: async () => null, headSelected: async () => false }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: mocks.client,
   getAuthUser: async () => ({ data: { user: { id: "owner" } } }),

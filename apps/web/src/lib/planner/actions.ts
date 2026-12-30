@@ -598,13 +598,15 @@ export async function startSessionDirect(
 
   const { data: planned, error: plannedError } = await supabase
     .from("planned_sessions")
-    .select("id, title, slot, planned_at, prescription, completed_session_id, user_id")
+    .select("id, title, slot, planned_at, prescription, completed_session_id, user_id, training_blocks(program_id)")
     .eq("id", parsed.data.id)
     .maybeSingle();
 
   if (plannedError) throw new Error("Could not load the workout. Try again.");
   if (!planned) throw new Error("Planned session not found");
   if (planned.user_id !== user.id) throw new Error("Planned session not found");
+  const { legacyWorkout, headSelected } = await import("@/lib/coach/planner-gate");
+  if (legacyWorkout(planned) && await headSelected(user.id)) redirect("/app/plan");
 
   // Idempotent re-entry: reuse an active linked session. A soft-deleted
   // in-progress link is stale, however. It must not be revived because its

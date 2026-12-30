@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { todayYmd } from "@/lib/dates";
@@ -21,19 +22,20 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401, headers: NO_STORE });
-
-  const own = await createClient();
-  const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
-  const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
-  const today = todayYmd(timeZone);
-  const state = await coachStore(own, user.id).state().catch(() => null);
-  const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const result = await effortRequest(await request.json().catch(() => null), {
-    shared: state?.shared === true,
-    // Whatever can be rated now, not only the few shown: more may have come in since the page was drawn.
-    asked: () => askedEfforts(own, user.id, today, timeZone, state ? watchRulesFromIntake(state.intake) : undefined, replies, Infinity),
-    replies,
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+    const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
+    const today = todayYmd(timeZone);
+    const state = await coachStore(own, user.id).state().catch(() => null);
+    const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const result = await effortRequest(await request.json().catch(() => null), {
+      shared: state?.shared === true,
+      // Whatever can be rated now, not only the few shown: more may have come in since the page was drawn.
+      asked: () => askedEfforts(own, user.id, today, timeZone, state ? watchRulesFromIntake(state.intake) : undefined, replies, Infinity),
+      replies,
+    });
+    if (result.status === 200) revalidatePath("/app/coach");
+    return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
   });
-  if (result.status === 200) revalidatePath("/app/coach");
-  return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
 }

@@ -14,6 +14,17 @@
   gap: 12px;
   font-size: 14px;
 }
+.choice { margin-bottom: 14px; flex-wrap: wrap; }
+.choice select {
+  font: inherit;
+  color: var(--cp-text);
+  background: var(--cp-surface-soft);
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+}
+.choice select:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
 .switch {
   position: relative;
   flex: none;

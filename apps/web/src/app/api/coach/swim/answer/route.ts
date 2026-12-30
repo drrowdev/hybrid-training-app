@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -18,10 +19,11 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401, headers: NO_STORE });
-
-  const own = await createClient();
-  const admin = createAdmin();
-  const result = await swimAnswerRequest(await request.json().catch(() => null), { store: coachStore(admin, user.id), replies: replyStore(own, admin, user.id) });
-  if (result.status === 200) revalidatePath("/app/coach");
-  return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const admin = createAdmin();
+    const result = await swimAnswerRequest(await request.json().catch(() => null), { store: coachStore(admin, user.id), replies: replyStore(own, admin, user.id) });
+    if (result.status === 200) revalidatePath("/app/coach");
+    return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
+  });
 }

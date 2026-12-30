@@ -74,3 +74,5 @@ describe("POST /api/coach/image", () => {
     expect(imageRequest.mock.calls.map((call) => call[1])).toEqual([null, null, null]);
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

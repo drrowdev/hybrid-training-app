@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { trainingRef } from "./head-coach-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
@@ -192,7 +192,7 @@ export async function readHeadCoachRecord(
     coach_memory: historical ? observations.filter(row => known(row.recorded_at)) : observations,
   };
   const project = (input: Row) => projectEvidence(capturedAt, input, tables,
-    key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));
+    key => trainingRef(userId, key));
   return { athlete: project(intake), identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
     source: { capturedAt, tables, project } };
 }

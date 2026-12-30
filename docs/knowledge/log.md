@@ -8346,3 +8346,13 @@ measured benchmark. Preserve bookings and delegated ownership. Only
 the journal version and normal cost accounting may change. Synthetic
 checks cover matched observations, expiry, stale claims, real-month
 reservations, correction bounds and uncertain usage. No live result here.
+
+## [2026-12-30] decision | Use one planner with Today, Plan and the native logger
+
+ADR 0126, DC-D5, DC-K4, DC-SW1. S×C remains selected until the owner
+changes Settings. Versioned journal claims exclude competing decisions.
+The first live proposal starts next local Monday; bookings stay with
+Swimming. Only approvals appear in the calendar. Native logs reuse the
+accepted workout id and link by recorded evidence, not prescribed work.
+Synthetic cases cover switching, inactive jobs, free sync, early acceptance,
+mixed logging and booking precedence. No live activation or migration.

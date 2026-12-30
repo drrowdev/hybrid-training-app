@@ -55,7 +55,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
         return { data: null, error: null };
       }
       if (op === "insert") {
-        if (table === "coach_reviews" && rows.some((row) => row.user_id === payload.user_id)) {
+        if ((table === "coach_reviews" || table === "head_coach_journals") && rows.some((row) => row.user_id === payload.user_id)) {
           return { data: null, error: { message: "duplicate", code: "23505" } };
         }
         if (table === "coach_runs" && rows.some((row) => row["user_id"] === payload["user_id"] && row["kind"] === payload["kind"] && row["for_day"] === payload["for_day"] && ["running", "done"].includes(String(row["status"])))) {
@@ -68,7 +68,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
         const defaults: Row = table === "coach_runs" ? { status: "running", output: null, cost_usd: 0, error: null, created_at: at, finished_at: null }
           : table === "coach_proposals" ? { status: "pending", created_at: at, decided_at: null }
           : table === "coach_memory" ? { recorded_at: at, standing: false, data: {} }
-          : { created_at: at };
+          : table === "sessions" ? { created_at: at, completed_at: null, deleted_at: null } : { created_at: at };
         const row = { id: `run-${counter}`, ...defaults, ...payload, updated_at: payload.updated_at ?? stamp() };
         rows.push(row); out = [row];
       } else if (op === "update") {
@@ -93,6 +93,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
         });
         out = out.slice(0, limit);
         if (projection === "statementId:items->0->>statementId") out = out.map((row) => ({ statementId: valueAt(row, "items->0->>statementId") }));
+        if (projection === "version,definition") out = out.map(({ version, definition }) => ({ version, definition }));
       }
       if (one === "single") return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: "no row", code: "PGRST116" } };
       if (one === "maybe") return { data: out[0] ?? null, error: null };
@@ -120,6 +121,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       },
       order(column: string, options: { ascending: boolean } = { ascending: true }) { orders.push({ column, ascending: options.ascending }); return api; },
       limit(n: number) { limit = n; return api; },
+      range(first: number, last: number) { if (first !== 0) throw Error("Unexpected extra fixture page"); limit = last + 1; return api; },
       single() { one = "single"; return api; },
       maybeSingle() { one = "maybe"; return api; },
       then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) { return Promise.resolve(run()).then(resolve, reject); },

@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -27,25 +28,26 @@ export async function POST(request: Request) {
   const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
-
-  const own = await createClient();
-  const admin = createAdmin();
-  const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
-  const result = await changeRequest({
-    deadline,
-    today: todayYmd(profile?.timezone ?? "UTC"),
-    store: coachStore(admin, user.id),
-    replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
-    readExport: async () => {
-      const built = await buildPersonalExport(own, user);
-      return built.ok ? { ok: true, payload: built.payload } : { ok: false };
-    },
-    env: process.env,
-    day: coachLabels(profile ?? null).day,
-    // What they set of their injuries goes on their own injuries list, and of how they swim in their profile.
-    injuries: injuryWriter(own, user.id),
-    swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
-  }, await request.json().catch(() => null));
-  if (result.body.kind === "applied" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
-  return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const admin = createAdmin();
+    const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
+    const result = await changeRequest({
+      deadline,
+      today: todayYmd(profile?.timezone ?? "UTC"),
+      store: coachStore(admin, user.id),
+      replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
+      readExport: async () => {
+        const built = await buildPersonalExport(own, user);
+        return built.ok ? { ok: true, payload: built.payload } : { ok: false };
+      },
+      env: process.env,
+      day: coachLabels(profile ?? null).day,
+      // What they set of their injuries goes on their own injuries list, and of how they swim in their profile.
+      injuries: injuryWriter(own, user.id),
+      swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
+    }, await request.json().catch(() => null));
+    if (result.body.kind === "applied" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
+    return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  });
 }

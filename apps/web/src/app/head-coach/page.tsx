@@ -1,15 +1,19 @@
 import { notFound, redirect } from "next/navigation";
 import { ownerIdFromEnv } from "@/lib/coach/owner-session";
+import { headSelected } from "@/lib/coach/planner-gate";
+import { coachSummary } from "@/lib/coach/coach-server";
 import { getAuthUser } from "@/lib/supabase/server";
 import { LiveCoach } from "./live-coach";
 
 export const metadata = { title: "Head Coach", robots: { index: false } };
 export const dynamic = "force-dynamic";
 
-export default async function HeadCoachPage() {
-  if (process.env.HEAD_COACH_ENABLED !== "1") notFound();
+export default async function HeadCoachPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
   if (user.id !== ownerIdFromEnv(process.env)) notFound();
-  return <LiveCoach />;
+  if (!await headSelected(user.id)) redirect("/app/coach");
+  const coach = await coachSummary(user.id);
+  if (!coach?.shared || process.env.HEAD_COACH_ENABLED !== "1") redirect("/app/settings");
+  return <LiveCoach view={(await searchParams).view} />;
 }

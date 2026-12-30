@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { todayYmd } from "@/lib/dates";
 import { replyStore } from "@/lib/coach/reply-store";
@@ -18,18 +19,19 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-
-  const own = await createClient();
-  const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
-  const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
-  const today = todayYmd(timeZone);
-  const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const result = await swimResultRequest(await request.json().catch(() => null), {
-    facts: () => swimResultFacts(own, user.id, today, timeZone, settledSwims(replies, new Date())),
-    today,
-    writer: swimResultWriter(own, user.id, { start: startSwimWorkout, complete: completeSwimWorkoutResult }),
-    replies,
-    env: process.env,
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+    const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
+    const today = todayYmd(timeZone);
+    const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const result = await swimResultRequest(await request.json().catch(() => null), {
+      facts: () => swimResultFacts(own, user.id, today, timeZone, settledSwims(replies, new Date())),
+      today,
+      writer: swimResultWriter(own, user.id, { start: startSwimWorkout, complete: completeSwimWorkoutResult }),
+      replies,
+      env: process.env,
+    });
+    return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
   });
-  return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

@@ -1,5 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { formatSwimDistance, swimCourseWorkoutTitle, trainingWorkoutDates } from "@hta/domain";
+import { COACH_PROGRAM_ID, formatSwimDistance, swimCourseWorkoutTitle, trainingWorkoutDates, type TrainingCommitment } from "@hta/domain";
+import { selectedJournal } from "@/lib/coach/planner-gate";
+import { headWorkouts } from "@/lib/coach/head-coach-workouts";
+import { mondayOfYmd } from "@/lib/dates";
 import { getSwimNavigation } from "@/lib/swim/navigation";
 import { listSwimPlans, listSwimWorkouts } from "@/lib/swim/storage";
 import { loadSwimHistory, workoutTrainingState } from "@/lib/swim/queries";
@@ -36,12 +39,36 @@ export function plannedWeekSession(planned: PlannedDay, blocks: ActiveBlock[]): 
   };
 }
 
-export async function loadTodayWeek(client: SupabaseClient, blocks: ActiveBlock[], fallback: TodayWorkout[]): Promise<TodayWeekWorkout[]> {
+export async function coachCalendar(client: SupabaseClient, userId: string, today: string, blocks: ActiveBlock[]) {
+  const saved = await selectedJournal(userId);
+  const head = saved?.definition.planner === "head";
+  const hidden = new Set(blocks.filter(b => head && b.programId === COACH_PROGRAM_ID).map(b => b.id));
+  const workouts = head ? await headWorkouts(client, userId, today, saved) : [];
+  const approved = !!saved?.definition.state.accepted && saved.definition.state.week >= mondayOfYmd(today);
+  return { head, hidden, workouts, approved, blocks: blocks.filter(b => !hidden.has(b.id)) };
+}
+
+export function projectSchedule(entries: TrainingCommitment[], hidden: ReadonlySet<string>, workouts: TodayWorkout[]) {
+  const pool = new Set(entries.filter(e => e.source === "swim" && e.state !== "paused" && e.state !== "rest").map(e => e.date));
+  const ids = new Set(workouts.map(w => w.id));
+  return [
+    ...entries.filter(e => e.source === "session" ? !ids.has(e.id) :
+      e.source !== "primary" || !e.programId || !hidden.has(e.programId) || e.state === "completed" || e.state === "started"),
+    ...workouts.filter(w => w.sessionId || w.headCoach?.sport !== "swim" || !pool.has(w.date)).map((w): TrainingCommitment => ({
+      id: w.id, date: w.date, title: w.title, programId: null, source: "session",
+      state: w.done ? "completed" : w.sessionId ? "started" : "scheduled",
+    })),
+  ];
+}
+
+export async function loadTodayWeek(client: SupabaseClient, blocks: ActiveBlock[], fallback: TodayWorkout[], hidden: ReadonlySet<string> = new Set()): Promise<TodayWeekWorkout[]> {
   const snapshot = await loadRequestTrainingSchedule(client);
   if (!snapshot) return withPlannedDateTraces(fallback, fallback);
   const links = await loadScheduleSessionLinks(client, snapshot.entries);
-  const workouts = snapshot.entries.filter((entry) => entry.state !== "rest" && entry.state !== "paused").flatMap((entry): TodayWeekWorkout[] => {
+  const entries = projectSchedule(snapshot.entries, hidden, fallback.filter(w => w.headCoach));
+  const workouts = entries.filter((entry) => entry.state !== "rest" && entry.state !== "paused").flatMap((entry): TodayWeekWorkout[] => {
     const existing = fallback.find((workout) => workout.id === entry.id);
+    if (existing?.headCoach) return [{ ...existing, started: existing.state === "in_progress" }];
     if (entry.source === "swim") return existing ? [{ ...existing, ...(existing.state === "started" ? { started: true } : {}) }] : [];
     const block = blocks.find((candidate) => candidate.id === entry.programId);
     return [{

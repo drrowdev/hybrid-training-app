@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { getSwimNavigation } from "@/lib/swim/navigation";
+import { headSelected } from "@/lib/coach/planner-gate";
+import { COACH_PROGRAM_ID } from "@hta/domain";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BackLink } from "@/components/ui/BackLink";
 import { ProgramSwitcher } from "@/components/program/ProgramSwitcher";
@@ -109,7 +111,7 @@ export default async function PlanPage({
   const seasonEnabled = seasonProfile?.season_planning_enabled === true;
   const profileTz = seasonProfile?.timezone ?? "UTC";
 
-  const [blocks, seasonReads] = await Promise.all([
+  const [allBlocks, seasonReads, head] = await Promise.all([
     getActiveBlocks(),
     seasonEnabled
       ? Promise.all([
@@ -118,7 +120,11 @@ export default async function PlanPage({
           getMaintenanceFloorContext(supabase, user.id),
         ])
       : Promise.resolve(null),
+    headSelected(user.id),
   ]);
+  const blocks = allBlocks.filter(b => !head || b.programId !== COACH_PROGRAM_ID);
+  if (head && sp.block && allBlocks.some(b => b.id === sp.block && b.programId === COACH_PROGRAM_ID)) redirect("/app/plan");
+  if (head && sp.view === "season") redirect("/head-coach?view=training");
   const block = sp.block ? blocks.find((candidate) => candidate.id === sp.block) : null;
   if (sp.block && !block) notFound();
   const swimPrograms = swimNavigation.storageAvailable ? await swimOverviewItems(supabase, user.id) : [];
@@ -172,7 +178,7 @@ export default async function PlanPage({
     return <div style={{ display: "grid", gap: 24 }}>
       <PageHeader title="Schedule" back={{ href: "/app/programs", label: "Programs" }} />
       {programNavigation}
-      {seasonEnabled && <SeasonViewTabs season={sp.view === "season"} />}
+      {head ? <Link href="/head-coach?view=training">Season plan</Link> : seasonEnabled && <SeasonViewTabs season={sp.view === "season"} />}
       {sp.view === "season" ? seasonContent : <>
         <ScheduleViewToggle month={sp.view === "month"} />
         {sp.view === "month" ? <SharedTrainingMonth today={todayYmd(profileTz)} />

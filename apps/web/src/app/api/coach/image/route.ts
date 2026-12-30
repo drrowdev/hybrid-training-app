@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { coachStore } from "@/lib/coach/coach-store";
 import { MAX_IMAGE_BYTES } from "@/lib/coach/image-read";
@@ -44,36 +45,37 @@ export async function POST(request: Request) {
   const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return respond({ kind: "signed_out" }, 401);
+  return legacyRoute(user.id, async () => {
+    const limit = MAX_IMAGE_BYTES + FORM_OVERHEAD_BYTES;
+    const declared = Number(request.headers.get("content-length"));
+    if (declared > limit) {
+      logImageRefused("too_large", declared);
+      return respond({ kind: "too_large" }, 413);
+    }
+    const body = await bodyWithin(request, limit);
+    if ("seen" in body) {
+      logImageRefused("too_large", body.seen);
+      return respond({ kind: "too_large" }, 413);
+    }
+    let upload: { bytes: Uint8Array } | null = null;
+    try {
+      const form = await new Response(body.bytes, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+      const file = form.get("image");
+      if (file instanceof Blob) upload = { bytes: new Uint8Array(await file.arrayBuffer()) };
+    } catch {
+      // Not a form: refused as no image below.
+    }
 
-  const limit = MAX_IMAGE_BYTES + FORM_OVERHEAD_BYTES;
-  const declared = Number(request.headers.get("content-length"));
-  if (declared > limit) {
-    logImageRefused("too_large", declared);
-    return respond({ kind: "too_large" }, 413);
-  }
-  const body = await bodyWithin(request, limit);
-  if ("seen" in body) {
-    logImageRefused("too_large", body.seen);
-    return respond({ kind: "too_large" }, 413);
-  }
-  let upload: { bytes: Uint8Array } | null = null;
-  try {
-    const form = await new Response(body.bytes, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
-    const file = form.get("image");
-    if (file instanceof Blob) upload = { bytes: new Uint8Array(await file.arrayBuffer()) };
-  } catch {
-    // Not a form: refused as no image below.
-  }
-
-  const own = await createClient();
-  const admin = createAdmin();
-  const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
-  const result = await imageRequest({
-    deadline,
-    store: coachStore(admin, user.id),
-    replies: replyStore(own, admin, user.id),
-    env: process.env,
-    ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
-  }, upload);
-  return respond(result.body, result.status);
+    const own = await createClient();
+    const admin = createAdmin();
+    const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+    const result = await imageRequest({
+      deadline,
+      store: coachStore(admin, user.id),
+      replies: replyStore(own, admin, user.id),
+      env: process.env,
+      ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
+    }, upload);
+    return respond(result.body, result.status);
+  });
 }

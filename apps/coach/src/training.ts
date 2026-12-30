@@ -191,7 +191,7 @@ export function thisWeeksApproval(state: Journal, athlete: Evidence) {
   return { week, plan, warning: remainingConflict(athlete, view, plan) };
 }
 
-export function start(athlete: Evidence): Journal {
+export function start(athlete: Pick<Evidence, "asOf">): Journal {
   const week = addDaysISO(weekOf(athlete.asOf), 7);
   return { week, accepted: null, pending: null, available: [...days], reminders: [], delegated: [], results: [], messages: [], archive: [], decisions: [], answers: [], links: [] };
 }

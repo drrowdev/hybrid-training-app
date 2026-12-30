@@ -1,4 +1,5 @@
 import { handleCallback } from "@vercel/queue";
+import { legacyWork } from "@/lib/coach/planner-gate";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
 import { openOwnerSession, ownerIdFromEnv } from "@/lib/coach/owner-session";
@@ -20,7 +21,7 @@ const consume = handleCallback(async (message, metadata) => {
   const userId = ownerIdFromEnv(process.env);
   if (!userId) throw new Error("Coach owner is not configured.");
   const admin = createAdmin();
-  await reviewJobs(admin, userId, sendReview).run(parsed.data.id, async (review, enqueueReview) => {
+  await legacyWork(userId, selection => reviewJobs(admin, userId, sendReview, selection).run(parsed.data.id, async (review, enqueueReview) => {
     const opened = await openOwnerSession(userId, ownerSessionClient(admin));
     if (!opened.ok) throw new Error("Could not open review session.");
     const { client, user, end } = opened.session;
@@ -40,7 +41,7 @@ const consume = handleCallback(async (message, metadata) => {
     } finally {
       if (!await end()) console.error(JSON.stringify({ event: "coach_review_session_end_failed" }));
     }
-  });
+  }), true);
 });
 
 export function POST(request: Request) {

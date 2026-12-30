@@ -36,6 +36,7 @@ import { formatMinutesToClock, MAX_CARDIO_MINUTES, parseClockToSeconds } from "@
 type LogAction = typeof logCardioSessionAction;
 
 export type CardioLogFormProps = {
+  coachWorkout?: "mixed" | "cardio" | undefined;
   dockAccessory?: React.ReactNode;
   onSaved?: () => void;
   resumeKey?: string;
@@ -103,6 +104,7 @@ export function cardioOutboxHydrationState(
 }
 
 export function CardioLogForm({
+  coachWorkout,
   sessionId,
   prescribedDurationMin,
   movementId,
@@ -186,7 +188,7 @@ export function CardioLogForm({
     const draft = readResume(sessionId)?.cardioDrafts?.[resumeKey];
     if (draft) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- restore the selected cardio occurrence after hydration
-      setCompleted(draft.completed);
+      setCompleted(coachWorkout ? true : draft.completed);
       setDuration(clockDuration && /^\d+(\.\d+)?$/.test(draft.duration)
         ? formatMinutesToClock(Number(draft.duration)) : draft.duration);
       setRpe(draft.rpe); setNotes(draft.notes);
@@ -194,7 +196,7 @@ export function CardioLogForm({
       setLoadKg(draft.loadKg ?? "");
     }
     setDraftReady(true);
-  }, [sessionId, resumeKey, clockDuration]);
+  }, [sessionId, resumeKey, clockDuration, coachWorkout]);
   useEffect(() => {
     if (!resumeKey || !draftReady) return;
     const saved = readResume(sessionId);
@@ -285,7 +287,7 @@ export function CardioLogForm({
         className="cp-card"
         style={{ padding: 14, color: "var(--cp-text)" }}
       >
-        {progressMessage ?? (prescriptionItemIndex === undefined ? "Saved on this device — finishes when you reconnect" : "Saved on this device")}
+        {progressMessage ?? (prescriptionItemIndex === undefined && coachWorkout !== "mixed" ? "Saved on this device — finishes when you reconnect" : "Saved on this device")}
       </div>
     );
   }
@@ -294,7 +296,7 @@ export function CardioLogForm({
     <button type="submit" disabled={pending || !outboxHydrated} data-testid="cardio-log-submit"
       className={`cp-btn primary big${dockAccessory ? " cp-dock-cta" : ""}`} style={{ minHeight: 52, textAlign: "center", justifyContent: "center",
         opacity: pending || !outboxHydrated ? 0.7 : 1, cursor: pending || !outboxHydrated ? "not-allowed" : "pointer" }}>
-      {pending ? "Saving…" : completed ? prescriptionItemIndex === undefined ? "Finish workout" : roundMode === "marker" ? "Done" : "Save cardio" : "Save skip"}
+      {pending ? "Saving…" : completed ? prescriptionItemIndex === undefined && coachWorkout !== "mixed" ? "Finish workout" : roundMode === "marker" ? "Done" : "Save cardio" : "Save skip"}
     </button>
   );
   return (
@@ -332,7 +334,8 @@ export function CardioLogForm({
         {/* Fix 5 — completion defaults to "yes". The skip path is the
             edge case (most cardio gets done), so the big yes/no radio
             block becomes a tiny inline link. */}
-        {prescriptionItemIndex === undefined && <button
+        {coachWorkout && <a href="/head-coach?view=results">Skip in Coach</a>}
+        {!coachWorkout && prescriptionItemIndex === undefined && <button
           type="button"
           onClick={() => setCompleted((c) => !c)}
           data-testid="cardio-log-toggle-skip"
@@ -353,7 +356,7 @@ export function CardioLogForm({
         {/* Keep the radio inputs for form-state introspection and
             existing data-testids. They're visually hidden but still
             in the DOM so tests + accessibility tools can read state. */}
-        <fieldset
+        {!coachWorkout && <fieldset
           data-testid="cardio-log-completed-fieldset"
           style={{
             position: "absolute",
@@ -388,7 +391,7 @@ export function CardioLogForm({
               </label>
             );
           })}
-        </fieldset>
+        </fieldset>}
       </div>
 
       {/* Fix 5 — Duration + RPE on one row at desktop width, stacked

@@ -493,6 +493,20 @@ describe("logCardioSession", () => {
     expect(sessions[0]!.completed_at).toBeNull();
   });
 
+  it("keeps a standalone mixed prescription open after logging cardio first", async () => {
+    sessions[0]!.prescription = { items: [{ kind: "main" }, { kind: "cardio_external" }] };
+    const { logCardioSession } = await import("../actions");
+    const fd = new FormData();
+    fd.set("sessionId", SESSION_ID);
+    fd.set("completed", "true");
+    fd.set("actualDurationMin", "26");
+    fd.set("modality", "other_cardio");
+    expect(await logCardioSession(fd)).toEqual({ ok: true });
+    expect(cardioInserts).toMatchObject([{ session_id: SESSION_ID, block_index: 0, duration_sec: 1560 }]);
+    expect(sessionUpdates).toHaveLength(0);
+    expect(sessions[0]!.completed_at).toBeNull();
+  });
+
   // review-208 #2 — hybrid session with unlogged strength must NOT
   // auto-complete the session via the cardio path. The cardio log
   // still writes; only the completed_at flip is gated.

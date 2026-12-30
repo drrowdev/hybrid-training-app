@@ -1,6 +1,6 @@
 import { preferredMaxSuggestions, readAuthoredTestRule, selectTodayPrompt, suggestedAccountOneRm } from "@hta/domain";
 import { TodayDashboard, type TodayWorkout } from "@/components/today/TodayDashboard";
-import { loadTodaySwims, loadTodaySessionSummaries, loadTodayWeek, plannedTodayWorkout, plannedWeekSession } from "@/lib/today/workouts";
+import { coachCalendar, loadTodaySwims, loadTodaySessionSummaries, loadTodayWeek, plannedTodayWorkout, plannedWeekSession } from "@/lib/today/workouts";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 import {
   archetypeDisplayName,
@@ -92,7 +92,7 @@ export default async function TodayPage() {
   const todayIso = todayYmd(profile?.timezone ?? "UTC");
   const activePrograms = getActiveBlocks();
 
-  const [{ data: todaySessions, error: todaySessionsError }, plannedToday, activeBlocks, tmRows, { data: activeLimitationsRaw, error: limitationsError }, quickRepeatRecent, limitationSummary, programRecs] = await Promise.all([
+  const [{ data: todaySessions, error: todaySessionsError }, allToday, calendar, tmRows, { data: activeLimitationsRaw, error: limitationsError }, quickRepeatRecent, limitationSummary, programRecs] = await Promise.all([
     supabase
       .from("sessions")
       .select("id, title, slot, completed_at, performed_at")
@@ -101,7 +101,7 @@ export default async function TodayPage() {
       .lt("performed_at", ymdToUtc(addDaysToYmd(todayIso, 1), profile?.timezone ?? "UTC").toISOString())
       .order("performed_at", { ascending: false }),
     getTodayPlannedSessions(),
-    activePrograms,
+    activePrograms.then(blocks => coachCalendar(supabase, userId, todayIso, blocks)),
     listTrainingMaxes(),
     supabase
       .from("limitations")
@@ -116,6 +116,8 @@ export default async function TodayPage() {
   ]);
   if (todaySessionsError) throw new Error("Today\u0027s workouts could not be loaded.", { cause: todaySessionsError });
   if (limitationsError) throw new Error("Couldn't load today's prompts.", { cause: limitationsError });
+  const activeBlocks = calendar.blocks;
+  const plannedToday = allToday.filter(p => !calendar.hidden.has(p.blockId) || !!p.completedSessionId);
 
   const activeLimitations: ActiveLimitationSummary[] = (
     activeLimitationsRaw ?? []
@@ -468,7 +470,7 @@ export default async function TodayPage() {
 
 
   const [plannedDaysAll, swims, limitationData, garminHealth, weekWatch] = await Promise.all([
-    getActivePlannedDays(),
+    getActivePlannedDays().then(days => days.filter(p => !calendar.hidden.has(p.blockId) || !!p.completedSessionId)),
     loadTodaySwims(supabase, userId, todayIso),
     activeLimitations.length && plannedToday.some((planned) => !planned.completedAt && !planned.skippedAt)
       ? loadPickerCatalog(supabase).then((catalog) => ({ catalog, response: buildLimitationResponse(
@@ -480,6 +482,10 @@ export default async function TodayPage() {
     loadWeekWatch(supabase, userId, { today: todayIso, timeZone: timezone }).catch(() => []),
   ]);
   const limitationResponse = limitationData?.response;
+  const headWorkouts = calendar.workouts.filter(w => w.sessionId || w.headCoach?.sport !== "swim" ||
+    !swims.workouts.some(swim => swim.date === w.date))
+    .map(w => ({ ...w, href: w.done ? w.href : `${w.href}?from=today` }));
+  const headToday = headWorkouts.filter(w => w.date === todayIso || w.state === "in_progress");
   const limitationAffected = new Set(limitationResponse
     ? [...limitationResponse.swaps, ...limitationResponse.drops, ...limitationResponse.warns].map((row) => row.sessionId) : []);
   const plannedWorkouts = orderPlannedSessionsForToday(plannedToday, isTwoADay)
@@ -490,14 +496,14 @@ export default async function TodayPage() {
         bodyweightKg: profile?.bodyweight_kg == null ? undefined : Number(profile.bodyweight_kg) };
       return workout;
     });
-  const linkedIds = new Set([...plannedWorkouts, ...swims.workouts].flatMap((workout) => workout.sessionId ? [workout.sessionId] : []));
+  const linkedIds = new Set([...headToday, ...plannedWorkouts, ...swims.workouts].flatMap((workout) => workout.sessionId ? [workout.sessionId] : []));
   const unplannedWorkouts: TodayWorkout[] = (todaySessions ?? []).filter((session) => !linkedIds.has(session.id)).map((session) => ({
     id: session.id, sessionId: session.id, date: todayIso, title: session.title ?? "Workout",
     program: "Quick workout", programId: null, kind: null, done: !!session.completed_at,
     href: `/app/sessions/${session.id}`, minutes: null, action: "Continue workout",
     state: session.completed_at ? "completed" : "in_progress",
   }));
-  const workouts = [...plannedWorkouts, ...swims.workouts.filter((workout) => workout.date === todayIso || workout.state === "started"), ...unplannedWorkouts];
+  const workouts = [...headToday, ...plannedWorkouts, ...swims.workouts.filter((workout) => workout.date === todayIso || workout.state === "started"), ...unplannedWorkouts];
   const summaries = await loadTodaySessionSummaries(supabase,
     [...new Set(workouts.filter((workout) => workout.done && workout.sessionId).map((workout) => workout.sessionId!))],
     profile?.units === "imperial");
@@ -505,9 +511,9 @@ export default async function TodayPage() {
   const availableWorkouts = [
     ...plannedDaysAll.filter((planned) => !planned.skippedAt && planned.role !== "rest")
       .map((planned) => plannedTodayWorkout(planned, activeBlocks, plannedDaysAll)),
-    ...swims.workouts, ...unplannedWorkouts,
+    ...swims.workouts, ...unplannedWorkouts, ...headWorkouts,
   ];
-  const weekWorkouts = await loadTodayWeek(supabase, activeBlocks, availableWorkouts);
+  const weekWorkouts = await loadTodayWeek(supabase, activeBlocks, availableWorkouts, calendar.hidden);
   const next = availableWorkouts.filter((workout) => workout.date > todayIso && !workout.done &&
     (workout.state === "not_started" || workout.state === "scheduled"))
     .sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -515,11 +521,11 @@ export default async function TodayPage() {
     "race-recovery": !!recoveryBannerProps,
     "race-check-in": !!raceCheckInProps,
     taper: !!taperBannerProps,
-    "active-limitation": limitationAffected.size > 0,
+    "active-limitation": limitationAffected.size > 0 || (activeLimitations.length > 0 && headToday.some(w => !w.done)),
     "training-max": pendingSuggestions.length > 0,
-    season: !!seasonNext,
-    "next-program": !!endingNudge && !!(endingNudge.suggestion || endingNudge.realization),
-    "program-recommendation": programRecs.length > 0,
+    season: !calendar.head && !!seasonNext,
+    "next-program": !calendar.head && !!endingNudge && !!(endingNudge.suggestion || endingNudge.realization),
+    "program-recommendation": !calendar.head && programRecs.length > 0,
     "bodyweight-only": !hasLoadableMainLift(resolveEquipment(profile)) && tmRows.length === 0 && !profile?.bw_banner_dismissed_at,
   });
   const programNames = Object.fromEntries(activeBlocks.map((block) => [block.id, archetypeDisplayName(block.archetype, block.notes)]));
@@ -568,6 +574,7 @@ export default async function TodayPage() {
     }
   }
   return <TodayDashboard today={todayIso} workouts={workouts} weekWorkouts={weekWorkouts} weekWatch={weekWatch}
+    needsPlan={calendar.head && !calendar.approved}
     garmin={garminLine(garminHealth, todayIso, coachLabels(profile))}
     weekPreview={{
       sessions: plannedDaysAll.filter((planned) => planned.role !== "rest").map((planned) => plannedWeekSession(planned, activeBlocks)),
@@ -578,7 +585,7 @@ export default async function TodayPage() {
       updateNotesAction: updatePlannedSessionNotes, startSessionAction: startSessionFromPlan,
       markCardioDoneAction: markExternalCardioComplete,
     }}
-    hasProgram={activeBlocks.length > 0 || swims.hasProgram} multiplePrograms={activeBlocks.length + swims.activeCount > 1}
+    hasProgram={calendar.head || activeBlocks.length > 0 || swims.hasProgram} multiplePrograms={activeBlocks.length + swims.activeCount + Number(calendar.head) > 1}
     next={next} prompt={prompt} promptPlacement={promptPlacement}
     quickWorkout={<QuickWorkoutCard variant={workouts.length ? "planned" : "rest"} recent={quickRepeatRecent}
       startStrength={startQuickStrengthSession} repeatRecent={repeatRecentSession}

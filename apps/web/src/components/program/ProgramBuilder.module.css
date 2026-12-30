@@ -156,6 +156,7 @@ section.card { cursor: default; }
 .iconButton { padding: 8px 12px; }
 .week { display: grid; gap: 8px; }
 .weekWorkout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.headWorkout { --cp-text-muted: var(--cp-text-soft); }
 .day { display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; align-items: center; gap: 16px; border: 1px solid var(--cp-border); border-radius: 12px; padding: 16px; background: var(--cp-surface); }
 .day strong { display: block; overflow-wrap: anywhere; }
 .day p { margin: 4px 0 0; }

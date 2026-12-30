@@ -68,3 +68,5 @@ describe("POST /api/coach/note", () => {
     expect(input.client("the-garmin-key")).toMatchObject({ marker: "garmin", apiKey: "the-garmin-key" });
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

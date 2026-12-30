@@ -60,3 +60,5 @@ describe("POST /api/coach/edit", () => {
     expect(buildPersonalExport).toHaveBeenCalledWith(own, { id: USER });
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

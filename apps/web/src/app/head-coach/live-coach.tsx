@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyWorkout } from "../../components/ui/CopyWorkout";
 import { App } from "../../../../coach/src/App";
 import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
-import { planningState, reviewAction, reviewBlocker, reviewReady } from "../../../../coach/src/training";
 
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
@@ -19,7 +18,7 @@ async function request(current?: Live, command?: Command) {
   return liveSnapshot.parse(body);
 }
 
-export function LiveCoach() {
+export function LiveCoach({ view }: { view?: string | undefined }) {
   const [record, setRecord] = useState<Live>();
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
@@ -40,24 +39,11 @@ export function LiveCoach() {
     try {
       let next = await request();
       if (next.sync && !next.reviewing) {
-        const { state, athlete } = next;
-        const action = reviewAction(state, athlete);
-        const command: Command = !disconnected && next.canConsult && state.reviewDue && reviewReady(state, athlete) && !reviewBlocker(state, athlete)
-          ? { kind: "consult", mode: "automatic", action, available: planningState(state, action, undefined, athlete).available, question: "Review the latest results." }
-          : { kind: "sync" };
-        if (command.kind === "consult") setRecord({ ...next, reviewing: true });
         try {
-          next = await request(next, command);
+          next = await request(next, { kind: "sync" });
         } catch (error) {
-          // A competing device may have claimed the review, or inference failed after saving the log.
           next = await request();
           if (next.sync && !next.reviewing) throw error;
-          if (next.state.reviewDue && !next.reviewing) {
-            setRecord(next);
-            setDisconnected(false);
-            setError(error instanceof Error ? error.message : "Couldn’t review the latest results.");
-            return;
-          }
         }
       }
       setRecord(next);
@@ -68,7 +54,7 @@ export function LiveCoach() {
     } finally {
       pending.current = false;
     }
-  }, [disconnected]);
+  }, []);
   const loading = !record && !error;
   useEffect(() => {
     const initial = loading ? window.setTimeout(refresh, 0) : undefined;
@@ -103,9 +89,9 @@ export function LiveCoach() {
   }
   return <div className="head-coach">
     {record && !disconnected && error && <p role="alert">{error}</p>}
-    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, disconnected }} />}
+    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, disconnected, view }} />}
     {disconnected ? <main><p role="alert">{error}</p><button onClick={refresh}>Refresh record</button></main> : !record && <main>
-      {error ? <><p role="alert">{error}</p><button onClick={() => location.reload()}>Reload</button></> :
+      {error ? <><p role="alert">{error}</p><button onClick={() => location.reload()}>Reload</button> <a href="/app">Today</a></> :
         <p role="status">Loading training…</p>}
     </main>}
   </div>;

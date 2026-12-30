@@ -12,6 +12,7 @@ const mock = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => ({ admin: true }), createClient: async () => ({ own: true }), getAuthUser: async () => ({ data: { user: mock.user } }) }));
 vi.mock("./reply-store", () => ({ replyStore: mock.replyStore }));
 vi.mock("./coach-store", () => ({ coachStore: mock.coachStore }));
+vi.mock("./planner-gate", () => ({ legacyWork: (_id: string, run: () => Promise<void>) => run() }));
 vi.mock("next/cache", () => ({ revalidatePath: mock.revalidate }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ set: mock.set, get: () => undefined }) }));
 

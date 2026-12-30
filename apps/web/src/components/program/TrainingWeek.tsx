@@ -6,10 +6,12 @@ import { swimWorkoutHref } from "@/lib/swim/return-context";
 import { programWorkoutTitle } from "@/lib/programs/presentation";
 import type { WeekWatchRow } from "@/lib/today/week-watch";
 import styles from "./ProgramBuilder.module.css";
+import type { TodayWorkout } from "@/components/today/TodayDashboard";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function TrainingWeek({ entries, today, heading = "This week", authoredBlockId, authoredBlockIds = [], programLabels = {}, primaryPreviewIds = [], swimStatuses = {}, sessionLinks = {}, templateBlockIds = [], showWorkoutEditing = true, watch = [] }: {
+export function TrainingWeek({ entries, today, heading = "This week", authoredBlockId, authoredBlockIds = [], programLabels = {}, primaryPreviewIds = [], swimStatuses = {}, sessionLinks = {}, templateBlockIds = [], showWorkoutEditing = true, watch = [], headWorkouts = [] }: {
+  headWorkouts?: TodayWorkout[];
   entries: TrainingCommitment[]; today: string; heading?: string; authoredBlockId?: string;
   authoredBlockIds?: readonly string[];
   programLabels?: Readonly<Record<string, string>>;
@@ -36,6 +38,12 @@ export function TrainingWeek({ entries, today, heading = "This week", authoredBl
         <div><strong>{day}</strong><time className={styles.muted} dateTime={date}>{date.slice(8)}</time></div>
         <div className={styles.week}>{workouts.length === 0 && recorded.length === 0 ? <span className={styles.muted}>{rest ? "Planned rest" : "No workout scheduled"}</span>
           : <>{workouts.map((entry) => {
+            const head = headWorkouts.find(w => w.id === entry.id);
+            if (head) return <Link key={entry.id} href={head.href} className={`${styles.weekWorkout} ${styles.headWorkout}`}
+              style={{ textDecoration: "none", color: "var(--cp-text)", padding: "8px 0" }}>
+              <div><strong>{head.title}</strong><div className={styles.muted}>{head.program} · {head.minutes} min</div></div>
+              <span className={styles.muted}>{head.done ? "Completed" : head.sessionId ? "Resume" : "View workout"}</span>
+            </Link>;
             const preview = entry.source === "primary" && entry.state === "scheduled" && previewIds.has(entry.id);
             // Native hash navigation reaches the existing drawer's hashchange listener.
             const WorkoutLink = preview ? "a" : Link;

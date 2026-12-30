@@ -218,7 +218,7 @@ export function RpeInput({
         aria-label="RPE"
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+          gridTemplateColumns: "repeat(var(--rpe-columns, 6), minmax(0, 1fr))",
           gap: 4,
         }}
       >

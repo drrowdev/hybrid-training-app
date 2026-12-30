@@ -121,3 +121,5 @@ describe("POST /api/coach/swim", () => {
     expect(importPrivateSwimCourse).not.toHaveBeenCalled();
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

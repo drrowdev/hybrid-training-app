@@ -182,3 +182,5 @@ describe("GET /api/cron/coach-week", () => {
     expect(crons.find((entry) => entry.path === "/api/cron/coach-week")?.schedule).toBe("10 19 * * 0");
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));
