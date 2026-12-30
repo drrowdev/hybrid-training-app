@@ -50,7 +50,7 @@ Fill the week with only the remaining new workouts. For rest, use an empty array
 reservedForSport is time already held for a fixed weekly commitment. Only work in that sport can use it before drawing on remainingMinutes. Do not invent a day for an undated booking.
 Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. When every step is timed in whole minutes, include stepMinutes, one duration per step including repeats and rests, totalling the session. Otherwise use null. On changes preserve the season and unrelated work unless the evidence calls for a change.
 In intent list one sport per new workout in Monday to Sunday order. Match week exactly. In week and each outlook explain omitted priority sports in paused, otherwise []. For deliberately no training give restReason, otherwise null. Never add work to fill a format.
-With a proposal, message is an object. In why explain the decisive observation and why it matters. In tradeoff explain the priority and cost for the work actually proposed or booked. Name the sports naturally. One specific qualitative sentence each, not a timetable, numbers or instructions. For main lifts, discuss effort or technique in message and progression; reserve exercise names, sets and reps for the workout alone.
+With a proposal, message is an object. In why explain the decisive observation and why it matters. In tradeoff explain the priority and cost for the work actually proposed or booked. Name the sports naturally. One specific qualitative sentence each, not a timetable, numbers or instructions. With main lifts, write why, tradeoff and progression at sport level: effort, movement quality and priorities. Omit exercise names and all set or rep language, even for past work.
 In basedOn reference up to two distinct recorded workouts in last by date and sport for why. Omit ambiguous matches, use [] when none apply. For measurements in why insert {{key}} from figures for a referenced session. It expands to the whole phrase, not a citation. No other numbers in the explanation. Never write absolute weights in workout text; use relative effort for accessories.
 Without a proposal, message is a string. Put prerequisite questions only in followUp, never alongside a proposal.`;
 
@@ -119,6 +119,11 @@ const seasonReview = z.strictObject({
   decision: z.enum(["retain", "replace", "uncertain"]),
 });
 
+const numericBounds = [
+  ["minimum", "At least"], ["maximum", "At most"],
+  ["exclusiveMinimum", "Greater than"], ["exclusiveMaximum", "Less than"],
+] as const;
+
 function contract(schema: z.ZodType, model: Model) {
   if (model === localModel) return z.toJSONSchema(schema, { io: "input", reused: "inline" });
   // Azure enforces structure, not string, number or array bounds. Zod enforces both.
@@ -129,8 +134,14 @@ function contract(schema: z.ZodType, model: Model) {
         jsonSchema.required = Object.keys(jsonSchema.properties);
       if (typeof jsonSchema.maxLength === "number")
         jsonSchema.description = [jsonSchema.description, `At most ${jsonSchema.maxLength} characters.`].filter(Boolean).join(" ");
-      for (const key of ["pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
-        "minLength", "maxLength", "minItems", "maxItems"]) delete jsonSchema[key];
+      for (const [key, label] of numericBounds) {
+        const value = jsonSchema[key];
+        // Don't turn Zod's implicit safe-integer range into coaching instructions.
+        if (typeof value === "number" && Math.abs(value) < Number.MAX_SAFE_INTEGER)
+          jsonSchema.description = [jsonSchema.description, `${label} ${value}.`].filter(Boolean).join(" ");
+        delete jsonSchema[key];
+      }
+      for (const key of ["pattern", "format", "minLength", "maxLength", "minItems", "maxItems"]) delete jsonSchema[key];
     },
   });
   return strict;
@@ -223,7 +234,7 @@ Use null revision for weekly changes, block only if outlooks still fit, season t
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null."
     : "A complete proposal is required. Use null followUp. Do not assume an answer or prescribe work contingent on it.";
   const lifting = exercises.size
-    ? `For strength or HYROX, use one step object per main lift from strengthChoices (up to four); other steps are strings. Never prescribe a listed lift in text. The app supplies all sets, reps, percent and weight. A saved max is a reference, not proof of current ability; updatedOn is a record change, not a test date.
+    ? `For strength or HYROX, use one step object per main lift from strengthChoices (up to four); other steps are strings. Never prescribe a listed lift in text. The app supplies all main lift sets, reps, percent and weight. For a technique purpose use {"cue":...} from a lift in that workout. Otherwise describe the aim or feel without mentioning sets, reps or loads. A saved max is a reference, not proof of current ability; updatedOn is a record change, not a test date.
 Choose independently per exercise: continue uses its earned position, repeat uses its prior working step if listed, lighter leaves its earned position unused. Use one choice per lift throughout the week. Compare dated sets at the same reps and effort, including training during gaps. Set RPE is not workout effort. Missing outcomes cannot earn progress.
 Check lastExposure at its actual reps before calling evidence missing. A different rep count from continue is not missing training. When repeating lighter work, use consecutiveLighter and the last response to explain why; in reassess state what observable result would support resuming regular work and when to hold instead.
 Give restSeconds between sets and allow time for the work. estimatedSecondsPerSet is a guess. Select a technique cue or a numeric RPE ceiling (0–10) based on comparable sets and feedback. Without comparable evidence say so and use a technique check, not assumed capacity.` : "";

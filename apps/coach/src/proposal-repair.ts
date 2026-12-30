@@ -24,6 +24,7 @@ const fields = new Set([
   "decision", "message", "followUp", "proposal", "milestones", "through", "focus", "rationale",
   "seasonReview", "comparison", "path",
   "outlook", "sports", "sport", "sessions", "minutes", "longestMinutes", "intensity", "checkpoint",
+  "bridge", "maxStepMinutes", "easierWeeks",
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "restSeconds", "choice", "moves", "changes",
   "intent", "paused", "restReason", "step", "phase", "basedOn", "why", "tradeoff",
@@ -41,8 +42,8 @@ function schemaHint(issue: z.ZodIssue, field: string) {
     case "custom": return issue.message;
     case "unrecognized_keys": return `${field}: omit keys outside the schema.`;
     case "invalid_type": return `${field}: expected ${issue.expected}.`;
-    case "too_big": return `${field}: maximum ${issue.maximum}.`;
-    case "too_small": return `${field}: minimum ${issue.minimum}.`;
+    case "too_big": return `${field}: ${issue.inclusive === false ? "less than" : "maximum"} ${issue.maximum}.`;
+    case "too_small": return `${field}: ${issue.inclusive === false ? "greater than" : "minimum"} ${issue.minimum}.`;
     case "invalid_value": return `${field}: choose a value from the schema.`;
     default: return `${field}: ${issue.code}`;
   }
@@ -104,6 +105,7 @@ export function stepFacts(value: unknown) {
  * The path is selected by code, never supplied by the correction. */
 export function componentRepair(output: unknown, error: ProposalError | z.ZodError, components: {
   step: (value: unknown, sport: unknown, steps: unknown[]) => z.ZodType;
+  purpose: (steps: unknown[]) => z.ZodType;
   outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; text: z.ZodType;
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
   explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
@@ -196,8 +198,8 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   context = { day: index, sport: components.sport.safeParse(workout.sport).data,
     minutes: z.int().positive().safeParse(workout.minutes).data };
   const which = `${index} workout ${item + 1}`;
-  if (part === "purpose")
-    return replace(5, "purpose", components.text, `Give only the purpose for ${which}.`);
+  if (part === "purpose" && paths.every(p => p[4] === part))
+    return replace(5, "purpose", components.purpose(workout.steps), `Give only the purpose for ${which}.`);
   if (part === "steps" && typeof position === "number" && path[6] === "restSeconds")
     return replace(7, "restSeconds", z.int().positive(), `Replace only the rest interval of step ${position + 1} of ${which}.`);
   if (part === "steps" && typeof position === "number")

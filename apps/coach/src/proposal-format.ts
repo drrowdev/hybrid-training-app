@@ -18,23 +18,29 @@ const omissions = {
   restReason: text.nullable(),
 };
 const cues = {
-  steady_speed: "the last rep moves as smoothly as the first",
-  consistent_range: "you keep the same range of motion on every rep",
-  stable_technique: "your position stays stable through every rep",
-  even_sides: "both sides move together on every rep",
+  steady_speed: { aim: "Keep the same speed from the first rep to the last.", check: "the last rep moves as smoothly as the first" },
+  consistent_range: { aim: "Maintain a consistent range of motion.", check: "you keep the same range of motion on every rep" },
+  stable_technique: { aim: "Hold a stable position throughout the movement.", check: "your position stays stable through every rep" },
+  even_sides: { aim: "Move both sides evenly.", check: "both sides move together on every rep" },
 };
-const cue = z.union([z.enum(Object.keys(cues) as (keyof typeof cues)[]), recordedSet.shape.rpe.unwrap()]);
+const technique = z.enum(Object.keys(cues) as (keyof typeof cues)[]);
+const cue = z.union([technique, recordedSet.shape.rpe.unwrap()]);
+function purposeFor(options: (keyof typeof cues)[]) {
+  return options.length ? z.union([text, z.strictObject({ cue: z.enum(options) })])
+    .describe("Training aim or intended feel without set or rep language. For a technique goal, reference a cue from this workout's lift steps.") : text;
+}
 
 const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const dose = /\d\s*(?:kg|lb|%|[x×]\s*\d)/iu;
 const absoluteLoad = (value: string) => /(?:^|[^\p{L}])(?:kg|kilogram|lb|pound)s?(?!\p{L})/iu.test(value.normalize("NFKC"));
 const liftCountUnit = /\b(?:sets?|reps?|repetitions?)\b/u;
-// In a workout or reassessment, "rep speed" and "last set effort" are checks, not counts.
+// In a step or reassessment, "rep speed" and "last set effort" are checks, not counts.
 const countedWork = /\b(?:sets|reps|repetitions|(?:set|rep|repetition)\s+of)\b|(?:\d\s*|\p{Pd})(?:sets?|reps?|repetitions?)\b/iu;
 function hasDose(value: string) {
   const normalized = value.normalize("NFKC");
   return dose.test(normalized) || countedWork.test(normalized);
 }
+
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
 const weekdays = new Set(days.flatMap((day, i) => [day.toLowerCase(), weekday.format(i * 86_400_000).toLowerCase()]));
 const namesDay = (value: string) => words(value).split(" ").some(word => weekdays.has(word));
@@ -73,8 +79,8 @@ function checkNarrative(line: string, supported: ReadonlySet<string>, sessions: 
     return tokens.includes(` ${name} `) || (movement.length >= 3 &&
       (tokens.includes(` ${movement} `) || tokens.includes(` ${movement}s `)));
   });
-  if (liftCountUnit.test(tokens) || individualLift)
-    throw new ProposalError("lift_dose", "Explain effort and priorities. Keep individual movements, sets and reps in the workout alone.", path);
+  if (liftCountUnit.test(tokens) || individualLift || dose.test(line.normalize("NFKC")))
+    throw new ProposalError("lift_dose", "Describe effort or technique at sport level. Omit movement names, loads and all set or rep language, even for past work.", path);
 }
 
 export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal,
@@ -164,15 +170,18 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     });
   }
   function checkDose(line: string, path: PropertyKey[], mainLiftPurpose = false) {
-    if (absoluteLoad(line) || (mainLiftPurpose && hasDose(line)) || namedLift(line))
-      throw new ProposalError("lift_dose", "Keep main lift doses in structured steps. Use qualitative effort or technique here.", path);
+    if (absoluteLoad(line) || (mainLiftPurpose && (hasDose(line) || liftCountUnit.test(words(line)))) || namedLift(line))
+      throw new ProposalError("lift_dose", "Describe effort or technique without weights, sets or reps. Keep the prescription in the lift step.", path);
   }
   const step = z.strictObject({ exercise: z.enum(lifts), choice: liftChoice, restSeconds: z.int().positive(), cue });
   const steps = lifts.length ? z.array(z.union([text, step])).min(1) : session.shape.steps;
+  const purpose = purposeFor(lifts.length ? technique.options : []);
+  const techniques = (items: z.infer<typeof steps>) => [...new Set(items.flatMap(item =>
+    typeof item !== "string" && typeof item.cue === "string" ? [item.cue] : []))];
   const stepMinutes = session.shape.stepMinutes.unwrap().nullable();
   const workoutsFor = (choices: (typeof sports)[number][]) => {
     const workouts = z.array(z.strictObject({
-      sport: z.enum(choices), minutes: session.shape.minutes, purpose: text, steps, stepMinutes,
+      sport: z.enum(choices), minutes: session.shape.minutes, purpose, steps, stepMinutes,
     }));
     return athlete.allowsDoubles === false ? workouts.max(1) : workouts;
   };
@@ -191,7 +200,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   const week = z.strictObject(Object.fromEntries(slots));
   const fields = {
     ...(edits && { changes: edits.changes }),
-    progression: plan.shape.block.max(320).describe("Block length, adaptation and progression in scheduled sports. No timetable or lift instructions."),
+    progression: plan.shape.block.max(320).describe("Block length and adaptation by sport. No timetable, individual lifts, sets or reps."),
     reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
   };
   const schema = carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
@@ -216,14 +225,16 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     const choices = new Map<string, LiftChoice>();
     const notes: string[] = [];
     const decisions = liftDecisions();
-    const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ stepMinutes, ...s }, i) => {
+    const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ stepMinutes, purpose, ...s }, i) => {
       const path = ["proposal", "week", day, i];
       const selected = s.steps.flatMap(item => typeof item === "string" ? [] : [exercises.get(item.exercise)!]);
       if (selected.length && s.sport !== "strength" && s.sport !== "hyrox")
         throw new ProposalError("lift_sport", `Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
       if (selected.length > 4 || new Set(selected).size !== selected.length)
         throw new ProposalError("lift_selection", "Use at most four main lifts per workout, one step per lift.");
-      checkDose(s.purpose, [...path, "purpose"], selected.length > 0);
+      if (typeof purpose === "string") checkDose(purpose, [...path, "purpose"], selected.length > 0);
+      else if (!techniques(s.steps).includes(purpose.cue))
+        throw new ProposalError("lift_cue", "Reference a technique check used in this workout or give a plain training aim.", [...path, "purpose"]);
       const prescribed: Lift[] = [];
       let rest = 0, estimate = 0;
       const timed = s.steps.reduce((sum, item) => sum + (typeof item === "string" ? stepFacts(item).seconds ?? 0 : 0), 0);
@@ -251,7 +262,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         if (time.rest >= availableSeconds)
           throw new ProposalError("lift_time", `Leave time for the reps: ${setsMin - 1} mandatory rests share ${availableSeconds} seconds with the work.`,
             [...path, "steps", j, "restSeconds"]);
-        const check = typeof item.cue === "number" ? `effort stays at or below RPE ${item.cue}` : cues[item.cue];
+        const check = typeof item.cue === "number" ? `effort stays at or below RPE ${item.cue}` : cues[item.cue].check;
         const instruction = `${exercise}: Rest ${item.restSeconds} s between sets.`;
         return setsMin === setsMax ? `${instruction} Check that ${check}.`
           : `${instruction} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if time allows and ${check}.`;
@@ -263,7 +274,8 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         return seconds !== undefined && seconds !== stepMinutes[j]! * 60;
       })))
         throw new ProposalError("step_minutes", "Step times must match the workout.", [...path, "stepMinutes"]);
-      return { ...s, day, title: labels[s.sport], steps, ...(stepMinutes && { stepMinutes }), ...(prescribed.length && { lifts: prescribed }) };
+      return { ...s, day, title: labels[s.sport], purpose: typeof purpose === "string" ? purpose : cues[purpose.cue].aim,
+        steps, ...(stepMinutes && { stepMinutes }), ...(prescribed.length && { lifts: prescribed }) };
     }));
     if (value.intent.length !== sessions.length || sessions.some((s, i) => value.intent[i] !== s.sport))
       throw new ProposalError("schedule_mismatch", "Match the intended sports to the new workouts in day order.");
@@ -334,6 +346,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   }
   return { format, build, components: {
     lockedWork,
+    purpose: (items: unknown[]) => purposeFor(techniques(steps.parse(items))),
     step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, text, explanation, sport, mentionedSports,
     progression: fields.progression, committed,
   } };
