@@ -96,11 +96,13 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   step: (value: unknown) => z.ZodType; outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; purpose: z.ZodType;
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
   explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
+  progression: z.ZodType; followUp: z.ZodType;
+  seasonReview: z.ZodObject<{ comparison: z.ZodString; path: z.ZodString; decision: z.ZodEnum }>;
 }) {
   const paths = error instanceof z.ZodError ? error.issues.map(issue => issue.path)
     : error.code === "phase_order" || error.code === "goal_date" ? [["proposal", "milestones"]] : [error.path];
   const path = paths[0];
-  if (!path || (path[0] !== "proposal" && path[0] !== "message")) return;
+  if (!path || !object(output)) return;
   const draft = structuredClone(output);
   const at = (length: number) => path.slice(0, length).reduce<unknown>((v, k) =>
     object(v) && Object.hasOwn(v, k) ? v[k] : undefined, draft);
@@ -121,11 +123,25 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
       },
     };
   };
-  if (path[0] === "message") {
+  if (path[0] === "seasonReview" && paths.every(p => p[1] === "comparison" || p[1] === "path")) {
+    const review = components.seasonReview;
+    const decision = z.object({ decision: review.shape.decision }).safeParse(at(1)).data?.decision;
+    if (typeof decision !== "string") return;
+    context = { asking: output.proposal === null && !!output.followUp, decision };
+    return replace(1, "seasonReview", review.extend({ decision: z.enum([decision]) }),
+      "Return only the shortened season review with its decision unchanged.");
+  }
+  if (path[0] === "followUp" && output.proposal === null && error instanceof z.ZodError &&
+    error.issues.every(issue => issue.code === "too_big"))
+    return replace(1, "followUp", components.followUp, "Return only a shorter direct question.");
+  if (path[0] === "message" || (path[0] === "proposal" && path[1] === "progression")) {
     if (!object(draft) || !object(draft.proposal)) return;
     context = { intent: z.array(components.sport).max(28).safeParse(draft.proposal.intent).data };
+    if (path[0] === "proposal")
+      return replace(2, "progression", components.progression, "Replace only the block progression.");
     return replace(1, "message", components.explanation, "Explain the proposed work only. Do not repeat its schedule.");
   }
+  if (path[0] !== "proposal") return;
   const [, section, index, item, part, position] = path;
   if (section === "milestones" && typeof index !== "number" && Array.isArray(at(2)))
     return replace(2, "milestones", components.milestones, "Replace only the ordered phases.");

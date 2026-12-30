@@ -8242,3 +8242,10 @@ ADR 0126, DC-K4. Render selected historical measurements from unambiguous
 records and keep the proposed schedule in the workouts. Give corrections
 bounded timing and phase context without rejected prose. The offline
 replay distinguishes questions from booking-only weeks and names stale files.
+
+## [2026-12-30] fix | Keep review limits visible and the decision fixed
+
+ADR 0126, DC-K4. Expose local character limits in strict field descriptions.
+Repair isolated season review text without replacing a question or week.
+Check block progression separately from the schedule. Synthetic cases cover
+ask, keep, revise and a changed decision in a correction.

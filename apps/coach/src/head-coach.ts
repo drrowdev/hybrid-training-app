@@ -38,7 +38,7 @@ Respect statedPriority and eventRecord priority (A peak, B important, C logged).
 For each phase give one estimated training week toward its end, excluding the event itself. Include each active sport once: sessions, total minutes including the longest outing, longestMinutes for that single outing and brief intensity guidance. Count fixed and outside training once. Respect weeklyLimit, not a quota. Omit paused sports; explain trade-offs in rationale. Never assign an integrated session to two sports.
 Make the checkpoint a measurable comparison and a decision: when to progress and what to hold or reduce otherwise. Bridge large gaps from recent loads to the event across the earlier phases, not only the final build. Include recovery and skill practice. Estimates are not readiness tests.
 List all phases in order in milestones, including earlier build-up phases. Each dated goal ends a phase. Use YYYY-MM-DD for through. Do not duplicate dates. Explain what gives way, why and when to back off. Treat dates and deadlines separately from readiness.`;
-const planning = `In progression connect the block's length and this week's progression to the phase goal in at most 320 characters. In reassess name a specific comparison and how the result changes the next decision.
+const planning = `In progression explain the adaptation this block develops, its length and how this week advances it. Be specific about technique, intensity or terrain. Leave sport names, weekdays and session counts to intent and week, not a second timetable. In reassess name a specific comparison and how the result changes the next decision.
 Justify changes by sport against lastEndedWeek and the surrounding weeks. Its logged minutes exclude untimed work; avoid precise comparisons with missing or estimated time. committedMinutes already includes reservations. A rise calls for explanation, not an automatic cut.
 Check doubles and adjacent days across week boundaries, including outside work. Weigh older feedback, statements and answers against newer evidence. Explain how experience with similar combinations informs spacing, order and what to ease. Nearby recordings do not prove a time gap or cause; past responses are not standing rules.
 Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work.
@@ -124,6 +124,8 @@ function contract(schema: z.ZodType, model: Model) {
     override({ jsonSchema }) {
       if (jsonSchema.type === "object" && jsonSchema.properties)
         jsonSchema.required = Object.keys(jsonSchema.properties);
+      if (typeof jsonSchema.maxLength === "number")
+        jsonSchema.description = [jsonSchema.description, `At most ${jsonSchema.maxLength} characters.`].filter(Boolean).join(" ");
       for (const key of ["pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
         "minLength", "maxLength", "minItems", "maxItems"]) delete jsonSchema[key];
     },
@@ -252,7 +254,7 @@ Give restSeconds and select a technique cue or a numeric RPE ceiling (0–10) ba
       const failure = explainRejection(error, attempt);
       onRejection?.(failure.rejection);
       if (attempt === 2) throw error;
-      const patch = componentRepair(output, error, components);
+      const patch = componentRepair(output, error, { ...components, seasonReview, followUp: followUp.unwrap() });
       return generate(patch ? `${patch.detail} ${failure.problem}` : failure.problem, patch);
     }
   }

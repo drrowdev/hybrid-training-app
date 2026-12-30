@@ -224,6 +224,14 @@ checks still require every dated goal and enforce the athlete's limits.
 The on-device grammar stays inline. Count the format in the reservation;
 a rejected format never authorizes another send or a downgrade.
 
+Azure does not enforce string lengths. Copy each Zod character limit
+into its field description before omitting unsupported schema keywords.
+If only the season comparison or path is invalid, correct `seasonReview`
+with the existing decision as its only option, including on a question.
+Keep the week, message and question in memory and recheck the decision
+against the reconstructed response. An overlong question or block
+progression can likewise be corrected alone.
+
 Keep a readable draft only in memory. When a fault is isolated, ask for
 just the lift step, step times, purpose, example week or phase in a closed
 object. A known lift selection stays fixed. Only the application chooses
@@ -231,8 +239,8 @@ where that correction goes. In `repairContext` include checked calendar
 bounds, sport codes, time constraints and the affected step order, not
 draft prose. Check single whole-minute cues against their time slots.
 Multiple component times are hints, not the elapsed time of a repeat.
-Recheck the reconstructed answer in full
-before preview. Request a complete replacement only for unreadable or
+Recheck the reconstructed answer in full before preview. Request a
+complete replacement only for unreadable or
 inseparable failures. In either case send the original evidence and
 bounded feedback, never the rejected draft. Malformed model text is a
 format error, not permission to replay a failed provider request.
@@ -249,7 +257,9 @@ limits, evidence sharing, one-correction rule and approval gates stand.
 
 The model declares the intended new sports in calendar order. Compare
 that list, including repetitions, to the workouts. Show the schedule
-from the workouts, not a second model-written timetable. A proposed
+from the workouts, not a second model-written timetable. Reserve the
+block progression for the adaptation, technique, terrain, intensity and
+block length; the calendar owns sport and weekday assignments. A proposed
 week's `message` carries a qualitative reason and trade-off, not sport
 names, numerical claims or weights. Render both alongside the recorded
 facts selected by `basedOn`. Each date and sport must resolve to one

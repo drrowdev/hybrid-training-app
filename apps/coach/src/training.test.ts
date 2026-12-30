@@ -19,7 +19,7 @@ const answer = (sessions: Session[], available: readonly string[] = days) => ({
       { through: "2027-06-20", focus: "Endurance", rationale: "Prepare for the ride", outlook: estimate },
     ],
     intent: sessions.map(s => s.sport), paused: [], restReason: null,
-    progression: plan.block, reassess: plan.reassess,
+    progression: "Build steady aerobic time before increasing the pace.", reassess: plan.reassess,
     week: Object.fromEntries(available.map(d => [d, sessions.flatMap(({ day, title, ...s }) => day === d ? [{ ...s, stepMinutes: s.stepMinutes ?? null }] : [])])),
   },
 });
@@ -197,6 +197,23 @@ describe("what a new proposal accounts for", () => {
     await expect(consult(request, async () => reply, "one-shot")).rejects.toMatchObject({ code: "open_question" });
     const rhetorical = { ...work.message, why: "Why shorten it? The last effort was unusually hard." };
     expect((await propose({ ...work, message: rhetorical })).message).toContain(rhetorical.why);
+  });
+
+  it("keeps a specific adaptation and block length without accepting a competing timetable", async () => {
+    const work = response(run);
+    const progression = "Use 3 weeks of steady climbs to hold cadence on steeper terrain.";
+    for (const timetable of ["I scheduled two swims and three bike rides.", "Hard intervals every Thursday.", "A".repeat(321)]) {
+      const result = await consult(request, async (_, raw, schema) => {
+        const input = JSON.parse(raw);
+        if (!input.problem) return { ...work, proposal: { ...work.proposal, progression: timetable } };
+        expect(schema.required).toEqual(["progression"]);
+        expect(input.repairContext.intent).toEqual(["run"]);
+        expect(raw).not.toContain(timetable);
+        return { progression };
+      });
+      expect(result.proposal?.block).toEqual(progression);
+      expect(result.proposal?.sessions).toEqual([run]);
+    }
   });
 });
 

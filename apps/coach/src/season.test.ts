@@ -411,6 +411,59 @@ describe("evidence-backed revisions", () => {
     expect(diagnostics.sort()).toEqual([...missing].sort());
   });
 
+  it.each(["ask", "keep", "revise"])("repairs both bounded review fields alone and preserves the %s decision", async decision => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
+    const followUp = decision === "ask" ? "Was the longer effort intended?" : null;
+    const draft = decision === "revise" ? nextReply(24) : { proposal: null, message: "Review the longer effort." };
+    const original = { ...draft, decision, followUp, seasonReview: {
+      ...seasonReview, comparison: "private comparison ".repeat(30), path: "private path ".repeat(57),
+    } };
+    let calls = 0;
+    const result = await consult(request, async (system, raw, schema) => {
+      if (!calls++) return original;
+      expect(schema.required).toEqual(["seasonReview"]);
+      expect(schema.properties).toMatchObject({ seasonReview: { properties: {
+        comparison: { description: expect.stringContaining("360") }, path: { description: expect.stringContaining("360") },
+        decision: { enum: ["retain"] },
+      } } });
+      expect(JSON.parse(raw).repairContext).toEqual({ asking: !!followUp, decision: "retain" });
+      expect(system + raw).not.toMatch(/private comparison|private path/);
+      return { seasonReview: { ...seasonReview, comparison: "a".repeat(360) } };
+    });
+    expect(calls).toBe(2);
+    expect(result.followUp).toBe(followUp);
+    if (decision === "revise") expect(result.proposal?.sessions).toMatchObject([{ minutes: 24 }]);
+    else expect(result.proposal).toBeNull();
+  });
+
+  it("locks the review decision through syntax repairs and rechecks it against the revision", async () => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
+    const repair = (decision: string, corrected: unknown) => consult(request, async (_, raw) => JSON.parse(raw).problem
+      ? corrected : { ...nextReply(30), decision: "revise", followUp: null, seasonReview: { ...seasonReview, path: null, decision } });
+    for (const patch of [{ seasonReview: { ...seasonReview, decision: "uncertain" } }, { seasonReview, proposal: null },
+      { seasonReview: { ...seasonReview, path: "b".repeat(361) } }])
+      await expect(repair("retain", patch)).rejects.toMatchObject({ code: "repair_shape" });
+    await expect(repair("replace", { seasonReview: { ...seasonReview, decision: "replace" } }))
+      .rejects.toMatchObject({ code: "season_review" });
+  });
+
+  it("preserves the review when only the clarification exceeds its length limit", async () => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const question = "Was the extra distance intentional?";
+    const result = await consult({ athlete: example, state, action: "adjust", mode: "automatic", question: "Review" },
+      async (_, input, schema) => {
+        if (!JSON.parse(input).problem) return {
+          decision: "ask", seasonReview, message: "Check the route.", followUp: "a".repeat(361), proposal: null,
+        };
+        expect(schema.required).toEqual(["followUp"]);
+        expect(schema.properties).toMatchObject({ followUp: { description: expect.stringContaining("360") } });
+        return { followUp: question };
+      });
+    expect(result).toEqual({ message: "Check the route.", followUp: question, proposal: null });
+  });
+
   it("DC-K4: a block reset cannot stand in for a season the review says needs replacing", async () => {
     const state = { ...walkthrough(), reviewDue: true, approvedGoals: example.goals };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };

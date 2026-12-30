@@ -63,6 +63,15 @@ describe("live Head Coach provider boundary", () => {
       expect(wire.text.format).toMatchObject({ type: "json_schema", name: "head_coach", strict: true, schema: { type: "object" } });
       const { schema } = wire.text.format;
       expect(schema.anyOf).toBeUndefined();
+      const fields = schema.properties;
+      expect(fields.followUp.anyOf[0].description).toContain("360 characters");
+      if (fields.seasonReview) {
+        for (const field of ["comparison", "path"]) expect(fields.seasonReview.properties[field].description).toContain("360 characters");
+      }
+      if (fields.proposal) {
+        expect(fields.proposal.anyOf[0].properties.progression.description).toContain("320 characters");
+        for (const field of ["why", "tradeoff"]) expect(fields.message.anyOf[0].properties[field].description).toContain("320 characters");
+      }
       expect(JSON.stringify(schema)).not.toMatch(/"(?:max\w+|minItems|minLength|minimum|pattern|format|exclusiveMinimum|oneOf|allOf|const|\$schema)":/);
       type Node = { type?: string; properties?: Record<string, Node>; additionalProperties?: boolean; required?: string[];
         anyOf?: Node[]; items?: Node; $ref?: string };

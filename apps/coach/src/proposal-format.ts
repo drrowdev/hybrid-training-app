@@ -24,6 +24,9 @@ const cue = z.union([z.enum(Object.keys(cues) as (keyof typeof cues)[]), recorde
 const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const dose = /\d\s*(?:kg|lb|%|[x×]\s*\d)/iu;
 const absoluteLoad = (value: string) => /(?:^|[^\p{L}])(?:kg|kilogram|lb|pound)s?(?!\p{L})/iu.test(value.normalize("NFKC"));
+const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
+const weekdays = new Set(days.flatMap((day, i) => [day.toLowerCase(), weekday.format(i * 86_400_000).toLowerCase()]));
+const namesDay = (value: string) => words(value).split(" ").some(word => weekdays.has(word));
 
 export const explanation = z.strictObject({
   basedOn: z.array(z.strictObject({ date: z.iso.date(), sport })).max(2),
@@ -34,7 +37,7 @@ export const explanation = z.strictObject({
  * from unique observations, never from model-authored numbers or a guessed match. */
 export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal, proposal: Plan) {
   const { basedOn, why, tradeoff } = value;
-  if ([why, tradeoff].some(line => mentionedSports(line).length || /\p{N}/u.test(line) || absoluteLoad(line)))
+  if ([why, tradeoff].some(line => mentionedSports(line).length || namesDay(line) || /\p{N}/u.test(line) || absoluteLoad(line)))
     throw new ProposalError("schedule_mismatch", "Use qualitative reasons without sport names, numbers or loads. Reference observations in basedOn.", ["message"]);
   const history = basedOn.length ? trainingHistory(athlete, state) : [];
   const lifts = new Set(proposal.sessions.flatMap(s => s.lifts?.map(l => l.exercise) ?? []));
@@ -134,7 +137,8 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   const week = z.strictObject(Object.fromEntries(slots));
   const progress = liftProgress(athlete, state);
   const fields = {
-    progression: plan.shape.block.max(320), reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
+    progression: plan.shape.block.max(320).describe("Block length, adaptation and progression. No timetable or sport names."),
+    reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
     ...(lifts.length && (progress.repeatWeek
       ? { returnToLifting: z.enum(["continue", "repeat", "lighter"]) }
       : { recoveryWeek: z.boolean() })),
@@ -143,7 +147,11 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     : z.strictObject({ milestones, ...fields });
   const explain = coverage(athlete, state, available);
   function build(value: z.output<typeof schema>) {
-    if (absoluteLoad(value.progression) || absoluteLoad(value.reassess))
+    if (mentionedSports(value.progression).length || namesDay(value.progression))
+      throw new ProposalError("schedule_mismatch", "Describe the adaptation and how it progresses. Leave sports and days to the schedule.", ["proposal", "progression"]);
+    if (absoluteLoad(value.progression))
+      throw new ProposalError("lift_dose", "Keep loads in the main lift steps.", ["proposal", "progression"]);
+    if (absoluteLoad(value.reassess))
       throw new ProposalError("lift_dose", "Use basedOn for recorded loads and the main lift step for proposed loads.");
     const change = "revision" in value ? value.revision : null;
     if (carry.length && (change?.scope === "season") !== !!value.milestones)
@@ -210,5 +218,6 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   }
   return { format: schema, build, components: {
     step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text, explanation, sport, mentionedSports,
+    progression: fields.progression,
   } };
 }
