@@ -7,6 +7,8 @@ import { TrainingWeek } from "./TrainingWeek";
 import type { StandaloneSwimState } from "@/lib/swim/standalone-state";
 
 const mocks = vi.hoisted(() => ({
+  journal: vi.fn(),
+  workouts: vi.fn(),
   load: vi.fn<() => Promise<ScheduleSnapshot | null>>(),
   active: vi.fn(async () => [{ id: "block-a", programId: "authored", archetype: null, notes: "Strength" }]),
   swim: vi.fn<() => Promise<Map<string, StandaloneSwimState>>>(async () => new Map()),
@@ -17,6 +19,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({})), getAuthUser: vi.fn(async () => ({ data: { user: { id: "owner" } } })),
 }));
 vi.mock("@/lib/today/week-watch", () => ({ loadWeekWatch: mocks.watch }));
+vi.mock("@/lib/coach/planner-gate", () => ({ selectedJournal: mocks.journal }));
+vi.mock("@/lib/coach/head-coach-workouts", () => ({ headWorkouts: mocks.workouts }));
 vi.mock("@/lib/swim/standalone-state", () => ({ loadStandaloneSwimStates: mocks.swim }));
 vi.mock("@/lib/schedule/storage", () => ({ loadRequestTrainingSchedule: mocks.load }));
 vi.mock("@/lib/planner/queries", () => ({
@@ -47,6 +51,7 @@ const primaryWeek: ThisWeekRailProps = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockResolvedValue(snapshot);
+  mocks.journal.mockResolvedValue(null);
   mocks.watch.mockResolvedValue([]);
   mocks.active.mockResolvedValue([{ id: "block-a", programId: "authored", archetype: null, notes: "Strength" }]);
 });
@@ -87,6 +92,16 @@ describe("the watch's workouts in the schedule's week", () => {
 });
 
 describe("SharedTrainingWeek", () => {
+  it("shows the next approval in the schedule, replacing only the legacy coach's planned work", async () => {
+    mocks.active.mockResolvedValue([{ id: "block-a", programId: "coach", archetype: null, notes: "Coach plan" }]);
+    mocks.journal.mockResolvedValue({ definition: { planner: "head", state: { week: "2026-09-28", accepted: {} } } });
+    mocks.workouts.mockResolvedValue([{ id: "new", date: "2026-09-29", title: "Run", minutes: 30, href: "/app/coach/workout/new" }]);
+    const html = renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today }));
+    expect(html).not.toContain("/app/sessions/start/primary-a");
+    expect(html).toContain("/app/coach/workout/new");
+    expect(html.match(/href="\/app\/swim\/swim-a/g)).toHaveLength(1);
+  });
+
   it("renders each program once in one Home week and keeps primary preview links", async () => {
     const html = renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today, primaryWeek }));
     expect(html.match(/>This week</g)).toHaveLength(1);

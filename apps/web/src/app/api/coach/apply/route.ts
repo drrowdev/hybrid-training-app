@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -35,48 +36,49 @@ const SWIM_SETTINGS_PATHS = ["/app/settings", "/app/settings/swim", "/app/swim/s
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
-
-  const own = await createClient();
-  const admin = createAdmin();
-  const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
-  const today = todayYmd(profile?.timezone ?? "UTC");
-  const store = coachStore(admin, user.id);
-  const replies = replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const readExport = async () => {
-    const built = await buildPersonalExport(own, user);
-    return built.ok ? { ok: true as const, payload: built.payload } : { ok: false as const };
-  };
-  const result = await applyRequest({
-    today, store, replies, readExport,
-    resolveMovements: (id, choices) => weekLayoutRequest({
-      store, replies, readExport, env: process.env, timezone: profile?.timezone ?? "UTC",
-      resolution: { id, choices, save: (requests) => addReviewedMovements(own, user.id, requests) },
-    }),
-    workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
-    // What they tell the coach of their injuries goes on their own injuries list.
-    injuries: injuryWriter(own, user.id),
-    // What they tell the coach of how they swim goes in their profile.
-    swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
-    // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
-    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse }), () => today) } : {}),
-  }, await request.json().catch(() => null));
-  // A week added to their plan changes what Today, the plan and the programs show.
-  if (result.body.kind === "applied" && result.body["written"] !== undefined) {
-    // The runs and rides of the days gone by that the week now holds are marked done by the activities that did them, so they do not wait for the next time the app is opened.
-    await runMatch({
-      writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
-      today,
-      now: new Date(),
-      rules: async () => {
-        const state = await coachStore(admin, user.id).state();
-        return state ? watchRulesFromIntake(state.intake) : [];
-      },
-    }).catch(() => null);
-    revalidatePath("/app");
-    revalidatePath("/app/plan");
-    revalidatePath("/app/programs");
-  }
-  // What they told the coach of how they swim is in their profile, which Settings and the swimming setup read.
-  if (result.body.kind === "applied" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
-  return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const admin = createAdmin();
+    const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+    const today = todayYmd(profile?.timezone ?? "UTC");
+    const store = coachStore(admin, user.id);
+    const replies = replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const readExport = async () => {
+      const built = await buildPersonalExport(own, user);
+      return built.ok ? { ok: true as const, payload: built.payload } : { ok: false as const };
+    };
+    const result = await applyRequest({
+      today, store, replies, readExport,
+      resolveMovements: (id, choices) => weekLayoutRequest({
+        store, replies, readExport, env: process.env, timezone: profile?.timezone ?? "UTC",
+        resolution: { id, choices, save: (requests) => addReviewedMovements(own, user.id, requests) },
+      }),
+      workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
+      // What they tell the coach of their injuries goes on their own injuries list.
+      injuries: injuryWriter(own, user.id),
+      // What they tell the coach of how they swim goes in their profile.
+      swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
+      // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
+      ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse }), () => today) } : {}),
+    }, await request.json().catch(() => null));
+    // A week added to their plan changes what Today, the plan and the programs show.
+    if (result.body.kind === "applied" && result.body["written"] !== undefined) {
+      // The runs and rides of the days gone by that the week now holds are marked done by the activities that did them, so they do not wait for the next time the app is opened.
+      await runMatch({
+        writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
+        today,
+        now: new Date(),
+        rules: async () => {
+          const state = await coachStore(admin, user.id).state();
+          return state ? watchRulesFromIntake(state.intake) : [];
+        },
+      }).catch(() => null);
+      revalidatePath("/app");
+      revalidatePath("/app/plan");
+      revalidatePath("/app/programs");
+    }
+    // What they told the coach of how they swim is in their profile, which Settings and the swimming setup read.
+    if (result.body.kind === "applied" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
+    return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  });
 }

@@ -91,3 +91,5 @@ describe("POST /api/coach/effort", () => {
     }
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

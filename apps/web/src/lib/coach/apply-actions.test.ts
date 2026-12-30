@@ -12,6 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({
   getAuthUser: async () => ({ data: { user: { id: "10000000-0000-4000-8000-000000000001" } } }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mock.revalidate }));
+vi.mock("./planner-gate", () => ({ headSelected: async () => false, legacyWork: (_id: string, run: () => Promise<void>) => run() }));
 vi.mock("server-only", () => ({}));
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

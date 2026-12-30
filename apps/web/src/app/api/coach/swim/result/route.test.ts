@@ -73,3 +73,5 @@ describe("POST /api/coach/swim/result", () => {
     expect(deps.env).toBe(process.env);
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

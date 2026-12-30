@@ -159,3 +159,5 @@ describe("GET /api/cron/coach-note", () => {
     });
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

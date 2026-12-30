@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 /**
  * GET /api/cron/coach-note — writes the athlete's weekly note without their pressing the button (ADR 0096). Triggered by Vercel Cron on Sunday evening (see `vercel.json`), when the week of
  * the plan is over and the plan starts the next day, with `Authorization: Bearer $CRON_SECRET` like the other cron routes. The athlete is the one named by `GARMIN_PERSONAL_USER_ID`, the
@@ -34,25 +35,26 @@ export async function GET(req: Request): Promise<Response> {
   }
   const userId = ownerIdFromEnv(process.env);
   if (!userId) return NextResponse.json({ ok: false, status: "no_owner" }, { status: 500 });
-
-  const admin = createAdmin();
-  const result = await runScheduledNote({
-    deadline,
-    userId,
-    session: ownerSessionClient(admin),
-    store: coachStore(admin, userId),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
-    readExport: async (session) => {
-      const built = await buildPersonalExport(session.client, session.user);
-      return built.ok ? { ok: true, payload: built.payload } : { ok: false };
-    },
-    env: process.env,
-    proposing: async (session) => {
-      const { data: profile } = await session.client.from("profiles").select("timezone, time_format, date_format").eq("id", userId).maybeSingle();
-      return { replies: replyStore(session.client, admin, userId), day: coachLabels(profile ?? null).day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) };
-    },
-  });
-  console.info(JSON.stringify({ event: "coach_note", ...result }));
-  await recordSchedule(admin, userId, "note", result);
-  return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
+  return legacyRoute(userId, async () => {
+    const admin = createAdmin();
+    const result = await runScheduledNote({
+      deadline,
+      userId,
+      session: ownerSessionClient(admin),
+      store: coachStore(admin, userId),
+      freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
+      readExport: async (session) => {
+        const built = await buildPersonalExport(session.client, session.user);
+        return built.ok ? { ok: true, payload: built.payload } : { ok: false };
+      },
+      env: process.env,
+      proposing: async (session) => {
+        const { data: profile } = await session.client.from("profiles").select("timezone, time_format, date_format").eq("id", userId).maybeSingle();
+        return { replies: replyStore(session.client, admin, userId), day: coachLabels(profile ?? null).day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) };
+      },
+    });
+    console.info(JSON.stringify({ event: "coach_note", ...result }));
+    await recordSchedule(admin, userId, "note", result);
+    return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
+  }, true);
 }

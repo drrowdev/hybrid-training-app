@@ -119,3 +119,5 @@ describe("POST /api/coach/apply", () => {
     expect(applyRequest.mock.calls.at(-1)![0]).toHaveProperty("swimFacts");
   });
 });
+
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyRoute: (_id: string, run: () => Promise<Response>) => run() }));

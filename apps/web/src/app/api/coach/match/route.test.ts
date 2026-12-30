@@ -4,6 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const runMatch = vi.fn();
+const legacy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coach/planner-gate", () => ({ legacyWork: legacy }));
 const recordClearSwims = vi.fn();
 const order: string[] = [];
 const syncOwnerGarmin = vi.fn<(input: { env: unknown; userId: string; client: (apiKey: string) => unknown; store: unknown; minGapMs?: number; budgetMs?: number }) => Promise<unknown>>(async () => { order.push("sync"); return { ok: true, synced: true }; });
@@ -44,6 +46,7 @@ const post = async () => {
 describe("POST /api/coach/match", () => {
   beforeEach(() => {
     order.length = 0;
+    legacy.mockImplementation((_id, run) => run());
     syncOwnerGarmin.mockClear();
     garminStore.mockClear();
     runMatch.mockReset();
@@ -52,6 +55,14 @@ describe("POST /api/coach/match", () => {
     recordClearSwims.mockResolvedValue({ recorded: 0 });
     revalidatePath.mockReset();
     getAuthUser.mockResolvedValue({ data: { user: { id: USER } } });
+  });
+
+  it("still syncs Garmin and records booked swims when the legacy planner is inactive", async () => {
+    legacy.mockResolvedValueOnce(null);
+    expect((await post()).status).toBe(200);
+    expect(syncOwnerGarmin).toHaveBeenCalledOnce();
+    expect(runMatch).not.toHaveBeenCalled();
+    expect(recordClearSwims).toHaveBeenCalledOnce();
   });
 
   it("refuses a caller who is not signed in and reads nothing", async () => {

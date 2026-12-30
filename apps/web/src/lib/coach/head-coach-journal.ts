@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, start, weekOf,
+import { changePreferences, decide, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
@@ -10,12 +10,19 @@ import { forecastBinding, trialBinding } from "./head-coach-trial";
 type RecordData = ReturnType<typeof liveRecord>;
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
+  planner: z.enum(["head", "sxc"]).optional(),
+  selection: z.uuid().optional(),
+  legacy: z.record(z.uuid(), z.number()).optional(),
+  prior: journal.optional(),
+  detached: z.array(z.uuid()).optional(),
 });
 type Definition = z.infer<typeof definition>;
 const row = z.strictObject({ version: z.uuid(), definition });
 type Row = z.infer<typeof row>;
 export class JournalConflict extends Error {}
 export class CoachingDisabled extends Error {}
+export type Planner = NonNullable<Definition["planner"]>;
+export type JournalStore = Pick<ReturnType<typeof journalStore>, "read" | "replace">;
 
 export function journalStore(own: SupabaseClient, admin: () => SupabaseClient, userId: string) {
   return {
@@ -44,20 +51,98 @@ export function journalStore(own: SupabaseClient, admin: () => SupabaseClient, u
   };
 }
 
+function empty(today: string): Definition {
+  return { state: start({ asOf: today }), basis: "", training: "", asOf: today };
+}
+
+export function plannerOf(saved: Row | null): Planner {
+  return saved?.definition.planner ?? "sxc";
+}
+
+export async function selectPlanner(store: JournalStore, expectedVersion: string | null, planner: Planner, today: string) {
+  const saved = await store.read();
+  const current = saved?.definition ?? empty(today);
+  if ((saved?.version ?? null) !== expectedVersion || (current.leaseUntil ?? 0) > Date.now() ||
+    Object.values(current.legacy ?? {}).some(until => until > Date.now())) throw new JournalConflict();
+  if (saved && plannerOf(saved) === planner) return saved;
+  const next = { ...current, planner, selection: randomUUID(), legacy: {}, leaseUntil: 0 };
+  const state = current.state;
+  if (planner === "head" && !state.accepted && !current.selection) {
+    // Retain the shadow journal for history, outside the conversation and recommendation context.
+    if (saved) next.prior = state;
+    next.state = { ...start({ asOf: today }), available: state.regularDays ?? state.available,
+      delegated: state.delegated, reminders: state.reminders };
+    next.training = "";
+    next.basis = "";
+  } else {
+    next.state = refreshRecord(state, false);
+    delete next.state.question;
+  }
+  return store.replace(expectedVersion, next);
+}
+
+// A legacy request writes more than one table. Hold its place across the whole request,
+// including provider calls. Claims can overlap (chat can enqueue a worker before returning).
+export async function withLegacy<T>(store: JournalStore, run: (selection: string | null) => Promise<T>): Promise<T | null> {
+  const id = randomUUID();
+  let selection: string | null | undefined;
+  async function claim(acquire: boolean) {
+    for (let attempt = 0; ; attempt++) {
+      const saved = await store.read();
+      if (plannerOf(saved) !== "sxc") return false;
+      const current = saved?.definition ?? empty(new Date().toISOString().slice(0, 10));
+      if (selection !== undefined && selection !== (current.selection ?? null)) return false;
+      selection = current.selection ?? null;
+      const legacy = Object.fromEntries(Object.entries(current.legacy ?? {}).filter(([, until]) => until > Date.now()));
+      if (acquire) legacy[id] = Date.now() + 10 * 60_000;
+      else delete legacy[id];
+      try {
+        await store.replace(saved?.version ?? null, { ...current, legacy });
+        return true;
+      } catch (error) {
+        if (!(error instanceof JournalConflict) || attempt >= 3) throw error;
+      }
+    }
+  }
+  if (!await claim(true)) return null;
+  try { return await run(selection ?? null); }
+  finally { await claim(false); }
+}
+
+export function approvedSessions(state: Journal) {
+  return [...state.archive, { week: state.week, plan: state.accepted }].flatMap(({ week, plan }) =>
+    (plan?.sessions ?? []).flatMap(item => item.id ? [{ week, item, id: item.id, date: sessionDate(week, item.day) }] : []));
+}
+
+function connectLogs(record: RecordData, current: Definition) {
+  let state = current.state;
+  const refs = new Set(record.athlete.history.flatMap(entry => entry.refs ?? []));
+  for (const { week, item, id } of approvedSessions(state)) {
+    const ref = record.logRef(id);
+    if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id)) continue;
+    if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
+      state = matchWorkout(record.athlete, state, id, ref);
+  }
+  return state;
+}
+
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
   const current = saved?.definition;
   const draft = current?.state.draft;
   const monday = weekOf(record.athlete.asOf);
-  const unstarted = current && !current.state.accepted && current.state.week < monday;
+  const firstWeek = current?.planner === "head" ? start(record.athlete).week : monday;
+  const unstarted = current && !current.state.accepted && current.state.week < firstWeek;
   const elapsed = current && draft && (draft.week < monday || current.state.pending?.sessions.some(s => {
     const date = sessionDate(draft.week, s.day);
     return date >= current.asOf && date < record.athlete.asOf;
   }));
-  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted;
+  const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
+  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted || matched !== current.state;
   const state = !current ? start(record.athlete) : sync
-    ? refreshRecord(current.state, current.training !== record.training) : current.state;
+    ? refreshRecord(matched!, !!current.training && current.training !== record.training) : current.state;
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
-    state: unstarted ? { ...state, week: monday } : state, sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
+    state: unstarted ? { ...state, week: firstWeek, available: state.regularDays ?? state.available, question: undefined } : state,
+    sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
 
 type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
@@ -89,7 +174,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   const current = snapshot(record, saved, Date.now());
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
   const { athlete, state } = current;
-  const content = { state, basis: record.basis, training: record.training, asOf: athlete.asOf };
+  const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training, asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
     snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
   switch (command.kind) {
@@ -104,7 +189,12 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       if (!available.length || delegated.some(s => !athlete.external.some(p => p.sport === s))) throw new JournalConflict();
       return commit(changePreferences(state, { available, delegated, reminders }));
     }
-    case "match": return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
+    case "match": {
+      const detached = (content.detached ?? []).filter(id => id !== command.sessionId);
+      if (!command.ref) detached.push(command.sessionId);
+      content.detached = detached;
+      return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
+    }
     case "skip": return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "feedback": return commit(noteWorkout(athlete, state, command.sessionId, command.feedback));
     case "forecast": {
@@ -143,8 +233,14 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       try {
         const answer = await consult(state, intent, trial);
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode);
-        for (const session of answer.proposal ? next.pending?.sessions ?? [] : []) {
-          session.id ??= randomUUID();
+        if (answer.proposal && next.pending) {
+          const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
+            item, id: item.id, week: state.draft?.week ?? state.week,
+          }))];
+          for (const item of next.pending.sessions) {
+            const kept = prior.find(p => p.week === next.draft?.week && p.id === item.id && sameSession(p.item, item));
+            item.id = kept?.id ?? randomUUID();
+          }
         }
       } catch (error) {
         await store.replace(claim.version, content);

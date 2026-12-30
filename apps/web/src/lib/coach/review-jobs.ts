@@ -37,7 +37,7 @@ export async function reviewStatus(client: SupabaseClient, userId: string): Prom
     ...(active && checking ? { checking: true } : {}), outcome: active ? null : checking ? failed.body : data.outcome ?? failed.body };
 }
 
-export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: string) => Promise<void>) {
+export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: string) => Promise<void>, selection: string | null = null) {
   const table = () => admin.from("coach_reviews");
   const timestamp = () => new Date().toISOString();
 
@@ -58,7 +58,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const prior = await reviewStatus(admin, userId);
     if (prior?.active) return { status: 409, body: { kind: "review_busy" } };
     const id = randomUUID();
-    const row = { id, user_id: userId, status: "queued", checkpoint, outcome: null, updated_at: timestamp() };
+    const row = { id, user_id: userId, status: "queued", checkpoint: { ...checkpoint, selection }, outcome: null, updated_at: timestamp() };
     const expired = await table().delete().eq("user_id", userId).lt("updated_at", new Date(Date.now() - EXPIRY_MS).toISOString());
     if (expired.error) throw new Error("Could not expire review.");
     const result = prior
@@ -89,12 +89,12 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
       .gte("updated_at", new Date(Date.now() - LEASE_MS).toISOString()).select("checkpoint,outcome").maybeSingle();
     if (error) throw new Error("Could not claim review.");
     if (!data) return;
-    const checkpoint: ReviewCheckpoint = data.checkpoint;
+    const { selection: queuedSelection, ...checkpoint }: ReviewCheckpoint & { selection?: string | null } = data.checkpoint;
     if (checkpoint.stage?.step === "strategy" && data.outcome?.code === "output_limit") checkpoint.stage.outputLimited = true;
     let nextId: string | undefined;
     let result: ReplyRequest;
     try {
-      result = await process(checkpoint, async (next) => {
+      result = (queuedSelection ?? null) !== selection ? stale : await process(checkpoint, async (next) => {
         const before = checkpoint.stage?.step;
         const after = next.stage?.step;
         const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
@@ -109,7 +109,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
         const delivery = randomUUID();
         // Only the stage is public to the owner. Never expose the draft or checkpoint.
         const outcome = next.repair || after === "validation" ? { kind: "checking_plan" } : null;
-        const saved = await table().update({ checkpoint: next, status: "queued", outcome, id: delivery, updated_at: timestamp() })
+        const saved = await table().update({ checkpoint: { ...next, selection }, status: "queued", outcome, id: delivery, updated_at: timestamp() })
           .eq("user_id", userId).eq("id", id).eq("status", "running").select("id").single();
         if (saved.error) throw new Error("Could not save review stage.");
         nextId = delivery;
@@ -140,7 +140,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const write = done ? table().delete() : table().update({
       status: retry ? "paused" : "failed",
       outcome: exhausted || failedRepairs >= MAX_FAILED_REPAIRS ? { ...result.body, repairExhausted: true } : result.body, updated_at: timestamp(),
-      checkpoint: retry ? { ...checkpoint, failedRepairs, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
+      checkpoint: retry ? { ...checkpoint, selection, failedRepairs, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
     });
     const finished = await write.eq("user_id", userId).eq("id", id).eq("status", "running");
     if (finished.error) throw new Error("Could not finish review.");

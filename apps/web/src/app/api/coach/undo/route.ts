@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -27,29 +28,30 @@ const SWIM_SETTINGS_PATHS = ["/app/settings", "/app/settings/swim", "/app/swim/s
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-
-  const own = await createClient();
-  const admin = createAdmin();
-  const writing = process.env.COACH_WRITE_WEEKS === "1";
-  const result = await undoRequest({
-    store: coachStore(admin, user.id),
-    replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
-    removeSession: async (id) => {
-      const form = new FormData();
-      form.set("id", id);
-      return (await deleteSession(form)).ok;
-    },
-    injuries: injuryWriter(own, user.id),
-    swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
-    ...(writing ? {
-      weeks: weekWriter(own, user.id),
-      swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") })),
-    } : {}),
-  }, await request.json().catch(() => null));
-  // What was taken out of their plan changes what Today, the plan, the programs and the swimming hub show.
-  if (result.body.kind === "undone" && writing) {
-    for (const path of ["/app", "/app/plan", "/app/programs", "/app/swim", "/app/coach"]) revalidatePath(path);
-  }
-  if (result.body.kind === "undone" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
-  return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const admin = createAdmin();
+    const writing = process.env.COACH_WRITE_WEEKS === "1";
+    const result = await undoRequest({
+      store: coachStore(admin, user.id),
+      replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
+      removeSession: async (id) => {
+        const form = new FormData();
+        form.set("id", id);
+        return (await deleteSession(form)).ok;
+      },
+      injuries: injuryWriter(own, user.id),
+      swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
+      ...(writing ? {
+        weeks: weekWriter(own, user.id),
+        swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") })),
+      } : {}),
+    }, await request.json().catch(() => null));
+    // What was taken out of their plan changes what Today, the plan, the programs and the swimming hub show.
+    if (result.body.kind === "undone" && writing) {
+      for (const path of ["/app", "/app/plan", "/app/programs", "/app/swim", "/app/coach"]) revalidatePath(path);
+    }
+    if (result.body.kind === "undone" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
+    return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
+  });
 }

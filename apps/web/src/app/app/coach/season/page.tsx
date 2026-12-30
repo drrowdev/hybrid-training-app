@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { SeasonPage } from "@/components/coach/season/SeasonPage";
 import { addDaysToYmd, todayYmd } from "@/lib/dates";
 import { coachSummary } from "@/lib/coach/coach-server";
+import { headSelected } from "@/lib/coach/planner-gate";
 import { coachStore } from "@/lib/coach/coach-store";
 import { activeInjuriesOf } from "@/lib/coach/injuries";
 import { coachLabels } from "@/lib/coach/labels";
@@ -20,6 +21,7 @@ export default async function SeasonRoute() {
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
   if (!(await coachSummary(user.id))) notFound();
+  if (await headSelected(user.id)) redirect("/head-coach?view=training");
 
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");

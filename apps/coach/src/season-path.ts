@@ -11,7 +11,7 @@ type Goal = Evidence["goals"][number];
 
 export const SEASON_GUIDANCE = `Use preparation as a stress test, not a schedule. Compare dated practice with each event's demands, time left and competing goals. Address the weakest leg and what gives way if a build is lost. Check terrain, pool vs open water, or station transitions where relevant. No catch-up or readiness verdict.
 Use regularDays for later weeks and availableDays for this one. In approvedSteps, negative spareWeeks means too few weeks; zero leaves no margin. limitedToMinutes is an optimistic ceiling under dated limits and the chosen step. Compare free days with includingBookings only if bookedWeeksToCheck could cover the work. Bookings aren't free days or completed sessions; their minutes are estimates. Elapsed weeks need not have been easier. In an active phase, restarting from the last recorded week is hypothetical. Check earlier comparable work: a lighter week alone doesn't show lost fitness.
-For a specific step size or easier weeks between consecutive longest-session estimates, declare the limiting sport in outlook.bridge; otherwise null. Leave the arithmetic to the app.`;
+For a specific step size or easier weeks as a sport's longest session increases from the previous phase, give the limiting sport in outlook.bridge. Use positive whole step minutes and zero or more easier weeks. Otherwise use null. Leave the arithmetic to the app.`;
 
 export const bridge = bridgeTerms.nullable().optional().describe("Increase in the longest outing using open weeks outside events after the previous phase. An easier week adds no increase. Null for the first phase.");
 

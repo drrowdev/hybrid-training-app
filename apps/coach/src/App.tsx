@@ -11,14 +11,13 @@ import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
 import { InterruptedConsultation, type Command, type Live } from "./live";
 import { example, walkthrough } from "./sample";
-import "./theme.css";
 import "./style.css";
 
 // `workout` is the unsaved workout. It stays outside the journal, so no request carries it.
 const saved = z.strictObject({ athlete: evidence, state: journal, sample: z.boolean(), workout: workoutDraft.optional() });
 type Saved = z.infer<typeof saved>;
 const localKey = "head-coach.private.v1";
-type Connection = Live & { commit: (command: Command) => Promise<Live>; CopyWorkout: ComponentType<{ text: string }>; disconnected: boolean };
+type Connection = Live & { commit: (command: Command) => Promise<Live>; CopyWorkout: ComponentType<{ text: string }>; disconnected: boolean; view?: string | undefined };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
 const pages = ["Today", "Coach", "Training"] as const;
 type Page = typeof pages[number];
@@ -105,7 +104,8 @@ function Workout({ item, logged, save, discuss, busy, live, matched, date, draft
     </li>)}</ol>
     {live ? ((!matched && !missed) || discuss) && <div className="line workout-actions"
       onFocus={e => { if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" }); }}>
-      {!matched && !missed && <a href="/app/log">Log workout</a>}
+      {!matched && !missed && item.id && !workoutLink(live.state, item) &&
+        <a href={`/app/coach/workout/${item.id}?from=coach`}>View workout</a>}
       {!busy && !live.sync && !live.state.pending && !missed && !workoutLink(live.state, item) &&
         date >= live.athlete.asOf && !live.athlete.limitations.length && <live.CopyWorkout text={workoutInstructions(date, item)} />}
       {discuss && <button onClick={discuss}>Discuss workout</button>}
@@ -246,7 +246,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const data: Saved = live ? { athlete: live.athlete, state: live.state, sample: false } : local;
   const { state, athlete, sample } = data;
   const remembered = reminderLines(state).map((line, i) => !state.messages[i]?.withdrawn && state.reminders.includes(line));
-  const [page, setPage] = useState<Page>("Today");
+  const [page, setPage] = useState<Page>(!live || live.view === "results" ? "Today" : live.view === "training" ? "Training" : "Coach");
   const [selection, selectDay] = useState<{ week: string; asOf: string; day: Session["day"] } | undefined>(() =>
     initial.record.workout && { week: state.week, asOf: athlete.asOf, day: initial.record.workout.session.day });
   const [profile, setProfile] = useState(false);
@@ -391,7 +391,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active, record.athlete) : action;
       const selected = mode === "manual" ? available : planningState(active, target, undefined, record.athlete).available;
       const intent = { available: selected, question: line, action: target, mode };
-      if (live) await live.commit({ kind: "consult", ...intent });
+      if (live) await live.commit({ kind: "consult", ...intent, ...(automatic && { requestedReview: true as const }) });
       else {
         const response = await fetch("/consult", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ athlete: record.athlete, state: active, ...intent }), signal: AbortSignal.timeout(380_000) });
@@ -515,7 +515,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           return details ? <div key={i}><details><summary>{title}</summary><p>{s.purpose}</p><Lifts lifts={s.lifts} showMissing={!!live && !!draft}
               prior={live && draft ? { athlete: live.athlete, date: sessionDate(week, s.day) } : undefined} />
             <ol className={s.stepMinutes ? "timed-review" : undefined}>
-              {workoutSteps(s).map(({ step, range }, n) => <li key={n}>{range && <span>{range} · </span>}{step}</li>)}
+              {workoutSteps(s).map(({ step, range }, n) => <li key={n}>{range && <span>{range}</span>}{step}</li>)}
             </ol></details>
             {!draft && match(week, s)}</div>
             : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
@@ -528,16 +528,16 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   return <>
     <header><div className="bar"><div className="brand"><svg aria-hidden="true" viewBox="0 0 36 30"><path d="M2 25 13 5M12 25 23 5M22 25 33 5" fill="none" stroke="currentColor" strokeWidth="5"/></svg>Head Coach</div>
-      <nav>{pages.map(p => <button key={p} aria-current={p === page ? "page" : undefined} onClick={() => {
+      <nav>{live && <button onClick={() => location.assign("/app")}>Today</button>}{pages.map(p => <button key={p} aria-current={p === page ? "page" : undefined} onClick={() => {
         if (live && p === "Today") selectDay(undefined);
         navigate(p);
-      }}>{p}{p === "Training" && draft && <i />}</button>)}</nav>
+      }}>{live && p === "Today" ? "Results" : p}{p === "Training" && draft && <i />}</button>)}</nav>
       <button disabled={busy} className="profile" onClick={() => setProfile(true)}>{sample ? "Sample athlete" : "My record"} <svg width="14" height="12" aria-hidden="true" viewBox="0 0 16 12"><path d="M3 4l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2"/></svg></button>
     </div></header>
     <main>
       {!live && (!sample || state.messages.length > 0 || page === "Coach") &&
         <p className="trial">Simulation only. Don’t train from these recommendations.</p>}
-      {live && <p className="trial">{canConsult ? "Private preview" : "Private preview · Coaching is off"}</p>}
+      {live && !canConsult && <p role="status">Coaching is unavailable.</p>}
       {page !== "Coach" && alert}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
       {warning && <p role="status">{warning}</p>}

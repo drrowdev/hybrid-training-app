@@ -528,6 +528,48 @@ describe("athlete constraints", () => {
     expect(interrupted).toHaveBeenCalledOnce();
   });
 
+  it("DC-K4: a phase repair names the failing bridge term and distinguishes positive from nonnegative", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    for (const [field, invalid, bound] of [
+      ["maxStepMinutes", 0, "greater than 0"],
+      ["easierWeeks", -739, "minimum 0"],
+    ] as const) {
+      const work = answer([ride]);
+      const phase = work.proposal.milestones[1]!;
+      const bridge = { sport: "bike", maxStepMinutes: 5, easierWeeks: 0 };
+      const outlook = { ...phase.outlook, sports: phase.outlook.sports.map(row =>
+        row.sport === "bike" ? { ...row, minutes: 90, longestMinutes: 90 } : row), bridge };
+      const bad = { ...phase, outlook: { ...outlook, bridge: { ...bridge, [field]: invalid } } };
+      const rejected = vi.fn();
+      const reply = await consult(request, async (_, raw, schema) => {
+        const brief = JSON.parse(raw);
+        // Resolve shared duration definitions on both the initial and the repair wire formats.
+        const definitions = new Map(Object.entries(schema.$defs ?? {}));
+        const terms: Record<string, unknown> = {};
+        const wire = JSON.stringify(schema, (key, value) => {
+          if (key === "maxStepMinutes" || key === "easierWeeks")
+            terms[key] = value.$ref ? definitions.get(value.$ref.split("/").at(-1)) : value;
+          return value;
+        });
+        expect(terms).toMatchObject({
+          maxStepMinutes: { type: "integer", description: "Greater than 0." },
+          easierWeeks: { type: "integer", description: "At least 0." },
+        });
+        expect(wire).not.toMatch(/"(?:minimum|maximum|exclusiveMinimum|exclusiveMaximum)"|9007199254740991/);
+        if (!brief.problem) return { ...work, proposal: { ...work.proposal,
+          milestones: work.proposal.milestones.map((p, i) => i === 1 ? bad : p) } };
+        expect(brief.problem).toContain(`${field}: ${bound}`);
+        expect(raw).not.toContain("-739");
+        expect(brief.repairContext.phase).toBe(2);
+        expect(schema.required).toEqual(["outlook"]);
+        return { outlook };
+      }, "one-shot", undefined, rejected);
+      expect(rejected.mock.calls).toEqual([[{ attempt: 1, count: 1, failures: [{ field, code: "too_small" }] }]]);
+      expect(reply.proposal?.phases[1]?.outlook?.bridge).toMatchObject(bridge);
+      expect(reply.proposal?.sessions).toEqual([ride]);
+    }
+  });
+
   it("keeps rejection diagnostics bounded and never feeds unknown model fields into a new request", async () => {
     const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
     const extra = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`private-field-${i}`, 123]));

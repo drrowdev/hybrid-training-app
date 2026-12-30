@@ -8,6 +8,9 @@ import { SwimExercises, WorkoutExercises, type WorkoutLoadContext } from "./Work
 import { ThisWeekRail, type ThisWeekRailProps } from "@/components/plan/ThisWeekRail";
 import type { GarminLine } from "@/lib/coach/garmin-health";
 import type { WeekWatchRow } from "@/lib/today/week-watch";
+import { HeadWorkout } from "@/components/coach/HeadWorkout";
+import type { Session } from "../../../../coach/src/training";
+import { startWorkout } from "@/lib/coach/start-workout";
 import styles from "./Today.module.css";
 
 export type TodayWorkout = {
@@ -25,7 +28,8 @@ export type TodayWorkout = {
   href: string;
   minutes: number | null;
   summary?: string;
-  action: "Start workout" | "Continue workout" | "Restore workout" | "View swim";
+  action: "Start workout" | "Continue workout" | "Restore workout" | "View swim" | "View workout";
+  headCoach?: Session;
   state: string;
   note?: string;
   items?: PrescriptionItem[];
@@ -60,6 +64,13 @@ function ProgramLabel({ workout }: { workout: TodayWorkout }) {
     {workout.week != null && workout.weeks != null && <span> · Week {workout.week} of {workout.weeks}</span>}
   </div>;
 }
+function WorkoutAction({ workout, mobile = false }: { workout: TodayWorkout; mobile?: boolean }) {
+  const props = { className: "cp-btn primary", "data-testid": mobile ? "today-mobile-cta" : "today-cta", "data-session-state": workout.state };
+  return workout.headCoach ? <form action={startWorkout.bind(null, workout.id, "today")} style={{ width: "100%" }}>
+    <button {...props} style={{ width: "100%" }}>{workout.action}</button>
+  </form> : <Link href={workout.href} {...props}>{workout.action}</Link>;
+}
+
 function WorkoutCard({ workout, expanded, multiple, pinned }: {
   workout: TodayWorkout; expanded: boolean; multiple: boolean; pinned: boolean;
 }) {
@@ -90,10 +101,11 @@ function WorkoutCard({ workout, expanded, multiple, pinned }: {
     </div>}
     {workout.note && <p className={styles.note} role="note"><WarningIcon /><span>{workout.note}</span></p>}
     {expanded && <>
+      {workout.headCoach && <div className={styles.prescription}><HeadWorkout item={workout.headCoach} /></div>}
       {workout.items && <WorkoutExercises items={workout.items} loadContext={workout.loadContext} />}
       {workout.swimSteps && <SwimExercises steps={workout.swimSteps} />}
       <div className={`${styles.actions} ${pinned ? styles.pinned : ""}`}>
-        <Link href={workout.href} className="cp-btn primary" data-testid="today-cta" data-session-state={workout.state}>{workout.action}</Link>
+        <WorkoutAction workout={workout} />
       </div>
     </>}
   </section>;
@@ -140,7 +152,8 @@ export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [], 
   </section>;
 }
 
-export function TodayDashboard({ today, workouts, weekWorkouts, weekWatch = [], weekPreview, garmin = null, hasProgram, multiplePrograms, prompt, promptPlacement, quickWorkout, next }: {
+export function TodayDashboard({ today, workouts, weekWorkouts, weekWatch = [], weekPreview, garmin = null, hasProgram, multiplePrograms, prompt, promptPlacement, quickWorkout, next, needsPlan }: {
+  needsPlan?: boolean;
   today: string; workouts: TodayWorkout[]; weekWorkouts: TodayWeekWorkout[];
   weekWatch?: readonly TodayWeekWatch[]; garmin?: TodayGarmin | null;
   hasProgram: boolean; multiplePrograms: boolean; prompt: ReactNode;
@@ -166,8 +179,9 @@ export function TodayDashboard({ today, workouts, weekWorkouts, weekWatch = [], 
         {ordered.map((workout) => <WorkoutCard key={workout.id} workout={workout} expanded={workout.id === first?.id}
           multiple={ordered.length > 1} pinned={workout.id === pinned?.id} />)}
         {ordered.length === 0 && <section className={`${styles.card} ${styles.restCard}`} data-testid={hasProgram ? "today-rest" : "today-empty"}>
-          <h2>{hasProgram ? "Rest day" : "No program yet"}</h2>
-          {!hasProgram ? <><p>Pick a program to fill your week.</p><Link href="/app/programs" className="cp-btn primary">Choose a program</Link></>
+          <h2>{needsPlan ? "No workout scheduled" : hasProgram ? "Rest day" : "No program yet"}</h2>
+          {needsPlan ? <Link href="/app/coach" className="cp-btn primary">Open Head Coach</Link>
+            : !hasProgram ? <><p>Pick a program to fill your week.</p><Link href="/app/programs" className="cp-btn primary">Choose a program</Link></>
             : next && <Link className={styles.next} href={next.href} data-testid="rest-tomorrow"><span>
               Next: {new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" }).format(new Date(next.date))} · {next.title}
               <small>{next.program}</small></span><span aria-hidden="true">›</span>
@@ -179,7 +193,6 @@ export function TodayDashboard({ today, workouts, weekWorkouts, weekWatch = [], 
     </div>{(hasProgram || weekWorkouts.length > 0 || weekWatch.length > 0) && <TodayWeek today={today} workouts={weekWorkouts} multiplePrograms={multiplePrograms}
       previewIds={weekPreview?.sessions.map((session) => session.id)} watch={weekWatch} />}</div>
     {hasProgram && weekPreview && <ThisWeekRail {...weekPreview} showRail={false} />}
-    {pinned && <div className={styles.dock}><Link href={pinned.href} className="cp-btn primary"
-      data-testid="today-mobile-cta" data-session-state={pinned.state}>{pinned.action}</Link></div>}
+    {pinned && <div className={styles.dock}><WorkoutAction workout={pinned} mobile /></div>}
   </div>;
 }

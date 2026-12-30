@@ -16,6 +16,7 @@ import { MIN_SEASON_CORRECTION_MS } from "./season-proposal";
 import type { ReplyStore } from "./reply-store";
 
 const fingerprint = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
+export const trainingRef = (owner: string, key: string) => createHash("sha256").update(`${owner}:${key}`).digest("hex");
 
 export function liveRecord(athlete: unknown, owner: string, canConsult = false) {
   const current = evidence.parse(athlete);
@@ -23,6 +24,7 @@ export function liveRecord(athlete: unknown, owner: string, canConsult = false) 
     athlete: { ...current, live: true as const },
     canConsult,
     scope: fingerprint(["head-coach", owner]),
+    logRef: (id: string) => trainingRef(owner, `log:${id}`),
     revision: fingerprint(current),
     basis: fingerprint({ ...current, asOf: undefined }),
     training: fingerprint(current.history),

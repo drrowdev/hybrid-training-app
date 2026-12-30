@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 import { NextResponse } from "next/server";
 import { writeNoteRequest } from "@/lib/coach/write-note-request";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -22,22 +23,23 @@ export async function POST() {
   const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
-
-  const own = await createClient();
-  const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
-  const admin = createAdmin();
-  const labels = coachLabels(profile ?? null);
-  const result = await writeNoteRequest({
-    deadline,
-    store: coachStore(admin, user.id),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),
-    readExport: async () => {
-      const built = await buildPersonalExport(own, user);
-      return built.ok ? { ok: true, payload: built.payload } : { ok: false };
-    },
-    env: process.env,
-    weekday: labels.weekday,
-    proposing: { replies: replyStore(own, admin, user.id), day: labels.day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) },
+  return legacyRoute(user.id, async () => {
+    const own = await createClient();
+    const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
+    const admin = createAdmin();
+    const labels = coachLabels(profile ?? null);
+    const result = await writeNoteRequest({
+      deadline,
+      store: coachStore(admin, user.id),
+      freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),
+      readExport: async () => {
+        const built = await buildPersonalExport(own, user);
+        return built.ok ? { ok: true, payload: built.payload } : { ok: false };
+      },
+      env: process.env,
+      weekday: labels.weekday,
+      proposing: { replies: replyStore(own, admin, user.id), day: labels.day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) },
+    });
+    return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
   });
-  return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

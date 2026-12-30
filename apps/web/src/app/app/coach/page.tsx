@@ -4,6 +4,7 @@ import { addDaysToYmd, mondayOfYmd, todayYmd } from "@/lib/dates";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { readCoachCookies } from "@/lib/coach/coach-cookies";
 import { coachSummary } from "@/lib/coach/coach-server";
+import { headSelected } from "@/lib/coach/planner-gate";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
 import { readGarminHealth } from "@/lib/coach/garmin-health";
@@ -48,6 +49,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
   if (!(await coachSummary(user.id))) notFound();
+  if (await headSelected(user.id)) redirect("/head-coach");
 
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const head = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("./planner-gate", () => ({ headSelected: head }));
 
 const mock = vi.hoisted(() => ({
   row: { data: { shared: true }, error: null } as { data: { shared: boolean } | null; error: { message: string } | null },
@@ -22,6 +24,11 @@ beforeEach(() => {
 });
 
 describe("whether there is a coach for the shell and Today", () => {
+  it("does not prompt with old notes after switching", async () => {
+    head.mockResolvedValueOnce(true);
+    expect(await coachSummary(nextUser())).toEqual({ shared: true, latest: null });
+    expect(mock.notes).not.toHaveBeenCalled();
+  });
   it("is whether the athlete shares, and the newest note", async () => {
     expect(await coachSummary(nextUser())).toEqual({ shared: true, latest });
     mock.row = { data: { shared: false }, error: null };

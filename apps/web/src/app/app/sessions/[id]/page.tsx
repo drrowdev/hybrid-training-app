@@ -20,6 +20,10 @@ import { EditableSessionTitle } from "@/components/session/EditableSessionTitle"
 import { SessionDateEditor } from "@/components/session/SessionDateEditor";
 import { addDaysToYmd, todayYmd, ymdInTimezone } from "@/lib/dates";
 import { BackLink } from "@/components/ui/BackLink";
+import { HeadWorkout } from "@/components/coach/HeadWorkout";
+import headStyles from "@/components/coach/HeadWorkout.module.css";
+import { headOrigin } from "@/lib/coach/head-coach-prescription";
+import { CardioPlanView } from "@/components/session/CardioPlanView";
 import { getTrainingMaxDict } from "@/lib/training-maxes/queries";
 import {
   type LoggedSet,
@@ -87,9 +91,10 @@ import { isEmptyInProgressSession, shouldShowStrengthEmptyState } from "@/lib/se
 import { isBodyweightCapableEquipment } from "@/lib/sessions/bodyweight-equipment";
 
 export default async function SessionDetailPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ from?: string }>;
 }) {
   const { id } = await params;
 
@@ -304,6 +309,8 @@ export default async function SessionDetailPage({
     (planned?.prescription as Prescription | null) ??
     ((session as { prescription?: Prescription | null }).prescription ?? null);
   const swimRehab = readSwimRehabOrigin(plannedPrescription);
+  const head = headOrigin(plannedPrescription);
+  const from = head && (await searchParams)?.from;
 
   // ADR 0050 — HYROX structured sessions (run/erg/interval/circuit/compromised/
   // simulation) use a dedicated session-level completion form: confirm station
@@ -832,7 +839,7 @@ export default async function SessionDetailPage({
     plannedPrescription?.items ?? []
   ).filter((it) => it.kind.startsWith("cardio_"));
   const cardioPrescriptionItems = allCardioPrescriptionItems.filter(
-    (it) => it.kind !== "cardio_external",
+    (it) => it.kind !== "cardio_external" || !!head,
   );
   const firstCardioPrescription = cardioPrescriptionItems[0] ?? null;
   const hasLoggedCardioRow = (cardio ?? []).length > 0;
@@ -992,7 +999,9 @@ export default async function SessionDetailPage({
     >
     <div style={{ display: "grid", gap: 18 }}>
       <header>
-        <BackLink href={swimRehab ? `/app/swim/${swimRehab.workoutId}` : "/app"} label={swimRehab ? "Swimming workout" : "Today"} />
+        {from === "plan" ? <BackLink href="/app/plan" label="Plan" /> :
+          from === "coach" ? <BackLink href="/head-coach" label="Head Coach" /> :
+          <BackLink href={swimRehab ? `/app/swim/${swimRehab.workoutId}` : "/app"} label={swimRehab ? "Swimming workout" : "Today"} />}
         {/* Single crumb row — e.g. "29 MAY · ENDURANCE · WK 1". Replaces
             the older 2-row header that duplicated the date as both a
             chip eyebrow and a stand-alone metadata strip. */}
@@ -1114,6 +1123,7 @@ export default async function SessionDetailPage({
           </div>
         </div>
       </header>
+      {head?.item.sport === "strength" && <HeadWorkout item={head.item} cuesOnly />}
 
       {/* Keep the screen awake while the workout is in progress so the
           rest timer + set logger stay visible without the phone
@@ -1544,10 +1554,11 @@ export default async function SessionDetailPage({
         return (
         <section
           data-testid="cardio-section"
-          className="cp-card"
+          className={head ? `cp-card ${headStyles.cardio}` : "cp-card"}
           style={{ padding: 20, display: "grid", gap: 14 }}
         >
-          {cardioItemsIndexed.length > 0 && (
+          {head && firstCardioPrescription?.cardioPlan && <CardioPlanView plan={firstCardioPrescription.cardioPlan} />}
+          {!head && cardioItemsIndexed.length > 0 && (
             <CardioPrescriptionList
               expectedRevision={plannedPrescription?.meta?.editRevision ?? "0"}
               plannedSessionId={(planned?.id as string | undefined) ?? null}
@@ -1697,12 +1708,14 @@ export default async function SessionDetailPage({
           {showCardioLogForm && (
             <div style={{ marginTop: 14 }}>
               <CardioLogForm
+                coachWorkout={head ? isHybridSession ? "mixed" : "cardio" : undefined}
                 sessionId={id}
                 prescribedDurationMin={
                   firstCardioPrescription?.durationMin ?? quickCardioDurationMin ?? null
                 }
-                movementId={firstCardioPrescription?.movementId ?? null}
+                movementId={firstCardioPrescription?.movementId || null}
                 modality={
+                  head ? (head.item.sport === "hyrox" ? "other_cardio" : head.item.sport) :
                   (firstCardioPrescription?.movementId
                     ? cardioModalityByMovementId[firstCardioPrescription.movementId] ?? null
                     : null)

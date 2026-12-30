@@ -155,6 +155,16 @@ describe("requested assessments without changing goals", () => {
   const programme = (phase = change, item: object = frequency, correction = false) => answer(JSON.stringify({ id: "staged", ...(correction ? { assessment: advice } : {}),
     phases: [{ ...phase, commitments: [item] }], doses: [], assumptions: [], tradeoffs: [] }), 0.09);
 
+  it("refuses a queued review from a previous planner selection, even after switching back", async () => {
+    const { start, client, deliveries, ask, status } = await background();
+    ask.mockResolvedValueOnce(route());
+    await start({ text });
+    const process = vi.fn();
+    await reviewJobs(client, A, vi.fn(), crypto.randomUUID()).run(deliveries[0]!, process);
+    expect(process).not.toHaveBeenCalled();
+    expect((await status())?.outcome?.kind).toBe("build_stale");
+  });
+
   it("DC-K4: saves one explanation per sport and one checkpoint without publishing exercise checks", async () => {
     const { start, deliver, deliveries, ask, replies } = await background();
     const check = { ...frequency, metric: "movement", minimum: 1, slug: "bench-press-flat",

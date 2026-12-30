@@ -14,6 +14,7 @@ import { parsePlan } from "./plan-eval";
 import { movementsNeedingMax, sessionLines, type SessionLine, type SessionLoads } from "./session-lines";
 import { readParts, type CatalogMovement } from "./session-parts";
 import { daysPerWeekOf } from "./week-write";
+import { headSelected, legacyWork } from "./planner-gate";
 
 const MAX_PLAN_BYTES = 200_000;
 
@@ -51,6 +52,7 @@ async function prepare(raw: unknown) {
   const plan = readPlan(raw);
   const { data: { user } } = await getAuthUser();
   if (!user) throw new Error("Sign in to apply a plan.");
+  if (await headSelected(user.id)) throw new Error("Review your plan in Head Coach.");
   const client = await createClient();
   await requireIndependentPrograms(client);
   // Capture before any dependent read, then revalidate inside the write transaction.
@@ -114,14 +116,20 @@ export async function previewCoachPlan(raw: unknown): Promise<{ ok: true; previe
 export async function applyCoachPlan(
   raw: unknown, expectedPreview: string, rawReview: ScheduleReview,
 ): Promise<{ ok: true; blockId: string } | { ok: false; error: string }> {
+  const { data: { user } } = await getAuthUser();
+  if (!user) return { ok: false, error: "Sign in to apply a plan." };
+  return await legacyWork(user.id, () => applyLegacyPlan(raw, expectedPreview, rawReview, user.id))
+    ?? { ok: false, error: "Review your plan in Head Coach." };
+}
+
+async function applyLegacyPlan(raw: unknown, expectedPreview: string, rawReview: ScheduleReview, userId: string):
+Promise<{ ok: true; blockId: string } | { ok: false; error: string }> {
   try {
     const review = scheduleReviewSchema.parse(rawReview);
     const plan = readPlan(raw);
     const client = await createClient();
-    const { data: { user } } = await getAuthUser();
-    if (!user) return { ok: false, error: "Sign in to apply a plan." };
     const input = { plan };
-    const replay = await client.from("engine_override_events").select("context").eq("id", review.requestId).eq("user_id", user.id).maybeSingle();
+    const replay = await client.from("engine_override_events").select("context").eq("id", review.requestId).eq("user_id", userId).maybeSingle();
     if (replay.error) throw new Error("Could not check this request. Try again.");
     if (replay.data) {
       const context = z.object({ kind: z.literal("training-schedule-v1"), operation: z.string(), inputHash: z.string(), result: z.unknown(),

@@ -102,7 +102,7 @@ const output = await build({
   plugins: [{
     name: "unexercised-boundaries",
     setup(builder) {
-      builder.onResolve({ filter: /^(next\/(?:link|navigation)|@\/components\/cmd-k\/CommandPaletteProvider|@\/components\/plan\/(?:ThisWeekRail|PlanRedesign)|\.\/WorkoutOptions)$/ },
+      builder.onResolve({ filter: /^(next\/(?:link|navigation)|@\/components\/cmd-k\/CommandPaletteProvider|@\/components\/plan\/(?:ThisWeekRail|PlanRedesign)|@\/lib\/coach\/start-workout|\.\/WorkoutOptions)$/ },
         args => ({ path: args.path, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({
         contents: args.path === "next/link"
@@ -115,6 +115,8 @@ const output = await build({
           ? 'export const ThisWeekRail=()=>{throw new Error("Unexpected week drawer");};'
           : args.path.includes("PlanRedesign")
           ? 'export const shouldDismissSwipe=()=>{throw new Error("Unexpected drawer swipe");};'
+          : args.path === "@/lib/coach/start-workout"
+          ? 'export function startWorkout() { throw new Error("Unexpected Head Coach workout start"); }'
           : 'export const WorkoutOptions=()=>{throw new Error("Unexpected options");};',
         loader: "js", resolveDir: root,
       }));

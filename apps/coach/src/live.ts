@@ -23,7 +23,7 @@ export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("trial") }),
   z.strictObject({ kind: z.literal("forecast") }),
   z.strictObject({ kind: z.literal("consult"), action: z.enum(actions), question: z.string().trim().min(1).max(1600),
-    mode: z.enum(["manual", "answer", "automatic"]), available: journal.shape.available }),
+    mode: z.enum(["manual", "answer", "automatic"]), requestedReview: z.literal(true).optional(), available: journal.shape.available }),
   z.strictObject({ kind: z.literal("decide"), accept: z.boolean() }),
   z.strictObject({ kind: z.literal("remember"), index: z.number().int().nonnegative(), keep: z.boolean() }),
   z.strictObject({ kind: z.literal("preferences"), ...journal.pick({ available: true, reminders: true, delegated: true }).shape }),

@@ -1,3 +1,4 @@
+import { legacyRoute } from "@/lib/coach/planner-gate";
 /**
  * GET /api/cron/coach-week — lays out the coming week for the athlete without their pressing the button (ADR 0096). Triggered by Vercel Cron on Sunday evening, ten minutes after the weekly note (see `vercel.json`), when the
  * note has carried the plan to the week that starts the next day, with `Authorization: Bearer $CRON_SECRET` like the other cron routes. The athlete is the one named by `GARMIN_PERSONAL_USER_ID`, the application's one personal
@@ -40,50 +41,51 @@ export async function GET(req: Request): Promise<Response> {
   }
   const userId = ownerIdFromEnv(process.env);
   if (!userId) return NextResponse.json({ ok: false, status: "no_owner" }, { status: 500 });
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  const admin = createAdmin();
-  const result = await runScheduledWeek({
-    deadline,
-    userId,
-    session: {
-      admin: admin.auth.admin,
-      exchange: async (tokenHash) => {
-        const anon = createSupabaseClient(url, anonKey, { auth: AUTH, global: SUPABASE_GLOBAL_OPTIONS });
-        const { data, error } = await anon.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
-        const token = error ? undefined : data.session?.access_token;
-        return token ? { token } : { detail: failureDetail(error) };
-      },
-      clientFor: (accessToken) =>
-        createSupabaseClient(url, anonKey, {
-          auth: AUTH,
-          global: { headers: { ...SUPABASE_GLOBAL_OPTIONS.headers, Authorization: `Bearer ${accessToken}` } },
-        }),
-    },
-    store: coachStore(admin, userId),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
-    readExport: async (session) => {
-      const built = await buildPersonalExport(session.client, session.user);
-      return built.ok ? { ok: true, payload: built.payload } : { ok: false };
-    },
-    env: process.env,
-    keeping: async (session) => {
-      const { data: profile } = await session.client.from("profiles").select("timezone").eq("id", userId).maybeSingle();
-      return {
-        replies: replyStore(session.client, admin, userId),
-        ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
-        swim: {
-          swimAvailable: () => privateSwimCourseAvailable(session.client),
-          previewSwim: swimPreviewer({ preview: courseSwimPreview(async (form) => {
-            try { return { ok: true, preview: (await preparePrivateSwimCourse(form, session)).preview }; }
-            catch (error) { return swimActionFailure(error); }
-          }) }),
+  return legacyRoute(userId, async () => {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+    const admin = createAdmin();
+    const result = await runScheduledWeek({
+      deadline,
+      userId,
+      session: {
+        admin: admin.auth.admin,
+        exchange: async (tokenHash) => {
+          const anon = createSupabaseClient(url, anonKey, { auth: AUTH, global: SUPABASE_GLOBAL_OPTIONS });
+          const { data, error } = await anon.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
+          const token = error ? undefined : data.session?.access_token;
+          return token ? { token } : { detail: failureDetail(error) };
         },
-      };
-    },
-  });
-  console.info(JSON.stringify({ event: "coach_week", ...result }));
-  await recordSchedule(admin, userId, "week", result);
-  return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
+        clientFor: (accessToken) =>
+          createSupabaseClient(url, anonKey, {
+            auth: AUTH,
+            global: { headers: { ...SUPABASE_GLOBAL_OPTIONS.headers, Authorization: `Bearer ${accessToken}` } },
+          }),
+      },
+      store: coachStore(admin, userId),
+      freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
+      readExport: async (session) => {
+        const built = await buildPersonalExport(session.client, session.user);
+        return built.ok ? { ok: true, payload: built.payload } : { ok: false };
+      },
+      env: process.env,
+      keeping: async (session) => {
+        const { data: profile } = await session.client.from("profiles").select("timezone").eq("id", userId).maybeSingle();
+        return {
+          replies: replyStore(session.client, admin, userId),
+          ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
+          swim: {
+            swimAvailable: () => privateSwimCourseAvailable(session.client),
+            previewSwim: swimPreviewer({ preview: courseSwimPreview(async (form) => {
+              try { return { ok: true, preview: (await preparePrivateSwimCourse(form, session)).preview }; }
+              catch (error) { return swimActionFailure(error); }
+            }) }),
+          },
+        };
+      },
+    });
+    console.info(JSON.stringify({ event: "coach_week", ...result }));
+    await recordSchedule(admin, userId, "week", result);
+    return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
+  }, true);
 }

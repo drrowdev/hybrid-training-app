@@ -1,4 +1,49 @@
-# 0126. Isolate the Head Coach journal from the live calendar
+# 0126. Keep Head Coach decisions in a versioned journal
+
+## 2026-12-30: one selected planner, one calendar
+
+This supersedes the shadow-only UI and automatic reviews below. After
+configuration (`HEAD_COACH_ENABLED=1`, `HEAD_COACH_AZURE_ENABLED=1`,
+the approved model target, owner and monthly ceiling), the owner can
+choose Head Coach or S×C in Settings without a deployment. Configuration
+does not select a planner. Missing `definition.planner` means S×C.
+The sharing switch and cost ledger are still separate. Neither selection
+nor opening, focusing or syncing a page requests an inference. The live
+route no longer serves trial, forecast or comparison requests; old
+automatic requests are refused. A review needs the explicit review action.
+
+The setting is metadata on the existing journal, not intake, and is never
+part of a training brief. A change compares the selection generation the
+owner saw and replaces only the journal version the server read. A legacy
+request claims a short-lived slot in that document before working, and
+releases it in `finally`. Slots overlap for queue handoffs. A switch
+conflicting with work in progress must be retried; abandoned slots expire
+after ten minutes, longer than the functions run. A queued review from
+an earlier selection is stale even after switching back. Head Coach uses
+the same compare-and-swap for its decisions and claims, including the
+signed-in session insert. No migration or change to access policies.
+Drain pre-cutover functions before making selection available.
+
+An unstarted shadow journal stays in `definition.prior` outside the new
+conversation. A fresh plan targets the next local Monday and keeps the
+athlete's usual days, delegated sports and reminders. Accepted weeks,
+including the current week archived by early acceptance of the next,
+are read into Today and Plan. No planned row is created. S×C's outstanding
+work stays stored but is not offered while inactive. Independently owned
+programs, diary results, Garmin sync and booked swims keep their own paths.
+
+The accepted item's server UUID is the native session id. Start checks
+the current approval, owner, sharing, local day, booking, limitation,
+result and maxes; a retry resumes only that same open log. Actual
+sets use catalog movement ids, the approved weight and optional slots.
+Text-only accessory instructions remain cues. Timed cardio uses the
+session-level log; mixed workouts finish through the strength logger.
+On the next record read, only an unambiguous matching log reference for
+the same sport and week can link the outcome. An explicit unlink sticks.
+Switching back changes visibility, not the diary or either planner's
+approved history. The simulation retains its own theme and local record.
+
+## Original shadow journal
 
 **2026-12-27.** Migration 0181. Extends ADRs 0096 and 0124. DC-K4.
 
@@ -259,8 +304,13 @@ checks still require every dated goal and enforce the athlete's limits.
 The on-device grammar stays inline. Count the format in the reservation;
 a rejected format never authorizes another send or a downgrade.
 
-Azure does not enforce string lengths. Copy each Zod character limit
-into its field description before omitting unsupported schema keywords.
+Azure does not enforce string lengths or numeric bounds. Copy character
+limits and inclusive or exclusive numeric bounds into field descriptions
+before omitting unsupported schema keywords. Skip implicit safe-integer
+limits. Name known bridge terms in a correction of the affected example
+week: `maxStepMinutes` must exceed zero; `easierWeeks` can be zero. Use
+null when there is no specific increase. Never infer a step from a bad
+value or include rejected values in the diagnostic.
 If only the season comparison or path is invalid, correct `seasonReview`
 with the existing decision as its only option, including on a question.
 Keep the week, message and question in memory and recheck the decision
@@ -432,6 +482,16 @@ Use comparable sets and feedback; without them acknowledge the gap
 and choose a technique check. The app alone renders the selected
 wave's bounds and asks about another set only for a range. Reject a
 named main lift prescribed in a text step. Accessory work remains text.
+
+For a main lift, a workout purpose can state a qualitative aim in plain
+text or refer to a technique cue selected in that same workout. Render
+the aim from that cue before returning the usual text purpose. A numeric
+effort ceiling is not a technique cue. Don't guess whether a modifier of
+“reps” is a quality or a count. Ask for just the purpose, offering only
+the workout's selected technique checks alongside plain text. Leave the
+steps, timings and dose locked. This option does not extend to `why`,
+`tradeoff` or `progression`; keep those at sport level even when citing
+past work. A verified measurement still comes from `figures`.
 
 Check new weekly pause, rest, reassessment, revision and edit reasons
 as well as progression, workout purposes and sibling steps. An absolute

@@ -1,11 +1,11 @@
 html[data-theme=dark] .head-coach { --cp-text-muted: var(--cp-text-soft); }
-html[data-theme=dark] .head-coach nav button[aria-current], html[data-theme=dark] .head-coach .choices [aria-pressed=true] {
+html[data-theme=dark] .head-coach nav button[aria-current] {
   background: var(--cp-surface); color: var(--cp-accent);
 }
 .head-coach {
   min-height: 100dvh;
   margin: 0; color: var(--cp-text); background: var(--cp-bg);
-  font: 1rem/1.5 "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 1rem/1.5 var(--cp-font-sans, "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif);
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 * { box-sizing: border-box; scrollbar-color: var(--cp-border-strong) var(--cp-bg); }
 ::selection { background: var(--cp-highlight); }
@@ -31,7 +31,7 @@ nav button, .profile { color: var(--cp-text-muted); }
 nav button[aria-current], .choices [aria-pressed=true] { background: var(--cp-accent-soft); color: var(--cp-accent); }
 nav i, .days i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--cp-accent); }
 nav i { vertical-align: top; margin-left: 4px; }
-.profile { padding-right: 4px; }
+.profile { display: inline-flex; gap: 6px; align-items: center; padding-right: 4px; }
 main { padding-block: 36px 64px; }
 .spread { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 80px); }
 .narrow { max-width: 660px; margin: auto; }
@@ -90,9 +90,15 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .workout .line:last-child { margin: 4px -12px -12px; }
 .workout-actions { flex-wrap: wrap; row-gap: 0; }
 .workout-actions label { order: 1; flex-basis: 100%; margin: 8px 12px 12px; }
-.row { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
+.row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
 .row small { display: block; font-weight: 400; }
 .timed-review { padding: 0; list-style: none; }
+.timed-review li { display: grid; grid-template-columns: min(10ch, 42%) minmax(0, 1fr); gap: 8px; }
+.timed-review li span { color: var(--cp-text-soft); font-variant-numeric: tabular-nums; font-size: .8125rem; }
+@supports (grid-template-columns: subgrid) {
+  .timed-review { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); column-gap: 8px; }
+  .timed-review li { grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
 .timed-review li + li { margin-top: 8px; }
 .row button { text-align: left; padding: 8px 0; }
 .match { margin-block: 8px; }
@@ -141,6 +147,16 @@ summary { padding: 12px 0; }
 .composer label textarea { border: 1px solid var(--cp-border-strong); margin: 12px 0; }
 .choices { justify-content: flex-start; gap: 4px; flex-wrap: wrap; }
 .choices button { color: var(--cp-text-muted); font-size: .9rem; padding: 8px; }
+.composer > .choices:first-child button[aria-pressed=true] {
+  background: var(--cp-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--cp-accent);
+  color: var(--cp-text);
+}
+.composer > .choices:first-child button:disabled:not([aria-pressed=true]) {
+  background: transparent;
+  color: var(--cp-text-soft);
+  opacity: .6;
+}
 .composer strong { display: block; font-size: .875rem; margin: 12px 0 4px; }
 .choices.availability { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .choices.availability button { padding-inline: 0; }
@@ -196,7 +212,7 @@ dialog::backdrop { background: var(--cp-panel); }
     position: fixed; z-index: 2; inset: auto 0 0; padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
     background: var(--cp-bg-elevated); border-top: 1px solid var(--cp-border); gap: 4px;
   }
-  nav button { flex: 1; }
+  nav button { flex: 1; padding-inline: 4px; }
   .spread { display: block; }
   aside { display: none; }
   .training section + section:not(.row) { margin-top: 32px; }
@@ -213,5 +229,13 @@ dialog::backdrop { background: var(--cp-panel); }
   .composer > .choices:first-child button { padding-inline: 2px; line-height: 1.2; }
   .line { gap: 4px; flex-wrap: wrap; }
   .profile { font-size: .875rem; padding-inline: 0; }
+}
+@media (max-width: 360px) {
+  nav { padding-inline: 6px; gap: 2px; }
+  nav button { font-size: .875rem; padding-inline: 2px; flex: auto; }
+  .composer > .choices:first-child button { font-size: .8125rem; }
+  .composer textarea { min-height: 6.5em; }
+  .messages h1 { font-size: 1.5rem; margin: 0 0 12px; }
+  .row { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
 }
 }

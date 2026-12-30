@@ -14,6 +14,7 @@ import { daysBetweenYmd, todayYmd, ymdToUtc } from "@/lib/dates";
 import { recomputeRegionState } from "@/lib/engine/region-ledger";
 import { reconcileCompletedProgram, PROGRAM_PROGRESS_RETRY_MESSAGE } from "@/lib/platform/completion";
 import { expandPrescriptionSetItems } from "@/lib/planner/expand-prescription-sets";
+import { headOrigin } from "@/lib/coach/head-coach-prescription";
 import { getUserTimezone, dayDate } from "@/lib/planner/queries";
 import { roundToPlate } from "@/lib/planner/archetypes";
 import { roundWarmupLoadKg } from "@/lib/planner/warmups";
@@ -772,7 +773,7 @@ async function markCardioComplete(formData: FormData): Promise<{
   // Resolve / lazily create the underlying session for this planned slot.
   const { data: planned, error: pErr } = await supabase
     .from("planned_sessions")
-    .select("id, user_id, title, completed_session_id, prescription")
+    .select("id, user_id, title, completed_session_id, prescription, training_blocks(program_id)")
     .eq("id", parsed.data.plannedSessionId)
     .maybeSingle();
   if (pErr) throw pErr;
@@ -780,6 +781,8 @@ async function markCardioComplete(formData: FormData): Promise<{
   if (planned.user_id !== user.id) return { error: "Not your session." };
   const prescription =
     (planned.prescription as Prescription | null | undefined) ?? null;
+  const { legacyWorkout, headSelected } = await import("@/lib/coach/planner-gate");
+  if (legacyWorkout(planned) && await headSelected(user.id)) return { error: "Review this workout in Plan." };
   const cardioItem = prescription?.items?.[parsed.data.itemIndex];
   if (!cardioItem || !cardioItem.kind.startsWith("cardio_")) {
     return { error: "Cardio prescription not found." };
@@ -1029,6 +1032,8 @@ export async function logCardioSession(
     return { error: "Not your session.", errorCode: "forbidden" };
   }
   const partIndex = parsed.data.prescriptionItemIndex;
+  const head = headOrigin(session.prescription);
+  if (head && !parsed.data.completed) return { error: "Mark this workout as skipped in Coach.", errorCode: "validation" };
   let loadedStationDistanceM: number | null = null;
   if (partIndex !== undefined) {
     let prescription = session.prescription as Prescription | null;
@@ -1072,8 +1077,8 @@ export async function logCardioSession(
     };
   }
   const setsLoggedCount = setsLoggedResult.count;
-  const hasUnloggedStrength =
-    hasStrengthPrescribed && (setsLoggedCount ?? 0) === 0;
+  const nativeStrength = prescriptionItemsHaveStrength((session.prescription as Prescription | null)?.items);
+  const hasUnloggedStrength = (hasStrengthPrescribed || nativeStrength) && (setsLoggedCount ?? 0) === 0;
 
   // review-208 #1 — idempotent upsert on (session_id, block_index). The
   // finish-workout form always writes block_index=0; ad-hoc cardio
@@ -1133,7 +1138,7 @@ export async function logCardioSession(
   // cardio completed AND (b) there's no unlogged strength work that
   // would otherwise be silently dropped. Hybrid sessions with strength
   // pending stay in_progress — the strength finish bar takes over.
-  if (partIndex === undefined && parsed.data.completed && !hasUnloggedStrength) {
+  if (partIndex === undefined && parsed.data.completed && !hasUnloggedStrength && !(head && nativeStrength)) {
     const wasAlreadyCompleted = session.completed_at != null;
     const canonicalDurationMin = Math.max(
       1,

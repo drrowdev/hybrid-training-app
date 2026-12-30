@@ -14,6 +14,10 @@ import { swimImportStorageAvailable } from "@/lib/swim/import-storage";
 import { CoachSettings } from "@/components/coach/CoachSettings";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { coachSummary } from "@/lib/coach/coach-server";
+import { selectedJournal } from "@/lib/coach/planner-gate";
+import { plannerOf } from "@/lib/coach/head-coach-journal";
+import { headCoachConfig } from "@/lib/coach/head-coach-live";
+import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { coachStore } from "@/lib/coach/coach-store";
 import { poolWords } from "@/lib/settings/swim-profile";
 import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
@@ -94,6 +98,10 @@ export default async function SettingsPage() {
 
   // The coach's switch, where there is a coach.
   const coach = await coachSummary(user.id);
+  const owner = coach && user.id === ownerIdFromEnv(process.env);
+  const journal = owner ? await selectedJournal(user.id) : null;
+  const planner = plannerOf(journal);
+  const canChoose = owner && (planner === "head" || (process.env.HEAD_COACH_ENABLED === "1" && !!headCoachConfig(process.env)));
   const coachSpentUsd = coach ? await coachStore(supabase, user.id).spentInMonth(today).catch(() => 0) : 0;
 
   return (
@@ -107,7 +115,8 @@ export default async function SettingsPage() {
         <QuickSearchRow />
       </div>
 
-      {coach && <CoachSettings shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)} />}
+      {coach && <CoachSettings shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)}
+        choice={canChoose ? { planner, selection: journal?.definition.selection ?? null } : null} />}
 
       <div className="settings-hub-grid">
         {(importsAvailable || process.env.SWIM_IMPORT_ENABLED === "true") && (
