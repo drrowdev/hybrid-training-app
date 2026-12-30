@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import Link from "next/link";
 import type { OverviewModel } from "@/lib/coach/overview-model";
 import { CoachComposer } from "./CoachComposer";
+import { useCoachKeyboard } from "./useCoachKeyboard";
 import { CoachOrb } from "./CoachOrb";
 import { CoachThread, type ThreadHandlers } from "./CoachThread";
 import { OverviewCard, OverviewDialog, type OverviewSection } from "./overview/OverviewDialog";
@@ -126,24 +127,8 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
   const [section, setSection] = useState<OverviewSection | null>(null);
   const desktop = useSyncExternalStore(subscribeWide, () => wide().matches, () => true);
   const actionsId = useId();
-  const shell = useRef<HTMLDivElement>(null);
+  const shell = useCoachKeyboard();
   const { viewport, list, track, latest, away } = useConversation(thread[0]?.id, !!history?.older);
-
-  useEffect(() => {
-    const visual = window.visualViewport;
-    if (!visual) return;
-    const resize = () => {
-      const inset = visual.scale === 1 ? window.innerHeight - visual.height - visual.offsetTop : 0;
-      shell.current?.style.setProperty("--keyboard", `${Math.max(0, inset)}px`);
-    };
-    resize();
-    visual.addEventListener("resize", resize);
-    visual.addEventListener("scroll", resize);
-    return () => {
-      visual.removeEventListener("resize", resize);
-      visual.removeEventListener("scroll", resize);
-    };
-  }, []);
 
   const compose = (context: Quote) => {
     setSection(null);

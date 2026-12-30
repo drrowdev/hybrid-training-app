@@ -23,7 +23,7 @@ export default async function WorkoutPage({ params, searchParams }: {
   const workout = (await headWorkouts(own, user.id, today)).find(w => w.id === id);
   const back = from === "coach" ? "coach" : from === "today" ? "today" : "plan";
   return <div className={styles.preview}>
-    <BackLink href={back === "coach" ? "/head-coach" : back === "today" ? "/app" : "/app/plan"}
+    <BackLink href={back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
       label={back === "coach" ? "Head Coach" : back === "today" ? "Today" : "Plan"} />
     {workout?.headCoach ? <article className="cp-card">
       <div><h1>{workout.title}</h1>

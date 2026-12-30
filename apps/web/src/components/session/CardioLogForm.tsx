@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { logCardioSession as logCardioSessionAction } from "@/lib/sessions/actions";
 import { RpeInput } from "@/components/forms/RpeInput";
@@ -334,7 +335,7 @@ export function CardioLogForm({
         {/* Fix 5 — completion defaults to "yes". The skip path is the
             edge case (most cardio gets done), so the big yes/no radio
             block becomes a tiny inline link. */}
-        {coachWorkout && <a href="/head-coach?view=results">Skip in Coach</a>}
+        {coachWorkout && <Link href="/app/coach?view=results">Skip in Coach</Link>}
         {!coachWorkout && prescriptionItemIndex === undefined && <button
           type="button"
           onClick={() => setCompleted((c) => !c)}

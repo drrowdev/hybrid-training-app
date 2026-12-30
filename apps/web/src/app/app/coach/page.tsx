@@ -1,5 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { CoachLive } from "@/components/coach/CoachLive";
+import { LiveCoach } from "./live-coach";
+import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { addDaysToYmd, mondayOfYmd, todayYmd } from "@/lib/dates";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { readCoachCookies } from "@/lib/coach/coach-cookies";
@@ -48,8 +50,13 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   const supabase = await createClient();
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
-  if (!(await coachSummary(user.id))) notFound();
-  if (await headSelected(user.id)) redirect("/head-coach");
+  const coach = await coachSummary(user.id);
+  if (!coach) notFound();
+  if (await headSelected(user.id)) {
+    if (user.id !== ownerIdFromEnv(process.env)) notFound();
+    if (!coach.shared || process.env.HEAD_COACH_ENABLED !== "1") redirect("/app/settings");
+    return <LiveCoach />;
+  }
 
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");

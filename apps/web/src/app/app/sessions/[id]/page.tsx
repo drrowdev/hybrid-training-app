@@ -1000,7 +1000,7 @@ export default async function SessionDetailPage({
     <div style={{ display: "grid", gap: 18 }}>
       <header>
         {from === "plan" ? <BackLink href="/app/plan" label="Plan" /> :
-          from === "coach" ? <BackLink href="/head-coach" label="Head Coach" /> :
+          from === "coach" ? <BackLink href="/app/coach?view=results" label="Head Coach" /> :
           <BackLink href={swimRehab ? `/app/swim/${swimRehab.workoutId}` : "/app"} label={swimRehab ? "Swimming workout" : "Today"} />}
         {/* Single crumb row — e.g. "29 MAY · ENDURANCE · WK 1". Replaces
             the older 2-row header that duplicated the date as both a

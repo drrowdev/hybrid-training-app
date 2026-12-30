@@ -8365,3 +8365,11 @@ Swimming. Only approvals appear in the calendar. Native logs reuse the
 accepted workout id and link by recorded evidence, not prescribed work.
 Synthetic cases cover switching, inactive jobs, free sync, early acceptance,
 mixed logging and booking precedence. No live activation or migration.
+
+## [2026-12-30] fix | Keep Head Coach inside the app
+
+The selected Head Coach now opens at `/app/coach` in the same shell as
+Today. Conversation, Training and Results share one journal while changing
+sections. Old `/head-coach` links redirect to Coach, and workout returns
+and cardio skips lead to Results. Synthetic Chromium checks covered the
+navigation and drafts at 320, 390 and 1360 px with simulated keyboard insets.

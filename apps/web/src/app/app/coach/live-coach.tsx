@@ -1,9 +1,45 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CopyWorkout } from "../../components/ui/CopyWorkout";
-import { App } from "../../../../coach/src/App";
-import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../coach/src/live";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { CopyWorkout } from "@/components/ui/CopyWorkout";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ProgramTabs } from "@/components/program/ProgramTabs";
+import tabs from "@/components/program/ProgramBuilder.module.css";
+import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
+import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
+import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../../coach/src/live";
+import styles from "./live-coach.module.css";
+
+const sections = [
+  { page: "Coach", label: "Conversation", href: "/app/coach" },
+  { page: "Training", label: "Training", href: "/app/coach?view=training" },
+  { page: "Today", label: "Results", href: "/app/coach?view=results" },
+] as const;
+
+function navigate(next: Page) {
+  const target = sections.find(section => section.page === next);
+  // Next synchronizes useSearchParams with native history without remounting the journal.
+  if (target && location.pathname === "/app/coach" && location.pathname + location.search !== target.href)
+    history.pushState(null, "", target.href);
+}
+
+export function CoachHeader({ page, navigate, pending, busy, openRecord }: CoachHeaderProps) {
+  return <>
+    <PageHeader title="Head Coach" actions={
+      <button className="cp-btn" disabled={busy} aria-haspopup="dialog" onClick={openRecord}>My record</button>
+    } />
+    <ProgramTabs label="Coach sections">
+      {sections.map(section => <Link key={section.page} className={`${tabs.tab} ${styles.tab}`} href={section.href} prefetch={false}
+        aria-current={page === section.page ? "page" : undefined}
+        onNavigate={event => { event.preventDefault(); navigate(section.page); }}>
+        {section.label}
+        {section.page === "Training" && pending && <span className={styles.dot} role="img" aria-label="Plan to review" />}
+      </Link>)}
+    </ProgramTabs>
+  </>;
+}
 
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
@@ -18,7 +54,10 @@ async function request(current?: Live, command?: Command) {
   return liveSnapshot.parse(body);
 }
 
-export function LiveCoach({ view }: { view?: string | undefined }) {
+export function LiveCoach() {
+  const shell = useCoachKeyboard();
+  const view = useSearchParams().get("view");
+  const page = view === "results" ? "Today" : view === "training" ? "Training" : "Coach";
   const [record, setRecord] = useState<Live>();
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
@@ -87,12 +126,13 @@ export function LiveCoach({ view }: { view?: string | undefined }) {
       throw e;
     } finally { pending.current = false; }
   }
-  return <div className="head-coach">
+  return <div ref={shell} className={styles.live}>
+    {(!record || disconnected) && <PageHeader title="Head Coach" />}
     {record && !disconnected && error && <p role="alert">{error}</p>}
-    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, disconnected, view }} />}
-    {disconnected ? <main><p role="alert">{error}</p><button onClick={refresh}>Refresh record</button></main> : !record && <main>
-      {error ? <><p role="alert">{error}</p><button onClick={() => location.reload()}>Reload</button> <a href="/app">Today</a></> :
+    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader }} />}
+    {disconnected ? <div><p role="alert">{error}</p><button className="cp-btn" onClick={refresh}>Refresh record</button></div> : !record && <div>
+      {error ? <><p role="alert">{error}</p><button className="cp-btn" onClick={() => location.reload()}>Reload</button> <Link href="/app">Today</Link></> :
         <p role="status">Loading training…</p>}
-    </main>}
+    </div>}
   </div>;
 }
