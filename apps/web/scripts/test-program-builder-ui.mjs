@@ -108,7 +108,7 @@ const output = await build({
   plugins: [{
     name: "isolated-actions",
     setup(build) {
-      build.onResolve({ filter: /^(?:@\/lib\/(?:programs\/authored\/actions|planner\/actions|swim\/actions|sessions\/actions)|@\/components\/plan\/ThisWeekRail|next\/(?:navigation|link))$/ },
+      build.onResolve({ filter: /^(?:@\/lib\/(?:programs\/authored\/actions|planner\/actions|swim\/actions|sessions\/actions|coach\/start-workout)|@\/components\/plan\/ThisWeekRail|next\/(?:navigation|link))$/ },
         args => ({ path: args.path, namespace: "fixture" }));
       build.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({
         contents: args.path === "next/navigation"
@@ -121,6 +121,8 @@ const output = await build({
           ? "export const previewAuthoredProgram = input => window.preview(input); export const saveAuthoredProgram = input => window.save(input); export const reloadAuthoredProgram = () => { throw new Error('Unexpected reload'); }; export const loadAuthoredProgramToCopy = () => { throw new Error('Unexpected copy'); };"
           : args.path === "@/lib/sessions/actions"
           ? "export const deleteSet = () => { throw new Error('Unexpected delete'); };"
+          : args.path === "@/lib/coach/start-workout"
+          ? "export function startWorkout() { throw new Error('Unexpected Head Coach workout start'); }"
           : "const unexpected = () => { throw new Error('Unexpected mutation'); }; export const movePlannedSession = unexpected, previewPlannedMove = unexpected, skipPlannedSession = unexpected, applySwimDateEdit = unexpected, previewSwimDateEdit = unexpected, skipSwimWorkout = unexpected;",
         loader: "js", resolveDir: root,
       }));
