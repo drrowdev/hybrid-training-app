@@ -14,14 +14,14 @@ import { GET as getRoute, POST } from "./route";
 const owner = "11111111-1111-4111-8111-111111111111";
 const mocks = vi.hoisted(() => ({
   user: vi.fn(), state: vi.fn(), read: vi.fn(), admin: vi.fn(), send: vi.fn(),
-  journal: vi.fn(), replace: vi.fn(), rotate: vi.fn(), keepCost: vi.fn(),
+  journal: vi.fn(), replace: vi.fn(), rotate: vi.fn(), keepCost: vi.fn(), spent: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   getAuthUser: mocks.user, createClient: async () => ({ role: "signed-in" }), createAdmin: mocks.admin,
 }));
 vi.mock("@/lib/coach/coach-store", async load => ({
   ...await load<typeof import("@/lib/coach/coach-store")>(),
-  coachStore: () => ({ state: mocks.state, spentInMonth: async () => 0 }),
+  coachStore: () => ({ state: mocks.state, spentInMonth: mocks.spent }),
 }));
 vi.mock("@/lib/coach/provider", async load => {
   const provider = await load<typeof import("@/lib/coach/provider")>();
@@ -52,7 +52,7 @@ function comparison(goals = intake, asOf = AS_OF) {
   vi.stubEnv("COACH_MONTHLY_CAP_USD", "3");
   vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
   vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
-  const week = addDaysToYmd(asOf, 1);
+  const week = start({ ...example, asOf }).week;
   const raw = syntheticExport({ asOf });
   const original = { ...goals, availability: { provenance: "reported", maxWeeklyMinutes: 420 },
     runSchedule: { provenance: "reported", source: "Private club", days: ["Wed", "Fri"] },
@@ -114,6 +114,8 @@ function comparison(goals = intake, asOf = AS_OF) {
 
 const cutoff = `${AS_OF}T18:00:00.000Z`;
 const revisionUrl = "https://example.test/api/head-coach?comparison=revision";
+const adaptationUrl = "https://example.test/api/head-coach?comparison=adaptation";
+const adaptationReady = () => getRoute(new Request(adaptationUrl));
 const revisionReady = () => getRoute(new Request(revisionUrl));
 const replayUrl = (at = cutoff) => `https://example.test/api/head-coach?comparison=historical&cutoff=${at}`;
 const replay = (target = replayUrl(), body: unknown = {}) => POST(new Request(target, {
@@ -136,6 +138,16 @@ function historicalComparison() {
   return fixture;
 }
 
+function adaptation() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-30T17:00:00Z"));
+  const fixture = comparison(intake, "2026-12-30");
+  Object.assign(fixture.tables.garmin_activities.at(-1)!, {
+    duration_s: 1800, distance_m: 5000, summary: { directWorkoutRpe: 40 },
+  });
+  return fixture;
+}
+
 describe("Head Coach access", () => {
   beforeEach(() => {
     vi.stubEnv("HEAD_COACH_ENABLED", "1");
@@ -144,10 +156,152 @@ describe("Head Coach access", () => {
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", owner);
     mocks.user.mockResolvedValue({ data: { user: { id: owner } } });
     mocks.state.mockResolvedValue({ shared: true, intake: {} });
+    mocks.spent.mockResolvedValue(0);
     mocks.read.mockResolvedValue({ athlete: example, identity: ["Private name"] });
     mocks.journal.mockResolvedValue(null);
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+  it("DC-K4: binds only the current adaptation inputs, refuses extra parameters and expires without claiming", async () => {
+    const { original, state, saved, tables } = adaptation();
+    for (const extra of ["&comparison=adaptation", "&cutoff=", "&week=2027-01-04", "&"]) {
+      expect((await getRoute(new Request(adaptationUrl + extra))).status).toBe(422);
+      expect((await replay(adaptationUrl + extra)).status).toBe(422);
+    }
+    expect((await replay(adaptationUrl, { scenario: "normal" })).status).toBe(422);
+    expect(mocks.read).not.toHaveBeenCalled();
+    const { selector } = await (await adaptationReady()).json();
+    expect(selector).toMatch(/^[a-f0-9]{64}$/);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await revisionReady()).json()).selector);
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", selector);
+    expect((await replay(revisionUrl)).status).toBe(503);
+    mocks.user.mockResolvedValueOnce({ data: { user: { id: "other" } } });
+    expect((await replay(adaptationUrl)).status).toBe(403);
+    mocks.journal.mockResolvedValueOnce({ ...saved, version: crypto.randomUUID() });
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    original.availability.maxWeeklyMinutes++;
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    original.availability.maxWeeklyMinutes--;
+    tables.garmin_activities[0]!.duration_s++;
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    tables.garmin_activities[0]!.duration_s--;
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "0");
+    state.delegated = [];
+    expect((await adaptationReady()).headers.get("X-Head-Coach-Comparison")).toBe("unbound");
+    state.delegated = ["run"];
+    expect((await adaptationReady()).headers.get("X-Head-Coach-Comparison")).toBe("bound");
+    vi.setSystemTime(new Date("2026-12-30T18:06:10Z"));
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("DC-D5, DC-K4: compares independent next-week decisions on one measured workload; bills December, not January", async () => {
+    const { read, saved, original, wire, forecast } = adaptation();
+    const before = structuredClone({ saved, original, record: read().athlete });
+    const probe = await adaptationReady();
+    expect(probe.headers.get("cache-control")).toContain("no-store");
+    const meta = await probe.json();
+    expect(meta).toMatchObject({ eligible: true, count: before.record.history.length, benchmarkWeek: "2027-01-04", week: "2027-01-11",
+      benchmark: { date: "2027-01-06", sport: "run", minutes: 30, metres: 5000, effort: 4 }, limitMicros: 3000000, armMicros: 600000 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", meta.selector);
+    const question = { message: "Check the context.", proposal: null, followUp: "What else did you do?" };
+    mocks.send.mockResolvedValue(wire(question)).mockResolvedValueOnce(wire({
+      ...forecast, proposal: { ...forecast.proposal, restReason: null, intent: ["run"], week: {
+        ...forecast.proposal.week, Wed: [{ sport: "run", purpose: "Easy", minutes: 25, steps: ["Conversational effort"], stepMinutes: null }],
+      } },
+    }));
+    const receipt = await (await replay(adaptationUrl)).json();
+    expect(receipt).toMatchObject({ status: "complete", attempts: 5, upperMicros: 45000, scenarios: meta.scenarios });
+    expect(receipt.arms[0].reply.proposal.sessions).toMatchObject([{ day: "Wed", sport: "run", minutes: 25 }]);
+    expect(receipt.arms[1].reply).toEqual(question);
+    expect(mocks.rotate.mock.calls).toEqual([[saved.version]]);
+    expect(mocks.rotate.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]!);
+    expect(mocks.spent.mock.calls).toEqual(Array(5).fill(["2026-12-30"]));
+    expect(mocks.keepCost).toHaveBeenCalledTimes(5);
+    const briefs = mocks.send.mock.calls.map(([request]) => {
+      const { input, instructions } = JSON.parse(request.body);
+      expect(instructions).toContain("hypothetical");
+      expect(request.body).not.toMatch(/Private (club|advice|roadmap)|private:|\"refs\"/);
+      return JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
+    });
+    const [normal, missed, harder, better, reduced] = briefs;
+    for (const brief of briefs) {
+      expect(brief).toMatchObject({ asOf: meta.week, weekStartingMonday: meta.week, regularDays: days,
+        delegatedToCoach: ["run"], externallyProgrammed: [], goals: normal.goals, fixedBookings: [{ sport: "swim" }],
+        previousWeek: { week: meta.benchmarkWeek, unreportedBookings: [{ sport: "swim" }],
+          sessions: [{ sport: "run", plannedMinutes: 30, steps: normal.previousWeek.sessions[0].steps }] } });
+    }
+    expect(normal.previousWeek.sessions[0]).toMatchObject({ status: "linked", effort: 4, actualMinutes: 30, metres: 5000 });
+    expect(missed.previousWeek.sessions[0]).toMatchObject({ status: "skipped", actualMinutes: 0 });
+    expect(missed.previousWeek.observed).toEqual([]);
+    expect(harder.previousWeek.observed).toEqual([{ ...normal.previousWeek.observed[0], effort: 7 }]);
+    expect(better.previousWeek.observed).toEqual([{ ...normal.previousWeek.observed[0], metres: 5250 }]);
+    expect(reduced.previousWeek).toEqual(normal.previousWeek);
+    expect(reduced.availableDays).toEqual(days.filter(day => day !== "Wed"));
+    expect(normal.availableDays).toEqual(days);
+    expect({ saved, original, record: read().athlete }).toEqual(before);
+    expect(JSON.stringify([meta, receipt])).not.toMatch(/private:|Private |refs|previousWeek|history|identity/i);
+    expect((await replay(adaptationUrl)).status).toBe(503);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).toHaveBeenCalledTimes(5);
+  });
+
+  it("DC-K4: refuses to invent a measured effort and can instead repeat an eligible ride", async () => {
+    const { tables, state } = adaptation();
+    const activity = tables.garmin_activities.at(-1)!;
+    Object.assign(activity, { summary: {} });
+    expect((await (await adaptationReady()).json()).eligible).toBe(false);
+    state.available = ["Tue", "Thu", "Sat"];
+    Object.assign(activity, { sport: "cycling", distance_m: 12500, summary: { directWorkoutRpe: 50 } });
+    const { benchmark, scenarios } = await (await adaptationReady()).json();
+    expect(benchmark).toMatchObject({ date: "2027-01-07", sport: "bike", minutes: 30, metres: 12500, effort: 5 });
+    expect(scenarios[4].available).toEqual(["Tue", "Sat"]);
+    state.available = ["Tue", "Thu"];
+    expect((await (await adaptationReady()).json()).eligible).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("holds the real month's remaining dollars across concurrent sends and accounts for a bounded correction", async () => {
+    const { wire } = adaptation();
+    mocks.spent.mockResolvedValue(2.4);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await adaptationReady()).json()).selector);
+    mocks.send.mockResolvedValueOnce(wire({ invalid: "not echoed" }))
+      .mockResolvedValueOnce(wire({ message: "Clarify.", followUp: "How did it feel?", proposal: null }));
+    const receipt = await (await replay(adaptationUrl)).json();
+    expect(receipt).toMatchObject({ status: "partial", attempts: 2, upperMicros: 18000 });
+    expect(receipt.arms[0]).toMatchObject({ attempts: 2, validation: [{ attempt: 1 }], reply: { proposal: null } });
+    for (const arm of receipt.arms.slice(1)) expect(arm).toMatchObject({ attempts: 0, failure: "over_budget" });
+    expect(mocks.spent.mock.calls).toEqual(Array(6).fill(["2026-12-30"]));
+    expect(mocks.keepCost).toHaveBeenCalledTimes(2);
+  });
+
+  it("settles all concurrent decisions but neither retries an uncertain send nor starts corrections afterwards", async () => {
+    const { wire } = adaptation();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", (await (await adaptationReady()).json()).selector);
+    const pending = Promise.withResolvers<void>();
+    mocks.send.mockImplementation(async () => {
+      if (mocks.send.mock.calls.length === 5) pending.resolve();
+      await pending.promise;
+      return wire({ invalid: "private details" });
+    }).mockImplementationOnce(async () => {
+      await pending.promise;
+      throw Error("private connection error");
+    });
+    const receipt = await (await replay(adaptationUrl)).json();
+    expect(receipt).toMatchObject({ status: "failed", attempts: 5, upperMicros: null });
+    expect(receipt.arms[0]).toMatchObject({ failure: "usage_unknown", reason: "connection" });
+    expect(receipt.arms[1]).toMatchObject({ reason: "unconfirmed_usage", validation: [{ attempt: 1 }] });
+    expect(JSON.stringify(receipt)).not.toContain("private");
+    expect(mocks.keepCost).toHaveBeenCalledTimes(4);
+    expect(mocks.send).toHaveBeenCalledTimes(5);
+    expect((await replay(adaptationUrl)).status).toBe(503);
+  });
 
   it("accepts only the exact revision mode and no client-supplied snapshot or time", async () => {
     for (const extra of ["&cutoff=2027-01-03T18:00:00.000Z", "&week=2027-01-04", "&comparison=revision",

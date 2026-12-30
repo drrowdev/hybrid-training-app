@@ -8,7 +8,7 @@ import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { assembleCoachContext } from "./context";
 import { EXPLANATION_CHARS } from "./figure";
-import { isHeadCoachTarget, trialMeter } from "./head-coach-trial";
+import { armMicros, isHeadCoachTarget, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
 import { prepareModelPayload, scrubText } from "./outbound";
 import { askUntil, CoachProviderError, type ProviderDeps } from "./provider";
@@ -79,7 +79,9 @@ function configuredTarget(env: Record<string, string | undefined>) {
 export async function liveConsult(deps: {
   record: ReturnType<typeof liveRecord>; identity: string[]; intake: Record<string, unknown>; env: Record<string, string | undefined>;
   store: Pick<CoachStore, "spentInMonth">; replies: Pick<ReplyStore, "keepCost">;
-  deadline: number; send?: ProviderDeps["send"]; trial?: boolean | { meter: ReturnType<typeof trialMeter>; clarification: string; validation: Rejection[] };
+  deadline: number; send?: ProviderDeps["send"]; trial?: boolean | {
+    meter: ReturnType<typeof trialMeter>; clarification: string; validation: Rejection[]; adaptation?: { sourceDay: string };
+  };
 }, body: unknown) {
   const { record, identity, env, deadline } = deps;
   const { athlete } = record;
@@ -89,10 +91,11 @@ export async function liveConsult(deps: {
   if (data.state.results.length || data.state.archive.some(w => w.results.length)) {
     throw Error("Simulation results are not live training.");
   }
-  if (deps.trial && (data.action !== "plan" || data.mode !== "manual")) return { disabled: true } as const;
+  const comparison = typeof deps.trial === "object" ? deps.trial : undefined;
+  const adaptation = comparison?.adaptation;
+  if (deps.trial && (data.action !== (adaptation ? "next" : "plan") || data.mode !== "manual")) return { disabled: true } as const;
   const config = headCoachConfig(env, !!deps.trial);
   if (!config) return { disabled: true } as const;
-  const comparison = typeof deps.trial === "object" ? deps.trial : undefined;
   const meter = comparison?.meter ?? (deps.trial ? trialMeter(config, deps.send) : undefined);
   const send = meter?.send ?? deps.send;
   let correcting = false;
@@ -102,12 +105,17 @@ export async function liveConsult(deps: {
     const prepared = briefing(athlete, identity, deps.intake, content);
     let billed = 0;
     const ledger = storedLedger(deps.store, amount => { billed += amount; });
+    if (adaptation) {
+      // Hold the entire remaining share, not the provider's typical tokens-per-byte estimate.
+      const reserve = ledger.reserve!;
+      ledger.reserve = (day, _, cap) => reserve(day, (armMicros - (comparison.meter.summary().upperMicros ?? 0)) / 1_000_000, cap);
+    }
     try {
       const result = await askUntil(deadline)({ ...config, maxOutputTokens: 12000 }, {
         headCoachSchema,
         system: comparison ? `${system}\n${comparison.clarification}` : system,
         task: "Use the Head Coach training brief for this decision.", prepared,
-        day: athlete.asOf, stage: correcting ? "correction" : "programme",
+        day: adaptation?.sourceDay ?? athlete.asOf, stage: correcting ? "correction" : "programme",
       }, { ledger, ...(send && { send }) });
       return parseModelText(result.text);
     } finally {
@@ -117,7 +125,7 @@ export async function liveConsult(deps: {
       }
     }
   };
-  const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive",
+  const reply = await consult({ ...data, athlete }, model, deps.trial && !adaptation ? "one-shot" : "interactive",
     name => scrubText(name, identity, EXPLANATION_CHARS), rejection => {
       correcting = true;
       comparison?.validation.push(rejection);
