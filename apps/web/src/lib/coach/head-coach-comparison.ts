@@ -11,7 +11,7 @@ import type { ReplyStore } from "./reply-store";
 import { redrawSeason } from "./season-redraw";
 import { weekLayoutRequest } from "./week-layout-request";
 
-type Inputs = NonNullable<ReturnType<typeof comparisonInputs>>;
+type Inputs = NonNullable<Awaited<ReturnType<typeof comparisonInputs>>>;
 type Meter = ReturnType<typeof trialMeter>;
 type Deps = {
   config: AzureConfig; env: Record<string, string | undefined>; identity: string[]; deadline: number;
@@ -119,7 +119,7 @@ async function arm(meter: Meter, run: () => Promise<{ proposal: unknown } | { fa
 
 /** Called only after the journal version has been claimed. Both arms settle before returning a receipt. */
 export async function comparePlans(input: Inputs, deps: Deps) {
-  const meters = comparisonMeters(deps.config, deps.identity);
+  const meters = comparisonMeters(deps.config, deps.identity, undefined, input.fingerprint ? "historical" : undefined);
   const validation: Rejection[] = [];
   const [head, legacy] = await Promise.all([
     arm(meters.head, () => headPlan(input, deps, meters.head, validation)),

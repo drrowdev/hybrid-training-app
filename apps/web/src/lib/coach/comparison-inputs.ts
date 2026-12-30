@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
-import { booked, days, planningBlocker, relevantGoals, type Evidence } from "../../../../coach/src/training";
+import { booked, days, planningBlocker, relevantGoals, start, weekOf, type Evidence } from "../../../../coach/src/training";
 import { addDaysToYmd } from "../dates";
 import { startFromCandidateOrBaseline } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
@@ -9,15 +9,29 @@ import { prospectiveWeek, type snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { recordOf } from "./head-coach-projection";
 import type { readHeadCoachRecord } from "./head-coach-record";
+import { historicalProtocol } from "./head-coach-trial";
 import { isExternallyProgrammed, runScheduleFromIntake, watchRulesFromIntake } from "./intake";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { recentFacts } from "./plan-guidelines";
+import { canonical } from "./reply";
 import { activeSwimsFit, swimPlanWeek } from "./swim-plan";
 import { applyTell } from "./tell";
 import { layoutGoals } from "./week-layout";
 
 type Row = Record<string, unknown>;
 type Source = Awaited<ReturnType<typeof readHeadCoachRecord>>["source"];
+
+/** Independently reproducible from the narrow reader on a frozen capture, without a journal or identity. */
+export function historicalFingerprint({ capturedAt, tables }: Pick<Source, "capturedAt" | "tables">, intake: Row) {
+  // Movements are collected from joins and lookup batches. Keep the reader's explicit order for work and sets.
+  const movements = tables.movements.map(canonical).sort();
+  const swim_workouts = tables.swim_workouts.map(row => {
+    const booking = { ...row };
+    delete booking.revision;
+    return booking;
+  });
+  return createHash("sha256").update(canonical([capturedAt, intake, { ...tables, movements, swim_workouts }])).digest("hex");
+}
 
 /** Only dates, counts and flags enter the shared instructions. Keep both native histories intact. */
 function commonTime(raw: Row, intake: Row, athlete: Evidence, week: string) {
@@ -41,22 +55,29 @@ function commonTime(raw: Row, intake: Row, athlete: Evidence, week: string) {
 }
 
 /** DC-K4: a delegated run is the only ownership change supported by this comparison. */
-export function comparisonInputs(current: ReturnType<typeof snapshot>, source: Source, original: Row, owner: string, identity: string[]) {
+export async function comparisonInputs(current: ReturnType<typeof snapshot>, source: Source, original: Row, owner: string, identity: string[],
+  readHistorical?: () => ReturnType<typeof readHeadCoachRecord>) {
   const target = prospectiveWeek(current);
   if (!target || target.blocker) return;
-  const { fresh } = target;
+  const historical = await readHistorical?.();
+  const evidence = historical ? liveRecord(historical.athlete, owner).athlete : current.athlete;
+  const { asOf } = evidence;
+  const fresh = historical ? { ...start(evidence), available: target.fresh.available, delegated: target.fresh.delegated,
+    reminders: target.fresh.reminders } : target.fresh;
   const { week, available, delegated, reminders } = fresh;
   if (!days.every(day => available.includes(day)) || reminders.length) return;
-  const { asOf } = current.athlete;
+  if (historical && (week !== weekOf(current.athlete.asOf) || asOf.slice(0, 7) !== current.athlete.asOf.slice(0, 7) ||
+    asOf.slice(0, 7) !== source.capturedAt.slice(0, 7) || planningBlocker(evidence, fresh))) return;
   const external = isExternallyProgrammed(original, "run");
   if (!same(delegated, external ? ["run"] : [])) return;
   const intake = external ? applyTell(original, { kind: "clear-external-program", modality: "run" }, asOf) : structuredClone(original);
   if (!same(runScheduleFromIntake(intake), runScheduleFromIntake(original))) return;
-  const record = liveRecord(source.project(intake), owner);
+  const inputs = historical?.source ?? source;
+  const record = liveRecord(inputs.project(intake), owner);
   const { athlete } = record;
-  if (!same(athlete, { ...current.athlete, external: [] }) || planningBlocker(athlete, fresh)) return;
+  if (!same(athlete, { ...evidence, external: [] }) || planningBlocker(athlete, fresh)) return;
 
-  const { tables, capturedAt } = source;
+  const { tables, capturedAt } = inputs;
   const raw = recordOf({ ...tables.profiles[0], display_name: identity[0] }, tables, capturedAt);
   const clarification = commonTime(raw, intake, athlete, week);
   if (!clarification || !activeSwimsFit(raw, week, asOf)) return;
@@ -85,8 +106,12 @@ export function comparisonInputs(current: ReturnType<typeof snapshot>, source: S
   const context = { at: asOf, facts, baseline: built.skeleton, unavailable, statedWeeklyMinutes: availability.weeklyMinutes };
   const baseline = startFromCandidateOrBaseline(undefined, context);
   // Bind even legacy-only inputs, but never the wall clock at which this read happened.
-  const selector = createHash("sha256").update(JSON.stringify([
+  const fingerprint = historical && historicalFingerprint(inputs, original);
+  const selector = createHash("sha256").update(JSON.stringify(historical ? [
+    historicalProtocol, current.scope, current.revision, current.version, week, capturedAt, fingerprint,
+    record.revision, fresh, identity,
+  ] : [
     "comparison", current.scope, current.revision, current.version, week, original, tables,
   ])).digest("hex");
-  return { week, selector, fresh, record, intake, raw, context, baseline, clarification };
+  return { week, selector, fingerprint, fresh, record, intake, raw, context, baseline, clarification };
 }

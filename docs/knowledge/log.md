@@ -8209,3 +8209,12 @@ the selected days for the answer and the approved work until acceptance.
 Share S×C's investigation guidance with interactive planning, not the
 one-shot trial. Offline cases cover both a revised draft and keeping
 the week after the athlete explains a partial recording.
+
+## [2026-12-30] feat | Replay the comparison from a verified earlier record
+
+ADR 0126, DC-D5, DC-K4. Replace the second prospective run with a
+one-use historical comparison capped at $3. Gate on the live journal,
+then plan the week underway from a cutoff checked against the private
+capture before binding. Synthetic fixtures covered both arms, later
+work, restored swim bookings, changed evidence and consumed selectors.
+No live inference or training changes.

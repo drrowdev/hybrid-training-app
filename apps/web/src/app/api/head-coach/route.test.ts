@@ -106,6 +106,28 @@ function comparison(goals = intake) {
   return { tables, original, state, saved, week, read, wire, forecast };
 }
 
+const cutoff = `${AS_OF}T18:00:00.000Z`;
+const replayUrl = (at = cutoff) => `https://example.test/api/head-coach?comparison=historical&cutoff=${at}`;
+const replay = (at = cutoff, body: unknown = {}) => POST(new Request(replayUrl(at), {
+  method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" }, body: JSON.stringify(body),
+}));
+
+function historicalComparison() {
+  const fixture = comparison();
+  const { state, week, read } = fixture;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-20T12:00:00.000Z"));
+  // The first trial is valid today but its decision did not exist on the cutoff date.
+  state.week = week;
+  for (const item of [...state.decisions, ...state.messages]) item.week = week;
+  mocks.read.mockImplementation(async (_own, _id, _intake, now: Date, mode) => {
+    const result = read(now.toISOString());
+    if (!mode) result.athlete.history.push({ date: week, sport: "run", minutes: 117 });
+    return result;
+  });
+  return fixture;
+}
+
 describe("Head Coach access", () => {
   beforeEach(() => {
     vi.stubEnv("HEAD_COACH_ENABLED", "1");
@@ -117,7 +139,92 @@ describe("Head Coach access", () => {
     mocks.read.mockResolvedValue({ athlete: example, identity: ["Private name"] });
     mocks.journal.mockResolvedValue(null);
   });
-  afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+  it("DC-K4: claims the current journal once but plans both arms from the earlier instant without its decisions", async () => {
+    const { week, saved } = historicalComparison();
+    // The ordinary comparison's reservations would refuse these synthetic requests.
+    vi.stubEnv("COACH_ROUTINE_PRICE_OUT_PER_MTOK", "36");
+    const probe = await getRoute(new Request(replayUrl()));
+    const data = await probe.json();
+    expect(data).toEqual({ eligible: true, cutoff, week, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      selector: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(mocks.read.mock.calls.map(c => [c[3].toISOString(), c[4]])).toEqual([
+      [new Date().toISOString(), undefined], [cutoff, "historical"],
+    ]);
+    expect(probe.headers.get("X-Head-Coach-Comparison")).toBe("unbound");
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", data.selector);
+    const moved = cutoff.replace(".000", ".001");
+    const other = await (await getRoute(new Request(replayUrl(moved)))).json();
+    expect(other.fingerprint).not.toBe(data.fingerprint);
+    expect(other.selector).not.toBe(data.selector);
+    expect((await replay(moved)).status).toBe(503);
+    expect((await compare()).status).toBe(503);
+    expect((await replay(cutoff, { intake: {} })).status).toBe(422);
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect((await getRoute(new Request(replayUrl()))).headers.get("X-Head-Coach-Comparison")).toBe("bound");
+    const receipt = await (await replay()).json();
+    expect(receipt).toMatchObject({ status: "complete", week, legacy: { proposal: { layout: {
+      weekStart: week, days: { Tue: [{ setBy: "swim_plan" }] },
+    } } } });
+    const requests = mocks.send.mock.calls.map(([r]) => JSON.parse(r.body));
+    expect(requests.map(r => r.max_output_tokens).sort()).toEqual([12000, 16000, 24000, 24000]);
+    for (const r of requests) {
+      expect(JSON.parse(r.instructions.split("\n").at(-1))).toMatchObject({ asOf: AS_OF, week });
+      expect(r.input).not.toMatch(/Private advice|Private roadmap|Private name|2027-01-20T12:00:00/);
+    }
+    const briefs = requests.map(r => JSON.parse(r.input.split("Athlete context:\n")[1]).brief);
+    expect(briefs.find(b => b.kind === "head-coach").garmin).toMatchObject({
+      weekStartingMonday: week, decisions: [], conversation: [], fixedBookings: [{ date: "2027-01-19" }],
+    });
+    expect(briefs.find(b => b.training?.week).garmin.recent.weeklyMinutes.at(-1)).toBe(314);
+    expect((await replay()).status).toBe(503);
+    expect(mocks.rotate.mock.calls).toEqual([[saved.version]]);
+    expect(mocks.rotate.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]!);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).toHaveBeenCalledTimes(requests.length);
+  });
+
+  it("DC-D5, DC-K4: rejects live guard failures and stale historical evidence before claiming", async () => {
+    const { state, saved, original, read, tables } = historicalComparison();
+    const { selector } = await (await getRoute(new Request(replayUrl()))).json();
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", selector);
+    mocks.read.mockClear();
+    mocks.journal.mockResolvedValueOnce({ ...saved, definition: { ...saved.definition, state: { ...state, accepted: walkthrough().accepted } } });
+    expect((await replay()).status).toBe(503);
+    expect(mocks.read).toHaveBeenCalledOnce();
+    mocks.read.mockResolvedValueOnce(read(new Date().toISOString()));
+    expect((await replay()).status).toBe(503);
+    mocks.journal.mockResolvedValueOnce({ ...saved, version: crypto.randomUUID() });
+    expect((await replay()).status).toBe(503);
+    original.availability.maxWeeklyMinutes++;
+    expect((await replay()).status).toBe(503);
+    original.availability.maxWeeklyMinutes--;
+    // Changes not shown in Head Coach's brief must still invalidate the historical selector.
+    tables.garmin_activities.at(-1)!.duration_s++;
+    expect((await replay()).status).toBe(503);
+    tables.garmin_activities.at(-1)!.duration_s--;
+    for (const at of ["2027-01-10T18:00:00.000Z", "2027-01-19T18:00:00.000Z"]) {
+      expect(await (await getRoute(new Request(replayUrl(at)))).json()).toMatchObject({ eligible: false, selector: null });
+      expect((await replay(at)).status).toBe(503);
+    }
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("takes exactly one canonical past instant in the billing month, never a snapshot or date override", async () => {
+    historicalComparison();
+    for (const value of [new Date().toISOString(), "2027-01-21T00:00:00.000Z", "2026-12-31T23:59:59.999Z",
+      "2027-01-32T18:00:00.000Z", AS_OF, cutoff.replace(".000", ""), encodeURIComponent(cutoff),
+      `${cutoff}&cutoff=${cutoff}`, `${cutoff}&week=2027-01-18`]) {
+      expect((await replay(value)).status).toBe(422);
+    }
+    for (const query of ["comparison=historical", `cutoff=${cutoff}`, `comparison=1&cutoff=${cutoff}`])
+      expect((await getRoute(new Request(`https://example.test/api/head-coach?${query}`))).status).toBe(422);
+    expect(mocks.read).not.toHaveBeenCalled();
+    expect(mocks.rotate).not.toHaveBeenCalled();
+  });
 
   it("DC-K4: matches one dated comparison from the signed-in record without keeping either proposal", async () => {
     const { week, original, saved, tables, read } = comparison();

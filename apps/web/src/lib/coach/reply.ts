@@ -94,7 +94,7 @@ export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: Roadm
 }
 
 /** JSON with its keys in order, so that the same facts are the same text whichever order a database returned them in. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (typeof value === "object" && value !== null) {
     return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical((value as Row)[key])}`).join(",")}}`;
