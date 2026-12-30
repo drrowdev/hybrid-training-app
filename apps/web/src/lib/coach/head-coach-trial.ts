@@ -39,14 +39,20 @@ export const historicalProtocol = {
   version: "historical/v1", headMicros: 1_100_000, legacyMicros: 1_900_000,
 } as const;
 
+/** Operator authorization, not a training date or an athlete preference. */
+export const revisionProtocol = {
+  version: "revision/v1", week: "2027-01-04", headMicros: 1_100_000, legacyMicros: 1_900_000,
+  headAttempts: 2, legacyAttempts: 3,
+} as const;
+
 /** Independent reservations can run concurrently. A failed send stops further sends on either arm. */
 export function comparisonMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend,
-  mode?: "historical") {
+  mode?: "historical" | "revision") {
   const pair = { stopped: false, identity };
-  const historical = mode === "historical";
+  const protocol = mode === "revision" ? revisionProtocol : mode === "historical" ? historicalProtocol : undefined;
   return {
-    head: boundedMeter(config, transport, historical ? historicalProtocol.headMicros : 500_000, 2, pair),
-    legacy: boundedMeter(config, transport, historical ? historicalProtocol.legacyMicros : 1_000_000, 3, pair),
+    head: boundedMeter(config, transport, protocol?.headMicros ?? 500_000, mode === "revision" ? revisionProtocol.headAttempts : 2, pair),
+    legacy: boundedMeter(config, transport, protocol?.legacyMicros ?? 1_000_000, mode === "revision" ? revisionProtocol.legacyAttempts : 3, pair),
   };
 }
 

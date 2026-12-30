@@ -7,14 +7,19 @@ import { answerAction, changePreferences, completed, days, decide, journal, link
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const seasonReview = { comparison: "No confirmed change in comparable effort.", path: "Repeat before extending.", decision: "retain" };
+const active = { paused: [], restReason: null };
+const explanation = { basedOn: [], why: "There is no clear trend in effort.", tradeoff: "Keep the effort easy rather than adding intensity." };
+const runWeek = (minutes: number) => ({
+  ...active, intent: ["run"], progression: "Continue the current block", reassess: "Compare effort and actual time",
+  week: { Mon: [{ sport: "run", minutes, purpose: "Easy", steps: ["Talk comfortably"], stepMinutes: null }], Tue: [], Thu: [], Sat: [] },
+});
 const nextReply = (minutes: number) => ({
   seasonReview,
-  message: "Review of the previous week",
-  proposal: {
-    progression: "Continue the current block", reassess: "Compare effort and actual time",
-    week: { Mon: [{ sport: "run", minutes, purpose: "Easy", steps: ["Talk comfortably"] }], Tue: [], Thu: [], Sat: [] },
-  },
+  message: explanation,
+  proposal: { ...runWeek(minutes), revision: null, milestones: null },
 });
+const adjustReply = (minutes: number) => ({ ...nextReply(minutes), proposal: { ...nextReply(minutes).proposal,
+  changes: { refs: ["S1", "S2", "S3", "S4"], reason: "Replace the remaining week after the change in availability." } } });
 
 describe("confirmed training", () => {
   const first = "11111111-1111-4111-8111-111111111111";
@@ -307,19 +312,23 @@ describe("evidence-backed revisions", () => {
     await expect(consult(request, async () => nextReply(20))).rejects.toThrow();
     await expect(consult({ ...request, state: { ...state, reviewDue: true }, action: "adjust", mode: "automatic" },
       async () => ({ decision: "keep", message: "Same", proposal: null, followUp: null }))).rejects.toThrow();
+    const pause = athlete.goals.some(g => g.sport === "swim") ? [{ sport: "swim", reason: "Pool unavailable" }] : [];
     const revised = await consult(request, async (_, raw) => {
       const data = JSON.parse(raw);
       expect(data.goals).toEqual(athlete.goals);
       expect(data.previousGoals).toEqual(baseline.goals);
       expect(data.approvedBlock).toBeUndefined();
       expect(data.approvedPhases).toBeUndefined();
-      return { message: "Rebuild", proposal: { ...nextReply(25).proposal,
-        milestones: edit ? milestones : { "2027-04-18": milestones["2027-04-18"] } } };
+      return { message: explanation, proposal: { ...runWeek(25), paused: pause,
+        milestones: milestones.slice(0, edit ? 2 : 1).map(p => ({ ...p, outlook: { ...p.outlook, paused: pause } })) } };
     });
     const draft = reload(respond(athlete, state, request.question, revised, "next"));
     expect(decide(draft, false, athlete).accepted).toEqual(state.accepted);
     const accepted = reload(decide(draft, true, athlete));
-    expect((await consult({ ...request, state: accepted }, async () => nextReply(30))).proposal?.phases).toEqual(accepted.accepted?.phases);
+    const next = nextReply(30);
+    expect((await consult({ ...request, state: accepted }, async () => ({ ...next,
+      proposal: { ...next.proposal, paused: pause },
+    }))).proposal?.phases).toEqual(accepted.accepted?.phases);
   });
 
   it("DC-K4: an ongoing goal outlasts its first block and still triggers review on change or removal", () => {
@@ -354,17 +363,17 @@ describe("evidence-backed revisions", () => {
     expect((await carry(walkthrough(), baseline)).proposal?.phases).toEqual(walkthrough().accepted?.phases);
   });
 
-  const milestones = {
-    "2027-04-18": { focus: "Rebuild", rationale: "Tolerate steady volume", outlook: sampleOutlook, buildUp: [] },
-    "2027-06-20": { focus: "Cycling", rationale: "Shift priority", outlook: sampleOutlook, buildUp: [] },
-  };
+  const milestones = [
+    { through: "2027-04-18", focus: "Rebuild", rationale: "Tolerate steady volume", outlook: { ...sampleOutlook, ...active } },
+    { through: "2027-06-20", focus: "Cycling", rationale: "Shift priority", outlook: { ...sampleOutlook, ...active } },
+  ];
   const basis = { reason: "Rising effort for the same duration", weeks: ["2027-01-25", "2027-02-01"], blockThrough: "2027-03-01" };
-  async function propose(revision: typeof basis & { scope: string; milestones?: Partial<typeof milestones> }) {
+  async function propose({ milestones: replacement = null, ...revision }: typeof basis & { scope: string; milestones?: typeof milestones | null }) {
     const state = walkthrough();
     const output = nextReply(20);
     const reply = await consult({ athlete: example, state, action: "next", question: "Reassess" },
       async () => ({ ...output, seasonReview: { ...seasonReview, decision: revision.scope === "season" ? "replace" : "retain" },
-        proposal: { ...output.proposal, revision } }));
+        proposal: { ...output.proposal, revision, milestones: replacement } }));
     return respond(example, state, "Reassess", reply, "next");
   }
   it("DC-K4: revises only the requested horizon, keeping the prior decision until approved", async () => {
@@ -404,11 +413,64 @@ describe("evidence-backed revisions", () => {
     expect(diagnostics.sort()).toEqual([...missing].sort());
   });
 
+  it.each(["ask", "keep", "revise"])("repairs both bounded review fields alone and preserves the %s decision", async decision => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
+    const followUp = decision === "ask" ? "Was the longer effort intended?" : null;
+    const draft = decision === "revise" ? adjustReply(24) : { proposal: null, message: "Review the longer effort." };
+    const original = { ...draft, decision, followUp, seasonReview: {
+      ...seasonReview, comparison: "private comparison ".repeat(30), path: "private path ".repeat(57),
+    } };
+    let calls = 0;
+    const result = await consult(request, async (system, raw, schema) => {
+      if (!calls++) return original;
+      expect(schema.required).toEqual(["seasonReview"]);
+      expect(schema.properties).toMatchObject({ seasonReview: { properties: {
+        comparison: { description: expect.stringContaining("360") }, path: { description: expect.stringContaining("360") },
+        decision: { enum: ["retain"] },
+      } } });
+      expect(JSON.parse(raw).repairContext).toEqual({ asking: !!followUp, decision: "retain" });
+      expect(system + raw).not.toMatch(/private comparison|private path/);
+      return { seasonReview: { ...seasonReview, comparison: "a".repeat(360) } };
+    });
+    expect(calls).toBe(2);
+    expect(result.followUp).toBe(followUp);
+    if (decision === "revise") expect(result.proposal?.sessions).toMatchObject([{ minutes: 24 }]);
+    else expect(result.proposal).toBeNull();
+  });
+
+  it("locks the review decision through syntax repairs and rechecks it against the revision", async () => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
+    const repair = (decision: string, corrected: unknown) => consult(request, async (_, raw) => JSON.parse(raw).problem
+      ? corrected : { ...adjustReply(30), decision: "revise", followUp: null, seasonReview: { ...seasonReview, path: null, decision } });
+    for (const patch of [{ seasonReview: { ...seasonReview, decision: "uncertain" } }, { seasonReview, proposal: null },
+      { seasonReview: { ...seasonReview, path: "b".repeat(361) } }])
+      await expect(repair("retain", patch)).rejects.toMatchObject({ code: "repair_shape" });
+    await expect(repair("replace", { seasonReview: { ...seasonReview, decision: "replace" } }))
+      .rejects.toMatchObject({ code: "season_review" });
+  });
+
+  it("preserves the review when only the clarification exceeds its length limit", async () => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const question = "Was the extra distance intentional?";
+    const result = await consult({ athlete: example, state, action: "adjust", mode: "automatic", question: "Review" },
+      async (_, input, schema) => {
+        if (!JSON.parse(input).problem) return {
+          decision: "ask", seasonReview, message: "Check the route.", followUp: "a".repeat(361), proposal: null,
+        };
+        expect(schema.required).toEqual(["followUp"]);
+        expect(schema.properties).toMatchObject({ followUp: { description: expect.stringContaining("360") } });
+        return { followUp: question };
+      });
+    expect(result).toEqual({ message: "Check the route.", followUp: question, proposal: null });
+  });
+
   it("DC-K4: a block reset cannot stand in for a season the review says needs replacing", async () => {
     const state = { ...walkthrough(), reviewDue: true, approvedGoals: example.goals };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
     const review = { ...seasonReview, decision: "replace" };
-    const week = nextReply(20);
+    const week = adjustReply(20);
     const answer = { ...week, seasonReview: review, decision: "revise", followUp: null };
     let attempts = 0;
     const reply = await consult(request, async (_, raw) => {
@@ -416,7 +478,7 @@ describe("evidence-backed revisions", () => {
       const data = JSON.parse(raw);
       expect(data.approvedPhases).toEqual(state.accepted!.phases);
       if (!data.problem) return { ...answer, proposal: { ...week.proposal, revision: { ...basis, scope: "block" } } };
-      return { ...answer, proposal: { ...week.proposal, revision: { ...basis, scope: "season", milestones } } };
+      return { ...answer, proposal: { ...week.proposal, revision: { ...basis, scope: "season" }, milestones } };
     });
     expect(attempts).toBe(2);
     expect(reply).not.toHaveProperty("seasonReview");
@@ -451,13 +513,12 @@ describe("evidence-backed revisions", () => {
         const falling = swims[0].metres > swims[2].metres;
         const assessment = { comparison: `30 minutes at effort 5: ${swims[0].metres} to ${swims[2].metres} m.`,
           path: falling ? "Rebuild before extending." : "Extend if pace holds.", decision: falling ? "replace" : "retain" };
-        const revision = falling ? { ...basis, scope: "season", reason: assessment.comparison, milestones: {
-          [goal.date]: { focus: phase.focus, rationale: assessment.path, buildUp: [],
-            outlook: { sports: [{ ...swim, minutes: 30, longestMinutes: 30 }], checkpoint: "Repeat at stable pace before extending." } },
-        } } : null;
-        return { seasonReview: assessment, message: assessment.path, followUp: null, proposal: {
-          progression: assessment.path, reassess: phase.outlook.checkpoint, revision,
-          week: { Mon: [{ sport: "swim", purpose: "Pace", minutes: 30, steps: ["Swim steadily"] }], Tue: [], Thu: [], Sat: [] },
+        const revision = falling ? { ...basis, scope: "season", reason: assessment.comparison } : null;
+        const replacement = falling ? [{ through: goal.date, focus: phase.focus, rationale: assessment.path,
+          outlook: { ...active, sports: [{ ...swim, minutes: 30, longestMinutes: 30 }], checkpoint: "Repeat at stable pace before extending." } }] : null;
+        return { seasonReview: assessment, message: { ...explanation, tradeoff: assessment.path }, followUp: null, proposal: {
+          ...active, intent: ["swim"], progression: assessment.path, reassess: phase.outlook.checkpoint, revision, milestones: replacement,
+          week: { Mon: [{ sport: "swim", purpose: "Pace", minutes: 30, steps: ["Swim steadily"], stepMinutes: null }], Tue: [], Thu: [], Sat: [] },
         } };
       });
       return respond(athlete, state, "Next week", reply, "next");
@@ -471,7 +532,7 @@ describe("evidence-backed revisions", () => {
   });
   it("rejects invented evidence weeks, a missing event, or a block beyond the season", async () => {
     await expect(propose({ ...basis, scope: "block", weeks: ["2026-12-21"] })).rejects.toThrow();
-    await expect(propose({ ...basis, scope: "season", milestones: { "2027-06-20": milestones["2027-06-20"] } })).rejects.toThrow();
+    await expect(propose({ ...basis, scope: "season", milestones: milestones.slice(1) })).rejects.toThrow();
     await expect(propose({ ...basis, scope: "block", blockThrough: "2028-04-01" })).rejects.toThrow();
   });
 
@@ -561,8 +622,8 @@ describe("evidence-backed revisions", () => {
     const state = { ...walkthrough(), accepted: null };
     const athlete = { ...example, weeklyLimit: 205, fixedMinutes: { bike: 95 } };
     const request = { state, action: "plan" as const, question: "Plan", athlete };
-    const proposal = { ...nextReply(20).proposal, milestones };
-    const plan = async () => ({ message: "Season", proposal });
+    const proposal = { ...runWeek(20), milestones };
+    const plan = async () => ({ message: explanation, proposal });
     expect((await consult(request, plan)).proposal?.phases).toHaveLength(2);
     await expect(consult({ ...request, athlete: { ...athlete, weeklyLimit: 204 } }, plan)).rejects.toThrow();
     const oneOff = { ...example, weeklyLimit: 205,
@@ -593,8 +654,8 @@ describe("evidence-backed revisions", () => {
     }))).rejects.toThrow();
     const smaller = { ...sampleOutlook, sports: sampleOutlook.sports.filter(s => s.sport !== "bike") };
     const revised = await consult(tighter, async () => ({
-      message: "Shorter build", proposal: { ...nextReply(20).proposal,
-        milestones: Object.fromEntries(Object.entries(milestones).map(([day, phase]) => [day, { ...phase, outlook: smaller }])) },
+      message: explanation, proposal: { ...runWeek(20),
+        milestones: milestones.map(phase => ({ ...phase, outlook: { ...smaller, ...active } })) },
     }));
     const open = reload(respond(tighter.athlete, state, request.question, revised, "next"));
     expect(open.pending?.phases[0]?.outlook).toEqual(smaller);
@@ -616,9 +677,9 @@ describe("evidence-backed revisions", () => {
     const reply = await consult(input, async (_, raw, schema) => {
       expect(JSON.parse(raw).goals).toContainEqual(added);
       expect(JSON.stringify(schema)).toContain(added.date);
-      return { message: "Rebuild", proposal: { ...nextReply(20).proposal, milestones: {
-        ...milestones, [added.date]: { focus: "Swim", rationale: "Meet", outlook: sampleOutlook, buildUp: [] },
-      } } };
+      return { message: explanation, proposal: { ...runWeek(20), milestones: [
+        milestones[0], { through: added.date, focus: "Swim", rationale: "Meet", outlook: { ...sampleOutlook, ...active } }, milestones[1],
+      ] } };
     });
     const pending = reload(respond(athlete, state, input.question, reply, "next"));
     expect(pending.pending?.phases.map(p => p.through)).toEqual(["2027-04-18", added.date, "2027-06-20"]);
@@ -676,7 +737,7 @@ describe("season continuity", () => {
         bookings: [{ ...booking, minutes }, { ...booking, date: "2027-02-22", title: "Later" }] };
       let input = "";
       await consult({ athlete, state, action: "adjust", mode: "manual", question: "Review" },
-        async (_, raw) => { input = raw; return { ...nextReply(20), followUp: null }; });
+        async (_, raw) => { input = raw; return { ...adjustReply(20), followUp: null }; });
       expect(input).not.toContain(id);
       return JSON.parse(input);
     };
@@ -778,7 +839,7 @@ describe("season continuity", () => {
     expect(answerWeek(synced).available).toEqual(["Mon", "Wed"]);
     const request = { athlete: example, state: synced, action: answerAction(synced), mode: "answer" as const,
       question: "Yes", available: state.available };
-    await expect(consult(request, async () => ({ seasonReview, decision: "revise", message: "Friday", followUp: null,
+    await expect(consult(request, async () => ({ seasonReview, decision: "revise", message: explanation, followUp: null,
       proposal: { ...nextReply(20).proposal, week: { Mon: [], Wed: [], Fri: nextReply(20).proposal.week.Mon } } }))).rejects.toThrow();
     expect(synced.accepted).toEqual(state.accepted);
     expect(planningState(synced, "next").available).toEqual(state.available);
@@ -805,9 +866,9 @@ describe("season continuity", () => {
     const reply = await consult({ athlete, state: asked, action, mode: "answer", question: answer, available: state.available },
       async (_, input) => {
         expect(JSON.parse(input)).toMatchObject({ availableDays: ["Thu"], openQuestion: { text: question }, answerToOpenQuestion: answer });
-        return { decision: "revise", message: "Keep it easy", followUp: null, proposal: {
-          milestones: { "2027-06-20": { focus: "Ride", rationale: "Train through", buildUp: [], outlook: sampleOutlook } },
-          progression: "Steady", reassess: "Compare effort", week: { Thu: [] },
+        return { decision: "revise", message: explanation, followUp: null, proposal: {
+          milestones: [{ through: "2027-06-20", focus: "Ride", rationale: "Train through", outlook: { ...sampleOutlook, ...active } }],
+          ...active, intent: [], restReason: "Recovery after travel", progression: "Steady", reassess: "Compare effort", week: { Thu: [] },
         } };
       });
     const draft = reload(respond(athlete, asked, answer, reply, action, state.available, "answer"));
@@ -851,7 +912,7 @@ describe("season continuity", () => {
       question: line, available: state.available }, async (_, raw) => {
       expect(JSON.parse(raw).availableDays).toEqual(["Thu"]);
       const plan = nextReply(15).proposal;
-      return { seasonReview, decision: "revise", message: "An easy return.", followUp: null, proposal: { ...plan, week: { Thu: plan.week.Mon } } };
+      return { seasonReview, decision: "revise", message: explanation, followUp: null, proposal: { ...plan, week: { Thu: plan.week.Mon } } };
     });
     const proposed = reload(respond(athlete, open, line, answer, "next", state.available, "answer"));
     expect(proposed.draft?.available).toEqual(["Thu"]);
@@ -876,7 +937,7 @@ describe("season continuity", () => {
         expect(brief.availableDays).toEqual(["Thu", "Sat"]);
         expect(JSON.stringify(schema)).not.toContain('"Mon"');
         const plan = nextReply(25).proposal;
-        return { seasonReview, message: "Restart with a short run.", followUp: "Does Thursday work?",
+        return { seasonReview, message: explanation, followUp: null,
           proposal: { ...plan, week: { Thu: plan.week.Mon, Sat: [] } } };
       });
     const draft = reload(respond(athlete, base, "Resume training", reply, "next"));
@@ -923,7 +984,7 @@ describe("season continuity", () => {
     expect(open.accepted).toEqual(state.accepted);
     const revised = await consult({ athlete: example, state: open, action: "adjust", question: "Shorter" }, async (_, input) => {
       expect(JSON.parse(input)).toMatchObject({ weekStartingMonday: "2027-02-15", proposedNotAccepted: { sessions: [{ minutes: 35 }] } });
-      return nextReply(20);
+      return { ...nextReply(20), proposal: { ...nextReply(20).proposal, changes: { refs: ["S1"], reason: "Shorten the effort." } } };
     });
     const review = respond(example, open, "Shorter", revised, "adjust");
     expect(review.draft?.week).toBe("2027-02-15");
@@ -1036,7 +1097,7 @@ describe("season continuity", () => {
     for (let i = 0; i < 29; i++) {
       const expected = new Date(Date.UTC(2026, 11, 28 + 7 * i)).toISOString().slice(0, 10);
       expect(state.week).toBe(expected);
-      expect(state.accepted?.phases).toEqual(i === 28 ? [after] : phases.filter(p => p.through >= expected));
+      expect(state.accepted?.phases).toEqual(i === 28 ? [{ ...after, rationale: `Recovery ${after.rationale}` }] : phases.filter(p => p.through >= expected));
       expect(state.results).toEqual([]);
       expect(state.archive).toHaveLength(i);
       seenWeeks.add(state.week);
@@ -1072,15 +1133,31 @@ describe("season continuity", () => {
         const week: Record<string, unknown[]> = travel ? {} : { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] };
         if (!travel) {
           if (i === 21) delete week.Thu;
-          const work = (sport: Session["sport"], minutes: number) => [{ sport, minutes, purpose: "Test", steps: ["Easy"] }];
+          const work = (sport: Session["sport"], minutes: number) => [{ sport, minutes, purpose: "Test", steps: ["Easy"], stepMinutes: null }];
           week.Mon = work("run", 25);
           week.Tue = work("strength", 35);
           week.Sat = work("bike", i >= 10 && i <= 12 ? 40 : 65);
         }
-        return { ...(i !== 27 && { seasonReview }), message: `Week ${i + 2}`, proposal: { ...(i === 27 && { milestones: [after] }),
+        const horizon = i === 27 ? { milestones: [{ ...after, rationale: "Recovery",
+          outlook: { ...after.outlook, paused: [], restReason: after.rationale } }] } : { milestones: null, revision: null };
+        if (travel) return {
+          seasonReview, message: { basedOn: [], why: "Travel takes the whole week.",
+            tradeoff: "Keeping the break clear pauses running, cycling and strength rather than squeezing extra work around travel." },
+          proposal: { ...horizon, week, intent: [], restReason: "Away all week.",
+            paused: ["run", "bike", "strength"].map(sport => ({ sport, reason: "No available days." })),
+            progression: "This planned week away interrupts the usual easy running, cycling and controlled strength work.",
+            reassess: "Check availability before returning." },
+        };
+        return { ...(i !== 27 && { seasonReview }), message: explanation, proposal: { ...horizon, ...active,
+          intent: ["run", "strength", "bike"],
           week, progression: `Block ${i}`, reassess: "Compare next effort" } };
       };
       const proposal = await consult({ athlete, state, action: "next", question: "Next" }, model);
+      if (i === 8) {
+        expect(proposal.message).toContain("pauses running");
+        expect(proposal.proposal?.block).toContain("week away");
+        expect(proposal.proposal?.sessions).toEqual([]);
+      }
       const draft = reload(respond(athlete, state, "Next", proposal, "next"));
       expect(draft.week).toBe(expected);
       state = reload(decide(draft, true));
@@ -1424,8 +1501,9 @@ describe("durable recall", () => {
         history: [{ date: "2027-02-08", sport: "bike", minutes: 125 }] };
       const request = { athlete, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
       const response = (extra: boolean) => ({
-        seasonReview, decision: "revise", followUp: null, message: "No more sessions this week.",
-        proposal: { progression: "Hold", reassess: "Review next week", week: {
+        seasonReview, decision: "revise", followUp: null, message: explanation,
+        proposal: { ...active, changes: { refs: ["S3", "S4"], reason: "The logged time already exceeds the limit." },
+          intent: extra ? ["run"] : [], revision: null, milestones: null, progression: "Hold", reassess: "Review next week", week: {
           Thu: extra ? nextReply(1).proposal.week.Mon : [], Sat: [],
         } },
       });
@@ -1469,10 +1547,11 @@ describe("durable recall", () => {
       const available = state.available.filter(day => day !== "Sat");
       const proposed = await consult({ athlete: example, state, action: "next", available, question: "Away this weekend" }, async () => {
         const draft = nextReply(30);
-        return { ...draft, followUp: "Is Thursday still available?",
+        return { ...draft, followUp: null,
           proposal: { ...draft.proposal, week: { Mon: draft.proposal.week.Mon, Tue: [], Thu: [] } } };
       });
-      const asked = reload(respond(example, state, "Away this weekend", proposed, "next", available));
+      // Older journals can still hold a question alongside a proposed week.
+      const asked = reload(respond(example, state, "Away this weekend", { ...proposed, followUp: "Is Thursday still available?" }, "next", available));
       const action = answerAction(asked);
       const reply = await consult({ athlete: example, state: asked, action, mode: "answer", question: "Yes" }, async (_, body) => {
         const brief = JSON.parse(body);
@@ -1522,9 +1601,10 @@ describe("durable recall", () => {
       const action = answerAction(state);
       const revision = await consult({ athlete: example, state, question: line, action, mode: "answer" }, async (_, raw) => {
         expect(JSON.parse(raw)).toMatchObject({ openQuestion: { text: question }, answerToOpenQuestion: line });
-        return { seasonReview, decision: "revise", message: "Shorten the second run", followUp: null, proposal: {
-          progression: "Hold", reassess: "Compare next effort",
-          week: { Mon: [], Tue: [], Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Walk as needed"] }], Sat: [] },
+        return { seasonReview, decision: "revise", message: explanation, followUp: null, proposal: {
+          ...active, changes: { refs: ["S2", "S3", "S4"], reason: "Leave just one short easy effort." },
+          intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare next effort",
+          week: { Mon: [], Tue: [], Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Walk as needed"], stepMinutes: null }], Sat: [] },
         } };
       });
       state = reload(respond(example, state, line, revision, action, undefined, "answer"));

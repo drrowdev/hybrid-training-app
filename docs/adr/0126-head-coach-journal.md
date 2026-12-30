@@ -212,14 +212,60 @@ only. POST repeats both reads before the same atomic version claim. Only
 that version and normal cost accounting can change. Remove the binding
 after the attempt, including on failure or timeout.
 
-## Correcting a rejected proposal
+## One prospective comparison of the revised Head Coach
 
-As in S×C's weekly layout, regenerate from the original evidence and
-bounded feedback. Do not add the rejected answer to the next request.
-Share repeated schema definitions in the text contract; the local grammar
-still uses inline fields. The replacement must pass the same schema,
-loading and schedule checks. A completed reply with malformed model text
-is a format error, not permission to replay a failed provider request.
+`revision/v1` is a separate, single-use authorization for the planning
+week starting 2027-01-04, only while that is the next local week. Accept
+only `GET /api/head-coach?comparison=revision` and a same-origin JSON
+`POST {}` to that exact route. No date, cutoff, record or budget comes
+from the caller. Use the ordinary prospective eligibility, owner, sharing,
+matching and limitation checks (DC-D5, DC-K4), with ongoing coaching off.
+
+Bind the protocol version, authorized week, arm limits and attempt counts
+to the current owner scope, journal version, evidence, intake and planning
+inputs. Recompute on POST and rotate the journal version before either
+arm sends. Retire this binding after the one attempt, including on failure.
+Do not rebind this week or either prior comparison. No plan is persisted.
+
+Reserve at most $3 total: $1.10 for Head Coach (two sends) and $1.90
+for S×C (three sends), including corrections. Keep the same input bound,
+monthly ledger, deadline and stop on uncertain usage. The historical
+selector, original prospective selector and ordinary caps are unchanged.
+
+## Constraining and correcting a proposal
+
+Send one strict JSON schema in Responses `text.format`, not in the
+instructions. Use closed objects, required nullable fields and shared
+definitions. Keep the ordered milestones alongside the revision, not
+inside it: only a season replacement changes the carried phases. This
+keeps both workouts and outlooks within five object levels. Zod checks
+dates, lengths and numeric bounds independently of Azure; the schedule
+checks still require every dated goal and enforce the athlete's limits.
+The on-device grammar stays inline. Count the format in the reservation;
+a rejected format never authorizes another send or a downgrade.
+
+Azure does not enforce string lengths. Copy each Zod character limit
+into its field description before omitting unsupported schema keywords.
+If only the season comparison or path is invalid, correct `seasonReview`
+with the existing decision as its only option, including on a question.
+Keep the week, message and question in memory and recheck the decision
+against the reconstructed response. An overlong question or block
+progression can likewise be corrected alone.
+
+Keep a readable draft only in memory. When a fault is isolated, ask for
+just the lift step, step times, purpose, example week or phase in a closed
+object. A known lift selection stays fixed. Only the application chooses
+where that correction goes. In `repairContext` include checked calendar
+bounds, sport codes, time constraints and the affected step order, not
+draft prose. Message-only corrections also receive the locked minutes
+and lift choices by index into `strengthChoices.continue`, or the source
+and destination of each move. Check single whole-minute cues against their time slots.
+Multiple component times are hints, not the elapsed time of a repeat.
+Recheck the reconstructed answer in full before preview. Request a
+complete replacement only for unreadable or
+inseparable failures. In either case send the original evidence and
+bounded feedback, never the rejected draft. Malformed model text is a
+format error, not permission to replay a failed provider request.
 Do not start a correction without the same runway as a season rewrite.
 
 Use the commitment review's diagnostic pattern: record the attempt, issue
@@ -228,6 +274,75 @@ in its response even when a later guard stops the correction. No raw keys,
 values, exception text or draft content in diagnostics. A meter refusal is
 not a connection failure or a billable attempt. The monthly and per-arm
 limits, evidence sharing, one-correction rule and approval gates stand.
+
+## Accounting for work and pauses
+
+The model declares the intended new sports in calendar order. Compare
+that list, including repetitions, to the workouts. Show the schedule
+from the workouts, not a second model-written timetable. Reserve the
+block progression for the adaptation, technique, terrain, intensity and
+block length; the calendar owns sport and weekday assignments. Name
+the week's proposed, paused, recorded and committed sports naturally
+in the trade-off and progression. Check the structured work and pauses
+first: naming a paused sport or reserved time does not add a workout.
+The observation in `why` can also refer to
+a previous sport selected by `basedOn`. Each date and sport must resolve
+to one workout; never choose between two same-day recordings. Keep these
+references internal, not a list appended to the athlete's reply.
+The `why` clause can use `{{key}}` from `figures` for a referenced
+workout. Share the figure-expansion primitive with S×C. Resolve only
+whole, unique tokens from this brief and check the final length. The
+app supplies the date, measured duration and distance, and reported
+workout effort when known. A span between sets is an estimate. Never
+substitute a set rating for the athlete's workout effort.
+
+Recall's broad prefix matches are not evidence of a scheduling claim.
+Use whole sport terms. When the week includes a main lift, reserve its
+prescription for the workout, including set and rep guidance that
+doesn't name the lift. A reference supports discussion of the sport,
+not a second prescription. Apply the same rule to the observation and
+trade-off: even a historical set or rep mention needs a message-only
+correction to qualitative language about effort or technique. Never
+change the selected dose or silently remove part of the reply.
+Questions and keep decisions can still use ordinary text. `followUp` signals a
+prerequisite, not punctuation in a sentence.
+
+These checks cannot establish the truth of a narrative, recognise
+every paraphrase or resolve times hidden in ambiguous interval prose.
+Reject absolute mass units in workout text regardless of the exercise
+label. Keep accessory work at relative effort.
+
+For the week and each newly estimated phase, require a reason for
+deliberate rest or an omitted, available A/B goal sport. A scheduled
+sport cannot also be paused. Account for already recorded, booked and
+outside work, the days still open and the time still available. Giving
+Coach ownership of an outside sport removes its outside coverage. One-off
+bookings do not cover later phases. Put reasons in the existing block
+and phase explanations. This isn't a minimum dose or a change to an
+approved plan (DC-K4). A prerequisite question belongs in a standalone
+clarification, not alongside a new draft. The one-shot path still needs
+a complete, unconditional proposal.
+
+Offline replay from `apps/web`: `pnpm exec tsx scripts/head-coach-replay.ts <folder> steady`
+(or `hard` / `partial`). Save each synthetic reply as `<key>.reply.json`
+beside its request and rerun. The key binds the exact request bytes.
+Question turns report booked time separately, with no planned duration
+or longest run. A proposal with no new workouts can still include bookings.
+A proposal accompanied by an optional question counts as a proposed
+week, retains the question and continues the replay.
+
+## Editing only the requested work
+
+Give editable workouts references local to the version being reviewed.
+Use the pending week when present, otherwise the approval. Omit fixed,
+elapsed, skipped and completed work. A date-only response contains just
+references and destination days. The application copies those sessions,
+including their load, and compares them again after validation. A broader
+edit must name every replaced or removed reference and explain the change.
+Only replacements and additions go in the model's week. Copy everything
+else from the source. Show changes from the actual before and after
+workouts, not a model claim. The complete merged week must fit the same
+calendar, safety and time checks, and still needs approval (DC-K4).
 
 ## Counting reserved time
 
@@ -249,15 +364,17 @@ not a reason to prevent preference changes.
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load
-compound movements with a saved max in kilograms) and may mark a lighter
-week. Code sets sets, reps, percent and weight from the saved max; nothing
-tests a max. A wave week is used up only when every session that prescribed
-it has its own record (its logged result, or the workout the athlete
-confirmed for it) holding, for each of its lifts, at least the fewest sets
-at the prescribed reps and weight or more. One record never counts for two
-sessions. A session on the same day, a link without sets, or sets without
-reps or weight say nothing, so missed, partial and lighter weeks leave the
-wave week next. A name shared by two saved maxes is not loaded, nor is a max
+compound movements with a saved max in kilograms). Code sets sets, reps,
+percent and weight from the saved max; nothing tests a max. Choose
+continue, repeat or lighter independently for each lift, consistently
+across its sessions. Continue uses the earned step; repeat uses the
+previous working step; lighter leaves the earned step unused. A lift
+advances only when each session prescribing it has its own logged or
+confirmed result showing at least the minimum sets, reps and weight.
+A missed or unverified lift does not hold another lift back. A record
+never counts for two sessions. Keep the common week position for earlier
+approvals, with optional `byLift` positions only for mixed weeks.
+A name shared by two saved maxes is not loaded, nor is a max
 so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.
 
@@ -267,16 +384,39 @@ corrections. Resolve a unique shared label back to the original lift
 locally. If two names coincide after removal, keep the reported maxes
 as context without offering either as a load choice.
 
+Use the same comparison as S×C for a particular movement and rep count:
+give the latest measured load, and compare it with an earlier date at
+the same set RPE only when both ratings exist. `previousStep` is the
+prior wave position; `previous` is only a comparable observation. A
+new step can reduce the weight. `lastExposure` retains the actual work
+even when its reps differ from the next working prescription. Compare
+its final set only with the same reps and set effort. Count consecutive
+lighter prescriptions per lift, not elapsed weeks or inferred completions.
+When continuing lighter work, ask for an observable condition for
+resuming versus holding in `reassess`, not a mandatory progression date.
+Keep the detailed sets
+and workout effort separately. The record lacks the full export's set
+roles and load frames, so do not manufacture a maximum or a trend from
+them. Render the selected action, its basis and the rounded dose from
+the same calculation as the workout.
+
+Required rests must leave time for the work in both the lift's timed
+slot and the whole workout, including other explicit elapsed steps.
+Count rests between required sets, never after the last set. A timing
+conflict can correct only the rest interval, not the load or exercise.
+S×C's shared estimated seconds per set is a guess: flag an estimated
+overrun but never reject or reduce a workout on that basis.
+
 ### Choosing sets within the wave
 
-A range alone left the athlete to guess when to add a set. In a new
-proposal the model writes each main lift as a step with the exercise,
-a cue and `addSetIf`. Ask for an observable condition based on recent
-comparable sets and feedback for that lift. Without that evidence,
-acknowledge the gap in the reply and give a check on today's reps.
-Keep the rationale out of the transferable workout. The condition
-is required for a range and null for fixed work. Code supplies both
-bounds from the chosen wave, not a new effort threshold or set target.
+A free-text cue could contradict the prescribed load, and a second
+model decision about fixed versus ranged sets could invalidate the
+whole plan. Instead select the exercise, rest in seconds and a check
+on rep speed, range, position, symmetry or a model-selected RPE ceiling.
+Use comparable sets and feedback; without them acknowledge the gap
+and choose a technique check. The app alone renders the selected
+wave's bounds and asks about another set only for a range. Reject a
+named main lift prescribed in a text step. Accessory work remains text.
 
 Convert the step in place to text before returning the proposal. This
 keeps timed steps aligned and carries guidance into approval, transfer
@@ -324,7 +464,7 @@ recovery. Fitness deadlines remain season milestones, never races.
 
 ## What a review may keep
 
-An automatic review waits for an open question or proposal to be resolved,
+An automatic review waits for a prerequisite question or proposal to be resolved
 before claiming the journal or contacting the provider. A review can keep
 an existing week, including a proposal awaiting the athlete's decision.
 It cannot keep a missing week, an outdated season or remaining work over
@@ -333,6 +473,15 @@ session limits apply to keeping remaining work as to proposing it.
 Ask for the missing information or propose
 the week instead. Elapsed prescriptions without confirmed results remain
 available for comparison, separate from work that can still be done.
+
+A separate, optional performance question can accompany unconditional
+work in other sports. It identifies one recorded workout by local date
+and sport, never a source identifier. A reference must be unambiguous
+and not already answered. Retain the question through approval; the
+athlete can answer before or afterwards. The answer may keep the work
+or propose an edit scoped to that sport without displacing the others.
+A later prerequisite takes precedence. Plain questions still require
+no proposal, and a one-shot request never carries an investigation.
 
 Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
@@ -622,6 +771,17 @@ These are historical intentions, not current goals or evidence that
 the athlete passed a check.
 
 ## Reviewing the remaining season
+
+Use `preparation` to compare the remaining calendar with dated practice
+and event demands for each relevant sport. Count available weeks outside
+event weeks over an analysis window of up to 104 weeks. Share S×C's
+`keySessionLosses` calculation to compare a provisional equal-step path
+with one lost opportunity. This is neither a quota nor a readiness test.
+When the coach explicitly claims a maximum increment and easier weeks
+between consecutive increasing longest outings, check that arithmetic
+against the open weeks. Reconcile only impossible claims, not the size
+of an increase itself. A null `bridge` makes no such claim. Render a
+verified bridge in the phase rationale, not a second stored schedule.
 
 When the approved phases still fit the stated goals and time limit,
 require a season comparison in the same model response before keeping

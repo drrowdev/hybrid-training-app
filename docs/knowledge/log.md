@@ -8226,3 +8226,72 @@ raw query rejected valid requests before authentication. GET and POST
 now check exactly two decoded parameters in either order and retain the
 canonical UTC cutoff. Synthetic cases confirm both URL forms produce the
 same selector and reject duplicate, extra and double-encoded inputs.
+
+## [2026-12-30] fix | Constrain Head Coach proposals and isolate corrections
+
+ADR 0126, DC-K4. Use strict Responses output without a text fallback.
+Render main-lift instructions from the selected wave and a structured
+check. Validate intended work, omitted priorities and standalone questions
+before preview. Repair isolated failures once without resending the draft.
+Synthetic provider and offline replay cases cover refusals, timing, lift
+selection, phase estimates and recovery. No live judgement or deployment.
+
+## [2026-12-30] fix | Separate coaching reasons from schedule and load claims
+
+ADR 0126, DC-K4. Render selected historical measurements from unambiguous
+records and keep the proposed schedule in the workouts. Give corrections
+bounded timing and phase context without rejected prose. The offline
+replay distinguishes questions from booking-only weeks and names stale files.
+
+## [2026-12-30] fix | Keep review limits visible and the decision fixed
+
+ADR 0126, DC-K4. Expose local character limits in strict field descriptions.
+Repair isolated season review text without replacing a question or week.
+Check block progression separately from the schedule. Synthetic cases cover
+ask, keep, revise and a changed decision in a correction.
+
+## [2026-12-30] fix | Separate past observations from proposed work
+
+ADR 0126, DC-K4. Keep evidence references internal, allow grounded sport
+names in the explanation and reserve individual main-lift directions for
+the workout. Offline cases cover prior work, bookings, conflicting lift
+instructions and preservation of optional sets.
+
+## [2026-12-30] fix | Account for pauses without inventing scheduled work
+
+ADR 0126, DC-K4. Use one validated week context for the progression,
+observation and trade-off. Historical set evidence is distinct from new
+lift instructions. Offline fixtures cover an entire week away, a partial
+pause alongside commitments and an unrated set.
+
+## [2026-12-30] fix | Keep lift guidance independent of cited history
+
+ADR 0126, DC-K4. A recorded workout supports discussion of the sport
+but cannot exempt either explanation clause from the main-lift rules.
+Matching and unrelated prior sets both require the same message-only
+correction for competing instructions.
+
+## [2026-12-30] feat | Connect Head Coach decisions to the work being reviewed
+
+ADR 0126, DC-K4. Track the saved-max wave independently per lift,
+compare actual sets at matching effort, and distinguish mandatory rest
+from estimated work time. Reference edits preserve unaffected sessions.
+Optional performance questions travel with independent proposals;
+verified figures explain decisions without a citation list. Share
+key-session loss comparisons with S×C and check explicit phase arithmetic
+against available weeks. Synthetic checks cover mixed lifts, travel,
+approval before an answer, targeted edits and multi-sport deadlines.
+
+## [2026-12-30] fix | Compare lighter work at the reps actually recorded
+
+ADR 0126, DC-K4. Separate the prior wave step from earlier comparable
+sets. Keep the last exposure and consecutive lighter prescriptions
+visible even when the working dose uses different reps. Message-only
+corrections receive the locked workout times and choices or moves.
+
+## [2026-12-30] feat | Isolate the revised Head Coach comparison
+
+ADR 0126, DC-D5, DC-K4. Bind one prospective comparison for the
+2027-01-04 planning week to its own version and $3 combined ceiling.
+Synthetic cases cover syntax, week boundaries, cross-protocol refusal,
+changed evidence, consumption and both arm limits. No live run.

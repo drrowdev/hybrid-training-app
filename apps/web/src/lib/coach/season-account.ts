@@ -1,3 +1,4 @@
+import { keySessionLosses } from "@hta/domain";
 import type { Revision } from "./accepted-roadmap";
 import { fullyUnavailable } from "./absences";
 import { eventLegs, eventName, isOngoingGoal, plannedEvents, racedEvents, relevantFrom, type EventKind, type TrainingEvent } from "./events";
@@ -6,7 +7,7 @@ import type { Unavailable } from "./limits";
 import { reviewExclusion } from "./lived-vs-roadmap";
 import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { mondayOf, weeksBetween, type SkeletonWeek } from "./progression-skeleton";
+import { mondayOf, type SkeletonWeek } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
 import { longestSwimByWeek, weeklyOf, type DoseLevel, type EventDose, type PhaseIntent, type Reconciliation } from "./roadmap-candidate";
 import { materialWeekGap } from "./week-read";
@@ -156,24 +157,16 @@ export function buildLosses(weeks: readonly SkeletonWeek[], modality: keyof Moda
   const total = points.reduce((sum, point) => sum + point.minutes, 0);
   const support = points.reduce((sum, point) => sum + (point.supportMinutes ?? 0), 0);
   const known = points.every((point) => point.value !== null);
-  // A deliberate zero leaves a gap. An unspecified key session doesn't
-  // establish a gap, so don't join sessions across it.
-  const work = points.filter((point) => point.value !== 0);
-  let seen = 0;
+  const omitted = keySessionLosses(points);
   let laterAllocated = points.filter((point) => point.minutes > 0).length;
   const losses = points.map((point, i) => {
     if (point.minutes) laterAllocated--;
-    const previous = work[seen - 1];
-    if (point.value !== 0) seen++;
-    const next = work[seen];
+    const { laterKeySessions, ...neighbours } = omitted[i]!;
     return {
       lostWeek: point.week, lost: point.value, remainingMinutes: total - point.minutes,
-      laterBuilds: points.length - i - 1, laterAllocated, previous, next,
-      ...(known && (rides || distances) && { laterKeySessions: work.length - seen }),
+      laterBuilds: points.length - i - 1, laterAllocated, ...neighbours,
+      ...(known && (rides || distances) && { laterKeySessions }),
       ...(known && point.supportMinutes !== undefined && { remainingSupportMinutes: support - point.supportMinutes }),
-      ...(point.value && previous?.value && next?.value ? {
-        weeksApart: weeksBetween(previous.week, next.week), rise: next.value - previous.value,
-      } : {}),
     };
   });
   return { measure, losses };

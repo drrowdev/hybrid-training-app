@@ -26,6 +26,9 @@ function mentions(words: Set<string>, sport: Sport) {
   return false;
 }
 
+export const goalSports = (goal: Evidence["goals"][number]) =>
+  goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
+
 /** Use the decision at hand, not the frequency of a sport in the log. */
 export function planningTopics(athlete: Evidence, state: Journal, question: string) {
   const current = state.accepted ?? state.archive.at(-1)?.plan;
@@ -35,7 +38,7 @@ export function planningTopics(athlete: Evidence, state: Journal, question: stri
   const sessions = [...(current?.sessions ?? []), ...(state.pending?.sessions ?? [])];
   const words = terms([question, ...state.reminders, ...athlete.preferences].join(" "));
   const active = new Set([
-    ...goals.flatMap(g => g.sport === "triathlon" ? ["swim", "bike", "run"] : [g.sport]),
+    ...goals.flatMap(goalSports),
     ...(phase?.outlook?.sports ?? []).map(s => s.sport),
     ...sessions.map(s => s.sport), ...bookings.map(s => s.sport),
     ...athlete.external.map(s => s.sport), ...Object.keys(athlete.fixedMinutes ?? {}),
@@ -239,14 +242,19 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
   return [...new Set(longest.values())].sort((a, b) => a.date.localeCompare(b.date)).map(summary);
 }
 
-export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+export function trainingHistory(athlete: Evidence, state: Journal) {
   const history: Evidence["history"] = [
     ...athlete.history.filter(s => s.date <= athlete.asOf),
-    ...state.archive.flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
+    ...[...state.archive, state].flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
       date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),
   ].sort((a, b) => a.date.localeCompare(b.date));
+  return history;
+}
+
+export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+  const history = trainingHistory(athlete, state);
   const weekly = new Map<string, Evidence["history"]>();
   const since = addDaysISO(state.week, -historyWeeks * 7);
   for (const item of history) {

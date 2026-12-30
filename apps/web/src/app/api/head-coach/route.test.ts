@@ -4,7 +4,9 @@ import { days, start } from "../../../../../coach/src/training";
 import { headOf } from "@/lib/coach/accepted-roadmap";
 import { JournalConflict, trialQuestion } from "@/lib/coach/head-coach-journal";
 import { projectEvidence } from "@/lib/coach/head-coach-projection";
-import { AS_OF, events, intake, intakeOf, raw, roadmap } from "@/lib/coach/reply-fixtures";
+import { AS_OF, events, intake, intakeOf, roadmap } from "@/lib/coach/reply-fixtures";
+import { syntheticExport } from "@/lib/coach/synthetic-athlete";
+import { addDaysToYmd } from "@/lib/dates";
 import { swimPlanRows } from "@/lib/coach/swim-plan-fixtures";
 import { forecastBinding, trialBinding } from "@/lib/coach/head-coach-trial";
 import { GET as getRoute, POST } from "./route";
@@ -46,19 +48,20 @@ const compare = (body: unknown = {}, origin = "https://example.test") => POST(ne
   method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
 }));
 
-function comparison(goals = intake) {
+function comparison(goals = intake, asOf = AS_OF) {
   vi.stubEnv("COACH_MONTHLY_CAP_USD", "3");
   vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
   vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
-  const week = "2027-01-18";
+  const week = addDaysToYmd(asOf, 1);
+  const raw = syntheticExport({ asOf });
   const original = { ...goals, availability: { provenance: "reported", maxWeeklyMinutes: 420 },
     runSchedule: { provenance: "reported", source: "Private club", days: ["Wed", "Fri"] },
-    restrictions: { provenance: "reported", none: true, reportedOn: AS_OF } };
+    restrictions: { provenance: "reported", none: true, reportedOn: asOf } };
   const sets = (raw.set_logs as { movement: { slug: string } }[]).map(s => ({ ...s, movement_id: s.movement.slug }));
   const activities = (raw.garmin_activities as { duration_s: number; started_at: string; sport: string; garmin_activity_id: number }[])
     .map(({ started_at, duration_s, sport, garmin_activity_id }) => ({ started_at, duration_s, sport, garmin_activity_id }));
   for (const [i, sport] of ["walking", "other", "running", "running"].entries())
-    activities.push({ garmin_activity_id: i + 1, started_at: `${AS_OF}T0${i}:00:00Z`, sport, duration_s: 635 });
+    activities.push({ garmin_activity_id: i + 1, started_at: `${asOf}T0${i}:00:00Z`, sport, duration_s: 635 });
   const tables = {
     profiles: [{ timezone: "UTC" }], movements: [...new Set(sets.map(s => s.movement_id))].map(slug => ({
       id: slug, slug, display_name: slug, is_compound: true,
@@ -66,12 +69,12 @@ function comparison(goals = intake) {
     training_maxes: [{ movement_id: "bench-press-flat", one_rm_kg: 100 }], cardio_logs: [], coach_memory: [],
     planned_sessions: [], limitations: [], priority_events: [], ...swimPlanRows({ start: week, weekdays: [2] }),
   };
-  const read = (capturedAt = `${AS_OF}T18:00:00Z`) => {
+  const read = (capturedAt = `${asOf}T18:00:00Z`) => {
     const project = (input: Record<string, unknown>) => projectEvidence(capturedAt, input, tables, key => `private:${key}`);
     return { athlete: project(original), identity: ["Private name"], source: { project, tables, capturedAt } };
   };
   const state = start(example);
-  state.week = "2027-01-11";
+  state.week = addDaysToYmd(week, -7);
   state.delegated = ["run"];
   const reason = "Private advice";
   state.decisions = [{ outcome: "superseded", week: state.week, reason, proposal: walkthrough().accepted! }];
@@ -91,10 +94,13 @@ function comparison(goals = intake) {
     status: 200, headers: {}, text: JSON.stringify({ status: "completed", model: "gpt-6-2-sol", usage,
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(text) }] }] }),
   });
-  const milestones = Object.fromEntries(read().athlete.goals.map(g => [g.date,
-    { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]));
-  const forecast = { message: "New plan", followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
-    recoveryWeek: false, week: Object.fromEntries(days.map(day => [day, []])) } };
+  const milestones = [...new Set(read().athlete.goals.flatMap(g => g.date ? [g.date] : []))].sort().map(through => ({
+    through, focus: "Build", rationale: "Goal", outlook: { ...sampleOutlook, paused: [], restReason: null, bridge: null },
+  }));
+  const forecast = { message: { basedOn: [], why: "The booking takes priority.", tradeoff: "Keep the remaining days free." },
+    followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
+    intent: [], paused: [], restReason: "Leave the remaining days free after the booking.",
+    week: Object.fromEntries(days.map(day => [day, []])) } };
   const season = { id: "new", phases: headOf(roadmap.roadmap).intents, assumptions: [], tradeoffs: [] };
   const run = { modality: "run", title: "Easy run", minutes: 45, intensity: "easy",
     parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 2700 }] }] };
@@ -107,6 +113,8 @@ function comparison(goals = intake) {
 }
 
 const cutoff = `${AS_OF}T18:00:00.000Z`;
+const revisionUrl = "https://example.test/api/head-coach?comparison=revision";
+const revisionReady = () => getRoute(new Request(revisionUrl));
 const replayUrl = (at = cutoff) => `https://example.test/api/head-coach?comparison=historical&cutoff=${at}`;
 const replay = (target = replayUrl(), body: unknown = {}) => POST(new Request(target, {
   method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" }, body: JSON.stringify(body),
@@ -141,6 +149,75 @@ describe("Head Coach access", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
+  it("accepts only the exact revision mode and no client-supplied snapshot or time", async () => {
+    for (const extra of ["&cutoff=2027-01-03T18:00:00.000Z", "&week=2027-01-04", "&comparison=revision",
+      "&comparison=1", "&extra=", "&", "2"]) {
+      expect((await getRoute(new Request(revisionUrl + extra))).status).toBe(422);
+      expect((await replay(revisionUrl + extra)).status).toBe(422);
+    }
+    expect(mocks.user).not.toHaveBeenCalled();
+    expect((await replay(revisionUrl, { week: "2027-01-04" })).status).toBe(422);
+    expect(mocks.read).not.toHaveBeenCalled();
+  });
+
+  it.each(["2026-12-27", "2027-01-10"])("DC-K4: no revision selector outside the authorized planning window (%s)", async asOf => {
+    comparison(intake, asOf);
+    expect(await (await revisionReady()).json()).toEqual({ eligible: false, week: null, selector: null });
+    expect((await replay(revisionUrl)).status).toBe(503);
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("DC-D5, DC-K4: isolates the new selector, checks the fresh owner record and consumes it before any inference", async () => {
+    const { saved, original, tables, read, wire, forecast } = comparison(intake, "2027-01-03");
+    const probe = await revisionReady();
+    const { selector, week } = await probe.json();
+    expect(week).toBe("2027-01-04");
+    expect(selector).toMatch(/^[a-f0-9]{64}$/);
+    expect(probe.headers.get("X-Head-Coach-Comparison")).toBe("unbound");
+    const ordinary = await (await ready()).json();
+    expect(ordinary.week).toBe(week);
+    expect(ordinary.selector).not.toBe(selector);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", ordinary.selector);
+    expect((await replay(revisionUrl)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_TRIAL_BINDING", selector);
+    expect((await compare()).status).toBe(503);
+    mocks.user.mockResolvedValueOnce({ data: { user: { id: "other" } } });
+    expect((await replay(revisionUrl)).status).toBe(403);
+    mocks.read.mockResolvedValueOnce({ ...read(), athlete: { ...read().athlete, limitations: ["Active restriction"] } });
+    expect((await replay(revisionUrl)).status).toBe(503);
+    mocks.journal.mockResolvedValueOnce({ ...saved, version: crypto.randomUUID() });
+    expect((await replay(revisionUrl)).status).toBe(503);
+    original.availability.maxWeeklyMinutes++;
+    expect((await replay(revisionUrl)).status).toBe(503);
+    original.availability.maxWeeklyMinutes--;
+    tables.garmin_activities.at(-1)!.duration_s++;
+    expect((await replay(revisionUrl)).status).toBe(503);
+    tables.garmin_activities.at(-1)!.duration_s--;
+    mocks.read.mockResolvedValueOnce(read("2027-01-04T00:00:00Z"));
+    expect((await replay(revisionUrl)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    expect((await replay(revisionUrl)).status).toBe(503);
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "0");
+    expect(mocks.rotate).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect((await revisionReady()).headers.get("X-Head-Coach-Comparison")).toBe("bound");
+    vi.stubEnv("COACH_ROUTINE_PRICE_OUT_PER_MTOK", "21");
+    let sent = 0;
+    mocks.send.mockImplementation(async ({ body }) => {
+      if (JSON.parse(body).max_output_tokens !== 12000) return wire({ phases: [] });
+      sent++;
+      return wire(sent === 1 ? { ...forecast, invalid: true } : forecast, { input_tokens: 1000, output_tokens: 12000 });
+    });
+    const receipt = await (await replay(revisionUrl)).json();
+    expect(receipt.head).toMatchObject({ attempts: 2, upperMicros: 510000, proposal: { proposal: { sessions: [] } } });
+    expect((await replay(revisionUrl)).status).toBe(503);
+    expect(mocks.rotate.mock.calls).toEqual([[saved.version]]);
+    expect(mocks.rotate.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]!);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(sent).toBe(2);
+  });
+
   it("DC-K4: claims the current journal once but plans both arms from the earlier instant without its decisions", async () => {
     const { week, saved } = historicalComparison();
     // The ordinary comparison's reservations would refuse these synthetic requests.
@@ -157,6 +234,7 @@ describe("Head Coach access", () => {
     expect(probe.headers.get("X-Head-Coach-Comparison")).toBe("unbound");
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", data.selector);
     const moved = cutoff.replace(".000", ".001");
+    expect((await replay(revisionUrl)).status).toBe(503);
     const other = await (await getRoute(new Request(replayUrl(moved)))).json();
     expect(other.fingerprint).not.toBe(data.fingerprint);
     expect(other.selector).not.toBe(data.selector);
@@ -249,7 +327,7 @@ describe("Head Coach access", () => {
     expect(mocks.send).not.toHaveBeenCalled();
     const result = await (await compare()).json();
     expect(result).toMatchObject({ status: "complete", week, head: { attempts: 1, upperMicros: 9000,
-      proposal: { message: "New plan" } }, legacy: { proposal: { layout: { weekStart: week, days: {
+      proposal: { message: expect.any(String), proposal: { sessions: [] } } }, legacy: { proposal: { layout: { weekStart: week, days: {
         Tue: [{ setBy: "swim_plan" }], Wed: [{ modality: "run" }],
       } } } } });
     expect(result.legacy.upperMicros).toBe(result.legacy.attempts * 9000);
@@ -506,12 +584,15 @@ describe("Head Coach access", () => {
     expect((await post(trial)).status).toBe(503);
     expect(mocks.send).not.toHaveBeenCalled();
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", trialBinding(scope, revision, view.version));
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]] : []));
+    const milestones = example.goals.flatMap(g => g.date ? [{ through: g.date, focus: g.title, rationale: "Goal",
+      outlook: { ...sampleOutlook, paused: [], restReason: null, bridge: null } }] : []);
     const week = Object.fromEntries(view.state.available.map((day: string) => [day, []]));
-    const proposal = { milestones, progression: "Steady", reassess: "Review", week };
+    const proposal = { milestones, progression: "Steady", reassess: "Review", week, intent: [], paused: [], restReason: "Recover after travel." };
     mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
       model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Review", followUp: null, proposal }) }] }],
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: {
+        basedOn: [], why: "Allow time to recover after travel.", tradeoff: "Defer the harder work.",
+      }, followUp: null, proposal }) }] }],
     }) });
     const result = await post(trial);
     expect(result.status).toBe(200);

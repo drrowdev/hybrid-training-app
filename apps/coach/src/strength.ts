@@ -5,8 +5,25 @@ import { roundToIncrement } from "../../../packages/tacticalbarbell/src/rounding
 
 const count = z.number().int().positive();
 /** Which week of the main-lift wave a plan uses, and whether it is a lighter week that leaves it unused. */
-export const loading = z.strictObject({ week: z.number().int().min(1).max(6), recovery: z.boolean() });
+const position = z.strictObject({ week: z.number().int().min(1).max(6), recovery: z.boolean() });
+export const loading = position.extend({ byLift: z.array(position.extend({ exercise: z.string().min(1) })).optional() });
 export type Loading = z.infer<typeof loading>;
+export const liftChoice = z.enum(["continue", "repeat", "lighter"]);
+export type LiftChoice = z.infer<typeof liftChoice>;
+
+export function positionFor(loading: Loading, exercise: string) {
+  const { week, recovery } = loading.byLift?.find(item => item.exercise === exercise) ?? loading;
+  return { week, recovery };
+}
+
+/** The common position also reads old approvals that have only one wave index. */
+export function positions(rows: (z.infer<typeof position> & { exercise: string })[]): Loading | undefined {
+  const first = rows[0];
+  if (!first) return;
+  const { week, recovery } = first;
+  return rows.some(row => row.week !== week || row.recovery !== recovery)
+    ? { week, recovery, byLift: rows } : { week, recovery };
+}
 export const lift = z.strictObject({
   exercise: z.string().min(1), setsMin: count, setsMax: count, repsMin: count, repsMax: count,
   percent: z.number().positive(), kg: z.number().positive(), maxKg: z.number().positive(),
@@ -33,10 +50,11 @@ export function liftDone(item: Lift, sets: { exercise: string; reps?: number | u
     s.kg !== undefined && s.kg >= item.kg).length >= item.setsMin;
 }
 
-export function prescribeLifts(maxes: Max[], names: string[], { week, recovery }: Loading): Lift[] {
-  const { percent, ...dose } = submaximalWeek(week, recovery);
+export function prescribeLifts(maxes: Max[], names: string[], loading: Loading): Lift[] {
   const available = loadableMaxes(maxes);
   return [...new Set(names)].map(name => {
+    const { week, recovery } = positionFor(loading, name);
+    const { percent, ...dose } = submaximalWeek(week, recovery);
     const max = available.find(m => m.exercise === name);
     const kg = max && resolveTargetLoadKg({ percentTm: percent }, {
       tmKg: max.kg, isSystemLoad: false, bodyweightKg: null, roundKg: plate,

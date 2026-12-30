@@ -2,8 +2,7 @@ import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
-import { lift, liftDone, loading, prescribeLifts, sameLifts } from "./strength";
-import { submaximalWeek } from "../../../packages/tacticalbarbell/src/loading";
+import { lift, liftDone, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
 const text = z.string().trim().min(1);
@@ -89,12 +88,16 @@ export const session = z.strictObject({
   lifts: z.array(lift).min(1).optional(),
 });
 export type Session = z.infer<typeof session>;
+export function timingsFit(steps: readonly string[], timing: number[], minutes: number) {
+  return timing.length === steps.length && timing.reduce((sum, n) => sum + n, 0) === minutes;
+}
 const phaseSport = z.strictObject({
   sport: z.enum(sports), sessions: duration, minutes: duration, longestMinutes: duration, intensity: text,
 });
-export const outlook = z.strictObject({
+const exampleWeek = z.strictObject({
   sports: z.array(phaseSport), checkpoint: text,
-}).superRefine(({ sports }, ctx) => {
+});
+export function checkOutlook({ sports }: z.infer<typeof exampleWeek>, ctx: z.RefinementCtx) {
   const seen = new Set<string>();
   for (const [i, row] of sports.entries()) {
     const { sport, minutes, sessions, longestMinutes } = row;
@@ -104,7 +107,8 @@ export const outlook = z.strictObject({
       ctx.addIssue({ code: "custom", path: ["sports", i, "longestMinutes"], message: "The longest workout must fit the weekly total and session count." });
     }
   }
-});
+}
+export const outlook = exampleWeek.superRefine(checkOutlook);
 export type Outlook = z.infer<typeof outlook>;
 
 export const plan = z.strictObject({
@@ -118,7 +122,9 @@ export const plan = z.strictObject({
 });
 export type Plan = z.infer<typeof plan>;
 export const followUp = text.max(360).nullable();
-export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional() });
+export const performanceSource = z.strictObject({ date, sport: session.shape.sport });
+export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
+  performance: performanceSource.optional() });
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
@@ -137,7 +143,7 @@ const message = z.strictObject({
   role: z.enum(["coach", "athlete", "decision"]), text, week: date.optional(), action: z.enum(actions).optional(),
   withdrawn: z.boolean().optional(),
 });
-const question = z.strictObject({ text, week: date, action: z.enum(actions) });
+const question = z.strictObject({ text, week: date, action: z.enum(actions), performance: performanceSource.optional() });
 export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
@@ -335,6 +341,15 @@ function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evid
     observed.some(r => r.date === date && r.sport === s.sport);
 }
 
+export function editableSessions(athlete: Evidence, state: Journal) {
+  const source = state.pending ?? state.accepted;
+  const observed = observations(athlete, state.week);
+  return source?.sessions.flatMap((session, index) => {
+    if (athlete.live ? fixedWork(athlete, state, session, observed) : completed(state, session)) return [];
+    return [{ ref: `S${index + 1}`, session }];
+  }) ?? [];
+}
+
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(athlete, state.week);
   const held = [...booked(athlete, state.week), ...observed];
@@ -409,35 +424,49 @@ export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["
   return null;
 }
 
-/**
- * A wave week is used up only when every session that prescribed it has its own sets showing its
- * lifts done, so missed, partial and lighter weeks leave it next. A session's sets come from its
- * logged result or its confirmed workout, never both added together.
- */
-export function liftProgress(athlete: Evidence, state: Journal): {
-  week: number; lastPlannedWeek?: string; repeatWeek?: number;
-} {
-  if (state.accepted?.loading) return { week: state.accepted.loading.week, lastPlannedWeek: state.week };
-  const last = state.archive.findLast(w => w.plan.loading);
-  if (!last?.plan.loading) return { week: 1 };
-  const { week } = last.plan.loading;
-  const { percent } = submaximalWeek(week, false);
-  const exposures = last.plan.sessions.flatMap(item => {
-    const lifts = item.lifts?.filter(l => l.percent === percent) ?? [];
-    const logged = last.results.find(r => r.minutes > 0 && sameSession(r.session, item));
-    return lifts.length ? [{ item, lifts, logged }] : [];
+/** Each lift earns its own wave position, once per approved week. Never pool
+ * sets across sessions or count a watch duplicate as a second exposure. */
+export function liftProgress(athlete: Evidence, state: Journal, exercise: string) {
+  const includes = (s: Session) => s.lifts?.some(l => l.exercise === exercise);
+  const current = state.accepted?.loading && state.accepted.sessions.some(includes)
+    ? positionFor(state.accepted.loading, exercise) : undefined;
+  // Count prescriptions, not elapsed weeks or completed workouts. Weeks
+  // without this movement neither add an exposure nor reset the count.
+  let consecutiveLighter = current?.recovery ? 1 : 0;
+  let last: Journal["archive"][number] | undefined;
+  if (!current || current.recovery) {
+    for (let i = state.archive.length - 1; i >= 0; i--) {
+      const entry = state.archive[i]!;
+      if (!entry.plan.loading || !entry.plan.sessions.some(includes)) continue;
+      last ??= entry;
+      if (!positionFor(entry.plan.loading, exercise).recovery) break;
+      consecutiveLighter++;
+    }
+  }
+  const previousKind = consecutiveLighter ? "lighter" : "working";
+  if (current) return { ...current, previousStep: current.week, previousKind, consecutiveLighter,
+    lastPlannedWeek: state.week, basis: "approved" as const };
+  if (!last?.plan.loading) return { week: 1, consecutiveLighter, basis: "initial" as const };
+  const { plan, week: lastPlannedWeek, results } = last;
+  const { week, recovery } = positionFor(last.plan.loading, exercise);
+  const exposures = plan.sessions.flatMap(item => {
+    const prescribed = item.lifts?.find(l => l.exercise === exercise);
+    const logged = results.find(r => r.minutes > 0 && sameSession(r.session, item));
+    return prescribed ? [{ item, prescribed, logged }] : [];
   });
-  const trained = exposures.length > 0 && exposures.every(({ item, lifts, logged }) => {
-    const linked = linkedWorkout(athlete, state, last.week, item);
-    // A watch workout from a day whose session was logged by hand is that workout again, not a second one.
-    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(last.week, o.item.day) === linked.date);
-    return [logged, copy ? undefined : linked].some(r => r && lifts.every(l => liftDone(l, r.sets ?? [])));
+  const trained = !recovery && exposures.every(({ item, prescribed, logged }) => {
+    const linked = linkedWorkout(athlete, state, lastPlannedWeek, item);
+    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(lastPlannedWeek, o.item.day) === linked.date);
+    return [logged, copy ? undefined : linked].some(r => r && liftDone(prescribed, r.sets ?? []));
   });
   return {
-    week: trained ? week % 6 + 1 : week, lastPlannedWeek: last.week,
-    // A gap in prescriptions says nothing about whether the athlete trained independently.
-    ...(trained && addDaysISO(last.week, 7) < state.week && { repeatWeek: week }),
+    week: trained ? week % 6 + 1 : week, previousStep: week, previousKind, consecutiveLighter, lastPlannedWeek,
+    basis: recovery ? "lighter" as const : trained ? "completed" as const : "not_confirmed" as const,
   };
+}
+
+export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
+  return { week: choice === "repeat" ? progress.previousStep ?? progress.week : progress.week, recovery: choice === "lighter" };
 }
 
 function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
@@ -526,26 +555,43 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   if (conflict) throw conflict;
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
-    if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
+    if (s.stepMinutes && !timingsFit(s.steps, s.stepMinutes, s.minutes))
       throw new ProposalError("step_minutes", `The step times do not match the workout duration. Check ${labels[s.sport]} on ${s.day}.`);
     const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
     if (seen.has(key)) throw new ProposalError("duplicate_session", "The draft repeats a workout.");
     seen.add(key);
   }
-  const progress = liftProgress(athlete, state);
-  const position = {
-    week: progress.repeatWeek && candidate.loading?.week === progress.repeatWeek ? progress.repeatWeek : progress.week,
-    recovery: candidate.loading?.recovery ?? false,
-  };
+  const names = new Set(candidate.sessions.flatMap(s => s.lifts?.map(l => l.exercise) ?? []));
+  const rows = [...names].map(exercise => {
+    const progress = liftProgress(athlete, state, exercise);
+    const requested = candidate.loading && positionFor(candidate.loading, exercise);
+    const choice = requested?.recovery ? "lighter" : requested && requested.week === progress.previousStep ? "repeat" : "continue";
+    return { exercise, ...liftPosition(progress, choice) };
+  });
+  for (const session of protectedWork) {
+    for (const { exercise } of session.lifts ?? []) {
+      if (!state.accepted?.loading) continue;
+      const prior = positionFor(state.accepted.loading, exercise);
+      if (names.has(exercise)) {
+        const row = rows.find(r => r.exercise === exercise)!;
+        if (row.week !== prior.week || row.recovery !== prior.recovery)
+          throw new ProposalError("lift_selection", "Keep the approved wave position for a lift already performed this week.");
+        continue;
+      }
+      rows.push({ exercise, ...prior });
+      names.add(exercise);
+    }
+  }
+  const position = positions(rows);
   // Loads always come from the saved maxes, never from the reply or an imported file.
   const added = candidate.sessions.map(s => {
     if (!s.lifts) return s;
     if (s.sport !== "strength" && s.sport !== "hyrox") throw new ProposalError("lift_sport", "Only strength and HYROX workouts can include lifts.");
-    return { ...s, lifts: prescribeLifts(athlete.maxes, s.lifts.map(l => l.exercise), position) };
+    return { ...s, lifts: prescribeLifts(athlete.maxes, s.lifts.map(l => l.exercise), position!) };
   });
   const { loading: _, ...rest } = candidate;
   const sessions = [...protectedWork, ...added].sort(order);
-  const next: Plan = { ...rest, sessions, ...(sessions.some(s => s.lifts) && { loading: position }) };
+  const next: Plan = { ...rest, sessions, ...(position && { loading: position }) };
   const time = total(athlete, state, next);
   // Past work cannot be removed. Only a week containing nothing beyond that work can exceed the limit.
   if (time.aboveLimit && (added.length || time.minutes > time.logged))
@@ -604,7 +650,7 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 }
 
 export function reviewReady(state: Journal, athlete: Evidence) {
-  if (state.question || state.pending) return false;
+  if ((state.question && !state.question.performance) || state.pending) return false;
   if (state.reviewDue) return true;
   if (!state.accepted) return false;
   // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
@@ -620,6 +666,8 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (!state.question) throw Error("That question is no longer open.");
   if (state.question.action === "discuss") return "discuss";
   if (state.pending && state.question.week === state.draft?.week) return "adjust";
+  if (state.question.performance && (state.question.week !== state.week || !state.accepted ||
+    (athlete?.live && nextWeek(state) <= athlete.asOf))) return "discuss";
   if (state.question.week === nextWeek(state, athlete)) return "next";
   if (state.accepted) return "adjust";
   return state.question.action === "plan" ? "plan" : "discuss";
@@ -636,12 +684,13 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     next.draft = { week: target.week, available: target.available, reason: response.message };
   }
   if (mode === "answer" && state.question) {
-    const { text: prompt, week, action: asked } = state.question;
-    next.answers = [...state.answers, { text: prompt, week, action: asked, answer: text.parse(question) }];
+    const { text: prompt, week, action: asked, performance } = state.question;
+    next.answers = [...state.answers, { text: prompt, week, action: asked, ...(performance && { performance }), answer: text.parse(question) }];
     delete next.question;
   }
-  if (response.followUp && !next.question) {
-    next.question = { text: response.followUp, week: target.week, action };
+  // A new prerequisite takes precedence over an optional investigation.
+  if (response.followUp && (!next.question || (next.question.performance && action !== "discuss"))) {
+    next.question = { text: response.followUp, week: target.week, action, ...(response.performance && { performance: response.performance }) };
   }
   if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {
     const { available: _, ...prompt } = next.question;

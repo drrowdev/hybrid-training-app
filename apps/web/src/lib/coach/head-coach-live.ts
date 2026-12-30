@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
-import { consult, request } from "../../../../coach/src/head-coach";
-import type { Rejection } from "../../../../coach/src/proposal-repair";
-import { textModel } from "../../../../coach/src/responses";
+import { consult, request, type Model } from "../../../../coach/src/head-coach";
+import { parseModelText, type Rejection } from "../../../../coach/src/proposal-repair";
 import { evidence, type Evidence } from "../../../../coach/src/training";
 import { coachConfigForProposal } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
@@ -97,7 +96,7 @@ export async function liveConsult(deps: {
   const meter = comparison?.meter ?? (deps.trial ? trialMeter(config, deps.send) : undefined);
   const send = meter?.send ?? deps.send;
   let correcting = false;
-  const model = textModel(async (system, content) => {
+  const model: Model = async (system, content, headCoachSchema) => {
     if (correcting && deadline - Date.now() < MIN_SEASON_CORRECTION_MS)
       throw new CoachProviderError("timeout", "Too little time remains for a complete correction.");
     const prepared = briefing(athlete, identity, deps.intake, content);
@@ -105,18 +104,19 @@ export async function liveConsult(deps: {
     const ledger = storedLedger(deps.store, amount => { billed += amount; });
     try {
       const result = await askUntil(deadline)({ ...config, maxOutputTokens: 12000 }, {
+        headCoachSchema,
         system: comparison ? `${system}\n${comparison.clarification}` : system,
         task: "Use the Head Coach training brief for this decision.", prepared,
         day: athlete.asOf, stage: correcting ? "correction" : "programme",
       }, { ledger, ...(send && { send }) });
-      return result.text;
+      return parseModelText(result.text);
     } finally {
       if (billed > 0) {
         await deps.replies.keepCost(billed);
         ledger.persisted(billed);
       }
     }
-  });
+  };
   const reply = await consult({ ...data, athlete }, model, deps.trial ? "one-shot" : "interactive",
     name => scrubText(name, identity, EXPLANATION_CHARS), rejection => {
       correcting = true;

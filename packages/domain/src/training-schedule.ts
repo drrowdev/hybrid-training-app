@@ -1,3 +1,5 @@
+import { daysBetweenISO } from "./swimming";
+
 export interface TrainingCommitment {
   id: string;
   source: "primary" | "swim" | "session";
@@ -10,6 +12,26 @@ export interface TrainingCommitment {
 /** A stated weekly commitment covers work in that sport, not time in addition to the same work. */
 export function weeklySportMinutes(accounted: number, external?: number | null, fixed?: number) {
   return Math.max(accounted, external ?? 0, fixed ?? 0);
+}
+
+/** Remove each week in turn, without redistributing its training. A deliberate
+ * zero leaves a gap; an unknown session must not be bridged as if absent. */
+export function keySessionLosses<T extends { week: string; value: number | null }>(points: readonly T[]) {
+  const work = points.filter(point => point.value !== 0);
+  const known = work.every(point => point.value !== null);
+  let seen = 0;
+  return points.map(point => {
+    const previous = work[seen - 1];
+    if (point.value !== 0) seen++;
+    const next = work[seen];
+    return {
+      previous, next,
+      ...(known && { laterKeySessions: work.length - seen }),
+      ...(point.value && previous?.value && next?.value ? {
+        weeksApart: Math.round(daysBetweenISO(previous.week, next.week) / 7), rise: next.value - previous.value,
+      } : {}),
+    };
+  });
 }
 
 export function trainingWorkoutDates(scheduledDate: string, performedDate: string | null, completed: boolean) {

@@ -6,6 +6,12 @@ import { comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
 import { INVESTIGATE } from "./performance";
 import type { Send } from "./provider";
 
+const active = { paused: [], restReason: null };
+const explanation = { basedOn: [], why: "The last longer effort was demanding.", tradeoff: "Hold the duration steady rather than extending it." };
+const milestones = example.goals.flatMap(g => g.date ? [{
+  through: g.date, focus: g.title, rationale: "Event", outlook: { ...sampleOutlook, ...active, bridge: null },
+}] : []);
+
 function fixture() {
   const record = liveRecord(example, "synthetic");
   const env = { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "2",
@@ -26,6 +32,77 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it.each(["unsupported_parameter", "unsupported_value", "invalid_json_schema"])(
+    "never downgrades or resends Head Coach after %s", async code => {
+      const { deps, body, send, keepCost } = fixture();
+      send.mockResolvedValue({ status: 400, headers: {}, text: JSON.stringify({ error: { code, param: "text.format" } }) });
+      await expect(liveConsult(deps, body)).rejects.toMatchObject({ code: "http" });
+      expect(send).toHaveBeenCalledOnce();
+      expect(keepCost).not.toHaveBeenCalled();
+    });
+
+  it("uses a closed strict Responses format with shared definitions across modes, not a second schema in instructions", async () => {
+    const { deps, body, send } = fixture();
+    const state = { ...body.state, available: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] };
+    const initial = { ...state, accepted: null };
+    const loaded = liveRecord({ ...example, maxes: [{ exercise: "Épaulé", kg: 100, loadable: true }] }, "synthetic");
+    const review = { ...state, reviewDue: true };
+    const cases = [
+      { action: "discuss", state }, { action: "plan", state: initial }, { action: "adjust", state },
+      { action: "next", state }, { action: "adjust", state: review, mode: "automatic" },
+      { action: "plan", state: { ...initial, question: { text: "Access?", week: state.week, action: "plan" } }, mode: "answer" },
+      { action: "adjust", state: { ...state, approvedGoals: [] } },
+      { action: "plan", state: { ...initial, available: [] } },
+    ];
+    send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
+    for (const [i, test] of cases.entries()) {
+      const record = i % 2 ? loaded : deps.record;
+      await expect(liveConsult({ ...deps, record }, { ...body, revision: record.revision, ...test })).rejects.toMatchObject({ code: "http" });
+      const wire = JSON.parse(send.mock.calls[i]![0].body);
+      expect(wire.instructions).not.toMatch(/additionalProperties|\$defs|JSON schema|Épaulé/);
+      expect(wire.text.format).toMatchObject({ type: "json_schema", name: "head_coach", strict: true, schema: { type: "object" } });
+      const { schema } = wire.text.format;
+      expect(schema.anyOf).toBeUndefined();
+      const fields = schema.properties;
+      const question = fields.followUp.anyOf[0];
+      expect((question.$ref ? schema.$defs[question.$ref.split("/").at(-1)] : question).description).toContain("360 characters");
+      if (fields.seasonReview) {
+        for (const field of ["comparison", "path"]) expect(fields.seasonReview.properties[field].description).toContain("360 characters");
+      }
+      if (fields.proposal) {
+        const branch = fields.proposal.anyOf[0];
+        expect((branch.anyOf?.[0] ?? branch).properties.progression.description).toContain("320 characters");
+        for (const field of ["why", "tradeoff"]) expect(fields.message.anyOf[0].properties[field].description).toContain("320 characters");
+      }
+      type Node = { type?: string; properties?: Record<string, Node>; additionalProperties?: boolean; required?: string[];
+        anyOf?: Node[]; items?: Node; $ref?: string };
+      const seen = new Set<Node>();
+      let count = 0;
+      function visit(node: Node, depth: number) {
+        expect(Object.keys(node).filter(key => !["type", "enum", "description", "properties", "required",
+          "additionalProperties", "items", "anyOf", "$ref", "$defs"].includes(key))).toEqual([]);
+        if (node.$ref) return visit(schema.$defs[node.$ref.split("/").at(-1)!], depth);
+        if (node.type === "object") {
+          expect(depth).toBeLessThan(5);
+          expect(node.additionalProperties).toBe(false);
+          const keys = Object.keys(node.properties!);
+          expect(node.required).toEqual(keys);
+          if (!seen.has(node)) count += keys.length;
+          seen.add(node);
+          Object.values(node.properties!).forEach(child => visit(child, depth + 1));
+        }
+        if (node.items) visit(node.items, depth);
+        node.anyOf?.forEach(child => visit(child, depth));
+      }
+      visit(schema, 0);
+      expect(count).toBeLessThanOrEqual(100);
+      if (test.mode === "automatic") expect(JSON.stringify(schema.properties.decision.enum)).toContain("keep");
+      if (i === 1) expect(JSON.stringify(schema).match(/Épaulé/g)).toHaveLength(1);
+      if (i === 6) expect(schema.properties).not.toHaveProperty("seasonReview");
+    }
+    expect(send).toHaveBeenCalledTimes(cases.length);
+  });
+
   it("DC-K4: asks once before adjusting an approved week and uses the selected days for the draft after an answer", async () => {
     const { deps, body, send, keepCost } = fixture();
     const record = liveRecord({ ...example, asOf: "2027-02-10", history: [
@@ -37,14 +114,16 @@ describe("live Head Coach provider boundary", () => {
     const available = ["Thu" as const];
     const answer = "Both were meant to be easy.";
     const seasonReview = { decision: "uncertain", comparison: "High effort on both runs.", path: "Hold progression." };
-    const proposal = { progression: "Hold", reassess: "Compare effort", week: {
-      Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Conversational effort"] }],
+    const proposal = { ...active, changes: { refs: ["S3", "S4"], reason: "Use the remaining day." },
+      intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare effort", week: {
+      Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Conversational effort"], stepMinutes: null }],
     } };
     send.mockImplementation(async request => {
       const { input } = JSON.parse(request.body);
       const brief = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
       const output = brief.answerToOpenQuestion
-        ? { seasonReview, decision: "revise", message: "Shorten Thursday.", followUp: null, proposal }
+        ? { seasonReview, decision: "revise", message: { basedOn: [{ date: "2027-02-08", sport: "run" }],
+          why: "Easy work has felt harder than intended.", tradeoff: "Shorten the next effort instead of adding more time." }, followUp: null, proposal }
         : { seasonReview, message: "Check intent before changing Thursday.", followUp, proposal: null };
       return { status: 200, headers: {}, text: JSON.stringify({
         status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
@@ -95,27 +174,29 @@ describe("live Head Coach provider boundary", () => {
     })) }, "synthetic");
     const plan = { ...body, revision: record.revision, state: { ...body.state, accepted: null,
       available: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] }, action: "plan" };
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date,
-      { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : []));
-    const valid = { message: "Review", followUp: null, proposal: { milestones, progression: "Build", reassess: "Review",
-      recoveryWeek: false, week: Object.fromEntries(plan.state.available.map(day => [day, []])) } };
+    const valid = { message: explanation, followUp: null, proposal: { ...active, intent: ["bike"], milestones, progression: "Build", reassess: "Review",
+      week: Object.fromEntries(plan.state.available.map(day => [day, []])) } };
     const invalid = { ...valid, proposal: { ...valid.proposal, week: {
       ...valid.proposal.week, Tue: [{ sport: "bike", minutes: 30, purpose: "Endurance",
         steps: Array(13).fill("DO NOT ECHO".repeat(210)), stepMinutes: [50] }],
     } } };
-    for (const output of [invalid, valid]) send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+    const timing = [6, ...Array(12).fill(2)];
+    for (const output of [invalid, { stepMinutes: timing }]) send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
       model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 16109, output_tokens: 10172 },
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
     }) });
     const result = await liveConsult({ ...deps, env, trial: true, record }, plan);
-    expect(result.reply?.proposal?.sessions).toEqual([]);
+    expect(result.reply?.proposal?.sessions).toMatchObject([{ sport: "bike", stepMinutes: timing, steps: invalid.proposal.week.Tue[0]!.steps }]);
     expect(result.trial).toEqual({ attempts: 2, upperMicros: 340782 });
     expect(keepCost).toHaveBeenCalledTimes(2);
     const [first, second] = send.mock.calls.map(([r]) => r.body);
+    expect(JSON.parse(second!).text.format.schema.required).toEqual(["stepMinutes"]);
     const brief = (wire: string) => JSON.parse(JSON.parse(wire).input.split("Athlete context:\n")[1]).brief.garmin;
     expect(second).not.toMatch(/DO NOT ECHO|Synthetic Name|example@example\.com/);
-    const { problem, ...retained } = brief(second!);
+    const { problem, repairContext, ...retained } = brief(second!);
     expect(problem).toBeTruthy();
+    expect(repairContext).toMatchObject({ day: "Tue", sport: "bike", minutes: 30 });
+    expect(repairContext.steps).toHaveLength(13);
     expect(retained).toEqual(brief(first!));
     expect(retained.strengthChoices.continue).toHaveLength(maxes.length);
     expect(retained.last.at(-1).sets).toHaveLength(24);
@@ -139,7 +220,7 @@ describe("live Head Coach provider boundary", () => {
     expect(transport).toHaveBeenCalledTimes(3);
   });
 
-  it("fits the historical corrections at 120k per send but never exceeds $1.10 + $1.90 or the send counts", async () => {
+  it.each(["historical", "revision"] as const)("fits %s corrections at 120k per send but never exceeds $1.10 + $1.90 or the send counts", async mode => {
     const config = headCoachConfig(fixture().deps.env)!;
     const transport = vi.fn<Send>(async request => ({ status: 200, headers: {}, text: JSON.stringify({
       model: config.deployment, status: "completed",
@@ -150,20 +231,20 @@ describe("live Head Coach provider boundary", () => {
       return { url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
         body: body.replace('""', `"${" ".repeat(input - 1024 - Buffer.byteLength(body))}"`) };
     };
-    const { head, legacy } = comparisonMeters(config, [], transport, "historical");
+    const { head, legacy } = comparisonMeters(config, [], transport, mode);
     for (const max of [12000, 12000]) await head.send(packet(max));
     for (const max of [16000, 24000, 24000]) await legacy.send(packet(max));
     expect(head.summary()).toEqual({ attempts: 2, upperMicros: 1_008_000 });
     expect(legacy.summary()).toEqual({ attempts: 3, upperMicros: 1_848_000 });
     await expect(head.send(packet(12000))).rejects.toThrow(TrialLimit);
     await expect(legacy.send(packet(24000))).rejects.toThrow(TrialLimit);
-    const over = comparisonMeters(config, [], transport, "historical");
+    const over = comparisonMeters(config, [], transport, mode);
     await expect(over.head.send(packet(12000, 120_001))).rejects.toThrow(TrialLimit);
     expect(over.head.refusal()).toBe("input_limit");
     // With higher configured prices these packets land exactly on each arm's ceiling.
     const priced = { ...config, price: { ...config.price, inputPerMTok: 4, outputPerMTok: 16 } };
     for (const extra of [0, 1]) {
-      const pair = comparisonMeters(priced, [], transport, "historical");
+      const pair = comparisonMeters(priced, [], transport, mode);
       await pair.head.send(packet(12000, 89_500));
       await pair.legacy.send(packet(16000, 73_000));
       await pair.legacy.send(packet(24000, 73_000));
@@ -266,9 +347,9 @@ describe("live Head Coach provider boundary", () => {
     expect(await liveConsult({ ...deps, env }, plan)).toEqual({ disabled: true });
     expect(await liveConsult({ ...deps, env, trial: true }, body)).toEqual({ disabled: true });
     expect(send).not.toHaveBeenCalled();
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : []));
-    const proposal = { milestones, progression: "Steady", reassess: "Compare", week: { Mon: [], Tue: [], Thu: [], Sat: [] } };
-    for (const output of [{ message: "Check priorities", followUp: "Which event?", proposal: null }, { proposal, message: "Review", followUp: null }]) {
+    const proposal = { intent: [], paused: [], restReason: "Recover after travel.", milestones, progression: "Steady", reassess: "Compare",
+      week: { Mon: [], Tue: [], Thu: [], Sat: [] } };
+    for (const output of [{ message: "Check priorities", followUp: "Which event?", proposal: null }, { proposal, message: explanation, followUp: null }]) {
       send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
         model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
         output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
@@ -281,6 +362,7 @@ describe("live Head Coach provider boundary", () => {
     for (const [request] of send.mock.calls) {
       expect(request.body).not.toMatch(/Synthetic Name|example@example\.com|private-watch-ref/);
       expect(JSON.parse(request.body).instructions).not.toContain(INVESTIGATE);
+      expect(JSON.parse(request.body).text.format.schema.properties.proposal.type).toBe("object");
     }
   });
 
@@ -288,17 +370,18 @@ describe("live Head Coach provider boundary", () => {
     const { deps, body, send } = fixture();
     const exercise = "Synthetic Name front squat";
     const record = liveRecord({ ...example, maxes: [{ exercise, kg: 100, loadable: true }] }, "synthetic", true);
-    const workout = { sport: "strength", minutes: 40, purpose: "Lift" };
+    const workout = { sport: "strength", minutes: 40, purpose: "Lift", stepMinutes: null };
     send.mockImplementation(async request => {
       const { input } = JSON.parse(request.body);
       const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
       const label = data.strengthChoices.continue[0].exercise;
-      const step = { exercise: data.problem ? label : "Unavailable lift", cue: "Rest fully.", addSetIf: "depth stays consistent." };
-      const proposal = { progression: "Build", reassess: "Check the sets", recoveryWeek: false,
+      const step = { exercise: data.problem ? label : "Unavailable lift", cue: "consistent_range", restSeconds: 120, choice: "continue" };
+      const proposal = { ...active, changes: { refs: ["S1", "S2", "S3", "S4"], reason: "Replace the week." },
+        intent: ["strength"], revision: null, milestones: null, progression: "Build", reassess: "Check the sets",
         week: { Mon: [], Tue: [{ ...workout, steps: [step] }], Thu: [], Sat: [] } };
       return { status: 200, headers: {}, text: JSON.stringify({
         status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
-        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ proposal, message: "Review", followUp: null,
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(data.problem ? { step } : { proposal, message: explanation, followUp: null,
           seasonReview: { decision: "retain", comparison: "No new measurements.", path: "Review after the next lift." } }) }] }],
       }) };
     });
@@ -342,12 +425,12 @@ describe("live Head Coach provider boundary", () => {
     await expect(liveConsult({ ...deps, record }, plan)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     const proposal = {
-      milestones: Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Event", outlook: sampleOutlook, buildUp: [] }]] : [])),
+      milestones, intent: [], paused: [], restReason: "Recovery after the ride.",
       progression: "Hold", reassess: "Review effort", week: { Mon: [], Tue: [], Thu: [], Sat: [] },
     };
     send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
       status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Plan", followUp: null, proposal }) }] }],
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: explanation, followUp: null, proposal }) }] }],
     }) });
     await liveConsult({ ...deps, record }, { ...plan, state: { ...state, delegated: ["run"] } });
     expect(send).toHaveBeenCalledOnce();
