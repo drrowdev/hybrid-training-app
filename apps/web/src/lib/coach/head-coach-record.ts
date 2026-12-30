@@ -69,55 +69,87 @@ async function readSplits(own: SupabaseClient, userId: string) {
  * `intake` is the coach intake the caller read with the athlete's consent. `identity` holds their names, for scrubbing what leaves.
  */
 export async function readHeadCoachRecord(
-  own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date,
+  own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date, mode?: "historical",
 ) {
   const profile = await own.from("profiles").select("display_name, timezone, ai_notes, swim_profile").eq("id", userId).maybeSingle();
   if (profile.error || !profile.data) throw new EvidenceError("read_profiles");
   const { display_name: name, timezone, ai_notes, swim_profile } = profile.data as Row;
   const capturedAt = now.toISOString();
   const today = localDate(capturedAt, profileTimeZone({ profile: { timezone } }));
+  const historical = mode === "historical";
+  const created = historical ? ", created_at" : "";
+  const cutoff = now.getTime();
+  const known = (value: unknown, duration = 0) => {
+    if (typeof value !== "string") return false;
+    // Postgres can retain fractions of a millisecond that Date.parse truncates.
+    const end = Date.parse(value) + duration;
+    return end < cutoff || (end === cutoff && !/\.\d{3}\d*[1-9]/.test(value));
+  };
+  const existing = (rows: Row[]) => historical ? rows.filter(row => known(row.created_at)) : rows;
   const all = (table: string, columns: string, order: readonly string[]) => readAll(table, (from, to) => {
     let query = own.from(table).select(columns).eq("user_id", userId);
     for (const column of order) query = query.order(column, { ascending: true });
     return query.range(from, to);
   });
 
-  const [sessions, activities, maxes, limitations, events, plans, observations, splits] = await Promise.all([
-    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat")
+  const [allSessions, activities, allMaxes, allLimitations, events, allPlans, observations, splits] = await Promise.all([
+    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat" + created)
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
     all("garmin_activities", ["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
       ...WATCH_FIELDS.map(key => `${key}:summary->${key}`)].join(", "), ["started_at", "garmin_activity_id"]),
     all("training_maxes", "movement_id, one_rm_kg, source, updated_at", ["id"]),
-    all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at", ["id"]),
+    all("limitations", "region, severity, kind, affected_muscles, affected_movement_ids, allowed_movement_ids, affected_side, notes, resolved_at" + created, ["id"]),
     all("priority_events", ["name", "event_date", "modality", "priority", "completed",
       ...EVENT_TARGETS.map(key => `${key}:target_performance->${key}`),
-      ...EVENT_LIFTS.map(key => `${key}:target_performance->lifts->${key}`)].join(", "), ["id"]),
-    all("swim_plans", "id, status, started_on, ends_on", ["id"]),
+      ...EVENT_LIFTS.map(key => `${key}:target_performance->lifts->${key}`)].join(", ") + created, ["id"]),
+    all("swim_plans", "id, status, started_on, ends_on" + created, ["id"]),
     readAll("coach_memory", (from, to) => own.from("coach_memory").select("kind, topic, recorded_at, data")
       .eq("user_id", userId).eq("kind", "observation").in("topic", [EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC])
       .order("recorded_at").order("id").range(from, to)),
     readSplits(own, userId),
   ]);
 
+  const sessions = historical ? existing(allSessions).filter(row => known(row.performed_at) &&
+    (row.completed_at == null || known(row.completed_at))).map(row =>
+    row.deleted_at != null && !known(row.deleted_at) ? { ...row, deleted_at: null } : row) : allSessions;
+  const maxes = historical ? allMaxes.filter(row => known(row.updated_at)) : allMaxes;
+  const limitations = existing(allLimitations).map(row =>
+    historical && row.resolved_at != null && !known(row.resolved_at) ? { ...row, resolved_at: null } : row);
+  const plans = existing(allPlans);
   const done = sessions.filter((row) => row.deleted_at == null &&
     Date.parse(String(row.completed_at)) <= now.getTime() && Date.parse(String(row.performed_at)) <= now.getTime()).map((row) => String(row.id));
   const activePlans = plans.filter((plan) => plan.status === "active").map((plan) => String(plan.id));
-  const [sets, cardio, linked, swims] = await Promise.all([
+  const [allSets, allCardio, linked, swims] = await Promise.all([
     readFor("set_logs", done, (some, from, to) => own.from("set_logs")
-      .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, rpe, prescription_item_index, ${MOVEMENT}`)
+      .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, rpe, prescription_item_index, ${MOVEMENT}${created}`)
       .in("session_id", some).order("created_at").order("set_index").order("id").range(from, to)),
     readFor("cardio_logs", done, (some, from, to) => own.from("cardio_logs")
-      .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, strava_activity_id, external_source, ${MOVEMENT}`)
+      .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, strava_activity_id, external_source, ${MOVEMENT}${created}`)
       .in("session_id", some).order("created_at").order("id").range(from, to)),
     readFor("planned_sessions", done, (some, from, to) => own.from("planned_sessions")
-      .select("completed_session_id, prescription, skipped_at")
+      .select("completed_session_id, prescription, skipped_at" + created)
       .eq("user_id", userId).in("completed_session_id", some).order("id").range(from, to)),
     readFor("swim_workouts", activePlans, (some, from, to) => own.from("swim_workouts")
-      .select("id, plan_id, session_id, revision, status, scheduled_date, definition")
-      .eq("user_id", userId).in("plan_id", some).in("status", ["scheduled", "started"]).gte("scheduled_date", today)
+      .select("id, plan_id, session_id, revision, status, scheduled_date, definition" + created)
+      .eq("user_id", userId).in("plan_id", some).in("status", historical ? ["scheduled", "started", "completed"] : ["scheduled", "started"]).gte("scheduled_date", today)
       .order("scheduled_date").order("id").range(from, to)),
   ]);
 
+  const sets = existing(allSets);
+  const cardio = existing(allCardio);
+  // Only a real later session can explain why a previously booked swim is now completed.
+  const later = new Set(historical ? allSessions.filter(row => Number.isFinite(Date.parse(String(row.performed_at))) && !known(row.performed_at))
+    .map(row => row.id) : []);
+  const bookings = historical ? existing(swims).flatMap(row => {
+    if (!later.has(row.session_id)) return row.status === "completed" ? [] : [row];
+    if (!row.definition || typeof row.definition !== "object" || Array.isArray(row.definition))
+      throw new EvidenceError("read_swim_workouts");
+    const definition = { ...row.definition };
+    if ("resultHistory" in definition) delete definition.resultHistory;
+    return [{ ...row, definition, status: "scheduled", session_id: null }];
+  }) : swims;
+  const watch = historical ? activities.filter(row => Number(row.duration_s) > 0 &&
+    known(row.started_at, Number(row.duration_s) * 1000)) : activities;
   const movements = new Map<unknown, Row>();
   for (const row of [...sets, ...cardio]) {
     const movement = row.movement as Row | null | undefined;
@@ -140,23 +172,24 @@ export async function readHeadCoachRecord(
     sessions,
     set_logs: sets,
     cardio_logs: cardio,
-    planned_sessions: linked,
+    planned_sessions: existing(linked).map(row =>
+      historical && row.skipped_at != null && !known(row.skipped_at) ? { ...row, skipped_at: null } : row),
     training_maxes: maxes,
     limitations,
-    priority_events: events.map(row => ({
+    priority_events: existing(events).map(row => ({
       ...row, target_performance: {
         ...Object.fromEntries(EVENT_TARGETS.map(key => [key, row[key]])),
         lifts: Object.fromEntries(EVENT_LIFTS.map(key => [key, row[key]])),
       },
     })),
     swim_plans: plans,
-    swim_workouts: swims,
-    garmin_activities: activities.map(row => ({
+    swim_workouts: bookings,
+    garmin_activities: watch.map(row => ({
       garmin_activity_id: Number(row.garmin_activity_id), started_at: row.started_at, sport: row.sport,
       duration_s: row.duration_s, distance_m: row.distance_m,
       summary: { ...Object.fromEntries(WATCH_FIELDS.map(key => [key, row[key]])), laps: splits.get(String(row.garmin_activity_id)) },
     })),
-    coach_memory: observations,
+    coach_memory: historical ? observations.filter(row => known(row.recorded_at)) : observations,
   };
   const project = (input: Row) => projectEvidence(capturedAt, input, tables,
     key => createHash("sha256").update(`${userId}:${key}`).digest("hex"));

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
 import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
+import { historicalFingerprint } from "./comparison-inputs";
 import { liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
@@ -217,7 +218,7 @@ function database(rows: Record<string, Row[]>, failing?: string) {
     const [name, path] = column.trim().split(":");
     if (name === "movement") {
       const found = rows.movements!.find((movement) => movement.id === row.movement_id);
-      return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name } : null];
+      return [name, found ? { id: found.id, slug: found.slug, display_name: found.display_name, is_compound: found.is_compound } : null];
     }
     return [name, field(row, path ?? name!) ?? null];
   }));
@@ -288,6 +289,59 @@ describe("head coach live record", () => {
     } };
     return rows;
   }
+
+  it("DC-D5, DC-K4: reconstructs a held swim and only the work known at the cutoff on both inputs", async () => {
+    const rows = record();
+    const before = "2027-01-01T09:00:00Z";
+    const later = "2027-01-10T12:00:00.000001Z";
+    const swim = "2027-01-12T09:00:00Z";
+    for (const list of Object.values(rows)) for (const row of list) Object.assign(row, { created_at: before, updated_at: before });
+    const booking = rows.swim_workouts![0]!;
+    Object.assign(booking, { revision: 1, session_id: null });
+    rows.set_logs![1]!.reps = 4;
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 11, sport: "walking", started_at: "2027-01-10T11:30:00Z", duration_s: 1800 }));
+    const intake = rows.coach_state![0]!.intake as Row;
+    const replay = () => readHeadCoachRecord(database(rows).own, USER, intake, NOW, "historical");
+    const frozen = await replay();
+    const digest = historicalFingerprint(frozen.source, intake);
+
+    rows.sessions!.push(owned({ id: "later-swim", created_at: swim, performed_at: swim, completed_at: "2027-01-12T10:00:00Z" }),
+      owned({ id: "crossing", created_at: before, performed_at: "2027-01-10T11:50:00Z", completed_at: later }),
+      owned({ id: "backdated", created_at: later, performed_at: before, completed_at: before }));
+    Object.assign(booking, { status: "completed", session_id: "later-swim", revision: 3, updated_at: swim,
+      definition: { ...booking.definition as Row, resultHistory: [{ recordedAt: swim, result: { timeMs: 600_000 } }] } });
+    rows.swim_workouts!.push(...["done", null, "unknown"].map(session_id => ({ ...booking, session_id })));
+    rows.swim_plans!.push(owned({ id: "new", status: "active", created_at: later }));
+    rows.swim_workouts!.push({ ...booking, plan_id: "new" }, { ...booking, created_at: later });
+    rows.set_logs!.push({ ...rows.set_logs![0], created_at: later, reps: 99 });
+    rows.cardio_logs!.push({ session_id: "done", created_at: later, modality: "run", duration_sec: 300 });
+    rows.planned_sessions!.push(owned({ completed_session_id: "done", created_at: later }));
+    rows.garmin_activities![0]!.fetched_at = later;
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 12, sport: "cycling", started_at: "2027-01-10T11:30:00Z", duration_s: 1801 }));
+    rows.coach_memory!.push({ ...rows.coach_memory![0], recorded_at: later, data: { rpe: 10 } });
+    rows.training_maxes!.push(owned({ movement_id: "squat", one_rm_kg: 200, updated_at: later }));
+    rows.limitations![0]!.resolved_at = later;
+    rows.limitations!.push(owned({ created_at: later, region: "shoulder" }));
+    rows.priority_events!.push(owned({ created_at: later, name: "Later race" }));
+    const { source, athlete } = await replay();
+    expect(athlete).toEqual(frozen.athlete);
+    expect(athlete.bookings).toMatchObject([{ date: "2027-01-12", minutes: expect.any(Number) }]);
+    expect(athlete.history.at(-1)).toMatchObject({ date: "2027-01-10", sport: "walk", minutes: 30 });
+    expect(source.tables.swim_workouts).toMatchObject([{ status: "scheduled", session_id: null }]);
+    expect(source.tables).toEqual({ ...frozen.source.tables, swim_workouts: [{ ...frozen.source.tables.swim_workouts[0], revision: 3 }] });
+    expect(historicalFingerprint(source, intake)).toBe(digest);
+    source.tables.movements.reverse();
+    expect(historicalFingerprint(source, Object.fromEntries(Object.entries(intake).reverse()))).toBe(digest);
+    expect(historicalFingerprint(source, { ...intake, goals: {} })).not.toBe(digest);
+    source.tables.set_logs.reverse();
+    expect(historicalFingerprint(source, intake)).not.toBe(digest);
+    source.tables.set_logs.reverse();
+    source.tables.sessions[0]!.session_rpe = 8;
+    expect(historicalFingerprint(source, intake)).not.toBe(digest);
+    source.tables.sessions[0]!.session_rpe = 7;
+    source.tables.swim_workouts[0]!.definition = {};
+    expect(historicalFingerprint(source, intake)).not.toBe(digest);
+  });
 
   it("offers completed mixed station work for a HYROX match without counting a plain run or an unfinished circuit", async () => {
     const rows = record();

@@ -35,12 +35,18 @@ export function trialMeter(config: AzureConfig, transport: Send = nodeSend) {
   return boundedMeter(config, transport, 500_000, 2);
 }
 
+export const historicalProtocol = {
+  version: "historical/v1", headMicros: 1_100_000, legacyMicros: 1_900_000,
+} as const;
+
 /** Independent reservations can run concurrently. A failed send stops further sends on either arm. */
-export function comparisonMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend) {
+export function comparisonMeters(config: AzureConfig, identity: readonly string[], transport: Send = nodeSend,
+  mode?: "historical") {
   const pair = { stopped: false, identity };
+  const historical = mode === "historical";
   return {
-    head: boundedMeter(config, transport, 500_000, 2, pair),
-    legacy: boundedMeter(config, transport, 1_000_000, 3, pair),
+    head: boundedMeter(config, transport, historical ? historicalProtocol.headMicros : 500_000, 2, pair),
+    legacy: boundedMeter(config, transport, historical ? historicalProtocol.legacyMicros : 1_000_000, 3, pair),
   };
 }
 

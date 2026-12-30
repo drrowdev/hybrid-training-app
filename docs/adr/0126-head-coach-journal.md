@@ -169,6 +169,46 @@ further sends; an already in-flight request can finish. HTTP 200 reports
 Keep the full reservation on uncertainty. The two-week limit is enforced
 by the operator's two reservations and exact one-use selectors.
 
+## One historical comparison instead of the second prospective week
+
+The owner replaced the remaining prospective comparison with one replay.
+Reserve **$3 for this replay only**, including corrections: $1.10 for
+Head Coach (two sends) and $1.90 for S×C (three sends). Keep the EU Sol
+target, identity checks, 120,000 input bound per send, monthly ledger,
+deadline and stop on uncertain usage. The ordinary trial and prospective
+limits do not change. This is not authorization for another future run.
+
+Use `GET /api/head-coach?comparison=historical&cutoff=YYYY-MM-DDTHH:mm:ss.sssZ`
+with literal colons and no other parameters. The instant must precede
+the request in the same UTC billing month. Its local day and today's must
+also fall in that month, and its next Monday must start the week now
+underway. Check the real journal against today's record first, including
+the superseded trial's date, DC-D5 and DC-K4. Start afresh at the cutoff
+with regular availability and delegation, not the trial's conversations,
+decisions or advice. Recheck constraints there.
+
+Both arms use one historical projection. Exclude later sessions, logs,
+observations and max updates. Use watch start plus duration, not the
+refresh timestamp. A booking on an existing active plan linked to a
+session performed later is scheduled again without that link or result.
+Omit other completed bookings. An edited record is not a version history.
+
+GET adds `cutoff` and `fingerprint` to the comparison metadata. Before
+binding, independently run `readHeadCoachRecord` on the private frozen
+tables with the original intake, `new Date(cutoff)` and `"historical"`.
+Compare `historicalFingerprint(source, intake)` with GET. It covers the
+instant, original intake and narrow tables, including exercise order,
+profile, limitations and issued bookings, not swim revision counters.
+**Do not bind on missing evidence or any mismatch.** This check is the
+operator's; never upload the export or substitute current facts.
+
+The separate selector binds that fingerprint, cutoff, protocol and caps,
+live owner scope, revision, journal version and planning inputs. Recheck
+`bound` and POST `{}` once to the identical URL, same origin and JSON
+only. POST repeats both reads before the same atomic version claim. Only
+that version and normal cost accounting can change. Remove the binding
+after the attempt, including on failure or timeout.
+
 ## Correcting a rejected proposal
 
 As in S×C's weekly layout, regenerate from the original evidence and
