@@ -105,6 +105,7 @@ export function context(athlete: Evidence, state: Journal, question = "", choice
       return actual ? [{ prescription: s, actual, feedback: workoutLink(state, s)?.feedback }] : [];
     }),
     openQuestion: state.question,
+    regularDays: state.regularDays ?? state.available,
     availableDays: state.available.filter(day => !pastDay(athlete, state.week, day)),
   };
 }

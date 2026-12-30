@@ -340,6 +340,8 @@ export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], 
   return logged.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
 }
 
+type Opening = { week: string; maxMinutes: number | null };
+
 // Analysis window only: never shorten the athlete's season or allocate training outside it.
 const analysisWeeks = 104;
 export function openings(athlete: Evidence, state: Journal) {
@@ -358,7 +360,7 @@ export function openings(athlete: Evidence, state: Journal) {
   };
   return (sport: Session["sport"], from: string, through: string) => {
     if (daysBetweenISO(state.week, through) >= 7 * analysisWeeks || external.some(e => e.sport === sport)) return null;
-    const weeks: string[] = [];
+    const weeks: Opening[] = [];
     const first = from > state.week ? from : state.week;
     const monday = weekOf(first);
     const span = daysBetweenISO(monday, through);
@@ -366,11 +368,14 @@ export function openings(athlete: Evidence, state: Journal) {
       const week = addDaysISO(monday, offset);
       if (events.has(week)) continue;
       const available = week === state.week ? state.available : state.regularDays ?? state.available;
-      const open = available.some(day => {
+      let longest = 0;
+      for (const day of available) {
         const date = sessionDate(week, day);
-        return date >= first && date <= through && choicesFor(week, day).has(sport);
-      });
-      if (open) weeks.push(week);
+        if (date < first || date > through || !choicesFor(week, day).has(sport)) continue;
+        longest = Math.max(longest, Math.floor(sessionLimitOn(athlete.limits, sport, day, date) ?? Infinity));
+        if (longest === Infinity) break;
+      }
+      if (longest > 0) weeks.push({ week, maxMinutes: longest === Infinity ? null : longest });
     }
     return weeks;
   };
@@ -378,7 +383,7 @@ export function openings(athlete: Evidence, state: Journal) {
 
 /** A booking may cover the outing. It isn't an extra free day or a completed step. */
 export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<typeof approvedBridge>,
-  from: number, to: number, through: string, weeks: string[]) {
+  from: number, to: number, through: string, weeks: Opening[]) {
   const start = addDaysISO(weekOf(terms.after), 7);
   const elapsed = Math.max(0, Math.floor(daysBetweenISO(start, week) / 7));
   const held = new Map<string, { date: string; minutes: number | null }[]>();
@@ -389,11 +394,25 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
     bookings.push({ date, minutes });
     held.set(monday, bookings);
   }
-  for (const open of weeks) held.delete(open);
+  // A booking can cover a longer outing than the free days in the same week,
+  // but cannot turn it into two progression weeks.
+  const margin = progressionMargin(terms, from, to, weeks.map(w => w.maxMinutes), elapsed);
+  for (const open of weeks) if (open.maxMinutes === null) held.delete(open.week);
   for (const g of athlete.goals) if (g.date && !g.targetOnly) held.delete(weekOf(g.date));
+  if (!held.size) return { ...margin, bookedWeeksToCheck: undefined, includingBookings: undefined };
   const bookedWeeksToCheck = [...held].sort(([a], [b]) => a.localeCompare(b)).map(([week, bookings]) => ({ week, bookings }));
-  return { ...progressionMargin(terms, from, to, weeks.length, elapsed),
-    ...(bookedWeeksToCheck.length && { bookedWeeksToCheck }) };
+  const possible = new Map(weeks.map(w => [w.week, w.maxMinutes]));
+  for (const [monday, bookings] of held) {
+    // A booked duration is an estimate. Only the athlete's limit constrains this upper bound.
+    let best = possible.get(monday) ?? 0;
+    for (const { date } of bookings) {
+      const day = days[(weekdayOfISO(date) + 6) % 7]!;
+      best = Math.max(best, Math.floor(sessionLimitOn(athlete.limits, terms.sport, day, date) ?? Infinity));
+    }
+    if (best > 0) possible.set(monday, best === Infinity ? null : best);
+  }
+  const caps = [...possible].sort(([a], [b]) => a.localeCompare(b)).map(([, cap]) => cap);
+  return { ...margin, bookedWeeksToCheck, includingBookings: progressionMargin(terms, from, to, caps, elapsed) };
 }
 
 /** Reserve same-sport observations without claiming they completed the prescription. */
@@ -496,7 +515,8 @@ function progressionConflict(athlete: Evidence, state: Journal, phases: Plan["ph
     const weeks = open(terms.sport, addDaysISO(weekOf(terms.after), 7), phase.through);
     if (!row || !weeks) continue;
     const margin = approvedMargin(athlete, state.week, terms, terms.fromMinutes, row.longestMinutes, phase.through, weeks);
-    if (margin.spareWeeks + (margin.bookedWeeksToCheck?.length ?? 0) < 0)
+    const best = margin.includingBookings ?? margin;
+    if (best.spareWeeks < 0 || best.limitedToMinutes !== undefined)
       return `${labels[terms.sport]}: the planned progression no longer fits the weeks left through ${phase.through}.`;
   }
   return null;

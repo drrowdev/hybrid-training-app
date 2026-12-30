@@ -804,12 +804,27 @@ outing. The app supplies those last two fields. Older journals need no
 conversion: never reconstruct terms from prose. Recalculate the margin
 from the current calendar at review time, not from a saved week count.
 
-Offer a review if a future progression no longer fits even allowing for
-same-sport bookings. In a week without a free opening, show the coach
-the booking dates and minutes (null if unknown), without identifiers.
-Several bookings in one week are at most one possible opportunity, not
-completed work. A different sport cannot cover the step. Keep approved
-work until the athlete accepts a replacement (DC-K4).
+Give the coach both the regular training days and the days still
+available this week, starting with the first request. A temporary
+change must not become the schedule for later weeks.
+
+Counting weeks alone can miss a limit that rules out early increases.
+For an explicit bridge, take the most generous session limit across
+eligible days of each week, in order. An uncapped day leaves the step
+unconstrained by time. From the previous estimate, allow at most one
+step per week up to that limit, retaining the previous high through
+shorter weeks. Check the easier-week count separately. This upper
+bound can disprove a proposed progression, not establish readiness.
+
+Check new proposals against free days. Offer a review if an approved
+future progression no longer fits even allowing for same-sport
+bookings. Where free days are capped or absent, show the coach the
+booking dates and estimated minutes (null if unknown), without
+identifiers. A booking may allow a longer outing under the athlete's
+limit on that date. Its estimate is not a cap. Free days and bookings
+together allow at most one step per week. A booking is neither free
+time nor completed work. Keep approved work until the athlete accepts
+a replacement (DC-K4).
 
 Once the phase starts, compare with the longest timed outing in the
 last recorded week, if known. This is a hypothetical restart, not a

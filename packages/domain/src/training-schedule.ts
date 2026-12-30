@@ -30,12 +30,18 @@ export function sessionLimitOn(limits: readonly SessionLimit[], sport: string, d
 /** Only the coach's stated steps, not a rate limit. After the start this is
  * optimistic: at most one easier week could have elapsed per calendar week. */
 export function progressionMargin(terms: { maxStepMinutes: number; easierWeeks: number },
-  from: number, to: number, weeks: number, elapsed = 0) {
+  from: number, to: number, caps: readonly (number | null)[], elapsed = 0) {
+  const weeks = caps.length;
   const { maxStepMinutes, easierWeeks } = terms;
   const increases = Math.ceil(Math.max(0, to - from) / maxStepMinutes);
   const stillNeeded = Math.max(0, easierWeeks - elapsed);
   const spareWeeks = weeks - increases - stillNeeded;
+  // An easier week can hold a previous high, not erase it. Take the most
+  // generous step every week to disprove only impossible time commitments.
+  let ceiling = from;
+  for (const cap of caps) ceiling = Math.max(ceiling, Math.min(ceiling + maxStepMinutes, cap ?? Infinity));
   return { maxStepMinutes, increases, easierWeeks, spareWeeks,
+    ...(spareWeeks >= 0 && ceiling < to && { limitedToMinutes: ceiling }),
     ...(elapsed > 0 && { elapsed, minimumEasierWeeksLeft: stillNeeded }),
     ...(weeks > 0 && { spareIfOneLost: spareWeeks - 1 }) };
 }
