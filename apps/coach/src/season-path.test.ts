@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example } from "./sample";
 import { seasonBrief } from "./season-path";
-import { seasonConflict, start, type Evidence, type Journal } from "./training";
+import { decide, journal, planningState, respond, reviewReady, seasonConflict, start, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, goals: [{ sport: "bike", date: "2027-03-14", title: "Road race" }] };
 const state = start(athlete);
@@ -110,6 +110,77 @@ it("DC-K4: reconcile the coach's own impossible progression in the affected outl
   expect(result.proposal?.sessions[0]?.minutes).toBe(85);
   await expect(consult(input, async (_, raw) => JSON.parse(raw).problem ?
     { outlook: { ...build.outlook, bridge } } : draft)).rejects.toMatchObject({ code: "season_review" });
+
+  const accepted = decide(respond(athlete, state, input.question, result, "plan"), true, athlete);
+  const approved = journal.parse(JSON.parse(JSON.stringify(accepted)));
+  expect(approved.accepted?.phases[1]?.outlook?.bridge).toEqual({ ...bridge, after: before.through, fromMinutes: 155 });
+  const original = structuredClone(approved);
+  const away = { from: "2027-02-22", until: "2027-02-28" };
+  const changed = { ...athlete, live: true as const, absences: [away] };
+  expect(reviewReady(approved, changed)).toBe(true);
+  expect(reviewReady(approved, { ...changed, absences: [{ ...away, modality: "run" }] })).toBe(false);
+  expect(reviewReady(approved, { ...changed, absences: [{ ...away, until: "2027-02-27" }] })).toBe(false);
+  const returning = { ...approved, week: "2027-02-01" };
+  expect(reviewReady(returning, { ...changed, asOf: "2027-02-10" })).toBe(true);
+  expect(reviewReady(returning, { ...changed, asOf: "2027-02-15" })).toBe(false);
+  const offered = await consult({ athlete: changed, state: approved, action: "adjust", mode: "automatic", question: "Review" },
+    async (_, raw, schema) => {
+      const brief = JSON.parse(raw);
+      expect(brief.preparation.paths.find((item: { through: string }) => item.through === build.through))
+        .toMatchObject({ openWeeks: 2, approvedSteps: { increases: 2, easierWeeks: 1, spareWeeks: -1 } });
+      expect(schema).toMatchObject({ properties: { decision: { enum: ["ask", "revise"] } } });
+      return { decision: "revise", message: draft.message, followUp: null,
+        proposal: { ...draft.proposal, intent: [], changes: { refs: [], reason: "Protect the easier week." },
+          week: Object.fromEntries(Object.keys(draft.proposal.week).map(day => [day, []])),
+          milestones: [before, { ...build, outlook: { ...phase(build.through, 170).outlook, bridge } }, phase("2027-03-14", 40)] } };
+    });
+  const revision = respond(changed, approved, "Review", offered, "adjust", undefined, "automatic");
+  expect(revision.accepted).toEqual(original.accepted);
+  expect(revision.pending?.sessions).toEqual(approved.accepted?.sessions);
+  expect(revision.pending?.phases[1]?.outlook?.sports[0]?.longestMinutes).toBe(170);
+  expect(decide(revision, false, changed).accepted).toEqual(original.accepted);
+  expect(decide(revision, true, changed).accepted).toEqual(revision.pending);
+  expect(approved).toEqual(original);
+});
+
+it("DC-K4: a booked week may cover one step, not two, and shares only dates and durations for judgment", () => {
+  const before = phase("2027-02-14", 155);
+  const build = phase("2027-03-07", 185);
+  const bridge = { sport: "bike" as const, maxStepMinutes: 15, easierWeeks: 1, after: before.through, fromMinutes: 155 };
+  const phases = [before, build, phase("2027-03-14", 40)].map(({ outlook: { sports, checkpoint }, ...p }) =>
+    ({ ...p, outlook: { sports, checkpoint, ...(p.through === build.through && { bridge }) } }));
+  const weekends: Journal = { ...state, regularDays: ["Sat"], accepted: { sessions: [], phases, block: "Build", reassess: "Check effort" } };
+  const held = { date: "2027-02-27", sport: "bike", title: "Group ride", minutes: 170, id: "00000000-0000-4000-8000-000000000001" };
+  const booked = { ...athlete, live: true as const, allowsDoubles: false, bookings: [held] };
+  expect(reviewReady(weekends, booked)).toBe(false);
+  expect(reviewReady(weekends, { ...booked, bookings: [{ ...held, sport: "swim" }] })).toBe(true);
+  const multiple = { ...booked, bookings: [held, { ...held, date: "2027-02-28", minutes: null }] };
+  const path = seasonBrief(multiple, weekends, phases).paths.find(p => p.through === build.through);
+  expect(path).toMatchObject({ openWeeks: 2, approvedSteps: { increases: 2, spareWeeks: -1 } });
+  expect(path?.approvedSteps?.bookedWeeksToCheck).toEqual([{ week: "2027-02-22", bookings: [
+    { date: held.date, minutes: 170 }, { date: "2027-02-28", minutes: null },
+  ] }]);
+  expect(reviewReady(weekends, { ...multiple, absences: [{ from: "2027-03-01", until: "2027-03-07" }] })).toBe(true);
+});
+
+it("DC-K4 held out: don't treat an earlier estimated swim or a missed week as measured progress", () => {
+  const swimmer: Evidence = { ...example, live: true, asOf: "2027-02-21", goals: [],
+    history: [{ date: "2027-02-10", sport: "swim", minutes: 40 }, { date: "2027-02-17", sport: "swim", minutes: 32, metres: 1200 }] };
+  const first = { ...start(swimmer), week: "2027-02-15" };
+  const through = "2027-03-14";
+  const entry = { through, focus: "Swim", rationale: "Steady", outlook: {
+    checkpoint: "Compare effort", sports: [{ sport: "swim" as const, sessions: 1, minutes: 50, longestMinutes: 50, intensity: "Easy" }],
+    bridge: { sport: "swim" as const, maxStepMinutes: 5, easierWeeks: 1, after: "2027-02-07", fromMinutes: 30 } } };
+  const active = { ...first, accepted: { sessions: [], phases: [entry], block: "Endurance", reassess: "Review" } };
+  const next = planningState(active, "next", undefined, swimmer);
+  const path = seasonBrief(swimmer, next, [entry]).paths[0];
+  expect(path).toMatchObject({ openWeeks: 3, from: { value: 32 }, toMinutes: 50,
+    approvedSteps: { increases: 4, maxStepMinutes: 5, easierWeeks: 1, elapsed: 2, minimumEasierWeeksLeft: 0, spareWeeks: -1 } });
+  expect(seasonConflict(swimmer, next, [entry])).toBeNull();
+  expect(seasonBrief({ ...swimmer, history: [] }, next, [entry]).paths).toEqual([]);
+  const { bridge: _, ...old } = entry.outlook;
+  const legacy = journal.parse({ ...active, accepted: { ...active.accepted, phases: [{ ...entry, outlook: old }] } });
+  expect(seasonBrief(swimmer, next, legacy.accepted!.phases).paths[0]).not.toHaveProperty("approvedSteps");
 });
 
 it("DC-K4 held out: one triathlon deadline, independent leg availability, distances and recorded efforts", () => {
