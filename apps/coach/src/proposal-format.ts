@@ -6,7 +6,7 @@ import { renderObservation, type Figures } from "./proposal-evidence";
 import type { editScope } from "./proposal-edit";
 import { goalSports, trainingHistory } from "./recall";
 import { bridge, checkBridge } from "./season-path";
-import { liftDecision, liftTime } from "./lift-decision";
+import { liftDecisions, liftTime } from "./lift-decision";
 import { liftChoice, positions, prescribeLifts, type Lift, type LiftChoice } from "./strength";
 import { booked, checkOutlook, committedTime, days, labels, liftPosition, liftProgress, observations, optionsForDay, outlook,
   outlookTime, outside, plan, recordedSet, relevantGoals, session, sports, timingsFit, type Evidence, type Journal, type Plan } from "./training";
@@ -195,7 +195,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       throw new ProposalError("season_review", "Only a season revision replaces the remaining milestones.");
     const choices = new Map<string, LiftChoice>();
     const notes: string[] = [];
-    const decisions = new Map<string, string>();
+    const decisions = liftDecisions();
     const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ stepMinutes, ...s }, i) => {
       const path = ["proposal", "week", day, i];
       const selected = s.steps.flatMap(item => typeof item === "string" ? [] : [exercises.get(item.exercise)!]);
@@ -216,14 +216,14 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         }
         const exercise = exercises.get(item.exercise)!;
         const progress = liftProgress(athlete, state, exercise);
-        if (item.choice === "repeat" && !progress.previous)
+        if (item.choice === "repeat" && !progress.previousStep)
           throw new ProposalError("lift_selection", "Repeat only a lift with a previous prescription.", [...path, "steps", j]);
         if (choices.has(exercise) && choices.get(exercise) !== item.choice)
           throw new ProposalError("lift_selection", "Choose the same wave step for every exposure to this lift.", [...path, "steps", j]);
         choices.set(exercise, item.choice);
         const lift = prescribeLifts(athlete.maxes, [exercise], liftPosition(progress, item.choice))[0]!;
         prescribed.push(lift);
-        decisions.set(exercise, `${exercise}: ${liftDecision(lift, progress, item.choice)}`);
+        decisions.add(lift, progress, item.choice);
         const { setsMin, setsMax } = lift;
         const time = liftTime(lift, item.restSeconds);
         rest += time.rest;
@@ -277,7 +277,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       checkNarrative(changes.reason, scope, final.sessions, ["proposal", "changes", "reason"]);
     }
     checkNarrative(value.progression, weekSports, final.sessions, ["proposal", "progression"]);
-    return { proposal: final, kept: edit?.kept ?? [], weekSports, details: [...edit?.details ?? [], ...decisions.values(), ...notes] };
+    return { proposal: final, kept: edit?.kept ?? [], weekSports, details: [...edit?.details ?? [], ...decisions.lines(), ...notes] };
   }
   function repairStep(value: unknown) {
     if (!lifts.length) return text;
@@ -288,7 +288,24 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     if (label) return step.extend({ exercise: z.enum([label]) });
     return step;
   }
+  // Project only validated coordinates and choices, never draft prose or
+  // unshared lift labels. Retained sessions already have refs in editable.
+  function lockedWork(raw: unknown) {
+    const value = format.safeParse(raw).data;
+    if (!value) return;
+    if ("moves" in value) return { moves: value.moves.slice(0, 28).map(({ ref, day }) => {
+      const source = edits!.editable.find(s => s.ref === ref)!;
+      return { ref, from: source.day, day, sport: source.sport, minutes: source.minutes };
+    }) };
+    const changed = edits?.changes.safeParse(value.changes).data;
+    const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ sport, minutes, steps }) => ({
+      day, sport, minutes, lifts: steps.flatMap(item => typeof item === "string" ? [] :
+        [{ continueIndex: lifts.indexOf(item.exercise), choice: item.choice }]).slice(0, 4),
+    })));
+    return { sessions: sessions.slice(0, 28), replaced: changed?.refs.slice(0, 28) };
+  }
   return { format, build, components: {
+    lockedWork,
     step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text, explanation, sport, mentionedSports,
     progression: fields.progression, committed,
   } };

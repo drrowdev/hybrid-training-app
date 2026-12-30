@@ -107,6 +107,7 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
   explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
   progression: z.ZodType; followUp: z.ZodType; committed: string[];
+  lockedWork: (raw: unknown) => Record<string, unknown> | undefined;
   seasonReview: z.ZodObject<{ comparison: z.ZodString; path: z.ZodString; decision: z.ZodEnum }>;
 }) {
   const paths = error instanceof z.ZodError ? error.issues.map(issue => issue.path)
@@ -152,7 +153,9 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
       paused: paused && [...new Set(paused.map(row => row.sport))], committed: components.committed };
     if (path[0] === "proposal")
       return replace(2, "progression", components.progression, "Replace only the block progression.");
-    return replace(1, "message", components.explanation, "Explain the proposed work only. Do not repeat its schedule.");
+    Object.assign(context, components.lockedWork(draft.proposal));
+    return replace(1, "message", components.explanation,
+      "Explain only the locked work. continueIndex is zero-based in strengthChoices.continue. Keep all choices and moves. Do not repeat the schedule.");
   }
   if (path[0] !== "proposal") return;
   const [, section, index, item, part, position] = path;

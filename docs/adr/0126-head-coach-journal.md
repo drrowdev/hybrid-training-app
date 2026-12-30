@@ -237,7 +237,9 @@ just the lift step, step times, purpose, example week or phase in a closed
 object. A known lift selection stays fixed. Only the application chooses
 where that correction goes. In `repairContext` include checked calendar
 bounds, sport codes, time constraints and the affected step order, not
-draft prose. Check single whole-minute cues against their time slots.
+draft prose. Message-only corrections also receive the locked minutes
+and lift choices by index into `strengthChoices.continue`, or the source
+and destination of each move. Check single whole-minute cues against their time slots.
 Multiple component times are hints, not the elapsed time of a repeat.
 Recheck the reconstructed answer in full before preview. Request a
 complete replacement only for unreadable or
@@ -364,7 +366,15 @@ as context without offering either as a load choice.
 
 Use the same comparison as S×C for a particular movement and rep count:
 give the latest measured load, and compare it with an earlier date at
-the same set RPE only when both ratings exist. Keep the detailed sets
+the same set RPE only when both ratings exist. `previousStep` is the
+prior wave position; `previous` is only a comparable observation. A
+new step can reduce the weight. `lastExposure` retains the actual work
+even when its reps differ from the next working prescription. Compare
+its final set only with the same reps and set effort. Count consecutive
+lighter prescriptions per lift, not elapsed weeks or inferred completions.
+When continuing lighter work, ask for an observable condition for
+resuming versus holding in `reassess`, not a mandatory progression date.
+Keep the detailed sets
 and workout effort separately. The record lacks the full export's set
 roles and load frames, so do not manufacture a maximum or a trend from
 them. Render the selected action, its basis and the rounded dose from

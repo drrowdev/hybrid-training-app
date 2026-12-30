@@ -9,12 +9,25 @@ export function strengthChoices(athlete: Evidence, state: Journal, names: string
     const progress = liftProgress(athlete, state, exercise);
     const dose = (choice: LiftChoice) => prescribeLifts(athlete.maxes, [exercise], liftPosition(progress, choice))[0]!;
     const next = dose("continue");
-    const comparable = history.flatMap(row => row.sets?.flatMap(set =>
-      set.exercise === exercise && set.kg !== undefined && set.reps === next.repsMin
-        ? [{ date: row.date, kg: set.kg, reps: set.reps, rpe: set.rpe }] : []) ?? []);
+    const exposures = history.flatMap(({ date, effort, sets }) => {
+      const actual = sets?.filter(set => set.exercise === exercise);
+      return actual?.length ? [{ date, workoutEffort: effort, sets: actual }] : [];
+    });
+    const recorded = exposures.flatMap(row => row.sets.flatMap(set => set.kg !== undefined && set.reps !== undefined
+      ? [{ date: row.date, kg: set.kg, reps: set.reps, rpe: set.rpe }] : []));
+    const matching = (reps: number) => recorded.filter(row => row.reps === reps);
+    const last = exposures.at(-1);
+    const lastSet = last?.sets.at(-1);
+    const lastExposure = last && {
+      date: last.date, workoutEffort: last.workoutEffort,
+      sets: last.sets.map(({ kg, reps, rpe }) => ({ kg, reps, rpe })),
+      ...(lastSet?.reps !== undefined && lastSet.kg !== undefined && {
+        comparison: compareSetLoads(matching(lastSet.reps)),
+      }),
+    };
     return {
-      next, lighter: dose("lighter"), repeat: progress.previous && dose("repeat"),
-      comparison: { exercise, ...progress, ...compareSetLoads(comparable, next.kg) },
+      next, lighter: dose("lighter"), repeat: progress.previousStep && dose("repeat"),
+      comparison: { exercise, ...progress, lastExposure, ...compareSetLoads(matching(next.repsMin), next.kg) },
     };
   });
   return { continue: rows.map(row => row.next), lighter: rows.map(row => row.lighter),
@@ -22,14 +35,21 @@ export function strengthChoices(athlete: Evidence, state: Journal, names: string
     estimatedSecondsPerSet: ESTIMATED_SET_SECONDS };
 }
 
-export function liftDecision(lift: Lift, progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
-  const reason = choice === "lighter" ? "Use lighter work and save the next step"
-    : choice === "repeat" && progress.basis === "completed" ? "Repeat the completed step"
-    : progress.basis === "completed" ? "Advance after completing the prescribed work"
-    : progress.basis === "not_confirmed" ? "Repeat because completion was not confirmed"
-    : progress.basis === "lighter" ? "Resume after lighter work"
-    : progress.basis === "approved" ? "Use this week’s working step" : "Start with submaximal work";
-  return `${reason}: ${lift.kg} kg (${lift.percent}% of your saved ${lift.maxKg} kg max, rounded).`;
+export function liftDecisions() {
+  const groups = new Map<string, Map<string, string>>();
+  function add(lift: Lift, progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
+    const lighter = progress.consecutiveLighter + (progress.basis === "approved" && progress.recovery ? 0 : 1);
+    const reason = choice === "lighter" ? (lighter > 1 ? `Lighter work (${lighter} consecutive prescriptions)` : "Lighter work")
+      : choice === "repeat" && progress.basis === "completed" ? "Repeat the completed step"
+      : progress.basis === "completed" ? `Wave step ${progress.week} after completing the prescribed work`
+      : progress.basis === "not_confirmed" ? "Repeat because completion was not confirmed"
+      : progress.basis === "lighter" ? "Resume after lighter work"
+      : progress.basis === "approved" ? "Use this week’s working step" : "Start with submaximal work";
+    const group = groups.get(reason) ?? new Map<string, string>();
+    group.set(lift.exercise, `${lift.exercise}: ${lift.kg} kg (${lift.percent}% of your saved ${lift.maxKg} kg max, rounded)`);
+    groups.set(reason, group);
+  }
+  return { add, lines: () => [...groups].map(([reason, lifts]) => `${reason} — ${[...lifts.values()].join("; ")}.`) };
 }
 
 /** Rest between required sets is clock time. Work duration and optional

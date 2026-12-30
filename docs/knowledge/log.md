@@ -8281,3 +8281,10 @@ verified figures explain decisions without a citation list. Share
 key-session loss comparisons with S×C and check explicit phase arithmetic
 against available weeks. Synthetic checks cover mixed lifts, travel,
 approval before an answer, targeted edits and multi-sport deadlines.
+
+## [2026-12-30] fix | Compare lighter work at the reps actually recorded
+
+ADR 0126, DC-K4. Separate the prior wave step from earlier comparable
+sets. Keep the last exposure and consecutive lighter prescriptions
+visible even when the working dose uses different reps. Message-only
+corrections receive the locked workout times and choices or moves.

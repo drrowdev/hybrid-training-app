@@ -428,31 +428,45 @@ export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["
  * sets across sessions or count a watch duplicate as a second exposure. */
 export function liftProgress(athlete: Evidence, state: Journal, exercise: string) {
   const includes = (s: Session) => s.lifts?.some(l => l.exercise === exercise);
-  if (state.accepted?.loading && state.accepted.sessions.some(includes)) {
-    const { week, recovery } = positionFor(state.accepted.loading, exercise);
-    return { week, previous: week, recovery, lastPlannedWeek: state.week, basis: "approved" as const };
+  const current = state.accepted?.loading && state.accepted.sessions.some(includes)
+    ? positionFor(state.accepted.loading, exercise) : undefined;
+  // Count prescriptions, not elapsed weeks or completed workouts. Weeks
+  // without this movement neither add an exposure nor reset the count.
+  let consecutiveLighter = current?.recovery ? 1 : 0;
+  let last: Journal["archive"][number] | undefined;
+  if (!current || current.recovery) {
+    for (let i = state.archive.length - 1; i >= 0; i--) {
+      const entry = state.archive[i]!;
+      if (!entry.plan.loading || !entry.plan.sessions.some(includes)) continue;
+      last ??= entry;
+      if (!positionFor(entry.plan.loading, exercise).recovery) break;
+      consecutiveLighter++;
+    }
   }
-  const last = state.archive.findLast(w => w.plan.loading && w.plan.sessions.some(includes));
-  if (!last?.plan.loading) return { week: 1, basis: "initial" as const };
+  const previousKind = consecutiveLighter ? "lighter" : "working";
+  if (current) return { ...current, previousStep: current.week, previousKind, consecutiveLighter,
+    lastPlannedWeek: state.week, basis: "approved" as const };
+  if (!last?.plan.loading) return { week: 1, consecutiveLighter, basis: "initial" as const };
+  const { plan, week: lastPlannedWeek, results } = last;
   const { week, recovery } = positionFor(last.plan.loading, exercise);
-  const exposures = last.plan.sessions.flatMap(item => {
+  const exposures = plan.sessions.flatMap(item => {
     const prescribed = item.lifts?.find(l => l.exercise === exercise);
-    const logged = last.results.find(r => r.minutes > 0 && sameSession(r.session, item));
+    const logged = results.find(r => r.minutes > 0 && sameSession(r.session, item));
     return prescribed ? [{ item, prescribed, logged }] : [];
   });
   const trained = !recovery && exposures.every(({ item, prescribed, logged }) => {
-    const linked = linkedWorkout(athlete, state, last.week, item);
-    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(last.week, o.item.day) === linked.date);
+    const linked = linkedWorkout(athlete, state, lastPlannedWeek, item);
+    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(lastPlannedWeek, o.item.day) === linked.date);
     return [logged, copy ? undefined : linked].some(r => r && liftDone(prescribed, r.sets ?? []));
   });
   return {
-    week: trained ? week % 6 + 1 : week, previous: week, lastPlannedWeek: last.week,
+    week: trained ? week % 6 + 1 : week, previousStep: week, previousKind, consecutiveLighter, lastPlannedWeek,
     basis: recovery ? "lighter" as const : trained ? "completed" as const : "not_confirmed" as const,
   };
 }
 
 export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
-  return { week: choice === "repeat" ? progress.previous ?? progress.week : progress.week, recovery: choice === "lighter" };
+  return { week: choice === "repeat" ? progress.previousStep ?? progress.week : progress.week, recovery: choice === "lighter" };
 }
 
 function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
@@ -551,7 +565,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   const rows = [...names].map(exercise => {
     const progress = liftProgress(athlete, state, exercise);
     const requested = candidate.loading && positionFor(candidate.loading, exercise);
-    const choice = requested?.recovery ? "lighter" : requested && requested.week === progress.previous ? "repeat" : "continue";
+    const choice = requested?.recovery ? "lighter" : requested && requested.week === progress.previousStep ? "repeat" : "continue";
     return { exercise, ...liftPosition(progress, choice) };
   });
   for (const session of protectedWork) {

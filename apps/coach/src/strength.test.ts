@@ -482,11 +482,15 @@ describe("main lift loading", () => {
     delete unrated.history.at(-1)!.sets![0]!.rpe;
     expect(context(unrated, state).strengthChoices?.comparisons[0]).not.toHaveProperty("previous");
     const initial = decide(await propose(state, "plan", reply(names), data), true);
+    const comparison = context(data, initial).strengthChoices!.comparisons;
+    expect(comparison[0]).toMatchObject({ previousStep: 1, previous: { date: "2027-01-12", kg: 95, rpe: 7 } });
+    expect(comparison[1]).toMatchObject({ previousStep: 1 });
+    expect(comparison[1]).not.toHaveProperty("previous");
     const output = reply(null, false, "strength", true);
     output.proposal.week.Tue![0]!.steps.push(liftStep(names[0]!), liftStep(names[1]!, "even_sides", "lighter"));
     const draft = await propose(train(initial), "next", output, data);
     expect(draft.pending?.sessions[0]?.lifts?.map(l => l.kg)).toEqual([115, 65]);
-    expect(draft.draft?.reason).toMatch(/Back squat: .*115 kg.*\nBench press: .*65 kg/);
+    expect(draft.draft?.reason).toMatch(/Back squat: 115 kg.*\n.*Bench press: 65 kg/);
     const mixed = reload(decide(draft, true));
     const after = await propose(train(mixed), "next", reply(names, false, "strength", true), data);
     expect(after.pending?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([85, 80]);
@@ -518,6 +522,74 @@ describe("main lift loading", () => {
     await expect(consult(request, async () => work)).rejects.toThrow();
   });
 
+  it("keeps lighter triples and their own effort comparison when the working step calls for fives", async () => {
+    const exercise = "Back squat";
+    const data: Evidence = { ...athlete, history: [
+      { date: "2027-01-14", sport: "strength", minutes: 30, sets: [{ exercise, reps: 3, kg: 85, rpe: 7 }] },
+      { date: "2027-01-20", sport: "strength", minutes: 35, sets: [{ exercise, reps: 5, kg: 100, rpe: 7 }] },
+      { date: "2027-01-26", sport: "strength", minutes: 35, sets: [{ exercise, reps: 3, kg: 90, rpe: 8 }] },
+    ] };
+    const lighter = await first(true);
+    const recorded = (state: Journal, rpe?: number) => recordResult(state, {
+      session: state.accepted!.sessions[0]!, minutes: 30, effort: 9, feedback: "",
+      sets: asPrescribed(state).map(set => ({ ...set, rpe })),
+    });
+    const read = (state: Journal) => context(data, planningState(state, "next")).strengthChoices!.comparisons[0]!;
+    const observed = read(recorded(lighter, 7));
+    expect(observed).toMatchObject({
+      consecutiveLighter: 1, previousKind: "lighter", previousStep: 1,
+      latest: { reps: 5, kg: 100 }, plannedMinusLoggedKgAtSameReps: 7.5,
+      lastExposure: { workoutEffort: 9, comparison: {
+        latest: { kg: 92.5, reps: 3, rpe: 7 }, previous: { kg: 85, reps: 3, rpe: 7 }, changeKgAtSameRepsAndEffort: 7.5,
+      } },
+    });
+    expect(observed).not.toHaveProperty("previous");
+    expect(observed.lastExposure?.comparison).not.toHaveProperty("plannedMinusLoggedKgAtSameReps");
+    expect(read(recorded(lighter, 8)).lastExposure?.comparison?.changeKgAtSameRepsAndEffort).toBe(2.5);
+    expect(read(recorded(lighter)).lastExposure?.comparison).not.toHaveProperty("previous");
+    const again = await following(recorded(lighter, 7), true);
+    expect(again.decisions.at(-1)?.reason).toContain("2 consecutive prescriptions");
+    const repeated = read(recorded(again, 7));
+    expect(repeated).toMatchObject({ consecutiveLighter: 2, week: 1, lastExposure: { comparison: { changeKgAtSameRepsAndEffort: 0 } } });
+    const regular = await following(recorded(again, 7));
+    expect(read(train(regular))).toMatchObject({ previousKind: "working", consecutiveLighter: 0, week: 2 });
+  });
+
+  it("held out: a week without one lift neither adds a lighter prescription nor clears it", async () => {
+    const data = { ...athlete, maxes: [...athlete.maxes, { exercise: "Floor press", kg: 80, loadable: true as const }] };
+    const active = await first(true);
+    const other = decide(await propose(train(active), "next", reply(["Floor press"], false, "strength", true), data), true);
+    const brief = context(data, planningState(train(other), "next"));
+    expect(brief.strengthChoices?.comparisons).toMatchObject([
+      { exercise: "Back squat", consecutiveLighter: 1, previousKind: "lighter", lastPlannedWeek: active.week },
+      { exercise: "Floor press", consecutiveLighter: 0, previousKind: "working", lastPlannedWeek: other.week },
+    ]);
+  });
+
+  it("gives a message-only correction locked lift choices by index and time, never the rejected text", async () => {
+    const data: Evidence = { ...athlete, maxes: [...athlete.maxes, { exercise: "Floor press", kg: 80, loadable: true }] };
+    const initial = decide(await propose({ ...walkthrough(), accepted: null }, "plan", reply(["Back squat", "Floor press"]), data), true);
+    const state = train(initial);
+    const output = reply(null, false, "strength", true);
+    const workout = output.proposal.week.Tue![0]!;
+    workout.purpose = "Private draft text";
+    workout.steps.push(liftStep("Floor press", "even_sides", "lighter"), liftStep("Back squat", "steady_speed", "repeat"));
+    const result = await consult({ athlete: data, state, action: "next", question: "Plan" }, async (prompt, raw, schema) => {
+      const brief = JSON.parse(raw);
+      if (!brief.problem) return { ...output, message: { ...output.message, why: "Invalid 123 kg claim." } };
+      expect(schema.required).toEqual(["message"]);
+      expect(brief.repairContext.sessions).toEqual([{ day: "Tue", sport: "strength", minutes: 40,
+        lifts: [{ continueIndex: 1, choice: "lighter" }, { continueIndex: 0, choice: "repeat" }] }]);
+      expect(brief.strengthChoices.continue[1].exercise).toBe("Floor press");
+      expect(brief.strengthChoices.comparisons[0]).toMatchObject({ previousStep: 1, basis: "completed" });
+      expect(brief.strengthChoices.comparisons[0]).not.toHaveProperty("previous");
+      expect(prompt + raw).not.toMatch(/Private draft text|Invalid 123 kg claim/);
+      return { message: output.message };
+    });
+    expect(result.proposal?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([65, 75]);
+    expect(result.proposal?.sessions[0]?.purpose).toBe(workout.purpose);
+  });
+
   it("DC-K4: a reference move preserves unrelated approved lifts; broader edits must name them", async () => {
     const data: Evidence = { ...example, maxes: [{ exercise: "Floor press", kg: 100, loadable: true }] };
     const approved = decide(await propose({ ...walkthrough(), accepted: null }, "plan", reply(["Floor press"]), data), true);
@@ -533,6 +605,14 @@ describe("main lift loading", () => {
       return move;
     });
     expect(answer.message).toMatch(/Mon.*Sat/);
+    const corrected = await consult(request, async (_, raw, schema) => {
+      const brief = JSON.parse(raw);
+      if (!brief.problem) return { ...move, message: { ...message, why: "Invalid 123 kg claim." } };
+      expect(schema.required).toEqual(["message"]);
+      expect(brief.repairContext.moves).toEqual([{ ref: "S1", from: "Mon", day: "Sat", sport: "run", minutes: 40 }]);
+      return { message };
+    });
+    expect(corrected).toEqual(answer);
     const updated = reload(respond(data, approved, request.question, answer, "adjust"));
     expect(updated.pending?.sessions[0]).toEqual(original);
     expect(updated.pending?.sessions[1]).toEqual({ ...approved.accepted!.sessions[0], day: "Sat" });
@@ -558,6 +638,10 @@ describe("main lift loading", () => {
     for (let i = 0; i < 6; i++) {
       state = await following(train(state));
       percents.push(squat(state).percent);
+      if (squat(state).percent === 75 && percents.at(-2) === 80) {
+        expect(state.decisions.at(-1)?.reason).toMatch(/step 1.*75%/);
+        expect(state.decisions.at(-1)?.reason).not.toContain("Advance");
+      }
     }
     expect(percents).toEqual([85, 75, 80, 80, 75, 80]);
   });
