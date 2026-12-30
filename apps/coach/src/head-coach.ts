@@ -263,7 +263,8 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
           state.answers.some(a => a.performance?.date === date && a.performance.sport === sport))
           throw new ProposalError("open_question", "Ask about one unambiguous, unanswered performance only alongside independent work.", ["followUp"]);
       }
-      if (subject && draft && (!edits || draft.proposal.revision))
+      if (subject && draft && (conflict || !carry.length || draft.proposal.revision ||
+        (!edits && draft.proposal.sessions.some(s => s.sport !== subject))))
         throw new ProposalError("edit_scope", "Keep the plan or revise only the sport the answer concerns.");
       if (typeof question === "string" && (state.question?.text === question ||
         state.answers.some(a => a.week === state.week && a.text === question)))

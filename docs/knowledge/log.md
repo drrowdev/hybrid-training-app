@@ -8328,3 +8328,12 @@ weekly explanations and workout text without reopening the saved-max
 choice. Synthetic cases move a conflict between fields, preserve
 relative accessory work and reject loading an ambiguous mention,
 a duplicate or a movement in a different sport.
+
+## [2026-12-30] fix | Keep delayed Head Coach answers with their sport and week
+
+ADR 0126, DC-K4. A performance answer can add that sport even after
+the last unrelated workout was skipped, elapsed or matched. A stale
+question or a conflict outside its scope goes to discussion, not a
+season rewrite. Preserve a separate review due after new results.
+Synthetic cases cover approval timing, declining an edit, changed
+goals, limits, missing or ambiguous records and a return after a gap.
