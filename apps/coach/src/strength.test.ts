@@ -222,6 +222,115 @@ describe("main lift loading", () => {
     }
   });
 
+  it("DC-K4: moving a conflicting main-lift dose to another weekly field cannot change the prescription", async () => {
+    const data: Evidence = { ...example, maxes: [{ exercise: "Back squat", kg: 100, loadable: true }] };
+    const input = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply(["Back squat"]);
+    const workout = work.proposal.week.Tue![0]!;
+    workout.steps.push("Row 2 × 10 at RPE 6.");
+    const cue = "Compare back squat rep speed and final set effort before advancing.";
+    const pause = "The pool is closed.";
+    const valid = { ...work, proposal: { ...work.proposal, reassess: cue, paused: [{ sport: "swim", reason: pause }] } };
+    const first = await consult(input, async (_, raw) => {
+      expect(JSON.parse(raw).problem).toBeUndefined();
+      return valid;
+    });
+    expect(first.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise: "Back squat", setsMin: 3, setsMax: 5, kg: 75 }]);
+    const conflict = "Do seven sets of back squat.";
+    for (const [field, text, replace] of [
+      ["reassess", conflict, cue], ["reason", "Back squat at 90 kg.", pause],
+      ["reason", conflict, pause], ["purpose", conflict, workout.purpose],
+      ["purpose", "Complete seven sets.", workout.purpose],
+      ["step", conflict, workout.steps[2]], ["step", "Row at RPE 6. Back squat: 90 kg.", workout.steps[2]],
+    ] as const) {
+      const changed = structuredClone(valid);
+      const target = changed.proposal.week.Tue![0]!;
+      if (field === "step") target.steps[2] = text;
+      if (field === "purpose") target.purpose = text;
+      if (field === "reason") changed.proposal.paused[0]!.reason = text;
+      if (field === "reassess") changed.proposal.reassess = text;
+      const result = await consult(input, async (_, raw, schema) => {
+        if (!JSON.parse(raw).problem) return changed;
+        expect(schema.required).toEqual([field]);
+        if (field === "step") expect(schema.properties).toMatchObject({ step: { type: "string" } });
+        expect(raw).not.toContain(text);
+        return { [field]: replace };
+      });
+      expect(result).toEqual(first);
+    }
+  });
+
+  it("DC-K4: an explicit lift and numeric dose require the named lift, not a replacement cue", async () => {
+    const exercise = "Floor press";
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }] };
+    const input = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply(null);
+    work.proposal.week.Tue![0]!.steps = ["Floor press: 4 x 4 at 80 kg."];
+    const repair = (step: unknown) => consult(input, async (_, raw) => JSON.parse(raw).problem ? { step } : work);
+    await expect(repair("Keep the effort steady.")).rejects.toMatchObject({ code: "repair_shape" });
+    const result = await repair(liftStep(exercise));
+    expect(result.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise, kg: 75, setsMin: 3, setsMax: 5 }]);
+  });
+
+  it("DC-K4: a text correction cannot load a new, ambiguous or already selected movement", async () => {
+    const input = { athlete, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    for (const [text, selected] of [
+      ["Carry 20 kg.", false], ["5 min warm-up before back squat at 90 kg.", false],
+      ["Back squat variation: 3 × 5 at 90 kg.", false], ["Back squat: 3 × 5 at 90 kg.", true],
+    ] as const) {
+      const work = reply(selected ? ["Back squat"] : null);
+      work.proposal.week.Tue![0]!.steps.push(text);
+      let attempts = 0;
+      await expect(consult(input, async (_, raw) => {
+        attempts++;
+        if (!JSON.parse(raw).problem) return work;
+        expect(raw).not.toContain(text);
+        return { step: liftStep("Back squat") };
+      })).rejects.toMatchObject({ code: "repair_shape" });
+      expect(attempts).toBe(2);
+    }
+  });
+
+  it("DC-K4 held out: a different workout cannot add a second prescription to a main lift", async () => {
+    const exercise = "Incline press";
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 80, loadable: true }] };
+    const state = { ...walkthrough(), accepted: null };
+    const work = reply([exercise]);
+    work.proposal.intent.unshift("run");
+    const run = { sport: "run", minutes: 20, purpose: "Easy", steps: ["Conversational"], stepMinutes: null };
+    work.proposal.week.Mon = [run];
+    const bad = "Finish with six sets of incline presses.";
+    const repair = (step: unknown) => consult({ athlete: data, state, action: "plan", question: "Plan" }, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return work;
+      expect(schema.required).toEqual(["step"]);
+      return { step };
+    });
+    run.steps[0] = bad;
+    await expect(repair(liftStep(exercise))).rejects.toMatchObject({ code: "repair_shape" });
+    const result = await repair("Stay conversational.");
+    expect(result.proposal?.sessions[0]?.steps).toEqual(["Stay conversational."]);
+    expect(result.proposal?.sessions[1]?.lifts).toMatchObject([{ exercise, kg: 60 }]);
+  });
+
+  it("DC-K4: a longer accessory name does not select a saved lift or conceal a separate instruction", async () => {
+    const data: Evidence = { ...example, maxes: [{ exercise: "Row", kg: 70, loadable: true }],
+      history: [...example.history, { date: "2027-02-05", sport: "strength", minutes: 30,
+        sets: [{ exercise: "Chest-supported row", reps: 8, kg: 15 }] }] };
+    const state = { ...walkthrough(), accepted: null };
+    const work = reply(null);
+    const accessory = "Chest-supported row: two easy sets of eight.";
+    work.proposal.week.Tue![0]!.steps.push(accessory, "2 × 8 chest-supported rows at RPE 6.");
+    const initial = await propose(state, "plan", work, data);
+    expect(initial.pending?.sessions[0]?.lifts).toBeUndefined();
+    work.proposal.week.Tue![0]!.steps[1] = `${accessory} Add seven sets of rows.`;
+    const result = await consult({ athlete: data, state, action: "plan", question: "Plan" }, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return work;
+      expect(schema).toMatchObject({ properties: { step: { type: "string" } } });
+      return { step: accessory };
+    });
+    expect(result.proposal).toEqual(initial.pending);
+  });
+
   it("held out: reserves a differently named main movement for the workout without matching unrelated words", async () => {
     const exercise = "Romanian deadlift";
     const data: Evidence = { ...example, maxes: [{ exercise, kg: 135, loadable: true }] };
@@ -626,6 +735,15 @@ describe("main lift loading", () => {
     expect(revised.proposal?.sessions[0]).toEqual(approved.accepted!.sessions[0]);
     expect(revised.proposal?.sessions[1]?.lifts?.[0]?.kg).toBe(65);
     expect(revised.message).toMatch(/75 kg[\s\S]*65 kg/);
+    const conflict = "Floor press at 90 kg.";
+    const repaired = await consult(request, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return { ...change, proposal: { ...change.proposal,
+        changes: { ...change.proposal.changes, reason: conflict } } };
+      expect(schema.required).toEqual(["reason"]);
+      expect(raw).not.toContain(conflict);
+      return { reason: change.proposal.changes.reason };
+    });
+    expect(repaired).toEqual(revised);
     await expect(consult(request, async () => ({ ...change, proposal: { ...change.proposal,
       changes: { ...change.proposal.changes, refs: ["S1"] } } }))).rejects.toMatchObject({ code: "edit_scope" });
   });
