@@ -8218,3 +8218,11 @@ then plan the week underway from a cutoff checked against the private
 capture before binding. Synthetic fixtures covered both arms, later
 work, restored swim bookings, changed evidence and consumed selectors.
 No live inference or training changes.
+
+## [2026-12-30] fix | Accept reserialized historical comparison queries
+
+ADR 0126. Next encoded the cutoff's colons as `%3A`, so comparing the
+raw query rejected valid requests before authentication. GET and POST
+now check exactly two decoded parameters in either order and retain the
+canonical UTC cutoff. Synthetic cases confirm both URL forms produce the
+same selector and reject duplicate, extra and double-encoded inputs.

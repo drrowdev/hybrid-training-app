@@ -108,7 +108,7 @@ function comparison(goals = intake) {
 
 const cutoff = `${AS_OF}T18:00:00.000Z`;
 const replayUrl = (at = cutoff) => `https://example.test/api/head-coach?comparison=historical&cutoff=${at}`;
-const replay = (at = cutoff, body: unknown = {}) => POST(new Request(replayUrl(at), {
+const replay = (target = replayUrl(), body: unknown = {}) => POST(new Request(target, {
   method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" }, body: JSON.stringify(body),
 }));
 
@@ -145,7 +145,9 @@ describe("Head Coach access", () => {
     const { week, saved } = historicalComparison();
     // The ordinary comparison's reservations would refuse these synthetic requests.
     vi.stubEnv("COACH_ROUTINE_PRICE_OUT_PER_MTOK", "36");
-    const probe = await getRoute(new Request(replayUrl()));
+    const serialized = new URLSearchParams({ comparison: "historical", cutoff });
+    const probe = await getRoute(new Request(`https://example.test/api/head-coach?${serialized}`));
+    expect(probe.status).toBe(200);
     const data = await probe.json();
     expect(data).toEqual({ eligible: true, cutoff, week, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
       selector: expect.stringMatching(/^[a-f0-9]{64}$/) });
@@ -158,13 +160,14 @@ describe("Head Coach access", () => {
     const other = await (await getRoute(new Request(replayUrl(moved)))).json();
     expect(other.fingerprint).not.toBe(data.fingerprint);
     expect(other.selector).not.toBe(data.selector);
-    expect((await replay(moved)).status).toBe(503);
+    expect((await replay(replayUrl(moved))).status).toBe(503);
     expect((await compare()).status).toBe(503);
-    expect((await replay(cutoff, { intake: {} })).status).toBe(422);
+    expect((await replay(replayUrl(), { intake: {} })).status).toBe(422);
     expect(mocks.rotate).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
     expect((await getRoute(new Request(replayUrl()))).headers.get("X-Head-Coach-Comparison")).toBe("bound");
-    const receipt = await (await replay()).json();
+    const reordered = new URLSearchParams({ cutoff, comparison: "historical" });
+    const receipt = await (await replay(`https://example.test/api/head-coach?${reordered}`)).json();
     expect(receipt).toMatchObject({ status: "complete", week, legacy: { proposal: { layout: {
       weekStart: week, days: { Tue: [{ setBy: "swim_plan" }] },
     } } } });
@@ -207,7 +210,7 @@ describe("Head Coach access", () => {
     tables.garmin_activities.at(-1)!.duration_s--;
     for (const at of ["2027-01-10T18:00:00.000Z", "2027-01-19T18:00:00.000Z"]) {
       expect(await (await getRoute(new Request(replayUrl(at)))).json()).toMatchObject({ eligible: false, selector: null });
-      expect((await replay(at)).status).toBe(503);
+      expect((await replay(replayUrl(at))).status).toBe(503);
     }
     expect(mocks.rotate).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
@@ -215,13 +218,17 @@ describe("Head Coach access", () => {
 
   it("takes exactly one canonical past instant in the billing month, never a snapshot or date override", async () => {
     historicalComparison();
-    for (const value of [new Date().toISOString(), "2027-01-21T00:00:00.000Z", "2026-12-31T23:59:59.999Z",
-      "2027-01-32T18:00:00.000Z", AS_OF, cutoff.replace(".000", ""), encodeURIComponent(cutoff),
-      `${cutoff}&cutoff=${cutoff}`, `${cutoff}&week=2027-01-18`]) {
-      expect((await replay(value)).status).toBe(422);
+    const invalid = ["", new Date().toISOString(), "2027-01-21T00:00:00.000Z", "2026-12-31T23:59:59.999Z",
+      "2027-01-32T18:00:00.000Z", AS_OF, cutoff.replace(".000", ""), cutoff.replace("Z", "+00:00"),
+      encodeURIComponent(cutoff)].map(value => new URLSearchParams({ comparison: "historical", cutoff: value }));
+    for (const query of [...invalid, "comparison=historical", `cutoff=${cutoff}`, `comparison=1&cutoff=${cutoff}`,
+      `comparison=historical&cutoff=${cutoff}&cutoff=${cutoff}`, `cutoff=${cutoff}&comparison=historical&comparison=1`,
+      `comparison=historical&cutoff=${cutoff}&week=2027-01-18`]) {
+      const target = `https://example.test/api/head-coach?${query}`;
+      expect((await getRoute(new Request(target))).status).toBe(422);
+      expect((await replay(target)).status).toBe(422);
     }
-    for (const query of ["comparison=historical", `cutoff=${cutoff}`, `comparison=1&cutoff=${cutoff}`])
-      expect((await getRoute(new Request(`https://example.test/api/head-coach?${query}`))).status).toBe(422);
+    expect(mocks.user).not.toHaveBeenCalled();
     expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.rotate).not.toHaveBeenCalled();
   });
