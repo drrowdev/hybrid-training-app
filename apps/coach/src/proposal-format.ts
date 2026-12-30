@@ -260,7 +260,8 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       const why = explain(outlook.sports, paused, restReason, start, ["proposal", "milestones", i, "outlook"], p.through);
       const path = checkBridge(bridge, value.milestones?.[i - 1], p.through, outlook, i, athlete, state);
       if (p.through >= start) start = addDaysISO(p.through, 1);
-      return { ...p, outlook, rationale: [p.rationale, why, path].filter(Boolean).join(" ") };
+      return { ...p, outlook: path ? { ...outlook, bridge: path.terms } : outlook,
+        rationale: [p.rationale, why, path?.summary].filter(Boolean).join(" ") };
     }) ?? carry;
     const proposal = plan.parse({
       phases, ...(change && { revision: change }),

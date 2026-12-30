@@ -27,6 +27,19 @@ export function sessionLimitOn(limits: readonly SessionLimit[], sport: string, d
   return applying.length ? Math.min(...applying.map(limit => limit.maxMinutes)) : null;
 }
 
+/** Only the coach's stated steps, not a rate limit. After the start this is
+ * optimistic: at most one easier week could have elapsed per calendar week. */
+export function progressionMargin(terms: { maxStepMinutes: number; easierWeeks: number },
+  from: number, to: number, weeks: number, elapsed = 0) {
+  const { maxStepMinutes, easierWeeks } = terms;
+  const increases = Math.ceil(Math.max(0, to - from) / maxStepMinutes);
+  const stillNeeded = Math.max(0, easierWeeks - elapsed);
+  const spareWeeks = weeks - increases - stillNeeded;
+  return { maxStepMinutes, increases, easierWeeks, spareWeeks,
+    ...(elapsed > 0 && { elapsed, minimumEasierWeeksLeft: stillNeeded }),
+    ...(weeks > 0 && { spareIfOneLost: spareWeeks - 1 }) };
+}
+
 /** Remove each week in turn, without redistributing its training. A deliberate
  * zero leaves a gap; an unknown session must not be bridged as if absent. */
 export function keySessionLosses<T extends { week: string; value: number | null }>(points: readonly T[]) {

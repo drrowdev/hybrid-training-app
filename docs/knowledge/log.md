@@ -8303,3 +8303,12 @@ minutes across sports together without assigning dates. Reserve named
 outside days when doubles are ruled out. Share the session-cap lookup
 with S×C. Synthetic cases distinguish temporary availability from
 standing constraints and keep corrections local to the affected example.
+
+## [2026-12-30] fix | Remember approved Head Coach progression terms
+
+ADR 0126, DC-K4. Retain explicit steps and easier weeks with each
+checked outlook. Offer a review when lost openings make a future
+progression impossible. Leave same-sport bookings, lighter weeks and
+missing outcomes to judgment. Synthetic cases cover journal reload,
+lost weeks, dated bookings, an ongoing swim phase and declining a
+replacement without changing approved training.

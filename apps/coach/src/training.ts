@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
-import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
-import { sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
+import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
@@ -111,9 +111,15 @@ export function checkOutlook({ sports }: z.infer<typeof exampleWeek>, ctx: z.Ref
 export const outlook = exampleWeek.superRefine(checkOutlook);
 export type Outlook = z.infer<typeof outlook>;
 
+export const bridgeTerms = z.strictObject({
+  sport: session.shape.sport, maxStepMinutes: duration, easierWeeks: z.int().nonnegative(),
+});
+const approvedBridge = bridgeTerms.extend({ after: date, fromMinutes: duration });
+const savedOutlook = exampleWeek.extend({ bridge: approvedBridge.optional() }).superRefine(checkOutlook);
+
 export const plan = z.strictObject({
   // Previous approvals may predate the phase outlook. Only newly generated phases require it.
-  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text, outlook: outlook.optional() })).min(1),
+  phases: z.array(z.strictObject({ through: date, focus: text, rationale: text, outlook: savedOutlook.optional() })).min(1),
   block: text, reassess: text, sessions: z.array(session),
   loading: loading.optional(),
   revision: z.strictObject({
@@ -334,6 +340,62 @@ export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], 
   return logged.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
 }
 
+// Analysis window only: never shorten the athlete's season or allocate training outside it.
+const analysisWeeks = 104;
+export function openings(athlete: Evidence, state: Journal) {
+  const external = outside(athlete, state);
+  const events = new Set(athlete.goals.flatMap(g => g.date && !g.targetOnly ? [weekOf(g.date)] : []));
+  const calendar = new Map<string, ReadonlySet<Session["sport"]>>();
+  const choicesFor = (week: string, day: Session["day"]) => {
+    const date = sessionDate(week, day);
+    const cached = calendar.get(date);
+    if (cached) return cached;
+    const target = week === state.week ? state :
+      { ...state, week, available: state.regularDays ?? state.available, accepted: null, results: [] };
+    const choices = new Set(optionsForDay(athlete, target, day));
+    calendar.set(date, choices);
+    return choices;
+  };
+  return (sport: Session["sport"], from: string, through: string) => {
+    if (daysBetweenISO(state.week, through) >= 7 * analysisWeeks || external.some(e => e.sport === sport)) return null;
+    const weeks: string[] = [];
+    const first = from > state.week ? from : state.week;
+    const monday = weekOf(first);
+    const span = daysBetweenISO(monday, through);
+    for (let offset = 0; offset <= span; offset += 7) {
+      const week = addDaysISO(monday, offset);
+      if (events.has(week)) continue;
+      const available = week === state.week ? state.available : state.regularDays ?? state.available;
+      const open = available.some(day => {
+        const date = sessionDate(week, day);
+        return date >= first && date <= through && choicesFor(week, day).has(sport);
+      });
+      if (open) weeks.push(week);
+    }
+    return weeks;
+  };
+}
+
+/** A booking may cover the outing. It isn't an extra free day or a completed step. */
+export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<typeof approvedBridge>,
+  from: number, to: number, through: string, weeks: string[]) {
+  const start = addDaysISO(weekOf(terms.after), 7);
+  const elapsed = Math.max(0, Math.floor(daysBetweenISO(start, week) / 7));
+  const held = new Map<string, { date: string; minutes: number | null }[]>();
+  for (const { sport, date, minutes } of athlete.bookings) {
+    if (sport !== terms.sport || date < start || date < week || date > through) continue;
+    const monday = weekOf(date);
+    const bookings = held.get(monday) ?? [];
+    bookings.push({ date, minutes });
+    held.set(monday, bookings);
+  }
+  for (const open of weeks) held.delete(open);
+  for (const g of athlete.goals) if (g.date && !g.targetOnly) held.delete(weekOf(g.date));
+  const bookedWeeksToCheck = [...held].sort(([a], [b]) => a.localeCompare(b)).map(([week, bookings]) => ({ week, bookings }));
+  return { ...progressionMargin(terms, from, to, weeks.length, elapsed),
+    ...(bookedWeeksToCheck.length && { bookedWeeksToCheck }) };
+}
+
 /** Reserve same-sport observations without claiming they completed the prescription. */
 function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evidence["history"]) {
   const date = sessionDate(state.week, s.day);
@@ -421,7 +483,23 @@ export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["
   const limit = athlete.weeklyLimit;
   if (limit !== null && phases.some(p => p.through >= state.week && p.outlook && outlookTime(athlete, state, p.outlook).minutes > limit))
     return `An example week exceeds your ${limit}-minute weekly limit.`;
-  return exampleConflict(athlete, state, phases)?.message ?? null;
+  return exampleConflict(athlete, state, phases)?.message ?? progressionConflict(athlete, state, phases);
+}
+
+function progressionConflict(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
+  const from = athlete.live && athlete.asOf > state.week ? athlete.asOf : state.week;
+  const open = openings(athlete, state);
+  for (const phase of phases) {
+    const terms = phase.outlook?.bridge;
+    if (!terms || terms.after < from) continue;
+    const row = phase.outlook?.sports.find(s => s.sport === terms.sport);
+    const weeks = open(terms.sport, addDaysISO(weekOf(terms.after), 7), phase.through);
+    if (!row || !weeks) continue;
+    const margin = approvedMargin(athlete, state.week, terms, terms.fromMinutes, row.longestMinutes, phase.through, weeks);
+    if (margin.spareWeeks + (margin.bookedWeeksToCheck?.length ?? 0) < 0)
+      return `${labels[terms.sport]}: the planned progression no longer fits the weeks left through ${phase.through}.`;
+  }
+  return null;
 }
 
 /** An example isn't assigned dates. Reject only if no ordinary week can
@@ -701,7 +779,8 @@ export function reviewReady(state: Journal, athlete: Evidence) {
   if (state.reviewDue) return true;
   if (!state.accepted) return false;
   // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
-  return athlete.live && athlete.asOf < nextWeek(state) ? !canKeepWeek(athlete, state) : !!changedGoals(athlete, state);
+  if (athlete.live && athlete.asOf < nextWeek(state)) return !canKeepWeek(athlete, state);
+  return !!changedGoals(athlete, state) || !!(athlete.live && progressionConflict(athlete, state, state.accepted.phases));
 }
 
 export function reviewBlocker(state: Journal, athlete: Evidence) {

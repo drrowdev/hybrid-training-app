@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgramCommitment, sessionLimitOn, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgramCommitment, progressionMargin, sessionLimitOn, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+
+it("DC-K4: count partial increases and reserve easier weeks without assuming more than could have elapsed", () => {
+  const terms = { maxStepMinutes: 8, easierWeeks: 2 };
+  expect(progressionMargin(terms, 40, 57, 5)).toMatchObject({ increases: 3, spareWeeks: 0, spareIfOneLost: -1 });
+  expect(progressionMargin(terms, 40, 57, 4, 1)).toMatchObject({ minimumEasierWeeksLeft: 1, spareWeeks: 0 });
+  expect(progressionMargin(terms, 40, 57, 2, 4)).toMatchObject({ minimumEasierWeeksLeft: 0, spareWeeks: -1 });
+  expect(progressionMargin({ ...terms, maxStepMinutes: 9 }, 40, 57, 4)).toMatchObject({ increases: 2, spareWeeks: 0 });
+});
 
 it("DC-K4: the tightest matching session limit applies through both date boundaries", () => {
   const limits = [

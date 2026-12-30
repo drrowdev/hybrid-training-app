@@ -798,6 +798,25 @@ against the open weeks. Reconcile only impossible claims, not the size
 of an increase itself. A null `bridge` makes no such claim. Render a
 verified bridge in the phase rationale, not a second stored schedule.
 
+Keep the checked sport, maximum step and easier-week count with the
+outlook, alongside the previous phase's end date and estimated longest
+outing. The app supplies those last two fields. Older journals need no
+conversion: never reconstruct terms from prose. Recalculate the margin
+from the current calendar at review time, not from a saved week count.
+
+Offer a review if a future progression no longer fits even allowing for
+same-sport bookings. In a week without a free opening, show the coach
+the booking dates and minutes (null if unknown), without identifiers.
+Several bookings in one week are at most one possible opportunity, not
+completed work. A different sport cannot cover the step. Keep approved
+work until the athlete accepts a replacement (DC-K4).
+
+Once the phase starts, compare with the longest timed outing in the
+last recorded week, if known. This is a hypothetical restart, not a
+loss of fitness: check earlier comparable work after a lighter week.
+Elapsed weeks give only a lower bound on easier weeks still needed.
+Neither this comparison nor missing evidence forces a change.
+
 When the approved phases still fit the stated goals and time limit,
 require a season comparison in the same model response before keeping
 or proposing a week. Compare dated outcomes with the remaining example
