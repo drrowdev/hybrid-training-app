@@ -260,17 +260,22 @@ that list, including repetitions, to the workouts. Show the schedule
 from the workouts, not a second model-written timetable. Reserve the
 block progression for the adaptation, technique, terrain, intensity and
 block length; the calendar owns sport and weekday assignments. Name
-the proposed, booked or externally scheduled sports naturally in the
-trade-off and progression. The observation in `why` can also refer to
+the week's proposed, paused, recorded and committed sports naturally
+in the trade-off and progression. Check the structured work and pauses
+first: naming a paused sport or reserved time does not add a workout.
+The observation in `why` can also refer to
 a previous sport selected by `basedOn`. Each date and sport must resolve
 to one workout; never choose between two same-day recordings. Keep these
 references internal, not a list appended to the athlete's reply.
 
 Recall's broad prefix matches are not evidence of a scheduling claim.
 Use whole sport terms. When the week includes a main lift, reserve its
-name and set and rep units for the workout even if the explanation
-doesn't name the lift. The reason can discuss training effort and
-technique. A conflict requires a correction to the explanation, not a
+prescription for the workout, including set and rep guidance that
+doesn't name the lift. An observation can describe sets in referenced
+work or the detailed recent record; a specific prior main lift needs a
+matching referenced set. This evidence never authorizes a competing
+prescription in the trade-off or progression. A conflict requires a
+correction to the explanation, not a
 change to the selected dose or silent removal of part of the reply.
 Questions and keep decisions can still use ordinary text. `followUp` signals a
 prerequisite, not punctuation in a sentence.

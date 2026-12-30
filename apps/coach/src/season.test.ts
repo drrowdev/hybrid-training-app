@@ -1138,11 +1138,24 @@ describe("season continuity", () => {
         }
         const horizon = i === 27 ? { milestones: [{ ...after, rationale: "Recovery",
           outlook: { ...after.outlook, paused: [], restReason: after.rationale } }] } : { milestones: null, revision: null };
+        if (travel) return {
+          seasonReview, message: { basedOn: [], why: "Travel takes the whole week.",
+            tradeoff: "Keeping the break clear pauses running, cycling and strength rather than squeezing extra work around travel." },
+          proposal: { ...horizon, week, intent: [], restReason: "Away all week.",
+            paused: ["run", "bike", "strength"].map(sport => ({ sport, reason: "No available days." })),
+            progression: "This planned week away interrupts the usual easy running, cycling and controlled strength work.",
+            reassess: "Check availability before returning." },
+        };
         return { ...(i !== 27 && { seasonReview }), message: explanation, proposal: { ...horizon, ...active,
-          intent: travel ? [] : ["run", "strength", "bike"],
+          intent: ["run", "strength", "bike"],
           week, progression: `Block ${i}`, reassess: "Compare next effort" } };
       };
       const proposal = await consult({ athlete, state, action: "next", question: "Next" }, model);
+      if (i === 8) {
+        expect(proposal.message).toContain("pauses running");
+        expect(proposal.proposal?.block).toContain("week away");
+        expect(proposal.proposal?.sessions).toEqual([]);
+      }
       const draft = reload(respond(athlete, state, "Next", proposal, "next"));
       expect(draft.week).toBe(expected);
       state = reload(decide(draft, true));

@@ -142,6 +142,30 @@ describe("what a new proposal accounts for", () => {
     expect((await propose(work, { ...athlete, goals: [{ ...race, eventRecord: { priority: "C" } }] })).proposal?.sessions).toEqual([run]);
   });
 
+  it("accounts for a pause, recorded work and a fixed commitment without assigning any of them a new session", async () => {
+    const work = response(ride);
+    const date = request.state.week;
+    const athlete: Evidence = { ...example, live: true, asOf: date, fixedMinutes: { swim: 20 },
+      history: [{ date, sport: "strength", minutes: 30 }], allowsDoubles: true };
+    const message = { basedOn: [], why: "The strength workout and swim commitment leave less time.",
+      tradeoff: "Pausing running makes room for the ride." };
+    const proposal = { ...work.proposal, paused: [{ sport: "run", reason: "No track access." }],
+      progression: "Keep the swim commitment and hold running while strength work is already done." };
+    const model = vi.fn().mockResolvedValue({ ...work, message, proposal });
+    const output = await consult({ ...request, athlete }, model);
+    expect(model).toHaveBeenCalledOnce();
+    expect(output.proposal?.sessions).toEqual([ride]);
+    expect(total(athlete, request.state, output.proposal!).minutes).toBe(135);
+    const repaired = await consult({ ...request, athlete }, async (_, raw) => {
+      const input = JSON.parse(raw);
+      if (!input.problem) return { ...work, message, proposal: { ...proposal, progression: "X".repeat(321) } };
+      expect(input.repairContext).toMatchObject({ intent: ["bike"], paused: ["run"], committed: ["swim", "strength"] });
+      expect(raw).not.toContain("No track access.");
+      return { progression: proposal.progression };
+    });
+    expect(repaired).toEqual(output);
+  });
+
   it("held out: a multisport goal needs an explanation for a missing discipline in the phase, not an extra workout", async () => {
     const athlete = { ...example, goals: [{ sport: "triathlon", title: "Tri", date: "2027-03-07", statedPriority: "A" as const }] };
     const work = response(run, ride);

@@ -167,7 +167,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const previousGoals = changedGoals(athlete, state);
   const reviewTask = previousGoals ? "Review changed goals" : state.reviewDue ? "Review new results" : "Review the approved plan against current availability and limits";
   const exercises = liftChoices(athlete, shareName);
-  const data = JSON.stringify({ ...context(athlete, state, recallQuery, exercises, producing),
+  const brief = context(athlete, state, recallQuery, exercises, producing);
+  const data = JSON.stringify({ ...brief,
     ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),
     ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: reviewTask } : { question }) },
     (key, value) => {
@@ -236,17 +237,18 @@ Give restSeconds and select a technique cue or a numeric RPE ceiling (0–10) ba
       } = proposed.parse(output);
       if (answer.proposal && answer.followUp)
         throw new ProposalError("open_question", "Resolve the prerequisite before proposing work. Never include both a proposal and followUp.", ["followUp"]);
-      const proposal = answer.proposal && build(answer.proposal);
+      const draft = answer.proposal && build(answer.proposal);
+      const proposal = draft?.proposal ?? null;
       if (proposal) checkProposal(athlete, state, proposal);
       if (answer.seasonReview && (proposal || !answer.followUp)) {
         const revision = (proposal ?? state.pending)?.revision;
         if ((answer.seasonReview.decision === "replace") !== (revision?.scope === "season"))
           throw new ProposalError("season_review", "Match the season review to the proposal. Only replace uses a season revision with new milestones.");
       }
-      if (proposal) {
+      if (draft) {
         if (typeof answer.message === "string")
           throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);
-        return { proposal, message: proposalMessage(answer.message, athlete, state, proposal), followUp: answer.followUp };
+        return { proposal, message: proposalMessage(answer.message, athlete, state, draft, brief.last), followUp: answer.followUp };
       }
       if (typeof answer.message !== "string") throw new ProposalError("open_question", "Give a plain message when not proposing work.");
       return { proposal, message: answer.message, followUp: answer.followUp };

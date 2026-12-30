@@ -96,7 +96,7 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   step: (value: unknown) => z.ZodType; outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; purpose: z.ZodType;
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
   explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
-  progression: z.ZodType; followUp: z.ZodType;
+  progression: z.ZodType; followUp: z.ZodType; committed: string[];
   seasonReview: z.ZodObject<{ comparison: z.ZodString; path: z.ZodString; decision: z.ZodEnum }>;
 }) {
   const paths = error instanceof z.ZodError ? error.issues.map(issue => issue.path)
@@ -136,7 +136,9 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
     return replace(1, "followUp", components.followUp, "Return only a shorter direct question.");
   if (path[0] === "message" || (path[0] === "proposal" && path[1] === "progression")) {
     if (!object(draft) || !object(draft.proposal)) return;
-    context = { intent: z.array(components.sport).max(28).safeParse(draft.proposal.intent).data };
+    const paused = z.array(z.object({ sport: components.sport })).safeParse(draft.proposal.paused).data;
+    context = { intent: z.array(components.sport).max(28).safeParse(draft.proposal.intent).data,
+      paused: paused && [...new Set(paused.map(row => row.sport))], committed: components.committed };
     if (path[0] === "proposal")
       return replace(2, "progression", components.progression, "Replace only the block progression.");
     return replace(1, "message", components.explanation, "Explain the proposed work only. Do not repeat its schedule.");

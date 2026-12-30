@@ -8256,3 +8256,10 @@ ADR 0126, DC-K4. Keep evidence references internal, allow grounded sport
 names in the explanation and reserve individual main-lift directions for
 the workout. Offline cases cover prior work, bookings, conflicting lift
 instructions and preservation of optional sets.
+
+## [2026-12-30] fix | Account for pauses without inventing scheduled work
+
+ADR 0126, DC-K4. Use one validated week context for the progression,
+observation and trade-off. Historical set evidence is distinct from new
+lift instructions. Offline fixtures cover an entire week away, a partial
+pause alongside commitments and an unrated set.
