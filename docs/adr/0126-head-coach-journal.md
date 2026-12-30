@@ -227,7 +227,11 @@ a rejected format never authorizes another send or a downgrade.
 Keep a readable draft only in memory. When a fault is isolated, ask for
 just the lift step, step times, purpose, example week or phase in a closed
 object. A known lift selection stays fixed. Only the application chooses
-where that correction goes. Recheck the reconstructed answer in full
+where that correction goes. In `repairContext` include checked calendar
+bounds, sport codes, time constraints and the affected step order, not
+draft prose. Check single whole-minute cues against their time slots.
+Multiple component times are hints, not the elapsed time of a repeat.
+Recheck the reconstructed answer in full
 before preview. Request a complete replacement only for unreadable or
 inseparable failures. In either case send the original evidence and
 bounded feedback, never the rejected draft. Malformed model text is a
@@ -245,9 +249,19 @@ limits, evidence sharing, one-correction rule and approval gates stand.
 
 The model declares the intended new sports in calendar order. Compare
 that list, including repetitions, to the workouts. Show the schedule
-from the workouts, not a second model-written timetable. Keep the
-explanation for evidence and trade-offs. Structured checks do not
-establish the truth of arbitrary narrative claims.
+from the workouts, not a second model-written timetable. A proposed
+week's `message` carries a qualitative reason and trade-off, not sport
+names, numerical claims or weights. Render both alongside the recorded
+facts selected by `basedOn`. Each date and sport must resolve to one
+workout; never choose between two same-day recordings. Label previous
+loads as logged, separate from the new prescription. Questions and
+keep decisions can still use ordinary text. `followUp` signals a
+prerequisite, not punctuation in a sentence.
+
+These checks cannot establish the truth of a narrative, recognise
+every paraphrase or resolve times hidden in ambiguous interval prose.
+Reject absolute mass units in workout text regardless of the exercise
+label. Keep accessory work at relative effort.
 
 For the week and each newly estimated phase, require a reason for
 deliberate rest or an omitted, available A/B goal sport. A scheduled
@@ -263,6 +277,8 @@ a complete, unconditional proposal.
 Offline replay from `apps/web`: `pnpm exec tsx scripts/head-coach-replay.ts <folder> steady`
 (or `hard` / `partial`). Save each synthetic reply as `<key>.reply.json`
 beside its request and rerun. The key binds the exact request bytes.
+Question turns report booked time separately, with no planned duration
+or longest run. A proposal with no new workouts can still include bookings.
 
 ## Counting reserved time
 

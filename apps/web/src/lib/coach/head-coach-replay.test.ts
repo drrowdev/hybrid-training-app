@@ -14,7 +14,8 @@ const milestones = example.goals.flatMap(goal => goal.date ? [{
   through: goal.date, focus: goal.title, rationale: "Build gradually.",
   outlook: { ...sampleOutlook, paused: [], restReason: null },
 }] : []);
-const first = { message: "Keep a comfortable effort.", followUp: null, proposal: {
+const first = { message: { why: "The last longer effort was hard.", tradeoff: "Keep the effort comfortable rather than extending it.",
+  basedOn: [{ date: "2027-02-06", sport: "bike" }] }, followUp: null, proposal: {
   progression: "Build", reassess: "Compare effort on the same route.", milestones, paused: [], restReason: null,
   recoveryWeek: false, intent: ["run", "strength", "bike"], week: { Mon: [run], Tue: [lift], Thu: [], Sat: [ride] },
 } };
@@ -50,8 +51,16 @@ it("branches from identical work without counting optional sets, guessing distan
       seasonReview: { comparison: "High effort.", path: "Check conditions.", decision: "uncertain" } }));
     const asked = await replayHeadCoach(dir, "hard");
     expect(asked.next).toBeNull();
-    expect(asked.turns[1]).toMatchObject({ workouts: [], question: expect.any(String) });
+    expect(asked.turns[1]).toMatchObject({ kind: "question", workouts: [], question: expect.any(String),
+      bookedMinutes: 35, plannedMinutes: null, longestRun: null });
     expect((await replayHeadCoach(dir, "steady")).next).toBe(steady.next);
+    writeFileSync(join(dir, `${steady.next}.reply.json`), JSON.stringify({
+      message: first.message, followUp: null, seasonReview: { comparison: "No clear trend.", path: "Hold.", decision: "retain" },
+      proposal: { ...first.proposal, milestones: null, revision: null, intent: [], week: { Mon: [], Thu: [], Sat: [] } },
+    }));
+    expect((await replayHeadCoach(dir, "steady", 2)).turns[1]).toMatchObject({
+      kind: "proposal", workouts: [], bookedMinutes: 35, plannedMinutes: 35, longestRun: 0,
+    });
   } finally {
     rmSync(dir, { recursive: true });
   }
@@ -70,7 +79,7 @@ it("retains the first failed attempt, replays the correction and refuses stale r
     expect(result.turns).toMatchObject([{ attempts: 2, plannedMinutes: 100 }]);
     expect(result.next).toBeNull();
     writeFileSync(join(dir, `${next}.request.json`), "{}");
-    await expect(replayHeadCoach(dir, "steady", 1)).rejects.toThrow();
+    await expect(replayHeadCoach(dir, "steady", 1)).rejects.toThrow("Replay request changed");
   } finally {
     rmSync(dir, { recursive: true });
   }

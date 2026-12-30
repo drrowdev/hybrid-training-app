@@ -26,6 +26,11 @@ function mentions(words: Set<string>, sport: Sport) {
   return false;
 }
 
+export function mentionedSports(text: string) {
+  const words = terms(text);
+  return sports.filter(s => mentions(words, s));
+}
+
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
@@ -242,7 +247,7 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
   return [...new Set(longest.values())].sort((a, b) => a.date.localeCompare(b.date)).map(summary);
 }
 
-export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+export function trainingHistory(athlete: Evidence, state: Journal) {
   const history: Evidence["history"] = [
     ...athlete.history.filter(s => s.date <= athlete.asOf),
     ...state.archive.flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
@@ -250,6 +255,11 @@ export function performance(athlete: Evidence, state: Journal, question: string,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),
   ].sort((a, b) => a.date.localeCompare(b.date));
+  return history;
+}
+
+export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+  const history = trainingHistory(athlete, state);
   const weekly = new Map<string, Evidence["history"]>();
   const since = addDaysISO(state.week, -historyWeeks * 7);
   for (const item of history) {

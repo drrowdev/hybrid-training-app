@@ -14,7 +14,7 @@ const liftStep = (exercise: string, cue: string | number = "steady_speed") => ({
 const estimate = { ...sampleOutlook, paused: [], restReason: null };
 const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength", carry = false) => ({
   ...(carry && { seasonReview: { decision: "retain", comparison: "No trend established.", path: "Check the next full set." } }),
-  message: "Proposed week",
+  message: { basedOn: [], why: "No comparable sets are available.", tradeoff: "Keep the load submaximal and watch rep speed." },
   proposal: {
     ...(carry ? { revision: null, milestones: null } : { milestones: [
       { ...phases[0], outlook: estimate },
@@ -130,6 +130,49 @@ describe("main lift loading", () => {
     expect(session.steps).toEqual(["Warm up first", expect.stringContaining("Développé couché"), extra]);
     expect(session.stepMinutes).toEqual([5, 25, 10]);
     expect(workoutInstructions(request.state.week, session)).not.toContain("77 kg");
+  });
+
+  it("renders the reason, trade-off and unique prior observation separately from the proposed dose", async () => {
+    const exercise = "Floor press";
+    const reference = { date: "2027-01-22", sport: "strength" };
+    const past = { ...reference, minutes: 32, sets: [{ exercise, reps: 5, kg: 50 }] };
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }], history: [past] };
+    const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan", mode: "manual" as const };
+    const message = { basedOn: [reference], why: "The last recorded sets have no effort rating.",
+      tradeoff: "Use rep speed rather than assuming there is room for more." };
+    const work = { ...reply([exercise]), message, followUp: null };
+    const result = await consult(request, async () => work);
+    expect(result.message).toContain(message.why);
+    expect(result.message).toContain(message.tradeoff);
+    expect(result.message).toMatch(/Logged: .*22 Jan 2027.*Floor press 50 kg/);
+    expect(result.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
+    const ambiguous = { ...data, history: [past, { ...past, minutes: 48 }] };
+    await expect(consult({ ...request, athlete: ambiguous }, async () => work)).rejects.toThrow();
+    for (const claim of ["The press load is 60 kilograms.", "I scheduled two swims and three bike rides."]) {
+      for (const invalid of [claim, { ...message, tradeoff: claim }]) {
+        const corrected = await consult(request, async (_, raw, schema) => {
+          if (!JSON.parse(raw).problem) return { ...work, message: invalid };
+          expect(schema.required).toEqual(["message"]);
+          expect(raw).not.toContain(claim);
+          return { message };
+        });
+        expect(corrected).toEqual(result);
+      }
+    }
+  });
+
+  it("does not need a matching exercise label to reject absolute loads; effort-based accessory work still fits", async () => {
+    const state = { ...walkthrough(), accepted: null };
+    const data: Evidence = { ...example, maxes: [{ exercise: "Floor press", kg: 100, loadable: true }] };
+    for (const instruction of ["Press from the floor: three sets of five at 50kg.", "Pause press at 115 lbs", "Use sixty kilograms"]) {
+      const output = reply(null);
+      output.proposal.week.Tue![0]!.steps.push(instruction);
+      await expect(propose(state, "plan", output, data)).rejects.toMatchObject({ code: "repair_shape" });
+    }
+    const valid = reply(["Floor press"]);
+    const accessory = "Row 2 × 10 at RPE 6.";
+    valid.proposal.week.Tue![0]!.steps.push(accessory);
+    expect((await propose(state, "plan", valid, data)).pending?.sessions[0]?.steps).toContain(accessory);
   });
 
   it("held out: keeps distinct cues in a timed HYROX workout through approval, transfer and next review", async () => {
@@ -287,7 +330,7 @@ describe("main lift loading", () => {
           continue: [{ exercise: "Back squat", kg: 115 }],
           lighter: [{ exercise: "Back squat", kg: 92.5 }],
         });
-        return { ...output, message: "Review after the break", proposal: { ...base, returnToLifting } };
+        return { ...output, proposal: { ...base, returnToLifting } };
       });
       const draft = reload(respond(later, trained, input.question, answer, "next"));
       expect(squat(draft).kg).toBe(target);

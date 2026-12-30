@@ -94,7 +94,8 @@ function comparison(goals = intake) {
   const milestones = [...new Set(read().athlete.goals.flatMap(g => g.date ? [g.date] : []))].sort().map(through => ({
     through, focus: "Build", rationale: "Goal", outlook: { ...sampleOutlook, paused: [], restReason: null },
   }));
-  const forecast = { message: "New plan", followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
+  const forecast = { message: { basedOn: [], why: "The booking takes priority.", tradeoff: "Keep the remaining days free." },
+    followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
     intent: [], paused: [], restReason: "Leave the remaining days free after the booking.",
     recoveryWeek: false, week: Object.fromEntries(days.map(day => [day, []])) } };
   const season = { id: "new", phases: headOf(roadmap.roadmap).intents, assumptions: [], tradeoffs: [] };
@@ -251,7 +252,7 @@ describe("Head Coach access", () => {
     expect(mocks.send).not.toHaveBeenCalled();
     const result = await (await compare()).json();
     expect(result).toMatchObject({ status: "complete", week, head: { attempts: 1, upperMicros: 9000,
-      proposal: { message: "New plan" } }, legacy: { proposal: { layout: { weekStart: week, days: {
+      proposal: { message: expect.any(String), proposal: { sessions: [] } } }, legacy: { proposal: { layout: { weekStart: week, days: {
         Tue: [{ setBy: "swim_plan" }], Wed: [{ modality: "run" }],
       } } } } });
     expect(result.legacy.upperMicros).toBe(result.legacy.attempts * 9000);
@@ -514,7 +515,9 @@ describe("Head Coach access", () => {
     const proposal = { milestones, progression: "Steady", reassess: "Review", week, intent: [], paused: [], restReason: "Recover after travel." };
     mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
       model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Review", followUp: null, proposal }) }] }],
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: {
+        basedOn: [], why: "Allow time to recover after travel.", tradeoff: "Defer the harder work.",
+      }, followUp: null, proposal }) }] }],
     }) });
     const result = await post(trial);
     expect(result.status).toBe(200);

@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 
 type Rule = "json" | "phase_order" | "goal_date" | "revision_evidence" | "block_dates" | "unavailable" | "double" | "session_limit"
   | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "lift_dose" | "lift_cue" | "weekly_limit" | "season_review"
-  | "empty_week" | "empty_phase" | "priority_omitted" | "schedule_mismatch" | "open_question" | "repair_shape";
+  | "empty_week" | "empty_phase" | "priority_omitted" | "schedule_mismatch" | "open_question" | "repair_shape" | "evidence_reference";
 
 /** Only violations of the model's contract are repairable, not provider or application errors. */
 export class ProposalError extends Error {
@@ -25,7 +25,7 @@ const fields = new Set([
   "outlook", "sports", "sport", "sessions", "minutes", "longestMinutes", "intensity", "checkpoint",
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "restSeconds", "returnToLifting", "recoveryWeek",
-  "intent", "paused", "restReason", "step", "phase",
+  "intent", "paused", "restReason", "step", "phase", "basedOn", "why", "tradeoff",
 ]);
 
 export type Rejection = {
@@ -71,20 +71,40 @@ export function explainRejection(error: ProposalError | z.ZodError, attempt: 1 |
   return { rejection: { attempt, count: error.issues.length, failures }, problem: [...hints].join("; ") };
 }
 
+// Never pass draft prose to the model: only typed calendar coordinates,
+// allowed sport codes and numeric constraints from the affected component.
+const coordinate = z.object({ through: z.iso.date() });
+const object = (value: unknown): value is Record<PropertyKey, unknown> => typeof value === "object" && value !== null;
+
+export function stepFacts(value: unknown) {
+  if (typeof value !== "string") {
+    const restSeconds = z.object({ restSeconds: z.int().positive() }).safeParse(value).data?.restSeconds;
+    return { kind: "lift", restSeconds };
+  }
+  const line = value.normalize("NFKC");
+  const durations = [...line.matchAll(/\b(\d{1,4})[\s-]*(min(?:ute)?s?|s(?:ec(?:ond)?s?)?)\b/gi)]
+    .map(m => Number(m[1]) * (m[2]!.toLowerCase().startsWith("m") ? 60 : 1));
+  // A single plain elapsed time is a constraint. Interval components
+  // are context, not a claim about the duration of the entire repeat.
+  const seconds = durations.length === 1 && line.match(/\d+/g)?.length === 1 && /\d[\s-]*min/i.test(line) ? durations[0] : undefined;
+  return seconds ? { kind: "timed", seconds } : { kind: "instruction", partsSeconds: durations.slice(0, 6) };
+}
+
 /** Only replace a known component when every reported issue belongs to it.
  * The path is selected by code, never supplied by the correction. */
 export function componentRepair(output: unknown, error: ProposalError | z.ZodError, components: {
   step: (value: unknown) => z.ZodType; outlook: z.ZodType; phase: z.ZodType; milestones: z.ZodType; purpose: z.ZodType;
   phaseFields: { through: z.ZodType; focus: z.ZodType; rationale: z.ZodType };
+  explanation: z.ZodType; sport: z.ZodType<string>; mentionedSports: (text: string) => string[];
 }) {
   const paths = error instanceof z.ZodError ? error.issues.map(issue => issue.path)
     : error.code === "phase_order" || error.code === "goal_date" ? [["proposal", "milestones"]] : [error.path];
   const path = paths[0];
-  if (!path || path[0] !== "proposal") return;
+  if (!path || (path[0] !== "proposal" && path[0] !== "message")) return;
   const draft = structuredClone(output);
-  const object = (value: unknown): value is Record<PropertyKey, unknown> => typeof value === "object" && value !== null;
   const at = (length: number) => path.slice(0, length).reduce<unknown>((v, k) =>
     object(v) && Object.hasOwn(v, k) ? v[k] : undefined, draft);
+  let context: Record<string, unknown> | undefined;
   const replace = (length: number, field: string, schema: z.ZodType, detail: string) => {
     const keys = path.slice(0, length);
     if (!paths.every(p => keys.every((k, i) => p[i] === k))) return;
@@ -92,7 +112,7 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
     if (!object(parent)) return;
     const patch = z.strictObject({ [field]: schema });
     return {
-      patch, detail,
+      patch, detail, context,
       apply(value: unknown) {
         const parsed = patch.safeParse(value);
         if (!parsed.success) throw new ProposalError("repair_shape", "The correction did not match the requested component.");
@@ -101,11 +121,24 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
       },
     };
   };
+  if (path[0] === "message") {
+    if (!object(draft) || !object(draft.proposal)) return;
+    context = { intent: z.array(components.sport).max(28).safeParse(draft.proposal.intent).data };
+    return replace(1, "message", components.explanation, "Explain the proposed work only. Do not repeat its schedule.");
+  }
   const [, section, index, item, part, position] = path;
   if (section === "milestones" && typeof index !== "number" && Array.isArray(at(2)))
     return replace(2, "milestones", components.milestones, "Replace only the ordered phases.");
   if (section === "milestones" && typeof index === "number") {
     const which = `phase ${index + 1}`;
+    const phases = at(2);
+    if (!Array.isArray(phases)) return;
+    const end = (i: number) => coordinate.safeParse(phases[i]).data?.through;
+    const rows = z.object({ outlook: z.object({ sports: z.array(z.object({ sport: components.sport })) }) })
+      .safeParse(phases[index]).data?.outlook.sports;
+    const focus = z.object({ focus: z.string() }).safeParse(phases[index]).data?.focus;
+    context = { phase: index + 1, previousThrough: end(index - 1), through: end(index), nextThrough: end(index + 1),
+      sports: rows && [...new Set(rows.map(row => row.sport))], focusSports: focus && components.mentionedSports(focus) };
     if ((item === "through" || item === "focus" || item === "rationale") && paths.every(p => p[3] === item))
       return replace(4, item, components.phaseFields[item], `Replace only ${item} for ${which}.`);
     if (item === "outlook" && paths.every(p => p[3] === item))
@@ -115,13 +148,19 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   if (section !== "week" || typeof index !== "string" || !/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/.test(index) || typeof item !== "number") return;
   const workout = at(4);
   if (!object(workout) || !Array.isArray(workout.steps)) return;
+  context = { day: index, sport: components.sport.safeParse(workout.sport).data,
+    minutes: z.int().positive().safeParse(workout.minutes).data };
   const which = `${index} workout ${item + 1}`;
   if (part === "purpose")
     return replace(5, "purpose", components.purpose, `Give only the purpose for ${which}.`);
   if (part === "steps" && typeof position === "number")
     return replace(6, "step", components.step(at(6)), `Replace only step ${position + 1} of ${which}.`);
-  if (part === "stepMinutes" && typeof workout.minutes === "number" && Number.isSafeInteger(workout.minutes))
+  if (part === "stepMinutes" && typeof workout.minutes === "number" && Number.isSafeInteger(workout.minutes)) {
+    context.steps = workout.steps.slice(0, 32).map(step => ({
+      ...stepFacts(step), ...(typeof step === "string" && { sports: components.mentionedSports(step) }),
+    }));
     return replace(5, "stepMinutes", z.array(z.int().positive()),
       `For ${which} give ${workout.steps.length} whole step minutes totaling ${workout.minutes}.`);
+  }
   return;
 }

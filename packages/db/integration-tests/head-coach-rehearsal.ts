@@ -75,7 +75,9 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     assert((await asClient(sql, owner).from("head_coach_journals").update({ definition: {} }).eq("user_id", owner)).error);
     await assert.rejects(sql.unsafe(down), /Preserve and clear/);
     const plan = { kind: "consult", action: "plan", question: "Plan my season", available: [...days], mode: "manual" } as const;
-    const draft = await submit(init, { ...plan, available: [...days] }, { message: "Plan", followUp: null, proposal: {
+    const draft = await submit(init, { ...plan, available: [...days] }, { message: {
+      basedOn: [], why: "There is no comparable effort.", tradeoff: "Establish a baseline before adding intensity.",
+    }, followUp: null, proposal: {
       milestones: [{ through: "2027-04-01", focus: "Run", rationale: "Race", outlook: {
         sports: [{ sport: "run", sessions: 2, minutes: 70, longestMinutes: 40, intensity: "Easy" }],
         checkpoint: "Repeat if effort rises", paused: [], restReason: null,

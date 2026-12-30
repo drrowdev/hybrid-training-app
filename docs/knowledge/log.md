@@ -8235,3 +8235,10 @@ check. Validate intended work, omitted priorities and standalone questions
 before preview. Repair isolated failures once without resending the draft.
 Synthetic provider and offline replay cases cover refusals, timing, lift
 selection, phase estimates and recovery. No live judgement or deployment.
+
+## [2026-12-30] fix | Separate coaching reasons from schedule and load claims
+
+ADR 0126, DC-K4. Render selected historical measurements from unambiguous
+records and keep the proposed schedule in the workouts. Give corrections
+bounded timing and phase context without rejected prose. The offline
+replay distinguishes questions from booking-only weeks and names stale files.

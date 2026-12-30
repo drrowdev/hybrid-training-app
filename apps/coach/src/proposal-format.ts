@@ -1,7 +1,8 @@
 import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
-import { ProposalError } from "./proposal-repair";
-import { goalSports } from "./recall";
+import { ProposalError, stepFacts } from "./proposal-repair";
+import { goalSports, mentionedSports, trainingHistory } from "./recall";
+import { fullDate } from "./record";
 import { prescribeLifts } from "./strength";
 import { booked, checkOutlook, committedTime, days, labels, liftProgress, observations, optionsForDay, outlook,
   outlookTime, outside, plan, recordedSet, relevantGoals, session, sports, timingsFit, type Evidence, type Journal, type Plan } from "./training";
@@ -22,6 +23,40 @@ const cue = z.union([z.enum(Object.keys(cues) as (keyof typeof cues)[]), recorde
 
 const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const dose = /\d\s*(?:kg|lb|%|[x×]\s*\d)/iu;
+const absoluteLoad = (value: string) => /(?:^|[^\p{L}])(?:kg|kilogram|lb|pound)s?(?!\p{L})/iu.test(value.normalize("NFKC"));
+
+export const explanation = z.strictObject({
+  basedOn: z.array(z.strictObject({ date: z.iso.date(), sport })).max(2),
+  why: text.max(320), tradeoff: text.max(320),
+});
+
+/** Keep schedule claims out of the two qualitative clauses. Render measurements
+ * from unique observations, never from model-authored numbers or a guessed match. */
+export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal, proposal: Plan) {
+  const { basedOn, why, tradeoff } = value;
+  if ([why, tradeoff].some(line => mentionedSports(line).length || /\p{N}/u.test(line) || absoluteLoad(line)))
+    throw new ProposalError("schedule_mismatch", "Use qualitative reasons without sport names, numbers or loads. Reference observations in basedOn.", ["message"]);
+  const history = basedOn.length ? trainingHistory(athlete, state) : [];
+  const lifts = new Set(proposal.sessions.flatMap(s => s.lifts?.map(l => l.exercise) ?? []));
+  const cited = new Set<string>();
+  const records = basedOn.map(({ date, sport }) => {
+    const key = `${date}:${sport}`;
+    const matches = history.filter(row => row.date === date && row.sport === sport);
+    const [row] = matches;
+    if (!row || matches.length !== 1 || cited.has(key))
+      throw new ProposalError("evidence_reference", "Reference each recorded workout once. Omit a reference if its date and sport do not identify one workout.", ["message"]);
+    cited.add(key);
+    const loads = [...lifts].flatMap(name => {
+      const kg = row.sets?.flatMap(s => s.exercise === name && s.kg !== undefined ? [s.kg] : []) ?? [];
+      if (!kg.length) return [];
+      const low = Math.min(...kg), high = Math.max(...kg);
+      return [`${name} ${low === high ? low : `${low}–${high}`} kg`];
+    });
+    return [`${fullDate(date)} · ${labels[sport]}`, row.minutes && `${row.mayBeSetSpan ? "about " : ""}${row.minutes} min`,
+      row.metres !== undefined && `${row.metres} m`, row.effort !== undefined && `effort ${row.effort}/10`, ...loads].filter(Boolean).join(" · ");
+  });
+  return [`${why} ${tradeoff}`, ...records.map(line => `Logged: ${line}`)].join("\n");
+}
 
 // Use the actual saved labels. A longer accessory name can share words with a main lift.
 function namedLift(value: string, names: readonly string[]) {
@@ -108,6 +143,8 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     : z.strictObject({ milestones, ...fields });
   const explain = coverage(athlete, state, available);
   function build(value: z.output<typeof schema>) {
+    if (absoluteLoad(value.progression) || absoluteLoad(value.reassess))
+      throw new ProposalError("lift_dose", "Use basedOn for recorded loads and the main lift step for proposed loads.");
     const change = "revision" in value ? value.revision : null;
     if (carry.length && (change?.scope === "season") !== !!value.milestones)
       throw new ProposalError("season_review", "Only a season revision replaces the remaining milestones.");
@@ -123,13 +160,13 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         throw new ProposalError("lift_sport", `Name lifts only for strength or HYROX sessions, not ${labels[s.sport]}.`);
       if (selected.length > 4 || new Set(selected).size !== selected.length)
         throw new ProposalError("lift_selection", "Use at most four main lifts per workout, one step per lift.");
-      if (dose.test(s.purpose.normalize("NFKC")) && (selected.length || namedLift(s.purpose, names)))
+      if (absoluteLoad(s.purpose) || (dose.test(s.purpose.normalize("NFKC")) && (selected.length || namedLift(s.purpose, names))))
         throw new ProposalError("lift_dose", "Keep main lift doses out of the workout purpose.", [...path, "purpose"]);
       const prescribed = selected.length ? prescribeLifts(athlete.maxes, selected, loading) : [];
       const steps = s.steps.map((item, j) => {
         if (typeof item === "string") {
-          if (namedLift(item, names))
-            throw new ProposalError("lift_dose", "Use the structured main lift instead of prescribing it in text.", [...path, "steps", j]);
+          if (absoluteLoad(item) || namedLift(item, names))
+            throw new ProposalError("lift_dose", "Use a structured main lift or relative effort for accessory work. No absolute loads in text.", [...path, "steps", j]);
           return item;
         }
         const exercise = exercises.get(item.exercise)!;
@@ -139,7 +176,10 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         return setsMin === setsMax ? `${rest} Check that ${check}.`
           : `${rest} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if ${check}.`;
       });
-      if (stepMinutes && !timingsFit(steps, stepMinutes, s.minutes))
+      if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || s.steps.some((item, j) => {
+        const { seconds } = stepFacts(item);
+        return seconds !== undefined && seconds !== stepMinutes[j]! * 60;
+      })))
         throw new ProposalError("step_minutes", "Step times must match the workout.", [...path, "stepMinutes"]);
       return { ...s, day, title: labels[s.sport], steps, ...(stepMinutes && { stepMinutes }), ...(prescribed.length && { lifts: prescribed }) };
     }));
@@ -162,11 +202,13 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   function repairStep(value: unknown) {
     if (!lifts.length) return text;
     const match = typeof value === "string" && namedLift(value, names);
-    if (typeof value === "string" && !match) return text;
+    if (typeof value === "string" && !match) return absoluteLoad(value) ? z.union([text, step]) : text;
     const label = match ? lifts.find(name => words(name) === match || words(exercises.get(name)!) === match)
       : z.object({ exercise: step.shape.exercise }).safeParse(value).data?.exercise;
     if (label) return step.extend({ exercise: z.enum([label]) });
     return step;
   }
-  return { format: schema, build, components: { step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text } };
+  return { format: schema, build, components: {
+    step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text, explanation, sport, mentionedSports,
+  } };
 }

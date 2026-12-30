@@ -13,8 +13,8 @@ import { CoachProviderError } from "../src/lib/coach/provider";
 import { addDaysToYmd } from "../src/lib/dates";
 
 type Scenario = "steady" | "hard" | "partial";
-type Turn = { week: string; request: string; attempts: number; message: string; question?: string;
-  workouts: string[]; bookedMinutes: number; plannedMinutes: number; longestRun: number; revision?: string;
+type Turn = { week: string; request: string; attempts: number; message: string; question?: string; kind: "question" | "proposal";
+  workouts: string[]; bookedMinutes: number; plannedMinutes: number | null; longestRun: number | null; revision?: string;
   phases: NonNullable<Journal["accepted"]>["phases"] };
 
 // Only simulate the work actually offered. In particular, no imputed distance for a run-walk,
@@ -58,6 +58,7 @@ export async function replayHeadCoach(folder: string, variant: Scenario, weeks =
     let attempts = 0;
     let request = "";
     let missing = false;
+    let fileError: unknown;
     const result = await liveConsult({
       record, identity: [], intake: { restrictions: { provenance: "reported", none: true, reportedOn: example.asOf } },
       deadline: Date.now() + 285_000,
@@ -69,17 +70,24 @@ export async function replayHeadCoach(folder: string, variant: Scenario, weeks =
         request = `${week}-${++attempts}-${createHash("sha256").update(body).digest("hex")}`;
         const path = join(folder, request);
         const prompt = `${path}.request.json`;
-        if (!existsSync(prompt)) writeFileSync(prompt, body, { flag: "wx" });
-        if (readFileSync(prompt, "utf8") !== body) throw Error("Replay request changed.");
-        if (!existsSync(`${path}.reply.json`)) {
-          missing = true;
-          return { status: 400, headers: {}, text: "{}" };
+        let text: string;
+        try {
+          if (!existsSync(prompt)) writeFileSync(prompt, body, { flag: "wx" });
+          if (readFileSync(prompt, "utf8") !== body) throw Error(`Replay request changed: ${prompt}`);
+          if (!existsSync(`${path}.reply.json`)) {
+            missing = true;
+            return { status: 400, headers: {}, text: "{}" };
+          }
+          text = readFileSync(`${path}.reply.json`, "utf8");
+        } catch (error) {
+          fileError = error;
+          throw error;
         }
-        const text = readFileSync(`${path}.reply.json`, "utf8");
         return { status: 200, headers: {}, text: JSON.stringify({ status: "completed", model: wire.model,
           usage: { input_tokens: 1, output_tokens: 1 }, output: [{ type: "message", content: [{ type: "output_text", text }] }] }) };
       },
     }, { state, revision: record.revision, mode: "manual", action, question, available }).catch(error => {
+      if (fileError) throw fileError;
       if (missing && error instanceof CoachProviderError && error.status === 400) return null;
       throw error;
     });
@@ -90,8 +98,9 @@ export async function replayHeadCoach(folder: string, variant: Scenario, weeks =
     const held = booked(athlete, week).reduce((n, b) => n + (b.minutes ?? 0), 0);
     const total = sessions.reduce((n, s) => n + s.minutes, held);
     const workouts = sessions.map(s => workoutInstructions(sessionDate(week, s.day), s));
-    turns.push({ week, request, attempts, workouts, bookedMinutes: held, plannedMinutes: total,
-      longestRun: Math.max(0, ...sessions.filter(s => s.sport === "run").map(s => s.minutes)),
+    turns.push({ week, request, attempts, workouts, bookedMinutes: held, kind: draft.question ? "question" : "proposal",
+      plannedMinutes: draft.question ? null : total,
+      longestRun: draft.question ? null : Math.max(0, ...sessions.filter(s => s.sport === "run").map(s => s.minutes)),
       message: result.reply.message, revision: draft.pending?.revision?.scope,
       question: draft.question?.text, phases: draft.pending?.phases ?? [] });
     if (draft.question) break;

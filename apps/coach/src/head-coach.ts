@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { INVESTIGATE } from "./performance";
-import { proposalFormat } from "./proposal-format";
+import { explanation, proposalFormat, proposalMessage } from "./proposal-format";
 import { componentRepair, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics } from "./recall";
 import { loadableMaxes, prescribeLifts } from "./strength";
@@ -45,7 +45,8 @@ Fill the week with only the remaining new workouts. For rest, use an empty array
 reservedForSport is time already held for a fixed weekly commitment. Only work in that sport can use it before drawing on remainingMinutes. Do not invent a day for an undated booking.
 Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. When every step is timed in whole minutes, include stepMinutes, one duration per step including repeats and rests, totalling the session. Otherwise use null. On changes preserve the season and unrelated work unless the evidence calls for a change.
 In intent list one sport per new workout in Monday to Sunday order. Match week exactly. In week and each outlook explain omitted priority sports in paused, otherwise []. For deliberately no training give restReason, otherwise null. Never add work to fill a format.
-Explain evidence and trade-offs in message, not another schedule. No days, counts or doses for proposed work in prose. Put prerequisite questions only in followUp, never alongside a proposal.`;
+With a proposal, message is an object. In why explain the decisive observation and why it warrants this decision; in tradeoff say what gives way and why. One specific qualitative sentence each, without sport names, numbers, days or doses. The schedule comes from week. In basedOn reference up to two distinct recorded workouts in last by date and sport; omit ambiguous matches, use [] when none apply. Their measurements will be shown separately. Never write absolute weights in workout text; use relative effort for accessories.
+Without a proposal, message is a string. Put prerequisite questions only in followUp, never alongside a proposal.`;
 
 // The response schema travels separately from the brief. Only a unique shared name can select a saved max.
 function liftChoices(athlete: Evidence, shareName: (name: string) => string = name => name) {
@@ -187,17 +188,18 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const newWeek = advancing || (action === "plan" && !input.state.accepted);
   const canClarify = interaction === "interactive" && input.mode === "manual" && (newWeek || action === "adjust")
     && !input.state.question && !input.state.pending;
+  const message = z.union([explanation, discussion.shape.message]);
   const proposed = reviewing ? response({
-    decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message: discussion.shape.message,
+    decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp, proposal: format.nullable(), message,
   }).superRefine((value, ctx) => {
     if ((value.decision === "ask") !== !!value.followUp)
       ctx.addIssue({ code: "custom", path: ["followUp"], message: "Ask requires a direct follow-up; keep and revise do not." });
     if ((value.decision === "revise") !== !!value.proposal)
       ctx.addIssue({ code: "custom", path: ["decision"], message: "Only revise requires a complete proposal." });
   })
-    : canClarify ? response({ ...discussion.shape, proposal: format.nullable(), followUp })
+    : canClarify ? response({ message, proposal: format.nullable(), followUp })
       .refine(value => value.proposal !== null || !!value.followUp, { path: ["followUp"], message: "Ask a direct question or provide the week." })
-    : response({ proposal: format, ...fields.shape });
+    : response({ proposal: format, ...fields.shape, message: explanation });
   const schema = contract(proposed, model);
   const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
   const horizon = conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
@@ -222,13 +224,14 @@ Give restSeconds and select a technique cue or a numeric RPE ceiling (0–10) ba
     try {
       const correction = repair ? "Return only the requested correction. Do not repeat the proposal." : "Return a complete replacement.";
       const result = await model(problem === undefined ? prompt : `${prompt}\nAddress problem. ${correction}`,
-        problem === undefined ? data : JSON.stringify({ ...JSON.parse(data), problem }), repair ? contract(repair.patch, model) : schema);
+        problem === undefined ? data : JSON.stringify({ ...JSON.parse(data), problem, repairContext: repair?.context }), repair ? contract(repair.patch, model) : schema);
       received = true;
       output = repair ? repair.apply(result) : result;
-      const answer: z.output<typeof discussion> & {
+      const answer: {
+        message: z.output<typeof message>; followUp?: z.output<typeof followUp> | undefined;
         proposal: z.output<typeof format> | null; seasonReview?: z.output<typeof seasonReview>;
       } = proposed.parse(output);
-      if (answer.proposal && (answer.followUp || /[?？]/u.test(answer.message) || /[?？]/u.test(answer.proposal.progression)))
+      if (answer.proposal && answer.followUp)
         throw new ProposalError("open_question", "Resolve the prerequisite before proposing work. Never include both a proposal and followUp.", ["followUp"]);
       const proposal = answer.proposal && build(answer.proposal);
       if (proposal) checkProposal(athlete, state, proposal);
@@ -237,6 +240,12 @@ Give restSeconds and select a technique cue or a numeric RPE ceiling (0–10) ba
         if ((answer.seasonReview.decision === "replace") !== (revision?.scope === "season"))
           throw new ProposalError("season_review", "Match the season review to the proposal. Only replace uses a season revision with new milestones.");
       }
+      if (proposal) {
+        if (typeof answer.message === "string")
+          throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);
+        return { proposal, message: proposalMessage(answer.message, athlete, state, proposal), followUp: answer.followUp };
+      }
+      if (typeof answer.message !== "string") throw new ProposalError("open_question", "Give a plain message when not proposing work.");
       return { proposal, message: answer.message, followUp: answer.followUp };
     } catch (error) {
       if (!(error instanceof ProposalError) && !(received && error instanceof z.ZodError)) throw error;
