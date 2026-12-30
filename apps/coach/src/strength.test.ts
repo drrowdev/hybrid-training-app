@@ -260,6 +260,18 @@ describe("main lift loading", () => {
     }
   });
 
+  it("DC-K4: an explicit lift and numeric dose require the named lift, not a replacement cue", async () => {
+    const exercise = "Floor press";
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }] };
+    const input = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply(null);
+    work.proposal.week.Tue![0]!.steps = ["Floor press: 4 x 4 at 80 kg."];
+    const repair = (step: unknown) => consult(input, async (_, raw) => JSON.parse(raw).problem ? { step } : work);
+    await expect(repair("Keep the effort steady.")).rejects.toMatchObject({ code: "repair_shape" });
+    const result = await repair(liftStep(exercise));
+    expect(result.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise, kg: 75, setsMin: 3, setsMax: 5 }]);
+  });
+
   it("DC-K4: a text correction cannot load a new, ambiguous or already selected movement", async () => {
     const input = { athlete, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
     for (const [text, selected] of [

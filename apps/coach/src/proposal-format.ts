@@ -307,7 +307,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       return label ? step.extend({ exercise: z.enum([label]) }) : step;
     }
     // Only a single, unambiguous exercise label with optional numeric notation selects a lift.
-    const match = words(value.normalize("NFKC").replace(/\b\d+\s*[x×]\s*\d+\b/giu, " ")
+    const match = words(value.normalize("NFKC").replace(/\b\d+\s*[x×]\s*\d+\b(?:\s+at(?=\s+\d))?/giu, " ")
       .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|lb)s?\b/giu, " "));
     const matches = [...exercises].filter(([shared, original]) => words(shared) === match || words(original) === match);
     const label = matches[0]?.[0];
