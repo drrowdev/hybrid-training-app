@@ -259,8 +259,13 @@ checks still require every dated goal and enforce the athlete's limits.
 The on-device grammar stays inline. Count the format in the reservation;
 a rejected format never authorizes another send or a downgrade.
 
-Azure does not enforce string lengths. Copy each Zod character limit
-into its field description before omitting unsupported schema keywords.
+Azure does not enforce string lengths or numeric bounds. Copy character
+limits and inclusive or exclusive numeric bounds into field descriptions
+before omitting unsupported schema keywords. Skip implicit safe-integer
+limits. Name known bridge terms in a correction of the affected example
+week: `maxStepMinutes` must exceed zero; `easierWeeks` can be zero. Use
+null when there is no specific increase. Never infer a step from a bad
+value or include rejected values in the diagnostic.
 If only the season comparison or path is invalid, correct `seasonReview`
 with the existing decision as its only option, including on a question.
 Keep the week, message and question in memory and recheck the decision
@@ -432,6 +437,16 @@ Use comparable sets and feedback; without them acknowledge the gap
 and choose a technique check. The app alone renders the selected
 wave's bounds and asks about another set only for a range. Reject a
 named main lift prescribed in a text step. Accessory work remains text.
+
+For a main lift, a workout purpose can state a qualitative aim in plain
+text or refer to a technique cue selected in that same workout. Render
+the aim from that cue before returning the usual text purpose. A numeric
+effort ceiling is not a technique cue. Don't guess whether a modifier of
+“reps” is a quality or a count. Ask for just the purpose, offering only
+the workout's selected technique checks alongside plain text. Leave the
+steps, timings and dose locked. This option does not extend to `why`,
+`tradeoff` or `progression`; keep those at sport level even when citing
+past work. A verified measurement still comes from `figures`.
 
 Check new weekly pause, rest, reassessment, revision and edit reasons
 as well as progression, workout purposes and sibling steps. An absolute

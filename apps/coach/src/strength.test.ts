@@ -222,6 +222,74 @@ describe("main lift loading", () => {
     }
   });
 
+  it("DC-K4: a workout can practise its selected technique without creating a second lift decision", async () => {
+    const exercise = "Floor press";
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }] };
+    const input = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply([exercise]);
+    const workout = work.proposal.week.Tue![0]!;
+    const purpose = { cue: "steady_speed" };
+    Object.assign(workout, { purpose, stepMinutes: [5, 35] });
+    const first = await consult(input, async (_, raw) => {
+      expect(JSON.parse(raw).problem).toBeUndefined();
+      return work;
+    });
+    expect(first.proposal?.sessions[0]).toMatchObject({ stepMinutes: [5, 35],
+      lifts: [{ exercise, setsMin: 3, setsMax: 5, kg: 75 }] });
+    for (const conflict of ["Practice smooth reps and leave plenty in reserve.", "Floor press: seven sets today.",
+      "Practice seven smooth reps.", "Practice smooth reps and add another set.", "Use 85%.", "Do 4 × 8.",
+      "Take every set to the upper limit."]) {
+      workout.purpose = conflict;
+      const result = await consult(input, async (_, raw, schema) => {
+        const brief = JSON.parse(raw);
+        if (!brief.problem) return work;
+        expect(schema.required).toEqual(["purpose"]);
+        expect(schema.properties).toMatchObject({ purpose: { anyOf: [
+          { type: "string" }, { properties: { cue: { enum: ["steady_speed"] } }, additionalProperties: false },
+        ] } });
+        expect(brief.repairContext).toMatchObject({ day: "Tue", sport: "strength", minutes: 40 });
+        expect(raw).not.toContain(conflict);
+        return { purpose };
+      });
+      expect(result).toEqual(first);
+    }
+    await expect(consult(input, async (_, raw) => JSON.parse(raw).problem ? { purpose: { cue: "even_sides" } } : work))
+      .rejects.toMatchObject({ code: "repair_shape" });
+  });
+
+  it("DC-K4 held out: a timed HYROX technique goal is local to its selected check, never a weekly instruction", async () => {
+    const input = { athlete, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply(null, false, "hyrox");
+    const workout = work.proposal.week.Tue![0]!;
+    const purpose = { cue: "stable_technique" };
+    workout.steps.push(liftStep("Back squat", "stable_technique"), "Carry at a relaxed pace.");
+    Object.assign(workout, { purpose, stepMinutes: [5, 20, 15] });
+    const first = await consult(input, async (_, raw) => {
+      expect(JSON.parse(raw).problem).toBeUndefined();
+      return work;
+    });
+    expect(browserReply.parse(first).proposal?.sessions[0]?.purpose).not.toBe(purpose.cue);
+    for (const progression of ["Practise stable repetitions.", "Build to 95%.", "Use 5 x 5."]) {
+      const result = await consult(input, async (_, raw, schema) => {
+        if (!JSON.parse(raw).problem) return { ...work, proposal: { ...work.proposal, progression } };
+        expect(schema.required).toEqual(["progression"]);
+        return { progression: work.proposal.progression };
+      });
+      expect(result).toEqual(first);
+    }
+    workout.steps[1] = liftStep("Back squat", 7);
+    const aim = "Leave plenty in reserve.";
+    const corrected = await consult(input, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return work;
+      expect(schema.properties).toMatchObject({ purpose: { type: "string" } });
+      return { purpose: aim };
+    });
+    expect(corrected.proposal?.sessions[0]).toMatchObject({ purpose: aim, stepMinutes: [5, 20, 15] });
+    expect(corrected.proposal?.sessions[0]?.steps[1]).toContain("RPE 7");
+    await expect(consult(input, async (_, raw) => JSON.parse(raw).problem ? { purpose: "Add two sets." } : work))
+      .rejects.toMatchObject({ code: "lift_dose", path: ["proposal", "week", "Tue", 0, "purpose"] });
+  });
+
   it("DC-K4: moving a conflicting main-lift dose to another weekly field cannot change the prescription", async () => {
     const data: Evidence = { ...example, maxes: [{ exercise: "Back squat", kg: 100, loadable: true }] };
     const input = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };

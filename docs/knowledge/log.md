@@ -8346,3 +8346,12 @@ measured benchmark. Preserve bookings and delegated ownership. Only
 the journal version and normal cost accounting may change. Synthetic
 checks cover matched observations, expiry, stale claims, real-month
 reservations, correction bounds and uncertain usage. No live result here.
+
+## [2026-12-30] fix | Correct Head Coach bridge bounds and workout aims
+
+ADR 0126, DC-K4. Explain positive step minutes and nonnegative easier
+weeks in the original response format and the scoped correction. Let a
+workout refer to its own technique check for its purpose rather than
+asking the model to restate a lift prescription. Offline cases cover
+ambiguous prose, competing doses, incompatible checks and a timed HYROX
+workout. No live model or account was used.
