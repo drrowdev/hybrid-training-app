@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgramCommitment, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgramCommitment, sessionLimitOn, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+
+it("DC-K4: the tightest matching session limit applies through both date boundaries", () => {
+  const limits = [
+    { modality: "run", maxMinutes: 60 },
+    { modality: "run", days: ["Tue"], maxMinutes: 45, from: "2027-02-09", until: "2027-02-16" },
+    { modality: "run", days: ["Thu"], maxMinutes: 30 },
+  ];
+  expect(sessionLimitOn(limits, "run", "Tue")).toBe(60);
+  expect(sessionLimitOn(limits, "run", "Tue", "2027-02-09")).toBe(45);
+  expect(sessionLimitOn(limits, "run", "Tue", "2027-02-16")).toBe(45);
+  expect(sessionLimitOn(limits, "run", "Tue", "2027-02-23")).toBe(60);
+  expect(sessionLimitOn(limits, "bike", "Tue", "2027-02-09")).toBeNull();
+});
 
 it("DC-K4: losing a key session spans a planned pause but never assumes an unknown week was empty", () => {
   const loss = (value: number | null) => keySessionLosses([

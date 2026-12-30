@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
-import { weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
+import { sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
@@ -421,7 +421,53 @@ export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["
   const limit = athlete.weeklyLimit;
   if (limit !== null && phases.some(p => p.through >= state.week && p.outlook && outlookTime(athlete, state, p.outlook).minutes > limit))
     return `An example week exceeds your ${limit}-minute weekly limit.`;
-  return null;
+  return exampleConflict(athlete, state, phases)?.message ?? null;
+}
+
+/** An example isn't assigned dates. Reject only if no ordinary week can
+ * accommodate it. One-off bookings and this week's edits aren't standing rules. */
+function exampleConflict(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
+  const single = athlete.allowsDoubles === false;
+  if (!single && !athlete.limits.length) return;
+  const external = outside(athlete, state);
+  const regular = days.filter(day => (state.regularDays ?? state.available).includes(day) &&
+    (!single || !external.some(entry => entry.days.includes(day))));
+  let start = state.week;
+  const next = addDaysISO(state.week, 7);
+  for (const [i, phase] of phases.entries()) {
+    if (phase.through < start) continue;
+    // This week's actual sessions have their own dated check. When there
+    // are later weeks, use the constraints that hold across those weeks.
+    const from = start < next && phase.through >= next ? next : start;
+    start = addDaysISO(phase.through, 1);
+    const rows = phase.outlook?.sports.filter(row => !external.some(p => p.sport === row.sport));
+    if (!rows?.length) continue;
+    const standing = athlete.limits.filter(l => (!l.from || l.from <= from) && (!l.until || l.until >= phase.through));
+    const fits = (index: number, free: typeof regular): boolean => {
+      const row = rows[index];
+      if (!row) return true;
+      if (single && row.sessions > free.length) return false;
+      // Each workout takes a positive whole number of minutes.
+      const capacities = free.map(day => Math.min(row.longestMinutes,
+        Math.floor(sessionLimitOn(standing, row.sport, day, from) ?? Infinity)));
+      if (!capacities.includes(row.longestMinutes)) return false;
+      if (!single) return fits(index + 1, free);
+      // At most seven slots. Try distinct days jointly: two long outings may
+      // each fit on Saturday but nowhere else. Do not prescribe any placement.
+      if (!standing.length) return fits(index + 1, free.slice(row.sessions));
+      for (let mask = 1; mask < (1 << free.length); mask++) {
+        const assigned = capacities.filter((_, j) => mask & (1 << j));
+        if (assigned.length !== row.sessions || assigned.includes(0) || !assigned.includes(row.longestMinutes)
+          || assigned.reduce((sum, m) => sum + m, 0) < row.minutes) continue;
+        if (fits(index + 1, free.filter((_, j) => !(mask & (1 << j))))) return true;
+      }
+      return false;
+    };
+    if (!fits(0, regular)) return new ProposalError("session_limit", regular.length
+      ? `The example week for the phase through ${phase.through} doesn't fit your limits on your usual open days (${regular.join(", ")}).`
+      : "No regular training days are free for the workouts in this example week.", ["proposal", "milestones", i, "outlook"]);
+  }
+  return undefined;
 }
 
 /** Each lift earns its own wave position, once per approved week. Never pool
@@ -477,10 +523,9 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
       return new ProposalError("unavailable", `${labels[s.sport]} on ${s.day} conflicts with your schedule.`);
     if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${s.day}.`);
     occupied.add(when);
-    for (const l of athlete.limits) {
-      if (l.modality === s.sport && (!l.days || l.days.includes(s.day)) && (!l.from || l.from <= when) && (!l.until || when <= l.until) && s.minutes > l.maxMinutes)
-        return new ProposalError("session_limit", `${labels[s.sport]} on ${s.day} exceeds your ${l.maxMinutes}-minute limit.`);
-    }
+    const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
+    if (cap !== null && s.minutes > cap)
+      return new ProposalError("session_limit", `${labels[s.sport]} on ${s.day} exceeds your ${cap}-minute limit.`);
   }
   return null;
 }
@@ -535,6 +580,8 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     from = addDaysISO(phase.through, 1);
   }
   if (missingGoalDate(athlete, state.week, candidate.phases)) throw new ProposalError("goal_date", "The proposal is missing a goal date.");
+  const issue = exampleConflict(athlete, state, candidate.phases);
+  if (issue) throw issue;
   if (candidate.revision) {
     const revision = candidate.revision;
     const recorded = new Set<string>();

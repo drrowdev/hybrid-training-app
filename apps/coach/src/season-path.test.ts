@@ -2,13 +2,80 @@ import { expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example } from "./sample";
 import { seasonBrief } from "./season-path";
-import { start, type Evidence } from "./training";
+import { seasonConflict, start, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, goals: [{ sport: "bike", date: "2027-03-14", title: "Road race" }] };
 const state = start(athlete);
 const phase = (through: string, minutes: number) => ({ through, focus: "Endurance", rationale: "Build gradually.",
   outlook: { sports: [{ sport: "bike" as const, minutes, longestMinutes: minutes, sessions: 1, intensity: "Easy" }],
     paused: [], restReason: null, checkpoint: "Compare effort on the same stretch." } });
+
+it("DC-K4: reconcile only a future example whose long workouts compete for the same day", async () => {
+  const limited = { ...athlete, allowsDoubles: false, limits: ["swim", "bike"].map(modality => ({
+    modality, days: ["Tue" as const, "Thu" as const], maxMinutes: 40,
+  })) };
+  const first = phase("2027-02-21", 40);
+  const milestone = phase("2027-03-14", 70);
+  const combined = { ...milestone.outlook, sports: [...milestone.outlook.sports,
+    { sport: "swim", minutes: 85, longestMinutes: 45, sessions: 2, intensity: "Steady" }] };
+  const draft = { message: { why: "Your ride felt hard.", tradeoff: "Keep it comfortable.", basedOn: [] },
+    followUp: null, proposal: { progression: "Endurance", reassess: "Compare effort on familiar climbs.",
+      milestones: [first, { ...milestone, outlook: combined }], paused: [], restReason: null, intent: ["bike"],
+      week: { Mon: [{ sport: "bike", minutes: 35, purpose: "Easy", steps: ["Flat route"], stepMinutes: [35] }] } } };
+  const request = { state: { ...state, regularDays: ["Tue" as const, "Thu" as const, "Sat" as const] },
+    action: "plan" as const, available: ["Mon" as const], question: "Plan", mode: "manual" as const };
+  const shorter = { ...combined, sports: [combined.sports[0]!, { ...combined.sports[1]!, minutes: 80, longestMinutes: 40 }] };
+  const result = await consult({ ...request, athlete: limited }, async (_, raw, schema) => {
+    const brief = JSON.parse(raw);
+    if (!brief.problem) return draft;
+    expect(schema.required).toEqual(["outlook"]);
+    expect(brief.repairContext.phase).toBe(2);
+    expect(brief.availableDays).toEqual(["Mon"]);
+    for (const day of request.state.regularDays) expect(brief.problem).toContain(day);
+    return { outlook: shorter };
+  });
+  expect(result.proposal?.phases.map(p => p.outlook?.sports)).toEqual([first.outlook.sports, shorter.sports]);
+  expect(result.proposal?.sessions).toMatchObject([{ day: "Mon", sport: "bike", minutes: 35 }]);
+  await expect(consult({ ...request, athlete: limited }, async (_, raw) =>
+    JSON.parse(raw).problem ? { outlook: combined } : draft)).rejects.toMatchObject({
+    code: "session_limit", path: ["proposal", "milestones", 1, "outlook"],
+  });
+  for (const changes of [{ allowsDoubles: true }, { limits: limited.limits.slice(1) }]) {
+    const accepted = await consult({ ...request, athlete: { ...limited, ...changes } }, async (_, raw) => {
+      expect(JSON.parse(raw).problem).toBeUndefined();
+      return draft;
+    });
+    expect(accepted.proposal?.phases[1]?.outlook?.sports).toEqual(combined.sports);
+  }
+});
+
+it("DC-K4 held out: count outside days once, not a dated booking or a delegated programme", () => {
+  const usual: Journal = { ...state, regularDays: ["Tue", "Thu"], available: ["Mon", "Wed", "Fri"] };
+  const record: Evidence = { ...athlete, allowsDoubles: false,
+    external: [{ sport: "strength", days: ["Tue"], minutes: 30 }],
+    bookings: [{ date: "2027-02-18", sport: "swim", title: "Pool", minutes: 30 }] };
+  const p = phase("2027-03-14", 50);
+  const ride = p.outlook.sports[0]!;
+  const strength = { ...ride, sport: "strength" as const, minutes: 30, longestMinutes: 30 };
+  const twoRides = { ...ride, sessions: 2, minutes: 80 };
+  const conflict = (sports: (typeof ride | typeof strength)[], journal = usual) =>
+    seasonConflict(record, journal, [{ ...p, outlook: { ...p.outlook, sports } }]);
+  expect(conflict([ride, strength])).toBeNull();
+  expect(conflict([twoRides])).not.toBeNull();
+  const delegated = { ...usual, delegated: ["strength"] };
+  expect(conflict([twoRides], delegated)).toBeNull();
+  expect(conflict([twoRides, strength], delegated)).not.toBeNull();
+});
+
+it("DC-K4: the supporting sessions must fit in whole minutes as well as the longest outing", () => {
+  const usual: Journal = { ...state, regularDays: ["Tue", "Thu", "Sat"] };
+  const p = phase("2027-03-14", 50);
+  const estimate = { ...p, outlook: { ...p.outlook, sports: [{ ...p.outlook.sports[0]!, sessions: 3, minutes: 111 }] } };
+  const conflict = (maxMinutes: number) => seasonConflict({ ...athlete, allowsDoubles: false,
+    limits: [{ modality: "bike", days: ["Tue", "Thu"], maxMinutes }] }, usual, [estimate]);
+  expect(conflict(30.5)).not.toBeNull();
+  expect(conflict(31)).toBeNull();
+});
 
 it("DC-K4: a lost week changes the remaining steps, not the approved estimates or the athlete's limits", () => {
   const phases = [phase("2027-02-14", 155), phase("2027-03-07", 200)];

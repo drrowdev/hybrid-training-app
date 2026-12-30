@@ -8295,3 +8295,11 @@ ADR 0126, DC-D5, DC-K4. Bind one prospective comparison for the
 2027-01-04 planning week to its own version and $3 combined ceiling.
 Synthetic cases cover syntax, week boundaries, cross-protocol refusal,
 changed evidence, consumption and both arm limits. No live run.
+
+## [2026-12-30] fix | Check Head Coach phase examples against the usual week
+
+ADR 0126, DC-K4. Check session counts, longest outings and total
+minutes across sports together without assigning dates. Reserve named
+outside days when doubles are ruled out. Share the session-cap lookup
+with S×C. Synthetic cases distinguish temporary availability from
+standing constraints and keep corrections local to the affected example.

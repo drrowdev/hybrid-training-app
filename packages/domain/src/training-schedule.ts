@@ -14,6 +14,19 @@ export function weeklySportMinutes(accounted: number, external?: number | null, 
   return Math.max(accounted, external ?? 0, fixed ?? 0);
 }
 
+type SessionLimit = {
+  modality: string; maxMinutes: number; days?: readonly string[] | undefined;
+  from?: string | undefined; until?: string | undefined;
+};
+
+/** Without a specific date only standing limits apply. */
+export function sessionLimitOn(limits: readonly SessionLimit[], sport: string, day: string, date?: string) {
+  const applying = limits.filter(limit => limit.modality === sport && (!limit.days || limit.days.includes(day))
+    && (!limit.from || (date !== undefined && date >= limit.from))
+    && (!limit.until || (date !== undefined && date <= limit.until)));
+  return applying.length ? Math.min(...applying.map(limit => limit.maxMinutes)) : null;
+}
+
 /** Remove each week in turn, without redistributing its training. A deliberate
  * zero leaves a gap; an unknown session must not be bridged as if absent. */
 export function keySessionLosses<T extends { week: string; value: number | null }>(points: readonly T[]) {

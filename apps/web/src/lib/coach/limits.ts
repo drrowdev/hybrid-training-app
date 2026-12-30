@@ -1,4 +1,4 @@
-import { addDaysISO, isISODate } from "@hta/domain";
+import { addDaysISO, isISODate, sessionLimitOn } from "@hta/domain";
 import type { Day, Modality } from "./plan-eval";
 import { DAYS } from "./plan-eval";
 import type { Trigger } from "./triggers";
@@ -32,10 +32,7 @@ export function sessionLimitsFromIntake(intake: Row, today: string): SessionLimi
 
 /** Without a calendar date (e.g. the season-wide ride cap), only permanent limits apply. */
 export function limitOn(limits: readonly SessionLimit[], modality: Modality, day: Day, date?: string): number | null {
-  const applying = limits.filter((limit) => limit.modality === modality && (limit.days === undefined || limit.days.includes(day))
-    && (!limit.from || (date !== undefined && date >= limit.from))
-    && (!limit.until || (date !== undefined && date <= limit.until))).map((limit) => limit.maxMinutes);
-  return applying.length > 0 ? Math.min(...applying) : null;
+  return sessionLimitOn(limits, modality, day, date);
 }
 
 /**

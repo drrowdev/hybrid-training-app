@@ -1452,7 +1452,10 @@ describe("durable recall", () => {
     });
 
     it("DC-K4: keeps a week only if the remaining work still fits the athlete's days and session limits", async () => {
-      const state = { ...walkthrough(), reviewDue: true };
+      const state = { ...reload(walkthrough()), reviewDue: true };
+      // Isolate the remaining 30-minute run from a longer future phase target.
+      state.accepted!.phases[0]!.outlook!.sports[0] = { ...sampleOutlook.sports[0]!, minutes: 60, longestMinutes: 30 };
+      const original = reload(state);
       const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10" };
       const review = (changes: Partial<Evidence>) => consult({
         state, athlete: { ...athlete, ...changes }, action: "adjust", mode: "automatic", question: "Review",
@@ -1465,7 +1468,20 @@ describe("durable recall", () => {
       const bookings = [{ date: "2027-02-11", sport: "swim", title: "Pool", minutes: 25 }];
       await expect(review({ bookings, allowsDoubles: true })).resolves.toMatchObject({ proposal: null });
       await expect(review({ bookings, allowsDoubles: false })).rejects.toThrow();
-      expect(state.accepted).toEqual(walkthrough().accepted);
+      expect(state.accepted).toEqual(original.accepted);
+    });
+
+    it("DC-K4: reviews a limit covering future training, not a one-off change, without displacing approved work", () => {
+      const state = walkthrough();
+      const original = reload(state);
+      const athlete: Evidence = { ...example, live: true, asOf: "2027-02-10" };
+      const cap = { modality: "run", maxMinutes: 30 };
+      expect(remainingConflict({ ...athlete, limits: [cap] }, state, state.accepted!)).toBeNull();
+      expect(reviewReady(state, { ...athlete, limits: [cap] })).toBe(true);
+      expect(reviewReady(state, { ...athlete, limits: [{ ...cap, from: "2027-02-15" }] })).toBe(true);
+      expect(reviewReady(state, { ...athlete, limits: [{ ...cap, until: "2027-02-14" }] })).toBe(false);
+      expect(reviewReady(state, { ...athlete, limits: [{ ...cap, maxMinutes: 40 }] })).toBe(false);
+      expect(state).toEqual(original);
     });
 
     it("DC-K4: asks or proposes when there is no week to keep, including after clarification", async () => {
