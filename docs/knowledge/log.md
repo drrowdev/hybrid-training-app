@@ -8200,3 +8200,12 @@ the same response, even when goals and availability have not changed.
 Offline fixtures covered contrasting feedback, corrections and equal
 swim time with different outcomes. These exercise the contract, not
 the quality of a live model's judgement.
+
+## [2026-12-30] fix | Clarify an adjustment before replacing an approved week
+
+ADR 0126, DC-K4. Interactive adjustments can ask a material question
+without a draft when neither a proposal nor a question is open. Keep
+the selected days for the answer and the approved work until acceptance.
+Share S×C's investigation guidance with interactive planning, not the
+one-shot trial. Offline cases cover both a revised draft and keeping
+the week after the athlete explains a partial recording.
