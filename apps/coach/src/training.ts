@@ -89,12 +89,16 @@ export const session = z.strictObject({
   lifts: z.array(lift).min(1).optional(),
 });
 export type Session = z.infer<typeof session>;
+export function timingsFit(steps: readonly string[], timing: number[], minutes: number) {
+  return timing.length === steps.length && timing.reduce((sum, n) => sum + n, 0) === minutes;
+}
 const phaseSport = z.strictObject({
   sport: z.enum(sports), sessions: duration, minutes: duration, longestMinutes: duration, intensity: text,
 });
-export const outlook = z.strictObject({
+const exampleWeek = z.strictObject({
   sports: z.array(phaseSport), checkpoint: text,
-}).superRefine(({ sports }, ctx) => {
+});
+export function checkOutlook({ sports }: z.infer<typeof exampleWeek>, ctx: z.RefinementCtx) {
   const seen = new Set<string>();
   for (const [i, row] of sports.entries()) {
     const { sport, minutes, sessions, longestMinutes } = row;
@@ -104,7 +108,8 @@ export const outlook = z.strictObject({
       ctx.addIssue({ code: "custom", path: ["sports", i, "longestMinutes"], message: "The longest workout must fit the weekly total and session count." });
     }
   }
-});
+}
+export const outlook = exampleWeek.superRefine(checkOutlook);
 export type Outlook = z.infer<typeof outlook>;
 
 export const plan = z.strictObject({
@@ -526,7 +531,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   if (conflict) throw conflict;
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
-    if (s.stepMinutes && (s.stepMinutes.length !== s.steps.length || s.stepMinutes.reduce((a, b) => a + b, 0) !== s.minutes))
+    if (s.stepMinutes && !timingsFit(s.steps, s.stepMinutes, s.minutes))
       throw new ProposalError("step_minutes", `The step times do not match the workout duration. Check ${labels[s.sport]} on ${s.day}.`);
     const key = `${s.day}:${s.sport}:${s.title.toLowerCase()}`;
     if (seen.has(key)) throw new ProposalError("duplicate_session", "The draft repeats a workout.");

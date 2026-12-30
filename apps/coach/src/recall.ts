@@ -26,6 +26,9 @@ function mentions(words: Set<string>, sport: Sport) {
   return false;
 }
 
+export const goalSports = (goal: Evidence["goals"][number]) =>
+  goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
+
 /** Use the decision at hand, not the frequency of a sport in the log. */
 export function planningTopics(athlete: Evidence, state: Journal, question: string) {
   const current = state.accepted ?? state.archive.at(-1)?.plan;
@@ -35,7 +38,7 @@ export function planningTopics(athlete: Evidence, state: Journal, question: stri
   const sessions = [...(current?.sessions ?? []), ...(state.pending?.sessions ?? [])];
   const words = terms([question, ...state.reminders, ...athlete.preferences].join(" "));
   const active = new Set([
-    ...goals.flatMap(g => g.sport === "triathlon" ? ["swim", "bike", "run"] : [g.sport]),
+    ...goals.flatMap(goalSports),
     ...(phase?.outlook?.sports ?? []).map(s => s.sport),
     ...sessions.map(s => s.sport), ...bookings.map(s => s.sport),
     ...athlete.external.map(s => s.sport), ...Object.keys(athlete.fixedMinutes ?? {}),

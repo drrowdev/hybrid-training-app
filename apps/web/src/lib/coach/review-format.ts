@@ -117,5 +117,9 @@ export function reviewFormat(name: ReviewFormat) {
   const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
     { ...schemas[name], $defs: name === "strategy_page" || name === "strategy" ? { prescription, rationale, ...checkTypes }
       : name === "commitment_repair" ? { rationale } : { rationale, dose } };
+  return strictFormat(name, schema);
+}
+
+export function strictFormat(name: ReviewFormat | "head_coach", schema: Schema) {
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

@@ -9,15 +9,18 @@ const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
 const ride: Session = { day: "Sat", sport: "bike", title: "Ride", minutes: 85, purpose: "Endurance", steps: ["Easy for 85 min"] };
 const withSessions = (...sessions: Session[]) => ({ ...plan, sessions });
+const estimate = { ...sampleOutlook, paused: [], restReason: null };
 const answer = (sessions: Session[], available: readonly string[] = days) => ({
   message: "Proposed changes",
   proposal: {
-    milestones: {
-      "2027-04-18": { focus: "Run", rationale: "First race", outlook: sampleOutlook, buildUp: [plan.phases[0]] },
-      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", outlook: sampleOutlook, buildUp: [] },
-    },
+    milestones: [
+      { ...plan.phases[0]!, outlook: estimate },
+      { through: "2027-04-18", focus: "Run", rationale: "First race", outlook: estimate },
+      { through: "2027-06-20", focus: "Endurance", rationale: "Prepare for the ride", outlook: estimate },
+    ],
+    intent: sessions.map(s => s.sport), paused: [], restReason: null,
     progression: plan.block, reassess: plan.reassess,
-    week: Object.fromEntries(available.map(d => [d, sessions.flatMap(({ day, title, ...s }) => day === d ? [s] : [])])),
+    week: Object.fromEntries(available.map(d => [d, sessions.flatMap(({ day, title, ...s }) => day === d ? [{ ...s, stepMinutes: s.stepMinutes ?? null }] : [])])),
   },
 });
 
@@ -102,6 +105,100 @@ describe("review, train and adjust", () => {
   });
 });
 
+describe("what a new proposal accounts for", () => {
+  const request = { athlete: example, state: start(example), action: "plan" as const, mode: "manual" as const, question: "Plan" };
+  const propose = (output: unknown, athlete = example, state = start(athlete)) =>
+    consult({ ...request, athlete, state }, async () => output);
+  const response = (...sessions: Session[]) => ({ ...answer(sessions), followUp: null });
+
+  it("distinguishes deliberate rest, booked or finished work and unavailable days from an unexplained zero week", async () => {
+    const empty = response();
+    const rejected = vi.fn();
+    await expect(consult(request, async () => empty, "interactive", undefined, rejected)).rejects.toMatchObject({ code: "empty_week" });
+    expect(rejected.mock.calls[0]![0].failures).toEqual([{ field: "proposal", code: "empty_week" }]);
+    const restReason = "Rest after the event.";
+    const rest = await propose({ ...empty, proposal: { ...empty.proposal, restReason } });
+    expect(rest.proposal?.block).toContain(restReason);
+    const travel = { ...empty, proposal: { ...empty.proposal, week: {} } };
+    expect((await propose(travel, example, { ...request.state, available: [] })).proposal?.sessions).toEqual([]);
+    const date = request.state.week;
+    expect((await propose(empty, { ...example, bookings: [{ date, sport: "bike", minutes: 45, title: "Class" }] })).proposal?.sessions).toEqual([]);
+    const logged = { ...example, live: true as const, asOf: date, history: [{ date, sport: "bike", minutes: 45 }] };
+    expect((await propose(empty, logged, request.state)).proposal?.sessions).toEqual([]);
+  });
+
+  it("DC-K4: changing priority, pausing or delegating a sport changes the evidence needed, never the dose", async () => {
+    const work = response(run);
+    const race = { title: "Ride", sport: "bike", date: "2027-06-20", eventRecord: { priority: "B" as const } };
+    const athlete = { ...example, goals: [race] };
+    await expect(propose(work, athlete)).rejects.toMatchObject({ code: "priority_omitted" });
+    const pause = { sport: "bike", reason: "No bike until I return home." };
+    const paused = await propose({ ...work, proposal: { ...work.proposal, paused: [pause] } }, athlete);
+    expect(paused.proposal?.block).toContain(pause.reason);
+    expect(paused.proposal?.sessions).toEqual([run]);
+    const external = { ...athlete, external: [{ sport: "bike", days: [], minutes: 85 }] };
+    expect((await propose(work, external)).proposal?.sessions).toEqual([run]);
+    await expect(propose(work, external, { ...start(external), delegated: ["bike"] })).rejects.toMatchObject({ code: "priority_omitted" });
+    expect((await propose(work, { ...athlete, goals: [{ ...race, eventRecord: { priority: "C" } }] })).proposal?.sessions).toEqual([run]);
+  });
+
+  it("held out: a multisport goal needs an explanation for a missing discipline in the phase, not an extra workout", async () => {
+    const athlete = { ...example, goals: [{ sport: "triathlon", title: "Tri", date: "2027-03-07", statedPriority: "A" as const }] };
+    const work = response(run, ride);
+    const reason = "Pool closed until the next block.";
+    const paused = [{ sport: "swim", reason }];
+    const input = { ...work, proposal: { ...work.proposal, paused } };
+    const correction = vi.fn().mockResolvedValueOnce(input).mockResolvedValueOnce({ outlook: { ...estimate, paused } });
+    const result = await consult({ ...request, athlete }, correction);
+    expect(correction.mock.calls[1]![2].required).toEqual(["outlook"]);
+    expect(result.proposal?.phases[0]?.rationale).toContain(reason);
+    expect(result.proposal?.phases[1]?.rationale).toBe(work.proposal.milestones[1]!.rationale);
+    expect(result.proposal?.sessions).toEqual([run, ride]);
+  });
+
+  it("repairs only an empty phase and refuses a conflicting replacement", async () => {
+    const work = response(ride);
+    const phase = work.proposal.milestones[0]!;
+    phase.outlook = { ...estimate, sports: [] };
+    const restReason = "Travel leaves no workout days.";
+    const model = vi.fn().mockResolvedValueOnce(work).mockResolvedValueOnce({ outlook: { ...phase.outlook, restReason } });
+    const result = await consult(request, model);
+    expect(model.mock.calls[1]![2].required).toEqual(["outlook"]);
+    expect(result.proposal?.phases[0]?.rationale).toContain(restReason);
+    const invalid = vi.fn().mockResolvedValueOnce(work).mockResolvedValueOnce({ outlook: { ...estimate, restReason } });
+    await expect(consult(request, invalid)).rejects.toMatchObject({ code: "schedule_mismatch" });
+    expect(invalid).toHaveBeenCalledTimes(2);
+  });
+
+  it("isolates a missing phase field and rechecks the reconstructed calendar", async () => {
+    const work = response(run);
+    work.proposal.milestones[0]!.through = "missing";
+    const repair = (through: string) => consult(request, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return work;
+      expect(schema.required).toEqual(["through"]);
+      return { through };
+    });
+    const fixed = await repair("2027-03-14");
+    expect(fixed.proposal?.phases[0]).toEqual({ ...plan.phases[0], through: "2027-03-14" });
+    expect(fixed.proposal?.sessions).toEqual([run]);
+    await expect(repair("2027-05-01")).rejects.toMatchObject({ code: "phase_order" });
+  });
+
+  it("does not preview a schedule that contradicts intent, a pause or an unanswered prerequisite", async () => {
+    const work = response(run);
+    for (const change of [{ intent: ["run", "run"] }, { intent: ["bike"] }, { paused: [{ sport: "run", reason: "Away" }] }])
+      await expect(propose({ ...work, proposal: { ...work.proposal, ...change } })).rejects.toMatchObject({ code: "schedule_mismatch" });
+    const followUp = "Will you have access to a track?";
+    for (const reply of [{ ...work, followUp }, { ...work, message: followUp }]) {
+      const clarify = { message: "Check the venue.", proposal: null, followUp };
+      const model = vi.fn().mockResolvedValueOnce(reply).mockResolvedValueOnce(clarify);
+      expect(await consult(request, model)).toEqual(clarify);
+      expect(model).toHaveBeenCalledTimes(2);
+      await expect(consult(request, async () => reply, "one-shot")).rejects.toMatchObject({ code: "open_question" });
+    }
+  });
+});
+
 describe("athlete constraints", () => {
   it("DC-K4: checks a proposed phase against the stated weekly budget without treating its estimate as scheduled work", async () => {
     const proposal = answer([ride]);
@@ -118,11 +215,14 @@ describe("athlete constraints", () => {
     const request = { state: walkthrough(), action: "plan" as const, question: "Revise", athlete: example };
     const invalid = answer([run], request.state.available);
     const row = { sport: "swim" as const, sessions: 3, minutes: 95, longestMinutes: 30, intensity: "Easy" };
-    const phase = invalid.proposal.milestones["2027-04-18"];
-    phase.outlook = { sports: [row], checkpoint: "Check continuous distance" };
-    const fixed = answer([run], request.state.available);
-    fixed.proposal.milestones["2027-04-18"].outlook = { ...phase.outlook, sports: [{ ...row, longestMinutes: 40 }] };
-    const output = await consult(request, async (_, input) => JSON.parse(input).problem ? fixed : invalid);
+    const phase = invalid.proposal.milestones[1]!;
+    phase.outlook = { ...estimate, sports: [row], checkpoint: "Check continuous distance" };
+    const fixed = { outlook: { ...phase.outlook, sports: [{ ...row, longestMinutes: 40 }] } };
+    const output = await consult(request, async (_, input, schema) => {
+      if (!JSON.parse(input).problem) return invalid;
+      expect(schema.required).toEqual(["outlook"]);
+      return fixed;
+    });
     expect(output.proposal?.phases[1]?.outlook?.sports[0]?.longestMinutes).toBe(40);
     const valid = { ...row, longestMinutes: 40 };
     phase.outlook = { ...phase.outlook, sports: [valid, valid] };
@@ -147,10 +247,16 @@ describe("athlete constraints", () => {
   it("requests one correction for timings that do not fit the steps or session", async () => {
     const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
     const timed = (stepMinutes: number[]) => answer([{ ...run, steps: ["Warm up", "Run"], stepMinutes }]);
-    const model = vi.fn().mockResolvedValueOnce(timed([40])).mockResolvedValueOnce(timed([5, 35]));
+    const model = vi.fn().mockResolvedValueOnce(timed([40])).mockResolvedValueOnce({ stepMinutes: [5, 35] });
     const response = await consult(request, model);
     expect(response.proposal?.sessions[0]?.stepMinutes).toEqual([5, 35]);
     expect(model).toHaveBeenCalledTimes(2);
+    expect(model.mock.calls[1]![2].required).toEqual(["stepMinutes"]);
+    for (const patch of [timed([5, 35]), { stepMinutes: [5, 35], message: "Change unrelated work" }, { stepMinutes: [2, 30] }]) {
+      const correction = vi.fn().mockResolvedValueOnce(timed([40])).mockResolvedValueOnce(patch);
+      await expect(consult(request, correction)).rejects.toThrow();
+      expect(correction).toHaveBeenCalledTimes(2);
+    }
     await expect(consult(request, async () => timed([5, 36]))).rejects.toThrow();
   });
 

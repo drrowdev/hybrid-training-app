@@ -8226,3 +8226,12 @@ raw query rejected valid requests before authentication. GET and POST
 now check exactly two decoded parameters in either order and retain the
 canonical UTC cutoff. Synthetic cases confirm both URL forms produce the
 same selector and reject duplicate, extra and double-encoded inputs.
+
+## [2026-12-30] fix | Constrain Head Coach proposals and isolate corrections
+
+ADR 0126, DC-K4. Use strict Responses output without a text fallback.
+Render main-lift instructions from the selected wave and a structured
+check. Validate intended work, omitted priorities and standalone questions
+before preview. Repair isolated failures once without resending the draft.
+Synthetic provider and offline replay cases cover refusals, timing, lift
+selection, phase estimates and recovery. No live judgement or deployment.

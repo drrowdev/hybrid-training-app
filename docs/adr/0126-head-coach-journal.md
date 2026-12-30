@@ -212,14 +212,26 @@ only. POST repeats both reads before the same atomic version claim. Only
 that version and normal cost accounting can change. Remove the binding
 after the attempt, including on failure or timeout.
 
-## Correcting a rejected proposal
+## Constraining and correcting a proposal
 
-As in S×C's weekly layout, regenerate from the original evidence and
-bounded feedback. Do not add the rejected answer to the next request.
-Share repeated schema definitions in the text contract; the local grammar
-still uses inline fields. The replacement must pass the same schema,
-loading and schedule checks. A completed reply with malformed model text
-is a format error, not permission to replay a failed provider request.
+Send one strict JSON schema in Responses `text.format`, not in the
+instructions. Use closed objects, required nullable fields and shared
+definitions. Keep the ordered milestones alongside the revision, not
+inside it: only a season replacement changes the carried phases. This
+keeps both workouts and outlooks within five object levels. Zod checks
+dates, lengths and numeric bounds independently of Azure; the schedule
+checks still require every dated goal and enforce the athlete's limits.
+The on-device grammar stays inline. Count the format in the reservation;
+a rejected format never authorizes another send or a downgrade.
+
+Keep a readable draft only in memory. When a fault is isolated, ask for
+just the lift step, step times, purpose, example week or phase in a closed
+object. A known lift selection stays fixed. Only the application chooses
+where that correction goes. Recheck the reconstructed answer in full
+before preview. Request a complete replacement only for unreadable or
+inseparable failures. In either case send the original evidence and
+bounded feedback, never the rejected draft. Malformed model text is a
+format error, not permission to replay a failed provider request.
 Do not start a correction without the same runway as a season rewrite.
 
 Use the commitment review's diagnostic pattern: record the attempt, issue
@@ -228,6 +240,29 @@ in its response even when a later guard stops the correction. No raw keys,
 values, exception text or draft content in diagnostics. A meter refusal is
 not a connection failure or a billable attempt. The monthly and per-arm
 limits, evidence sharing, one-correction rule and approval gates stand.
+
+## Accounting for work and pauses
+
+The model declares the intended new sports in calendar order. Compare
+that list, including repetitions, to the workouts. Show the schedule
+from the workouts, not a second model-written timetable. Keep the
+explanation for evidence and trade-offs. Structured checks do not
+establish the truth of arbitrary narrative claims.
+
+For the week and each newly estimated phase, require a reason for
+deliberate rest or an omitted, available A/B goal sport. A scheduled
+sport cannot also be paused. Account for already recorded, booked and
+outside work, the days still open and the time still available. Giving
+Coach ownership of an outside sport removes its outside coverage. One-off
+bookings do not cover later phases. Put reasons in the existing block
+and phase explanations. This isn't a minimum dose or a change to an
+approved plan (DC-K4). A prerequisite question belongs in a standalone
+clarification, not alongside a new draft. The one-shot path still needs
+a complete, unconditional proposal.
+
+Offline replay from `apps/web`: `pnpm exec tsx scripts/head-coach-replay.ts <folder> steady`
+(or `hard` / `partial`). Save each synthetic reply as `<key>.reply.json`
+beside its request and rerun. The key binds the exact request bytes.
 
 ## Counting reserved time
 
@@ -269,14 +304,14 @@ as context without offering either as a load choice.
 
 ### Choosing sets within the wave
 
-A range alone left the athlete to guess when to add a set. In a new
-proposal the model writes each main lift as a step with the exercise,
-a cue and `addSetIf`. Ask for an observable condition based on recent
-comparable sets and feedback for that lift. Without that evidence,
-acknowledge the gap in the reply and give a check on today's reps.
-Keep the rationale out of the transferable workout. The condition
-is required for a range and null for fixed work. Code supplies both
-bounds from the chosen wave, not a new effort threshold or set target.
+A free-text cue could contradict the prescribed load, and a second
+model decision about fixed versus ranged sets could invalidate the
+whole plan. Instead select the exercise, rest in seconds and a check
+on rep speed, range, position, symmetry or a model-selected RPE ceiling.
+Use comparable sets and feedback; without them acknowledge the gap
+and choose a technique check. The app alone renders the selected
+wave's bounds and asks about another set only for a range. Reject a
+named main lift prescribed in a text step. Accessory work remains text.
 
 Convert the step in place to text before returning the proposal. This
 keeps timed steps aligned and carries guidance into approval, transfer

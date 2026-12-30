@@ -76,12 +76,13 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     await assert.rejects(sql.unsafe(down), /Preserve and clear/);
     const plan = { kind: "consult", action: "plan", question: "Plan my season", available: [...days], mode: "manual" } as const;
     const draft = await submit(init, { ...plan, available: [...days] }, { message: "Plan", followUp: null, proposal: {
-      milestones: { "2027-04-01": { focus: "Run", rationale: "Race", buildUp: [], outlook: {
+      milestones: [{ through: "2027-04-01", focus: "Run", rationale: "Race", outlook: {
         sports: [{ sport: "run", sessions: 2, minutes: 70, longestMinutes: 40, intensity: "Easy" }],
-        checkpoint: "Repeat if effort rises",
-      } } },
+        checkpoint: "Repeat if effort rises", paused: [], restReason: null,
+      } }],
+      intent: ["run"], paused: [], restReason: null,
       progression: "Establish a baseline", reassess: "Compare effort",
-      week: { Mon: [{ sport: "run", minutes: 40, purpose: "Easy", steps: ["Run easily"] }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
+      week: { Mon: [{ sport: "run", minutes: 40, purpose: "Easy", steps: ["Run easily"], stepMinutes: null }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] },
     } });
     assert(!draft.state.accepted && draft.state.pending?.sessions[0]?.id);
     const deviceB = await reopen();

@@ -91,9 +91,11 @@ function comparison(goals = intake) {
     status: 200, headers: {}, text: JSON.stringify({ status: "completed", model: "gpt-6-2-sol", usage,
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(text) }] }] }),
   });
-  const milestones = Object.fromEntries(read().athlete.goals.map(g => [g.date,
-    { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]));
+  const milestones = [...new Set(read().athlete.goals.flatMap(g => g.date ? [g.date] : []))].sort().map(through => ({
+    through, focus: "Build", rationale: "Goal", outlook: { ...sampleOutlook, paused: [], restReason: null },
+  }));
   const forecast = { message: "New plan", followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
+    intent: [], paused: [], restReason: "Leave the remaining days free after the booking.",
     recoveryWeek: false, week: Object.fromEntries(days.map(day => [day, []])) } };
   const season = { id: "new", phases: headOf(roadmap.roadmap).intents, assumptions: [], tradeoffs: [] };
   const run = { modality: "run", title: "Easy run", minutes: 45, intensity: "easy",
@@ -506,9 +508,10 @@ describe("Head Coach access", () => {
     expect((await post(trial)).status).toBe(503);
     expect(mocks.send).not.toHaveBeenCalled();
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", trialBinding(scope, revision, view.version));
-    const milestones = Object.fromEntries(example.goals.flatMap(g => g.date ? [[g.date, { focus: g.title, rationale: "Goal", outlook: sampleOutlook, buildUp: [] }]] : []));
+    const milestones = example.goals.flatMap(g => g.date ? [{ through: g.date, focus: g.title, rationale: "Goal",
+      outlook: { ...sampleOutlook, paused: [], restReason: null } }] : []);
     const week = Object.fromEntries(view.state.available.map((day: string) => [day, []]));
-    const proposal = { milestones, progression: "Steady", reassess: "Review", week };
+    const proposal = { milestones, progression: "Steady", reassess: "Review", week, intent: [], paused: [], restReason: "Recover after travel." };
     mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
       model: "gpt-6-2-sol", status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ message: "Review", followUp: null, proposal }) }] }],

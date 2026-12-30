@@ -10,22 +10,22 @@ const athlete: Evidence = { ...example, maxes: [
   { exercise: "Pull-up", kg: 110 },
 ] };
 const phases = walkthrough().accepted!.phases;
-const liftStep = (exercise: string, recovery = false) => ({
-  exercise, cue: "Rest until your breathing settles.",
-  addSetIf: recovery ? null : "the last rep moves as smoothly as the first.",
-});
+const liftStep = (exercise: string, cue: string | number = "steady_speed") => ({ exercise, cue, restSeconds: 120 });
+const estimate = { ...sampleOutlook, paused: [], restReason: null };
 const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength", carry = false) => ({
   ...(carry && { seasonReview: { decision: "retain", comparison: "No trend established.", path: "Check the next full set." } }),
   message: "Proposed week",
   proposal: {
-    ...(carry ? {} : { milestones: {
-      "2027-04-18": { focus: "Run", rationale: "First race", outlook: sampleOutlook, buildUp: [phases[0]] },
-      "2027-06-20": { focus: "Endurance", rationale: "Prepare for the ride", outlook: sampleOutlook, buildUp: [] },
-    } }),
+    ...(carry ? { revision: null, milestones: null } : { milestones: [
+      { ...phases[0], outlook: estimate },
+      { through: "2027-04-18", focus: "Run", rationale: "First race", outlook: estimate },
+      { through: "2027-06-20", focus: "Endurance", rationale: "Prepare for the ride", outlook: estimate },
+    ] }),
+    intent: [sport], paused: [], restReason: null,
     progression: "Build", reassess: "Compare effort",
     ...(recoveryWeek === null ? {} : { recoveryWeek }),
     week: Object.fromEntries(walkthrough().available.map(d => [d, d === "Tue"
-      ? [{ sport, minutes: 40, purpose: "Strength", steps: ["Warm up first", ...(lifts ?? []).map(name => liftStep(name, recoveryWeek))] }] : []])),
+      ? [{ sport, minutes: 40, purpose: "Strength", stepMinutes: null, steps: ["Warm up first", ...(lifts ?? []).map(name => liftStep(name))] }] : []])),
   },
 });
 
@@ -53,25 +53,25 @@ describe("main lift loading", () => {
   it("asks for a correction rather than inventing a set rule, even with no comparable work", async () => {
     const state = { ...walkthrough(), accepted: null };
     const input = { athlete, state, action: "plan" as const, question: "Plan", mode: "manual" as const };
-    const missing = reply(["Back squat"], true);
-    missing.proposal.recoveryWeek = false;
-    const answer = await consult(input, async (_, raw) => {
+    const missing = reply(null);
+    missing.proposal.week.Tue![0]!.steps.push(liftStep("Back squat", "if you want to"));
+    const answer = await consult(input, async (_, raw, schema) => {
       const data = JSON.parse(raw);
       if (!data.problem) return { ...missing, followUp: null };
-      expect(data.problem).toContain("addSetIf");
-      return { ...reply(["Back squat"]), followUp: null };
+      expect(schema.required).toEqual(["step"]);
+      expect(raw).not.toContain("if you want to");
+      return { step: liftStep("Back squat") };
     }, "one-shot");
     const plan = browserReply.parse(answer).proposal!;
     const lift = plan.sessions[0]!.lifts![0]!;
     const step = plan.sessions[0]!.steps[1]!;
-    expect(step).toContain(liftStep(lift.exercise).addSetIf!);
+    expect(step).toContain("last rep");
     expect(step).toContain(`${lift.setsMin} sets`);
     expect(step).toContain(`${lift.setsMax} total`);
-    await expect(propose(state, "plan", missing)).rejects.toThrow("addSetIf");
-    const fixed = reply(["Back squat"]);
-    fixed.proposal.recoveryWeek = true;
-    await expect(propose(state, "plan", fixed)).rejects.toThrow("addSetIf");
-    expect((await first(true)).accepted!.sessions[0]!.steps[1]).toBe(`Back squat: ${liftStep("Back squat").cue}`);
+    await expect(propose(state, "plan", missing)).rejects.toThrow();
+    const fixed = (await first(true)).accepted!.sessions[0]!.steps[1]!;
+    expect(fixed).toContain("Back squat");
+    expect(fixed).not.toMatch(/add|total/i);
   });
 
   it("keeps the model's selection test with the lift as comparable evidence changes, not in the load", async () => {
@@ -84,8 +84,7 @@ describe("main lift loading", () => {
           const brief = JSON.parse(raw) as { last: Evidence["history"] };
           const prior = brief.last.flatMap(s => s.sets ?? []).find(set => set.exercise === "Back squat");
           const output = reply(null);
-          output.proposal.week.Tue![0]!.steps.push({ ...liftStep("Back squat"),
-            addSetIf: prior ? `effort stays below RPE ${prior.rpe}.` : "your depth stays consistent." });
+          output.proposal.week.Tue![0]!.steps.push(liftStep("Back squat", prior?.rpe ?? "consistent_range"));
           return output;
         });
       return answer.proposal!.sessions[0]!;
@@ -93,18 +92,44 @@ describe("main lift loading", () => {
     const known = await choose(8), unknown = await choose();
     expect(known.lifts).toEqual(unknown.lifts);
     expect(known.steps[1]).toContain("RPE 8");
-    expect(unknown.steps[1]).toContain("depth stays consistent");
+    expect(unknown.steps[1]).toContain("range of motion");
     expect(unknown.steps[1]).not.toContain("RPE");
   });
 
   it("rejects competing instructions and model-supplied doses instead of picking one", async () => {
     const state = { ...walkthrough(), accepted: null };
     const step = liftStep("Back squat");
-    for (const steps of [[step, { ...step, addSetIf: "your pace holds." }], [{ ...step, kg: 125 }], [{ ...step, addSetIf: " " }]]) {
+    for (const steps of [[step, step], [{ ...step, kg: 125 }], [{ ...step, addSetIf: " " }],
+      [liftStep("Back squat", "Work at 90 kg")], [liftStep("Back squat", 12)], ["BACK-SQUAT: 4 × 8 @ 90kg"]]) {
       const output = reply(null);
       output.proposal.week.Tue![0]!.steps.push(...steps);
       await expect(propose(state, "plan", output)).rejects.toThrow();
     }
+  });
+
+  it("held out: repairs a named movement without moving its time slot, changing the lift or losing accessory work", async () => {
+    const data: Evidence = { ...example, maxes: [
+      { exercise: "Développé couché", kg: 120, loadable: true }, { exercise: "High pull", kg: 90, loadable: true },
+    ] };
+    const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const output = reply(null);
+    const workout = output.proposal.week.Tue![0]!;
+    const extra = "Row 3 × 8, stop well before failure";
+    workout.steps.push("4 × 6 DÉVELOPPÉ-COUCHÉ @ 77 kg", extra);
+    Object.assign(workout, { stepMinutes: [5, 25, 10] });
+    const repair = (exercise: string) => consult(request, async (_, raw, schema) => {
+      if (!JSON.parse(raw).problem) return output;
+      expect(schema.required).toEqual(["step"]);
+      expect(JSON.stringify(schema)).not.toContain("High pull");
+      expect(raw).not.toMatch(/77 kg|Row 3/);
+      return { step: liftStep(exercise) };
+    });
+    await expect(repair("High pull")).rejects.toMatchObject({ code: "repair_shape" });
+    const session = (await repair("Développé couché")).proposal!.sessions[0]!;
+    expect(session.lifts).toMatchObject([{ exercise: "Développé couché", kg: 90 }]);
+    expect(session.steps).toEqual(["Warm up first", expect.stringContaining("Développé couché"), extra]);
+    expect(session.stepMinutes).toEqual([5, 25, 10]);
+    expect(workoutInstructions(request.state.week, session)).not.toContain("77 kg");
   });
 
   it("held out: keeps distinct cues in a timed HYROX workout through approval, transfer and next review", async () => {
@@ -113,17 +138,17 @@ describe("main lift loading", () => {
     ] };
     const output = reply(null, false, "hyrox");
     const workout = output.proposal.week.Tue![0]!;
-    workout.steps.push({ ...liftStep("Sumo deadlift"), addSetIf: "your hips and shoulders rise together." },
-      "Carry at an easy walk", { ...liftStep("Floor press"), addSetIf: "both arms lock out together." });
+    workout.steps.push(liftStep("Sumo deadlift", "stable_technique"),
+      "Carry at an easy walk", liftStep("Floor press", "even_sides"));
     Object.assign(workout, { stepMinutes: [5, 15, 10, 10] });
     const state = reload(decide(await propose({ ...walkthrough(), accepted: null }, "plan", output, data), true));
     const item = state.accepted!.sessions[0]!;
     expect(item.lifts).toMatchObject([{ exercise: "Sumo deadlift", kg: 117.5 }, { exercise: "Floor press", kg: 62.5 }]);
     expect(workoutSteps(item)).toEqual([
       { range: "0:00–5:00", step: "Warm up first" },
-      { range: "5:00–20:00", step: expect.stringMatching(/Sumo deadlift.*hips and shoulders/) },
+      { range: "5:00–20:00", step: expect.stringMatching(/Sumo deadlift.*position/) },
       { range: "20:00–30:00", step: "Carry at an easy walk" },
-      { range: "30:00–40:00", step: expect.stringMatching(/Floor press.*both arms/) },
+      { range: "30:00–40:00", step: expect.stringMatching(/Floor press.*both sides/) },
     ]);
     const copy = workoutInstructions(sessionDate(state.week, item.day), item);
     for (const step of item.steps) expect(copy).toContain(step);
@@ -136,7 +161,7 @@ describe("main lift loading", () => {
     const legacy = reload(state);
     const answer = await consult({ athlete, state: legacy, action: "discuss", question: "How many?" }, async (_, raw, schema) => {
       expect(JSON.parse(raw).accepted.sessions[0].steps).toEqual(["Warm up first", "Squat"]);
-      expect(JSON.stringify(schema)).not.toContain("addSetIf");
+      expect(JSON.stringify(schema)).not.toContain("restSeconds");
       return { message: "Discuss the range" };
     });
     expect(answer.proposal).toBeNull();
@@ -278,6 +303,7 @@ describe("main lift loading", () => {
     const output = reply(["Back squat"]);
     const properties: Record<string, unknown[]> = output.proposal.week;
     properties.Thu = [{ ...(properties.Tue![0] as object), purpose: "Second squat day" }];
+    output.proposal.intent.push("strength");
     const week = identified(reload(decide(await propose({ ...walkthrough(), accepted: null }, "plan", output), true)));
     const [tue, thu] = week.accepted!.sessions;
     const sets = asPrescribed(week);
