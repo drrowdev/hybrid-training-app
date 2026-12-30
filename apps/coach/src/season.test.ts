@@ -381,6 +381,29 @@ describe("evidence-backed revisions", () => {
     expect(accepted.decisions[0]?.proposal.revision?.weeks).toEqual(basis.weeks);
   });
 
+  it.each([
+    { missing: ["seasonReview.decision"] },
+    { missing: ["decision"] },
+    { missing: ["seasonReview.decision", "decision"] },
+  ])("distinguishes missing review decisions in the correction and diagnostics: $missing", async ({ missing }) => {
+    const state = { ...walkthrough(), reviewDue: true };
+    const keep = { decision: "keep", seasonReview, proposal: null, followUp: null, message: "Stay the course" };
+    const diagnostics: string[] = [];
+    const hints: string[] = [];
+    await consult({ athlete: example, state, action: "adjust", mode: "automatic", question: "Review" }, async (_, raw) => {
+      const { problem }: { problem?: string } = JSON.parse(raw);
+      if (!problem) return {
+        ...keep,
+        decision: missing.includes("decision") ? undefined : keep.decision,
+        seasonReview: missing.includes("seasonReview.decision") ? { ...seasonReview, decision: undefined } : seasonReview,
+      };
+      hints.push(...problem.split("; ").map(hint => hint.split(":")[0]!));
+      return keep;
+    }, "interactive", undefined, issue => diagnostics.push(...issue.failures.map(f => f.field)));
+    expect(hints.sort()).toEqual([...missing].sort());
+    expect(diagnostics.sort()).toEqual([...missing].sort());
+  });
+
   it("DC-K4: a block reset cannot stand in for a season the review says needs replacing", async () => {
     const state = { ...walkthrough(), reviewDue: true, approvedGoals: example.goals };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
