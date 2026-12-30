@@ -2,14 +2,17 @@ html[data-theme=dark] .head-coach { --cp-text-muted: var(--cp-text-soft); }
 html[data-theme=dark] .head-coach nav button[aria-current] {
   background: var(--cp-surface); color: var(--cp-accent);
 }
-.head-coach {
+body.head-coach {
   min-height: 100dvh;
   margin: 0; color: var(--cp-text); background: var(--cp-bg);
   font: 1rem/1.5 var(--cp-font-sans, "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif);
+}
+.head-coach {
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 * { box-sizing: border-box; scrollbar-color: var(--cp-border-strong) var(--cp-bg); }
 ::selection { background: var(--cp-highlight); }
 :focus-visible { outline: 3px solid var(--cp-accent); outline-offset: 2px; }
+@layer coach-controls {
 button, input, textarea { font: inherit; color: inherit; accent-color: var(--cp-accent); }
 button, summary { cursor: pointer; font-weight: 600; }
 button {
@@ -18,8 +21,10 @@ button {
 }
 button:hover:not(:disabled), summary:hover { color: var(--cp-accent-hover); background: var(--cp-accent-soft); }
 button:disabled { cursor: not-allowed; color: var(--cp-text-muted); background: var(--cp-surface-soft); }
-.primary { width: 100%; margin-top: 20px; padding: 14px; background: var(--cp-accent); color: var(--cp-accent-fg); }
+.primary { padding: 14px; background: var(--cp-accent); color: var(--cp-accent-fg); }
 .primary:hover:not(:disabled) { background: var(--cp-accent-hover); color: var(--cp-accent-fg); }
+}
+:where(button).primary { width: 100%; margin-top: 20px; }
 .review { margin: 0 0 16px; }
 header { border-bottom: 1px solid var(--cp-border); }
 .bar, main { max-width: 1120px; margin: auto; padding: 0 36px; }
@@ -121,7 +126,7 @@ summary { padding: 12px 0; }
 .trial { margin: 0 0 12px; color: var(--cp-text-muted); font-size: .875rem; }
 .follow-up { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; background: var(--cp-accent-soft); }
 .follow-up button { flex: none; }
-.workout a { color: var(--cp-accent); padding: 10px 12px; text-underline-offset: 4px; }
+.workout a:not(.cp-btn) { color: var(--cp-accent); padding: 10px 12px; text-underline-offset: 4px; }
 .workout h2 a, .row a {
   display: inline-block; color: var(--cp-text); padding: 10px 0; min-height: 44px;
   text-decoration: underline 1px var(--cp-accent); text-underline-offset: 4px;

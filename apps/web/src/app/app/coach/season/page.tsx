@@ -21,7 +21,7 @@ export default async function SeasonRoute() {
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
   if (!(await coachSummary(user.id))) notFound();
-  if (await headSelected(user.id)) redirect("/head-coach?view=training");
+  if (await headSelected(user.id)) redirect("/app/coach?view=training");
 
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");

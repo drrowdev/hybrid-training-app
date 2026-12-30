@@ -6,6 +6,6 @@ import { headSelected } from "@/lib/coach/planner-gate";
 export default async function CoachPlanPage() {
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
-  if (await headSelected(user.id)) redirect("/head-coach");
+  if (await headSelected(user.id)) redirect("/app/coach");
   return <CoachPlanApply />;
 }

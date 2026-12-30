@@ -29,6 +29,15 @@ const noopAction = (async () => ({ ok: true as const })) as unknown as Parameter
 >[0]["action"];
 
 describe("CardioLogForm", () => {
+  it("links a Coach workout to Results for skipping", () => {
+    const html = renderToStaticMarkup(
+      <CardioLogForm sessionId="ride" coachWorkout="cardio" prescribedDurationMin={30}
+        movementId="outdoor" modality="bike" units="metric" action={noopAction} />,
+    );
+    expect(html).toContain('href="/app/coach?view=results"');
+    expect(html).not.toContain('data-testid="cardio-log-toggle-skip"');
+  });
+
   it("prefills the full prescribed ride in minutes or clock form", () => {
     const render = (prescriptionItemIndex?: number) => renderToStaticMarkup(
       <CardioLogForm sessionId="ride" prescribedDurationMin={720} prescriptionItemIndex={prescriptionItemIndex}
