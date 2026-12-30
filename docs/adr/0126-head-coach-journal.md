@@ -512,6 +512,19 @@ or propose an edit scoped to that sport without displacing the others.
 A later prerequisite takes precedence. Plain questions still require
 no proposal, and a one-shot request never carries an investigation.
 
+An answer belongs to the week of the question. Even if no workouts
+remain editable, the coach may propose adding that sport on an open
+day. Keep elapsed, skipped and matched work with its record. Never
+use the answer to reset a block or replace a season (DC-K4).
+
+Record the answer as discussion if the week has passed, a different
+week is awaiting approval, or the live record no longer identifies
+one performance. Do the same if planning is blocked, the goals or
+season need review, or the other sports no longer fit. A performance
+answer never clears a review already due, even when it proposes an
+edit. The separate review remains available after the athlete accepts
+or declines that edit.
+
 Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
 the decision rationale. When a corrected answer is withdrawn, earlier

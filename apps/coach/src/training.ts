@@ -810,13 +810,29 @@ export function reviewBlocker(state: Journal, athlete: Evidence) {
 
 export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (!state.question) throw Error("That question is no longer open.");
-  if (state.question.action === "discuss") return "discuss";
-  if (state.pending && state.question.week === state.draft?.week) return "adjust";
-  if (state.question.performance && (state.question.week !== state.week || !state.accepted ||
-    (athlete?.live && nextWeek(state) <= athlete.asOf))) return "discuss";
-  if (state.question.week === nextWeek(state, athlete)) return "next";
+  const { action, week, performance } = state.question;
+  if (action === "discuss") return "discuss";
+  if (performance) {
+    const source = state.pending ?? state.accepted;
+    if (!source || week !== (state.pending ? state.draft?.week : state.week) ||
+      (athlete?.live && week < weekOf(athlete.asOf))) return "discuss";
+    if (athlete) {
+      const { date, sport } = performance;
+      if (athlete.live && observations(athlete, weekOf(date)).filter(s => s.date === date && s.sport === sport).length !== 1)
+        return "discuss";
+      // A delayed answer isn't authority to rebuild a season or move other sports.
+      const target = planningState(state, "adjust", undefined, athlete, "answer");
+      if (target.week !== week || !source.phases.some(p => p.through >= week) || planningBlocker(athlete, target) ||
+        seasonConflict(athlete, target, source.phases, changedGoals(athlete, target)) ||
+        remainingConflict(athlete, target, { ...source, sessions: source.sessions.filter(s => s.sport !== sport) }))
+        return "discuss";
+    }
+    return "adjust";
+  }
+  if (state.pending && week === state.draft?.week) return "adjust";
+  if (week === nextWeek(state, athlete)) return "next";
   if (state.accepted) return "adjust";
-  return state.question.action === "plan" ? "plan" : "discuss";
+  return action === "plan" ? "plan" : "discuss";
 }
 
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
@@ -842,7 +858,9 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     const { available: _, ...prompt } = next.question;
     next.question = next.draft?.week === target.week ? prompt : { ...prompt, available: target.available };
   }
-  if (mode === "automatic" || (mode === "answer" && action !== "discuss") || response.proposal) delete next.reviewDue;
+  const reviewed = mode === "answer" ? action !== "discuss" && !state.question?.performance
+    : mode === "automatic" || !!response.proposal;
+  if (reviewed) delete next.reviewDue;
   const messages = [...state.messages];
   if (mode === "answer" && state.question) messages.push({ role: "coach", text: state.question.text, week: state.question.week, action });
   if (mode !== "automatic") messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });

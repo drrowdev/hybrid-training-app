@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, reviewBlocker, reviewReady, start, total, type Evidence, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, reportSkip, respond, reviewBlocker, reviewReady, start, total, type Evidence, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -149,6 +149,118 @@ describe("what a new proposal accounts for", () => {
     await expect(consult(request, async () => work, "one-shot")).rejects.toThrow();
     await expect(consult(request, async () => ({ ...response(run), followUp }))).rejects.toMatchObject({ code: "open_question" });
     await expect(consult(request, async () => ({ ...work, followUp: { ...followUp, date: request.state.week } }))).rejects.toMatchObject({ code: "open_question" });
+  });
+
+  const live: Evidence = { ...example, live: true };
+  const aboutRun = { date: "2027-02-04", sport: "run" as const };
+  const askAboutRun = () => propose({ ...response(ride), followUp: { ...aboutRun, text: "Was the run meant to be easy?" } }, live);
+
+  it("DC-K4: a delayed running answer can add a run after the last other workout is no longer editable", async () => {
+    const pending = respond(live, start(live), request.question, await askAboutRun(), "plan");
+    const id = "00000000-0000-4000-8000-000000000111";
+    pending.pending!.sessions[0]!.id = id;
+    const approved = journal.parse(decide(pending, true, live));
+    const saturday = { ...live, asOf: "2027-02-13" };
+    const recorded = { ...saturday, history: [...live.history, { date: "2027-02-12", sport: "bike", minutes: 60, refs: ["record"] }] };
+    for (const [state, athlete] of [
+      [approved, { ...live, asOf: "2027-02-14" }], [reportSkip(saturday, approved, id, "No bike"), saturday],
+      [matchWorkout(recorded, approved, id, "record"), recorded],
+    ] as const) {
+      const input = { athlete, state, question: "Yes, it was hilly.", action: answerAction(state, athlete), mode: "answer" as const };
+      const add = (session: Session) => {
+        const work = answer([{ ...session, day: "Sun" }], athlete.asOf === saturday.asOf ? ["Sat", "Sun"] : ["Sun"]);
+        return { decision: "revise", followUp: null, message: work.message,
+          seasonReview: { decision: "retain", comparison: "Different route", path: "Compare effort." },
+          proposal: { ...work.proposal, revision: null, milestones: null } };
+      };
+      const revised = await consult(input, async () => add(run));
+      const resolved = journal.parse(respond(athlete, state, input.question, revised, input.action, undefined, "answer"));
+      expect(resolved.accepted).toEqual(approved.accepted);
+      expect(resolved.pending?.sessions).toEqual([approved.accepted!.sessions[0], { ...run, day: "Sun" }]);
+      expect(resolved.pending?.phases).toEqual(approved.accepted?.phases);
+      expect(resolved.links).toEqual(state.links);
+      expect(resolved.skips).toEqual(state.skips);
+      const declined = decide(resolved, false, athlete);
+      expect(reviewReady(declined, athlete)).toBe(reviewReady(state, athlete));
+      if (state.reviewDue) {
+        const review = await consult({ ...input, state: declined, mode: "automatic", question: "Review results" },
+          async () => ({ decision: "keep", message: "Keep this week.", proposal: null, followUp: null,
+            seasonReview: { decision: "retain", comparison: "No change needed.", path: "Compare effort." } }));
+        const reviewed = respond(athlete, declined, "Review results", review, "adjust", undefined, "automatic");
+        expect(reviewReady(reviewed, athlete)).toBe(false);
+      }
+      await expect(consult(input, async () => add(ride))).rejects.toMatchObject({ code: "edit_scope" });
+      const rewrite = add(run);
+      await expect(consult(input, async () => ({ ...rewrite, proposal: { ...rewrite.proposal,
+        revision: { scope: "season", reason: "New priorities", weeks: ["2027-02-01"], blockThrough: "2027-03-07" },
+        milestones: answer([run]).proposal.milestones } }))).rejects.toMatchObject({ code: "edit_scope" });
+    }
+  });
+
+  it("DC-K4 held out: a swim answer cannot replace the season or move a ride after a calendar change", async () => {
+    const athlete: Evidence = { ...example, live: true, history: [...example.history,
+      { date: "2027-02-05", sport: "swim", minutes: 40 }] };
+    const followUp = { date: "2027-02-05", sport: "swim", text: "Was that an easy swim?" };
+    const result = await propose({ ...response(ride), followUp }, athlete);
+    const state = decide(respond(athlete, start(athlete), request.question, result, "plan"), true, athlete);
+    expect(answerAction(state, athlete)).toBe("adjust");
+    for (const updated of [
+      { ...athlete, limits: [{ modality: "bike", maxMinutes: 55, from: "2027-02-15" }] },
+      { ...athlete, absences: [{ modality: "bike", from: "2027-02-13", until: "2027-02-13" }] },
+      { ...athlete, goals: athlete.goals.slice(1) },
+      { ...athlete, goals: athlete.goals.map(g => g.sport === "bike" ? { ...g, statedPriority: "B" as const } : g) },
+    ]) {
+      const action = answerAction(state, updated);
+      expect(action).toBe("discuss");
+      const input = { state, athlete: updated, question: "Yes", mode: "answer" as const, action };
+      const reply = await consult(input, async (_, raw, schema) => {
+        expect(schema.properties).not.toHaveProperty("proposal");
+        expect(JSON.parse(raw).answerToOpenQuestion).toBe(input.question);
+        return { message: "I'll compare easy swims.", followUp: null };
+      });
+      const answered = respond(updated, state, input.question, reply, action, undefined, "answer");
+      expect(answered.answers.at(-1)?.performance?.sport).toBe("swim");
+      expect(answered.accepted).toEqual(state.accepted);
+      expect(answered.pending).toBeNull();
+      expect(reviewReady(answered, updated)).toBe(true);
+    }
+  });
+
+  it("DC-K4: missing or ambiguous performance and blocked planning leave the separate review due", async () => {
+    const pending = respond(live, start(live), request.question, await askAboutRun(), "plan");
+    const state = { ...decide(pending, true, live), reviewDue: true };
+    for (const updated of [
+      { ...live, history: live.history.filter(s => s.date !== aboutRun.date) },
+      { ...live, history: [...live.history, { ...aboutRun, minutes: 20 }] },
+      { ...live, bookings: [{ date: state.week, sport: "strength", title: "Gym", minutes: null }] },
+    ]) {
+      const action = answerAction(state, updated);
+      expect(action).toBe("discuss");
+      const answered = respond(updated, state, "Yes", { message: "Thanks.", proposal: null }, action, undefined, "answer");
+      expect(answered.answers.at(-1)?.performance).toEqual(aboutRun);
+      expect(reviewReady(answered, updated)).toBe(true);
+    }
+  });
+
+  it("DC-K4: a performance answer belongs to its original week, not a later draft or a return after a gap", async () => {
+    const result = await askAboutRun();
+    const first = respond(live, start(live), request.question, result, "plan");
+    const approved = decide(first, true, live);
+    const otherWeek = respond(live, approved, "Next week", { ...result, followUp: null }, "next");
+    const next = respond(live, walkthrough(), "Next week", result, "next");
+    expect(answerAction(next, live)).toBe("adjust");
+    expect(answerAction(next, { ...live, asOf: "2027-02-15" })).toBe("adjust");
+    expect(answerAction(otherWeek, live)).toBe("discuss");
+    const later = { ...live, asOf: "2027-03-01" };
+    for (const state of [first, approved, next]) {
+      expect(answerAction(state, later)).toBe("discuss");
+      const reply = await consult({ athlete: later, state, action: "discuss", mode: "answer", question: "Yes" },
+        async () => ({ message: "Thanks.", followUp: null }));
+      const answered = respond(later, state, "Yes", reply, "discuss", undefined, "answer");
+      expect(answered.answers.at(-1)?.week).toBe(state.question?.week);
+      expect(answered.pending).toEqual(state.pending);
+      expect(answered.accepted).toEqual(state.accepted);
+    }
   });
 
   it("expands only an exact referenced figure and keeps raw numbers, missing and duplicate references out of advice", async () => {
