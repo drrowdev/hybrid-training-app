@@ -16,6 +16,8 @@ export * from "./system-load";
 export * from "./movement-load-identity";
 export * from "./movement-work-identity";
 export * from "./target-load";
+export * from "./strength-evidence";
+export * from "./figure-text";
 export * from "./legacy-system-load-warmup";
 export * from "./prescription-fidelity";
 export * from "./rehab-section";

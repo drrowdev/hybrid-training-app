@@ -80,7 +80,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     }, followUp: null, proposal: {
       milestones: [{ through: "2027-04-01", focus: "Run", rationale: "Race", outlook: {
         sports: [{ sport: "run", sessions: 2, minutes: 70, longestMinutes: 40, intensity: "Easy" }],
-        checkpoint: "Repeat if effort rises", paused: [], restReason: null,
+        checkpoint: "Repeat if effort rises", paused: [], restReason: null, bridge: null,
       } }],
       intent: ["run"], paused: [], restReason: null,
       progression: "Establish a baseline", reassess: "Compare effort",

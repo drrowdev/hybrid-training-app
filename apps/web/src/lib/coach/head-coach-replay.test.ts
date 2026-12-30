@@ -7,17 +7,17 @@ import { replayHeadCoach } from "../../../scripts/head-coach-replay";
 
 const folder = () => mkdtempSync(join(tmpdir(), "head-coach-"));
 const lift = { sport: "strength", minutes: 30, purpose: "Maintain", stepMinutes: null,
-  steps: [{ exercise: "Front squat", restSeconds: 120, cue: "steady_speed" }] };
+  steps: [{ exercise: "Front squat", restSeconds: 120, cue: "steady_speed", choice: "continue" }] };
 const run = { sport: "run", minutes: 35, purpose: "Aerobic", steps: ["Easy running"], stepMinutes: [35] };
 const ride = { ...run, sport: "bike", steps: ["Easy riding"] };
 const milestones = example.goals.flatMap(goal => goal.date ? [{
   through: goal.date, focus: goal.title, rationale: "Build gradually.",
-  outlook: { ...sampleOutlook, paused: [], restReason: null },
+  outlook: { ...sampleOutlook, paused: [], restReason: null, bridge: null },
 }] : []);
 const first = { message: { why: "The last longer effort was hard.", tradeoff: "Keep the effort comfortable rather than extending it.",
   basedOn: [{ date: "2027-02-06", sport: "bike" }] }, followUp: null, proposal: {
   progression: "Build", reassess: "Compare effort on the same route.", milestones, paused: [], restReason: null,
-  recoveryWeek: false, intent: ["run", "strength", "bike"], week: { Mon: [run], Tue: [lift], Thu: [], Sat: [ride] },
+  intent: ["run", "strength", "bike"], week: { Mon: [run], Tue: [lift], Thu: [], Sat: [ride] },
 } };
 
 function request(dir: string, key: string) {
@@ -46,6 +46,14 @@ it("branches from identical work without counting optional sets, guessing distan
     const short = request(dir, partial.next!);
     expect(short.previousWeek.sessions[1].sets).toMatchObject([{ reps: 5, n: 2 }, { reps: 4 }]);
     expect(short.strengthChoices.continue[0].kg).toBeLessThan(brief.strengthChoices.continue[0].kg);
+    const followUp = { date: "2027-02-08", sport: "run", text: "What effort did you intend?" };
+    writeFileSync(join(dir, `${partial.next}.reply.json`), JSON.stringify({
+      message: first.message, followUp, seasonReview: { comparison: "Effort needs checking.", path: "Hold.", decision: "uncertain" },
+      proposal: { ...first.proposal, milestones: null, revision: null, intent: ["bike"], week: { Mon: [], Thu: [], Sat: [ride] } },
+    }));
+    const continued = await replayHeadCoach(dir, "partial");
+    expect(continued.turns[1]).toMatchObject({ kind: "proposal", bookedMinutes: 35, plannedMinutes: 70, question: followUp.text });
+    expect(request(dir, continued.next!).openQuestion.performance).toMatchObject({ date: followUp.date, sport: followUp.sport });
     writeFileSync(join(dir, `${hard.next}.reply.json`), JSON.stringify({ proposal: null,
       message: "Check the unexpected change.", followUp: "What changed on the run?",
       seasonReview: { comparison: "High effort.", path: "Check conditions.", decision: "uncertain" } }));

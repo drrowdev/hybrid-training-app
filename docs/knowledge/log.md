@@ -8270,3 +8270,14 @@ ADR 0126, DC-K4. A recorded workout supports discussion of the sport
 but cannot exempt either explanation clause from the main-lift rules.
 Matching and unrelated prior sets both require the same message-only
 correction for competing instructions.
+
+## [2026-12-30] feat | Connect Head Coach decisions to the work being reviewed
+
+ADR 0126, DC-K4. Track the saved-max wave independently per lift,
+compare actual sets at matching effort, and distinguish mandatory rest
+from estimated work time. Reference edits preserve unaffected sessions.
+Optional performance questions travel with independent proposals;
+verified figures explain decisions without a citation list. Share
+key-session loss comparisons with S×C and check explicit phase arithmetic
+against available weeks. Synthetic checks cover mixed lifts, travel,
+approval before an answer, targeted edits and multi-sport deadlines.

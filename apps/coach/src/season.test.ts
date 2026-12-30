@@ -18,6 +18,8 @@ const nextReply = (minutes: number) => ({
   message: explanation,
   proposal: { ...runWeek(minutes), revision: null, milestones: null },
 });
+const adjustReply = (minutes: number) => ({ ...nextReply(minutes), proposal: { ...nextReply(minutes).proposal,
+  changes: { refs: ["S1", "S2", "S3", "S4"], reason: "Replace the remaining week after the change in availability." } } });
 
 describe("confirmed training", () => {
   const first = "11111111-1111-4111-8111-111111111111";
@@ -415,7 +417,7 @@ describe("evidence-backed revisions", () => {
     const state = { ...walkthrough(), reviewDue: true };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
     const followUp = decision === "ask" ? "Was the longer effort intended?" : null;
-    const draft = decision === "revise" ? nextReply(24) : { proposal: null, message: "Review the longer effort." };
+    const draft = decision === "revise" ? adjustReply(24) : { proposal: null, message: "Review the longer effort." };
     const original = { ...draft, decision, followUp, seasonReview: {
       ...seasonReview, comparison: "private comparison ".repeat(30), path: "private path ".repeat(57),
     } };
@@ -441,7 +443,7 @@ describe("evidence-backed revisions", () => {
     const state = { ...walkthrough(), reviewDue: true };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
     const repair = (decision: string, corrected: unknown) => consult(request, async (_, raw) => JSON.parse(raw).problem
-      ? corrected : { ...nextReply(30), decision: "revise", followUp: null, seasonReview: { ...seasonReview, path: null, decision } });
+      ? corrected : { ...adjustReply(30), decision: "revise", followUp: null, seasonReview: { ...seasonReview, path: null, decision } });
     for (const patch of [{ seasonReview: { ...seasonReview, decision: "uncertain" } }, { seasonReview, proposal: null },
       { seasonReview: { ...seasonReview, path: "b".repeat(361) } }])
       await expect(repair("retain", patch)).rejects.toMatchObject({ code: "repair_shape" });
@@ -468,7 +470,7 @@ describe("evidence-backed revisions", () => {
     const state = { ...walkthrough(), reviewDue: true, approvedGoals: example.goals };
     const request = { athlete: example, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
     const review = { ...seasonReview, decision: "replace" };
-    const week = nextReply(20);
+    const week = adjustReply(20);
     const answer = { ...week, seasonReview: review, decision: "revise", followUp: null };
     let attempts = 0;
     const reply = await consult(request, async (_, raw) => {
@@ -735,7 +737,7 @@ describe("season continuity", () => {
         bookings: [{ ...booking, minutes }, { ...booking, date: "2027-02-22", title: "Later" }] };
       let input = "";
       await consult({ athlete, state, action: "adjust", mode: "manual", question: "Review" },
-        async (_, raw) => { input = raw; return { ...nextReply(20), followUp: null }; });
+        async (_, raw) => { input = raw; return { ...adjustReply(20), followUp: null }; });
       expect(input).not.toContain(id);
       return JSON.parse(input);
     };
@@ -982,7 +984,7 @@ describe("season continuity", () => {
     expect(open.accepted).toEqual(state.accepted);
     const revised = await consult({ athlete: example, state: open, action: "adjust", question: "Shorter" }, async (_, input) => {
       expect(JSON.parse(input)).toMatchObject({ weekStartingMonday: "2027-02-15", proposedNotAccepted: { sessions: [{ minutes: 35 }] } });
-      return nextReply(20);
+      return { ...nextReply(20), proposal: { ...nextReply(20).proposal, changes: { refs: ["S1"], reason: "Shorten the effort." } } };
     });
     const review = respond(example, open, "Shorter", revised, "adjust");
     expect(review.draft?.week).toBe("2027-02-15");
@@ -1500,7 +1502,8 @@ describe("durable recall", () => {
       const request = { athlete, state, action: "adjust" as const, mode: "automatic" as const, question: "Review" };
       const response = (extra: boolean) => ({
         seasonReview, decision: "revise", followUp: null, message: explanation,
-        proposal: { ...active, intent: extra ? ["run"] : [], revision: null, milestones: null, progression: "Hold", reassess: "Review next week", week: {
+        proposal: { ...active, changes: { refs: ["S3", "S4"], reason: "The logged time already exceeds the limit." },
+          intent: extra ? ["run"] : [], revision: null, milestones: null, progression: "Hold", reassess: "Review next week", week: {
           Thu: extra ? nextReply(1).proposal.week.Mon : [], Sat: [],
         } },
       });
@@ -1599,7 +1602,8 @@ describe("durable recall", () => {
       const revision = await consult({ athlete: example, state, question: line, action, mode: "answer" }, async (_, raw) => {
         expect(JSON.parse(raw)).toMatchObject({ openQuestion: { text: question }, answerToOpenQuestion: line });
         return { seasonReview, decision: "revise", message: explanation, followUp: null, proposal: {
-          ...active, intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare next effort",
+          ...active, changes: { refs: ["S2", "S3", "S4"], reason: "Leave just one short easy effort." },
+          intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare next effort",
           week: { Mon: [], Tue: [], Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Walk as needed"], stepMinutes: null }], Sat: [] },
         } };
       });

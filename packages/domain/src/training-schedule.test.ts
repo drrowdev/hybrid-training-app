@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { hasRemainingProgramWorkouts, isPlannedRest, nextProgramCommitment, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+import { hasRemainingProgramWorkouts, isPlannedRest, keySessionLosses, nextProgramCommitment, trainingWorkoutDates, type TrainingCommitment } from "./training-schedule";
+
+it("DC-K4: losing a key session spans a planned pause but never assumes an unknown week was empty", () => {
+  const loss = (value: number | null) => keySessionLosses([
+    { week: "2027-03-01", value: 40 }, { week: "2027-03-08", value },
+    { week: "2027-03-15", value: 50 }, { week: "2027-03-22", value: 55 },
+  ])[2];
+  expect(loss(0)).toMatchObject({ rise: 15, weeksApart: 3, laterKeySessions: 1 });
+  expect(loss(null)).not.toHaveProperty("rise");
+  expect(loss(45)).toMatchObject({ rise: 10, weeksApart: 2 });
+});
 
 describe("DC-K4: resuming retained program workouts", () => {
   const workout = { date: "2026-09-28", role: "strength", skipped: false, completed: false };

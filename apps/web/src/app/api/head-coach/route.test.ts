@@ -92,12 +92,12 @@ function comparison(goals = intake) {
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(text) }] }] }),
   });
   const milestones = [...new Set(read().athlete.goals.flatMap(g => g.date ? [g.date] : []))].sort().map(through => ({
-    through, focus: "Build", rationale: "Goal", outlook: { ...sampleOutlook, paused: [], restReason: null },
+    through, focus: "Build", rationale: "Goal", outlook: { ...sampleOutlook, paused: [], restReason: null, bridge: null },
   }));
   const forecast = { message: { basedOn: [], why: "The booking takes priority.", tradeoff: "Keep the remaining days free." },
     followUp: null, proposal: { milestones, progression: "Steady", reassess: "Review",
     intent: [], paused: [], restReason: "Leave the remaining days free after the booking.",
-    recoveryWeek: false, week: Object.fromEntries(days.map(day => [day, []])) } };
+    week: Object.fromEntries(days.map(day => [day, []])) } };
   const season = { id: "new", phases: headOf(roadmap.roadmap).intents, assumptions: [], tradeoffs: [] };
   const run = { modality: "run", title: "Easy run", minutes: 45, intensity: "easy",
     parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 2700 }] }] };
@@ -510,7 +510,7 @@ describe("Head Coach access", () => {
     expect(mocks.send).not.toHaveBeenCalled();
     vi.stubEnv("HEAD_COACH_TRIAL_BINDING", trialBinding(scope, revision, view.version));
     const milestones = example.goals.flatMap(g => g.date ? [{ through: g.date, focus: g.title, rationale: "Goal",
-      outlook: { ...sampleOutlook, paused: [], restReason: null } }] : []);
+      outlook: { ...sampleOutlook, paused: [], restReason: null, bridge: null } }] : []);
     const week = Object.fromEntries(view.state.available.map((day: string) => [day, []]));
     const proposal = { milestones, progression: "Steady", reassess: "Review", week, intent: [], paused: [], restReason: "Recover after travel." };
     mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({

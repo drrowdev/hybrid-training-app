@@ -98,12 +98,12 @@ export async function replayHeadCoach(folder: string, variant: Scenario, weeks =
     const held = booked(athlete, week).reduce((n, b) => n + (b.minutes ?? 0), 0);
     const total = sessions.reduce((n, s) => n + s.minutes, held);
     const workouts = sessions.map(s => workoutInstructions(sessionDate(week, s.day), s));
-    turns.push({ week, request, attempts, workouts, bookedMinutes: held, kind: draft.question ? "question" : "proposal",
-      plannedMinutes: draft.question ? null : total,
-      longestRun: draft.question ? null : Math.max(0, ...sessions.filter(s => s.sport === "run").map(s => s.minutes)),
+    turns.push({ week, request, attempts, workouts, bookedMinutes: held, kind: draft.pending ? "proposal" : "question",
+      plannedMinutes: draft.pending ? total : null,
+      longestRun: draft.pending ? Math.max(0, ...sessions.filter(s => s.sport === "run").map(s => s.minutes)) : null,
       message: result.reply.message, revision: draft.pending?.revision?.scope,
       question: draft.question?.text, phases: draft.pending?.phases ?? [] });
-    if (draft.question) break;
+    if (draft.question && !draft.pending) break;
     if (!draft.pending || draft.draft?.week !== week) throw Error("Missing or misdated replay proposal.");
     sessions.forEach((s, j) => { s.id = `00000000-0000-4000-8000-${String(100 * i + j).padStart(12, "0")}`; });
     state = observe(athlete, decide(draft, true, athlete), variant, i);

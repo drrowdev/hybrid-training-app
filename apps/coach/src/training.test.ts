@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, reviewBlocker, start, total, type Evidence, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, openTrainingFile, recordResult, respond, reviewBlocker, reviewReady, start, total, type Evidence, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -70,7 +70,9 @@ describe("review, train and adjust", () => {
         accepted: { sessions: [ride] }, recorded: [entry], remainingMinutes: 337,
         standingInstructions: ["Prefer early starts"],
       });
-      return answer([shorter]);
+      const revised = answer([shorter]);
+      return { ...revised, seasonReview: { comparison: "Short first session.", path: "Hold.", decision: "retain" },
+        proposal: { ...revised.proposal, revision: null, milestones: null, changes: { refs: ["S2"], reason: "Shorter ride." } } };
     });
     const change = await consult({ ...call, action: "adjust", state: reloaded, question: "Shorten the ride" }, revise);
     const review = respond(example, reloaded, "Shorten the ride", change);
@@ -110,6 +112,59 @@ describe("what a new proposal accounts for", () => {
   const propose = (output: unknown, athlete = example, state = start(athlete)) =>
     consult({ ...request, athlete, state }, async () => output);
   const response = (...sessions: Session[]) => ({ ...answer(sessions), followUp: null });
+
+  it("DC-K4: an optional performance question neither blocks approval nor authorizes changes to unrelated work", async () => {
+    const followUp = { date: "2027-02-04", sport: "run", text: "Was the last effort meant to be easy?" };
+    const work = { ...response(ride), followUp };
+    const result = await consult(request, async () => work);
+    const pending = journal.parse(respond(example, request.state, request.question, result, "plan"));
+    expect(pending.question).toMatchObject({ text: followUp.text, performance: { sport: "run", date: followUp.date } });
+    expect(pending.pending?.sessions).toEqual([ride]);
+    const accepted = journal.parse(decide(pending, true, example));
+    expect(accepted.accepted?.sessions).toEqual([ride]);
+    expect(reviewReady({ ...accepted, reviewDue: true }, example)).toBe(true);
+    for (const state of [pending, accepted]) {
+      const action = answerAction(state, example);
+      const input = { ...request, state, action, mode: "answer" as const, question: "It was meant to be easy." };
+      const { milestones: _, ...fields } = response(run).proposal;
+      const revise = { message: work.message, decision: "revise", followUp: null,
+        seasonReview: { decision: "retain", comparison: "Harder than planned", path: "Hold steady" },
+        proposal: { ...fields, changes: { refs: [], reason: "Ease the return." }, milestones: null, revision: null } };
+      const revised = await consult(input, async (_, raw) => {
+        const brief = JSON.parse(raw);
+        expect(brief.openQuestion.performance.sport).toBe("run");
+        expect(brief.editable).toMatchObject([{ ref: "S1", sport: "bike" }]);
+        return revise;
+      });
+      const resolved = journal.parse(respond(example, state, input.question, revised, action, undefined, "answer"));
+      expect(resolved.question).toBeUndefined();
+      expect(resolved.accepted).toEqual(state.accepted);
+      expect(resolved.pending?.sessions).toEqual([run, ride]);
+      expect(resolved.answers[0]?.performance).toEqual({ date: followUp.date, sport: followUp.sport });
+      await expect(consult(input, async () => ({ ...revise, proposal: { ...revise.proposal,
+        changes: { refs: ["S1"], reason: "Remove the other workout." } } }))).rejects.toMatchObject({ code: "edit_scope" });
+      const next = { ...request, state: { ...request.state, answers: resolved.answers } };
+      await expect(consult(next, async () => work)).rejects.toMatchObject({ code: "open_question" });
+    }
+    await expect(consult(request, async () => work, "one-shot")).rejects.toThrow();
+    await expect(consult(request, async () => ({ ...response(run), followUp }))).rejects.toMatchObject({ code: "open_question" });
+    await expect(consult(request, async () => ({ ...work, followUp: { ...followUp, date: request.state.week } }))).rejects.toMatchObject({ code: "open_question" });
+  });
+
+  it("expands only an exact referenced figure and keeps raw numbers, missing and duplicate references out of advice", async () => {
+    const work = response(run);
+    const basedOn = [{ date: "2027-02-04", sport: "run" }];
+    const render = (why: string) => consult(request, async (_, raw) => {
+      const brief = JSON.parse(raw);
+      expect(brief.figures.work5).toMatchObject(basedOn[0]!);
+      return { ...work, message: { ...work.message, basedOn, why } };
+    });
+    const result = await render("After {{work5}}, keep the next effort easy.");
+    expect(result.message).toMatch(/4 Feb 2027.*30 min.*5100 m.*5\/10/);
+    expect(result.message).not.toMatch(/work5|basedOn|Logged:/);
+    for (const invalid of ["{{work4}}", "{{work5}} and {{work5}}", "Try {{bad}}.", "You ran 35 min.", "{{work5}} 80 kg"])
+      await expect(render(invalid)).rejects.toThrow();
+  });
 
   it("distinguishes deliberate rest, booked or finished work and unavailable days from an unexplained zero week", async () => {
     const empty = response();

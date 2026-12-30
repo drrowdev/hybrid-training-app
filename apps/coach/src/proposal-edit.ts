@@ -1,0 +1,63 @@
+import { z } from "zod/v4";
+import { ProposalError } from "./proposal-repair";
+import { positionFor, positions } from "./strength";
+import { editableSessions, labels, order, plan, sameSession, session, type Evidence, type Journal, type Plan, type Session } from "./training";
+
+const describe = (s: Session) => `${s.day} ${labels[s.sport]} (${s.minutes} min${s.lifts?.map(l => `, ${l.exercise} ${l.kg} kg`).join("") ?? ""})`;
+const invalid = () => new ProposalError("edit_scope", "Use distinct editable references and change only those workouts. Use moves for date changes.");
+
+export function editScope(athlete: Evidence, state: Journal) {
+  const source = state.pending ?? state.accepted;
+  const rows = editableSessions(athlete, state);
+  if (!source || !rows.length) return;
+  const ref = z.enum(rows.map(r => r.ref));
+  const moves = z.strictObject({ moves: z.array(z.strictObject({ ref, day: session.shape.day })).min(1) });
+  const changes = z.strictObject({ refs: z.array(ref), reason: plan.shape.block.max(320) });
+  const editable = rows.map(({ ref, session: s }) => ({ ref, day: s.day, sport: s.sport, minutes: s.minutes }));
+  function move(value: z.infer<typeof moves>) {
+    const destinations = new Map(value.moves.map(item => [item.ref, item.day]));
+    if (destinations.size !== value.moves.length) throw invalid();
+    const details: string[] = [];
+    const sessions = rows.map(({ ref, session }) => {
+      const day = destinations.get(ref);
+      if (!day) return session;
+      if (day === session.day) throw invalid();
+      details.push(`Move ${labels[session.sport]} from ${session.day} to ${day}.`);
+      return { ...session, day };
+    }).sort(order);
+    return { proposal: plan.parse({ ...source, sessions }), details };
+  }
+  function revise(value: z.infer<typeof changes>, work: Plan, subject?: string) {
+    const changed = new Set(value.refs);
+    if (changed.size !== value.refs.length) throw invalid();
+    const before = rows.filter(row => changed.has(row.ref)).map(row => row.session);
+    if (subject && [...before, ...work.sessions].some(s => s.sport !== subject)) throw invalid();
+    const kept = rows.filter(row => !changed.has(row.ref)).map(row => row.session);
+    if (work.sessions.some(s => kept.some(k => k.day === s.day && k.sport === s.sport))) throw invalid();
+    const loads = new Map<string, { week: number; recovery: boolean }>();
+    for (const s of [...kept, ...work.sessions]) {
+      const loading = kept.includes(s) ? source?.loading : work.loading;
+      if (!loading) continue;
+      for (const l of s.lifts ?? []) {
+        const pos = positionFor(loading, l.exercise);
+        const prior = loads.get(l.exercise);
+        if (prior && (prior.week !== pos.week || prior.recovery !== pos.recovery)) throw invalid();
+        loads.set(l.exercise, pos);
+      }
+    }
+    const loading = positions([...loads].map(([exercise, pos]) => ({ exercise, ...pos })));
+    const sessions = [...kept, ...work.sessions].sort(order);
+    const details = [value.reason];
+    if (before.length) details.push(`${work.sessions.length ? "Replace" : "Remove"}: ${before.map(describe).join("; ")}.`);
+    if (work.sessions.length) details.push(`Proposed: ${work.sessions.map(describe).join("; ")}.`);
+    return { proposal: plan.parse({ ...work, sessions, loading }), details, kept };
+  }
+  return { editable, moves, changes, move, revise };
+}
+
+/** A change to dates must never cause a dose to be silently recalculated. */
+export function checkRetained(kept: Session[], checked: Plan) {
+  for (const item of kept) {
+    if (!checked.sessions.some(s => sameSession(s, item))) throw invalid();
+  }
+}

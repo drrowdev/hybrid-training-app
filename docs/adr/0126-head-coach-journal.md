@@ -267,6 +267,12 @@ The observation in `why` can also refer to
 a previous sport selected by `basedOn`. Each date and sport must resolve
 to one workout; never choose between two same-day recordings. Keep these
 references internal, not a list appended to the athlete's reply.
+The `why` clause can use `{{key}}` from `figures` for a referenced
+workout. Share the figure-expansion primitive with S×C. Resolve only
+whole, unique tokens from this brief and check the final length. The
+app supplies the date, measured duration and distance, and reported
+workout effort when known. A span between sets is an estimate. Never
+substitute a set rating for the athlete's workout effort.
 
 Recall's broad prefix matches are not evidence of a scheduling claim.
 Use whole sport terms. When the week includes a main lift, reserve its
@@ -300,6 +306,21 @@ Offline replay from `apps/web`: `pnpm exec tsx scripts/head-coach-replay.ts <fol
 beside its request and rerun. The key binds the exact request bytes.
 Question turns report booked time separately, with no planned duration
 or longest run. A proposal with no new workouts can still include bookings.
+A proposal accompanied by an optional question counts as a proposed
+week, retains the question and continues the replay.
+
+## Editing only the requested work
+
+Give editable workouts references local to the version being reviewed.
+Use the pending week when present, otherwise the approval. Omit fixed,
+elapsed, skipped and completed work. A date-only response contains just
+references and destination days. The application copies those sessions,
+including their load, and compares them again after validation. A broader
+edit must name every replaced or removed reference and explain the change.
+Only replacements and additions go in the model's week. Copy everything
+else from the source. Show changes from the actual before and after
+workouts, not a model claim. The complete merged week must fit the same
+calendar, safety and time checks, and still needs approval (DC-K4).
 
 ## Counting reserved time
 
@@ -321,15 +342,17 @@ not a reason to prevent preference changes.
 ## Main lift weights
 
 The model names main lifts from the maxes marked loadable (external-load
-compound movements with a saved max in kilograms) and may mark a lighter
-week. Code sets sets, reps, percent and weight from the saved max; nothing
-tests a max. A wave week is used up only when every session that prescribed
-it has its own record (its logged result, or the workout the athlete
-confirmed for it) holding, for each of its lifts, at least the fewest sets
-at the prescribed reps and weight or more. One record never counts for two
-sessions. A session on the same day, a link without sets, or sets without
-reps or weight say nothing, so missed, partial and lighter weeks leave the
-wave week next. A name shared by two saved maxes is not loaded, nor is a max
+compound movements with a saved max in kilograms). Code sets sets, reps,
+percent and weight from the saved max; nothing tests a max. Choose
+continue, repeat or lighter independently for each lift, consistently
+across its sessions. Continue uses the earned step; repeat uses the
+previous working step; lighter leaves the earned step unused. A lift
+advances only when each session prescribing it has its own logged or
+confirmed result showing at least the minimum sets, reps and weight.
+A missed or unverified lift does not hold another lift back. A record
+never counts for two sessions. Keep the common week position for earlier
+approvals, with optional `byLift` positions only for mixed weeks.
+A name shared by two saved maxes is not loaded, nor is a max
 so small that the lighter week rounds to nothing. `lifts` and `loading` are optional,
 so earlier journals read unchanged. Other work stays prescribed by effort.
 
@@ -338,6 +361,21 @@ from the brief. Apply the same identity removal to both, including
 corrections. Resolve a unique shared label back to the original lift
 locally. If two names coincide after removal, keep the reported maxes
 as context without offering either as a load choice.
+
+Use the same comparison as S×C for a particular movement and rep count:
+give the latest measured load, and compare it with an earlier date at
+the same set RPE only when both ratings exist. Keep the detailed sets
+and workout effort separately. The record lacks the full export's set
+roles and load frames, so do not manufacture a maximum or a trend from
+them. Render the selected action, its basis and the rounded dose from
+the same calculation as the workout.
+
+Required rests must leave time for the work in both the lift's timed
+slot and the whole workout, including other explicit elapsed steps.
+Count rests between required sets, never after the last set. A timing
+conflict can correct only the rest interval, not the load or exercise.
+S×C's shared estimated seconds per set is a guess: flag an estimated
+overrun but never reject or reduce a workout on that basis.
 
 ### Choosing sets within the wave
 
@@ -396,7 +434,7 @@ recovery. Fitness deadlines remain season milestones, never races.
 
 ## What a review may keep
 
-An automatic review waits for an open question or proposal to be resolved,
+An automatic review waits for a prerequisite question or proposal to be resolved
 before claiming the journal or contacting the provider. A review can keep
 an existing week, including a proposal awaiting the athlete's decision.
 It cannot keep a missing week, an outdated season or remaining work over
@@ -405,6 +443,15 @@ session limits apply to keeping remaining work as to proposing it.
 Ask for the missing information or propose
 the week instead. Elapsed prescriptions without confirmed results remain
 available for comparison, separate from work that can still be done.
+
+A separate, optional performance question can accompany unconditional
+work in other sports. It identifies one recorded workout by local date
+and sport, never a source identifier. A reference must be unambiguous
+and not already answered. Retain the question through approval; the
+athlete can answer before or afterwards. The answer may keep the work
+or propose an edit scoped to that sport without displacing the others.
+A later prerequisite takes precedence. Plain questions still require
+no proposal, and a one-shot request never carries an investigation.
 
 Withdrawal affects recall, not the journal of past decisions. Omit the
 reply to a withdrawn message from the brief, including any copy saved as
@@ -694,6 +741,17 @@ These are historical intentions, not current goals or evidence that
 the athlete passed a check.
 
 ## Reviewing the remaining season
+
+Use `preparation` to compare the remaining calendar with dated practice
+and event demands for each relevant sport. Count available weeks outside
+event weeks over an analysis window of up to 104 weeks. Share S×C's
+`keySessionLosses` calculation to compare a provisional equal-step path
+with one lost opportunity. This is neither a quota nor a readiness test.
+When the coach explicitly claims a maximum increment and easier weeks
+between consecutive increasing longest outings, check that arithmetic
+against the open weeks. Reconcile only impossible claims, not the size
+of an increase itself. A null `bridge` makes no such claim. Render a
+verified bridge in the phase rationale, not a second stored schedule.
 
 When the approved phases still fit the stated goals and time limit,
 require a season comparison in the same model response before keeping

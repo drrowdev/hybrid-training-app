@@ -1,3 +1,4 @@
+import { compareSetLoads } from "@hta/domain";
 import { mondayOfYmd } from "../dates";
 import { restSecondsForKind } from "../sessions/rest";
 import { decisionSessions, hasMovement, type Commitment, type DecisionSession } from "./coach-decisions";
@@ -131,13 +132,8 @@ export function strengthComparison(work: ReturnType<typeof completedWork>, plann
       exercises.filter((exercise) => exercise.slug === slug).flatMap((exercise) =>
         exercise.sets.flatMap((set) => set.reps && String(set.reps) === String(reps) && set.kg !== undefined
           ? [{ date, kg: set.kg, rpe: set.rpe, sets: set.n ?? 1 }] : [])));
-    const latest = comparable.at(-1);
-    const previous = latest?.rpe === undefined ? undefined : comparable.findLast((set) =>
-      set.date < latest.date && set.rpe === latest.rpe);
     const kg = /^(\d+(?:[.,]\d+)?)\s*kg$/i.exec(load ?? "")?.[1];
-    return { slug, pattern: key(slug), reps, sets, load, latest,
-      ...(previous && latest ? { previous, changeKgAtSameRepsAndEffort: latest.kg - previous.kg } : {}),
-      ...(kg && latest ? { plannedMinusLoggedKgAtSameReps: Number(kg.replace(",", ".")) - latest.kg } : {}) };
+    return { slug, pattern: key(slug), reps, sets, load, ...compareSetLoads(comparable, kg ? Number(kg.replace(",", ".")) : undefined) };
   });
   return { weeks: [...weeks.keys()], sessions: planned.length, comparisons, lifts };
 }

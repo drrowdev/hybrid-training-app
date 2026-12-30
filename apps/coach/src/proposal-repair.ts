@@ -2,7 +2,8 @@ import { z } from "zod/v4";
 
 type Rule = "json" | "phase_order" | "goal_date" | "revision_evidence" | "block_dates" | "unavailable" | "double" | "session_limit"
   | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "lift_dose" | "lift_cue" | "weekly_limit" | "season_review"
-  | "empty_week" | "empty_phase" | "priority_omitted" | "schedule_mismatch" | "open_question" | "repair_shape" | "evidence_reference";
+  | "empty_week" | "empty_phase" | "priority_omitted" | "schedule_mismatch" | "open_question" | "repair_shape" | "evidence_reference"
+  | "lift_time" | "edit_scope";
 
 /** Only violations of the model's contract are repairable, not provider or application errors. */
 export class ProposalError extends Error {
@@ -24,7 +25,7 @@ const fields = new Set([
   "seasonReview", "comparison", "path",
   "outlook", "sports", "sport", "sessions", "minutes", "longestMinutes", "intensity", "checkpoint",
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
-  "steps", "stepMinutes", "exercise", "cue", "restSeconds", "returnToLifting", "recoveryWeek",
+  "steps", "stepMinutes", "exercise", "cue", "restSeconds", "choice", "moves", "changes",
   "intent", "paused", "restReason", "step", "phase", "basedOn", "why", "tradeoff",
 ]);
 
@@ -69,6 +70,15 @@ export function explainRejection(error: ProposalError | z.ZodError, attempt: 1 |
     if (failures.length === 6) break;
   }
   return { rejection: { attempt, count: error.issues.length, failures }, problem: [...hints].join("; ") };
+}
+
+/** A move and a full edit have disjoint shapes. Keep full-edit field paths
+ * for targeted repair instead of reporting both union branches. */
+export function editIssues(output: unknown, error: z.ZodError) {
+  if (!object(output) || !object(output.proposal) || !Object.hasOwn(output.proposal, "week")) return error;
+  return new z.ZodError(error.issues.flatMap(issue => issue.code === "invalid_union" && issue.path.length === 1 &&
+    issue.path[0] === "proposal" && issue.errors[0]?.length
+    ? issue.errors[0].map(inner => ({ ...inner, path: [...issue.path, ...inner.path] })) : [issue]));
 }
 
 // Never pass draft prose to the model: only typed calendar coordinates,
@@ -132,7 +142,8 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
       "Return only the shortened season review with its decision unchanged.");
   }
   if (path[0] === "followUp" && output.proposal === null && error instanceof z.ZodError &&
-    error.issues.every(issue => issue.code === "too_big"))
+    typeof output.followUp === "string" && error.issues.every(issue => issue.code === "too_big" ||
+      issue.code === "invalid_union" && issue.errors[0]?.some(inner => inner.code === "too_big")))
     return replace(1, "followUp", components.followUp, "Return only a shorter direct question.");
   if (path[0] === "message" || (path[0] === "proposal" && path[1] === "progression")) {
     if (!object(draft) || !object(draft.proposal)) return;
@@ -171,6 +182,8 @@ export function componentRepair(output: unknown, error: ProposalError | z.ZodErr
   const which = `${index} workout ${item + 1}`;
   if (part === "purpose")
     return replace(5, "purpose", components.purpose, `Give only the purpose for ${which}.`);
+  if (part === "steps" && typeof position === "number" && path[6] === "restSeconds")
+    return replace(7, "restSeconds", z.int().positive(), `Replace only the rest interval of step ${position + 1} of ${which}.`);
   if (part === "steps" && typeof position === "number")
     return replace(6, "step", components.step(at(6)), `Replace only step ${position + 1} of ${which}.`);
   if (part === "stepMinutes" && typeof workout.minutes === "number" && Number.isSafeInteger(workout.minutes)) {

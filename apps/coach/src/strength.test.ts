@@ -10,7 +10,7 @@ const athlete: Evidence = { ...example, maxes: [
   { exercise: "Pull-up", kg: 110 },
 ] };
 const phases = walkthrough().accepted!.phases;
-const liftStep = (exercise: string, cue: string | number = "steady_speed") => ({ exercise, cue, restSeconds: 120 });
+const liftStep = (exercise: string, cue: string | number = "steady_speed", choice = "continue") => ({ exercise, cue, restSeconds: 120, choice });
 const estimate = { ...sampleOutlook, paused: [], restReason: null };
 const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength", carry = false) => ({
   ...(carry && { seasonReview: { decision: "retain", comparison: "No trend established.", path: "Check the next full set." } }),
@@ -23,9 +23,9 @@ const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength",
     ] }),
     intent: [sport], paused: [], restReason: null,
     progression: "Build", reassess: "Compare effort",
-    ...(recoveryWeek === null ? {} : { recoveryWeek }),
     week: Object.fromEntries(walkthrough().available.map(d => [d, d === "Tue"
-      ? [{ sport, minutes: 40, purpose: "Strength", stepMinutes: null, steps: ["Warm up first", ...(lifts ?? []).map(name => liftStep(name))] }] : []])),
+      ? [{ sport, minutes: 40, purpose: "Strength", stepMinutes: null, steps: ["Warm up first", ...(lifts ?? []).map(name =>
+        liftStep(name, "steady_speed", recoveryWeek ? "lighter" : "continue"))] }] : []])),
   },
 });
 
@@ -79,7 +79,7 @@ describe("main lift loading", () => {
       const history = [...athlete.history];
       if (rpe) history.push({ date: athlete.asOf, sport: "strength", minutes: 30,
         sets: Array(3).fill({ exercise: "Back squat", kg: 107.5, reps: 5, rpe }) });
-      const answer = await consult({ athlete: { ...athlete, history }, state: walkthrough(), action: "adjust", question: "Plan" },
+      const answer = await consult({ athlete: { ...athlete, history }, state: { ...walkthrough(), accepted: null }, action: "plan", question: "Plan" },
         async (_, raw) => {
           const brief = JSON.parse(raw) as { last: Evidence["history"] };
           const prior = brief.last.flatMap(s => s.sets ?? []).find(set => set.exercise === "Back squat");
@@ -145,7 +145,8 @@ describe("main lift loading", () => {
       expect(JSON.parse(raw).problem).toBeUndefined();
       return work;
     });
-    expect(result.message).toBe(`${message.why} ${message.tradeoff}`);
+    expect(result.message).toContain(`${message.why} ${message.tradeoff}`);
+    expect(result.message).not.toMatch(/Logged:|50 kg/);
     expect(result.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
     const ambiguous = { ...data, history: [past, { ...past, minutes: 48 }] };
     await expect(consult({ ...request, athlete: ambiguous }, async () => work)).rejects.toThrow();
@@ -198,7 +199,7 @@ describe("main lift loading", () => {
       expect(JSON.parse(raw).problem).toBeUndefined();
       return work;
     });
-    expect(first.message).toBe(`${message.why} ${message.tradeoff}`);
+    expect(first.message).toContain(`${message.why} ${message.tradeoff}`);
     expect(first.proposal?.block).toBe(progression);
     expect(first.proposal?.sessions[1]?.lifts).toMatchObject([{ exercise: "Front squat", setsMin: 3, setsMax: 5, kg: 60 }]);
     expect(first.proposal?.sessions[1]?.steps[1]).toContain("up to 5 total");
@@ -323,7 +324,7 @@ describe("main lift loading", () => {
   it("offers only lifts with a usable max and leaves other work to effort", async () => {
     const offered = async (data: Evidence) => {
       let schema = "";
-      await consult({ athlete: data, state: walkthrough(), action: "adjust", question: "Plan" }, async (_, __, s) => {
+      await consult({ athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan", question: "Plan" }, async (_, __, s) => {
         schema = JSON.stringify(s);
         return reply(null, false);
       }).catch(() => {});
@@ -331,7 +332,7 @@ describe("main lift loading", () => {
     };
     expect(await offered(athlete)).toContain("Back squat");
     expect(await offered(athlete)).not.toContain("Pull-up");
-    expect(await offered({ ...athlete, maxes: [{ exercise: "Pull-up", kg: 110 }] })).not.toContain("recoveryWeek");
+    expect(await offered({ ...athlete, maxes: [{ exercise: "Pull-up", kg: 110 }] })).not.toContain("restSeconds");
     await expect(propose({ ...walkthrough(), accepted: null }, "plan", reply(["Pull-up"]))).rejects.toThrow();
     const state = decide(await propose({ ...walkthrough(), accepted: null }, "plan", reply(null)), true);
     expect(state.accepted!.sessions[0]!.lifts).toBeUndefined();
@@ -353,7 +354,9 @@ describe("main lift loading", () => {
 
   it("moves to the next wave week only after the lifts were trained, and keeps it through adjustments", async () => {
     const week = await first();
-    expect(squat(await propose(week, "adjust", reply(["Back squat"]))).percent).toBe(75);
+    const edit = reply(["Back squat"], false, "strength", true);
+    Object.assign(edit.proposal, { changes: { refs: ["S1"], reason: "Adjust the rest." } });
+    expect(squat(await propose(week, "adjust", edit)).percent).toBe(75);
     expect(squat(await following(week)).percent).toBe(75);
     expect(squat(await following(train(week, 0))).percent).toBe(75);
     const second = await following(reload(train(week)));
@@ -390,18 +393,19 @@ describe("main lift loading", () => {
       date: sessionDate(trained.week, session.day), sport: "strength", minutes: 40, refs: ["record"], sets: asPrescribed(trained),
     }] };
     const input = { athlete: later, state: trained, action: "next" as const, question: "Resume" };
-    await expect(consult(input, async () => output)).rejects.toThrow();
+    await expect(consult(input, async () => ({ ...output, proposal: { ...output.proposal, recoveryWeek: false } }))).rejects.toThrow();
     for (const [returnToLifting, target] of [["repeat", 107.5], ["continue", 115], ["lighter", 92.5]] as const) {
-      const { recoveryWeek: _, ...base } = reply(["Back squat"], returnToLifting === "lighter", "strength", true).proposal;
+      const base = reply(null, false, "strength", true).proposal;
+      base.week.Tue![0]!.steps.push(liftStep("Back squat", "steady_speed", returnToLifting));
       const answer = await consult(input, async (_, raw) => {
         const brief = JSON.parse(raw);
         expect(brief.strengthChoices).toMatchObject({
-          lastPlannedWeek: trained.week,
+          comparisons: [{ lastPlannedWeek: trained.week }],
           repeat: [{ exercise: "Back squat", kg: 107.5 }],
           continue: [{ exercise: "Back squat", kg: 115 }],
           lighter: [{ exercise: "Back squat", kg: 92.5 }],
         });
-        return { ...output, proposal: { ...base, returnToLifting } };
+        return { ...output, proposal: base };
       });
       const draft = reload(respond(later, trained, input.question, answer, "next"));
       expect(squat(draft).kg).toBe(target);
@@ -448,14 +452,102 @@ describe("main lift loading", () => {
     await expect(propose({ ...walkthrough(), accepted: null }, "plan", reply(["Back squat"]), tiny)).rejects.toThrow();
   });
 
-  it("holds the week when only one of two prescribed lifts was logged", async () => {
+  it("advances only the lift whose own work was confirmed", async () => {
     const data = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 92, loadable: true as const }] };
     const week = reload(decide(await propose(
       { ...walkthrough(), accepted: null }, "plan", reply(["Back squat", "Bench press"]), data), true));
-    const percent = async (sets: ReturnType<typeof asPrescribed>) => squat(await propose(
-      train(week, 40, sets), "next", reply(["Back squat"], false, "strength", true), data)).percent;
-    expect(await percent(asPrescribed(week).filter(s => s.exercise === "Back squat"))).toBe(75);
-    expect(await percent(asPrescribed(week))).toBe(80);
+    const following = async (sets: ReturnType<typeof asPrescribed>) => reload(decide(await propose(
+      train(week, 40, sets), "next", reply(["Back squat", "Bench press"], false, "strength", true), data), true));
+    const partial = await following(asPrescribed(week).filter(s => s.exercise === "Back squat"));
+    expect(partial.accepted?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([80, 75]);
+    const next = await propose(train(partial), "next", reply(["Back squat", "Bench press"], false, "strength", true), data);
+    expect(next.pending?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([85, 80]);
+    expect((await following(asPrescribed(week))).accepted?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([80, 80]);
+  });
+
+  it("DC-K4: selects different steps by lift and compares only matching reps and set effort", async () => {
+    const data: Evidence = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 100, loadable: true }],
+      history: [
+        { date: "2027-01-12", sport: "strength", minutes: 30, effort: 8, sets: [{ exercise: "Back squat", reps: 5, kg: 95, rpe: 7 }] },
+        { date: "2027-01-23", sport: "strength", minutes: 45, effort: 7, sets: [{ exercise: "Back squat", reps: 3, kg: 120, rpe: 7 }] },
+        { date: "2027-02-01", sport: "strength", minutes: 40, effort: 7, sets: [{ exercise: "Back squat", reps: 5, kg: 105, rpe: 8 }] },
+        { date: "2027-02-03", sport: "strength", minutes: 35, effort: 9, sets: [{ exercise: "Back squat", reps: 5, kg: 110, rpe: 7 }] },
+      ] };
+    const names = ["Back squat", "Bench press"];
+    const state = { ...walkthrough(), accepted: null };
+    expect(context(data, state).strengthChoices?.comparisons[0]).toMatchObject({
+      latest: { kg: 110, rpe: 7 }, previous: { kg: 95 }, changeKgAtSameRepsAndEffort: 15, plannedMinusLoggedKgAtSameReps: -2.5,
+    });
+    const unrated = structuredClone(data);
+    delete unrated.history.at(-1)!.sets![0]!.rpe;
+    expect(context(unrated, state).strengthChoices?.comparisons[0]).not.toHaveProperty("previous");
+    const initial = decide(await propose(state, "plan", reply(names), data), true);
+    const output = reply(null, false, "strength", true);
+    output.proposal.week.Tue![0]!.steps.push(liftStep(names[0]!), liftStep(names[1]!, "even_sides", "lighter"));
+    const draft = await propose(train(initial), "next", output, data);
+    expect(draft.pending?.sessions[0]?.lifts?.map(l => l.kg)).toEqual([115, 65]);
+    expect(draft.draft?.reason).toMatch(/Back squat: .*115 kg.*\nBench press: .*65 kg/);
+    const mixed = reload(decide(draft, true));
+    const after = await propose(train(mixed), "next", reply(names, false, "strength", true), data);
+    expect(after.pending?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([85, 80]);
+  });
+
+  it("DC-K4: mandatory rests must leave time to lift; a work duration guess only advises", async () => {
+    const request = { athlete, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const work = reply(null);
+    const workout = work.proposal.week.Tue![0]!;
+    workout.steps.push({ ...liftStep("Back squat"), restSeconds: 180 });
+    for (const minutes of [5, 6]) {
+      workout.minutes = minutes;
+      let calls = 0;
+      const result = await consult(request, async (_, raw, schema) => {
+        if (!calls++) return work;
+        expect(JSON.parse(raw).repairContext.minutes).toBe(minutes);
+        expect(schema.required).toEqual(["restSeconds"]);
+        return { restSeconds: 90 };
+      });
+      expect(calls).toBe(2);
+      expect(result.proposal!.sessions[0]?.steps[1]).toContain("90 s");
+    }
+    workout.minutes = 7;
+    const warning = await consult(request, async () => work);
+    expect(warning.proposal?.sessions[0]?.minutes).toBe(7);
+    expect(warning.message).toMatch(/about 8 min.*40 s/);
+    workout.minutes = 40;
+    Object.assign(workout, { stepMinutes: [35, 5] });
+    await expect(consult(request, async () => work)).rejects.toThrow();
+  });
+
+  it("DC-K4: a reference move preserves unrelated approved lifts; broader edits must name them", async () => {
+    const data: Evidence = { ...example, maxes: [{ exercise: "Floor press", kg: 100, loadable: true }] };
+    const approved = decide(await propose({ ...walkthrough(), accepted: null }, "plan", reply(["Floor press"]), data), true);
+    const original = approved.accepted!.sessions[0]!;
+    original.day = "Thu";
+    approved.accepted!.sessions.unshift(walkthrough().accepted!.sessions[0]!);
+    const request = { athlete: data, state: approved, action: "adjust" as const, mode: "manual" as const, question: "Move Monday to Saturday" };
+    const { seasonReview, message } = reply(null, false, "strength", true);
+    const moves = [{ ref: "S1", day: "Sat" }];
+    const move = { seasonReview, message, followUp: null, proposal: { moves } };
+    const answer = await consult(request, async (_, raw) => {
+      expect(JSON.parse(raw).editable).toMatchObject([{ ref: "S1", day: "Mon" }, { ref: "S2", day: "Thu" }]);
+      return move;
+    });
+    expect(answer.message).toMatch(/Mon.*Sat/);
+    const updated = reload(respond(data, approved, request.question, answer, "adjust"));
+    expect(updated.pending?.sessions[0]).toEqual(original);
+    expect(updated.pending?.sessions[1]).toEqual({ ...approved.accepted!.sessions[0], day: "Sat" });
+    expect(updated.accepted).toEqual(approved.accepted);
+    expect(decide(updated, true).accepted?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
+    for (const proposal of [{ moves, recoveryWeek: true }, { moves: [...moves, ...moves] }, { moves: [{ ref: "S1", day: "Wed" }] }])
+      await expect(consult(request, async () => ({ ...move, proposal }))).rejects.toThrow();
+    const broader = reply(["Floor press"], true, "strength", true);
+    const change = { ...broader, followUp: null, proposal: { ...broader.proposal, changes: { refs: ["S2"], reason: "Ease the next exposure." } } };
+    const revised = await consult(request, async () => change);
+    expect(revised.proposal?.sessions[0]).toEqual(approved.accepted!.sessions[0]);
+    expect(revised.proposal?.sessions[1]?.lifts?.[0]?.kg).toBe(65);
+    expect(revised.message).toMatch(/75 kg[\s\S]*65 kg/);
+    await expect(consult(request, async () => ({ ...change, proposal: { ...change.proposal,
+      changes: { ...change.proposal.changes, refs: ["S1"] } } }))).rejects.toMatchObject({ code: "edit_scope" });
   });
 
   it("does not spend a wave week on a recovery week, and restarts the wave instead of testing a max", async () => {

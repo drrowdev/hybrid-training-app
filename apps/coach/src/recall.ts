@@ -245,7 +245,7 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
 export function trainingHistory(athlete: Evidence, state: Journal) {
   const history: Evidence["history"] = [
     ...athlete.history.filter(s => s.date <= athlete.asOf),
-    ...state.archive.flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
+    ...[...state.archive, state].flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
       date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),

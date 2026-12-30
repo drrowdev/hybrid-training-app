@@ -1,9 +1,14 @@
 import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { ESTIMATED_SET_SECONDS } from "../../../packages/domain/src/strength-evidence";
 import { ProposalError, stepFacts } from "./proposal-repair";
+import { renderObservation, type Figures } from "./proposal-evidence";
+import type { editScope } from "./proposal-edit";
 import { goalSports, trainingHistory } from "./recall";
-import { prescribeLifts } from "./strength";
-import { booked, checkOutlook, committedTime, days, labels, liftProgress, observations, optionsForDay, outlook,
+import { bridge, checkBridge } from "./season-path";
+import { liftDecision, liftTime } from "./lift-decision";
+import { liftChoice, positions, prescribeLifts, type Lift, type LiftChoice } from "./strength";
+import { booked, checkOutlook, committedTime, days, labels, liftPosition, liftProgress, observations, optionsForDay, outlook,
   outlookTime, outside, plan, recordedSet, relevantGoals, session, sports, timingsFit, type Evidence, type Journal, type Plan } from "./training";
 
 const text = session.shape.steps.element;
@@ -67,10 +72,8 @@ function checkNarrative(line: string, supported: ReadonlySet<string>, sessions: 
 }
 
 export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal,
-  { proposal, weekSports }: { proposal: Plan; weekSports: ReadonlySet<string> }) {
+  { proposal, weekSports }: { proposal: Plan; weekSports: ReadonlySet<string> }, figures: Figures) {
   const { basedOn, why, tradeoff } = value;
-  if ([why, tradeoff].some(line => /\p{N}/u.test(line) || absoluteLoad(line)))
-    throw new ProposalError("schedule_mismatch", "Give qualitative reasons without numbers or loads. Reference observations in basedOn.", ["message"]);
   const history = basedOn.length ? trainingHistory(athlete, state) : [];
   const supported = new Set(weekSports);
   const cited = new Set<string>();
@@ -82,10 +85,13 @@ export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evi
     cited.add(key);
     supported.add(sport);
   }
+  const { prose, expanded } = renderObservation(why, figures, cited);
+  if ([prose, tradeoff].some(line => /[\p{N}{}]/u.test(line) || absoluteLoad(line)))
+    throw new ProposalError("schedule_mismatch", "Use a verified figure in why for measurements. Keep tradeoff qualitative.", ["message"]);
   // A reference supports discussing a sport, not a second lift prescription.
-  checkNarrative(why, supported, proposal.sessions, ["message", "why"]);
+  checkNarrative(prose, supported, proposal.sessions, ["message", "why"]);
   checkNarrative(tradeoff, weekSports, proposal.sessions, ["message", "tradeoff"]);
-  return `${why} ${tradeoff}`;
+  return `${expanded} ${tradeoff}`;
 }
 
 // Use the actual saved labels. A longer accessory name can share words with a main lift.
@@ -132,16 +138,17 @@ function coverage(athlete: Evidence, state: Journal, available: Set<string>) {
   return { explain, accounted };
 }
 
-export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"], exercises: ReadonlyMap<string, string>) {
+export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["phases"], exercises: ReadonlyMap<string, string>,
+  edits?: ReturnType<typeof editScope>, subject?: string) {
   const dates = [...new Set(relevantGoals(athlete.goals, state.week).flatMap(g => g.date ? [g.date] : []))].sort();
-  const example = z.strictObject({ ...outlook.shape, ...omissions }).superRefine(checkOutlook)
+  const example = z.strictObject({ ...outlook.shape, ...omissions, bridge }).superRefine(checkOutlook)
     .refine(value => athlete.weeklyLimit === null || outlookTime(athlete, state, value).minutes <= athlete.weeklyLimit,
       { message: `Keep the week including fixed and outside commitments within the stated ${athlete.weeklyLimit} minutes.` });
   const phase = plan.shape.phases.element.extend({ outlook: example });
   const milestones = z.array(phase).min(1).describe(`In date order. Include every goal date as a phase end: ${dates.join(", ")}.`);
   const lifts = [...exercises.keys()];
   const names = [...new Set([...lifts, ...exercises.values()].map(words))].filter(Boolean).sort((a, b) => b.length - a.length);
-  const step = z.strictObject({ exercise: z.enum(lifts), restSeconds: z.int().positive(), cue });
+  const step = z.strictObject({ exercise: z.enum(lifts), choice: liftChoice, restSeconds: z.int().positive(), cue });
   const steps = lifts.length ? z.array(z.union([text, step])).min(1) : session.shape.steps;
   const stepMinutes = session.shape.stepMinutes.unwrap().nullable();
   const workoutsFor = (choices: (typeof sports)[number][]) => {
@@ -163,19 +170,22 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     return [[day, workouts] as const];
   });
   const week = z.strictObject(Object.fromEntries(slots));
-  const progress = liftProgress(athlete, state);
   const fields = {
+    ...(edits && { changes: edits.changes }),
     progression: plan.shape.block.max(320).describe("Block length, adaptation and progression in scheduled sports. No timetable or lift instructions."),
     reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
-    ...(lifts.length && (progress.repeatWeek
-      ? { returnToLifting: z.enum(["continue", "repeat", "lighter"]) }
-      : { recoveryWeek: z.boolean() })),
   };
   const schema = carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
     : z.strictObject({ milestones, ...fields });
+  const format = edits && carry.length && !subject ? z.union([schema, edits.moves]) : schema;
   const { explain, accounted } = coverage(athlete, state, available);
   const committed = sports.filter(s => accounted.has(s) || Object.hasOwn(athlete.fixedMinutes ?? {}, s));
-  function build(value: z.output<typeof schema>) {
+  function build(value: z.output<typeof format>) {
+    if ("moves" in value) {
+      if (!edits) throw new ProposalError("edit_scope", "There is no week to move.");
+      const moved = edits.move(value);
+      return { ...moved, kept: moved.proposal.sessions, weekSports: new Set([...committed, ...moved.proposal.sessions.map(s => s.sport)]) };
+    }
     if (absoluteLoad(value.progression))
       throw new ProposalError("lift_dose", "Keep loads in the main lift steps.", ["proposal", "progression"]);
     if (absoluteLoad(value.reassess))
@@ -183,11 +193,9 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     const change = "revision" in value ? value.revision : null;
     if (carry.length && (change?.scope === "season") !== !!value.milestones)
       throw new ProposalError("season_review", "Only a season revision replaces the remaining milestones.");
-    const choice = "returnToLifting" in value ? value.returnToLifting : undefined;
-    const loading = {
-      week: progress.repeatWeek && choice !== "continue" ? progress.repeatWeek : progress.week,
-      recovery: choice === "lighter" || ("recoveryWeek" in value && value.recoveryWeek === true),
-    };
+    const choices = new Map<string, LiftChoice>();
+    const notes: string[] = [];
+    const decisions = new Map<string, string>();
     const sessions = slots.flatMap(([day]) => value.week[day]!.map(({ stepMinutes, ...s }, i) => {
       const path = ["proposal", "week", day, i];
       const selected = s.steps.flatMap(item => typeof item === "string" ? [] : [exercises.get(item.exercise)!]);
@@ -197,7 +205,9 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         throw new ProposalError("lift_selection", "Use at most four main lifts per workout, one step per lift.");
       if (absoluteLoad(s.purpose) || (dose.test(s.purpose.normalize("NFKC")) && (selected.length || namedLift(s.purpose, names))))
         throw new ProposalError("lift_dose", "Keep main lift doses out of the workout purpose.", [...path, "purpose"]);
-      const prescribed = selected.length ? prescribeLifts(athlete.maxes, selected, loading) : [];
+      const prescribed: Lift[] = [];
+      let rest = 0, estimate = 0;
+      const timed = s.steps.reduce((sum, item) => sum + (typeof item === "string" ? stepFacts(item).seconds ?? 0 : 0), 0);
       const steps = s.steps.map((item, j) => {
         if (typeof item === "string") {
           if (absoluteLoad(item) || namedLift(item, names))
@@ -205,12 +215,30 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
           return item;
         }
         const exercise = exercises.get(item.exercise)!;
-        const { setsMin, setsMax } = prescribed.find(l => l.exercise === exercise)!;
+        const progress = liftProgress(athlete, state, exercise);
+        if (item.choice === "repeat" && !progress.previous)
+          throw new ProposalError("lift_selection", "Repeat only a lift with a previous prescription.", [...path, "steps", j]);
+        if (choices.has(exercise) && choices.get(exercise) !== item.choice)
+          throw new ProposalError("lift_selection", "Choose the same wave step for every exposure to this lift.", [...path, "steps", j]);
+        choices.set(exercise, item.choice);
+        const lift = prescribeLifts(athlete.maxes, [exercise], liftPosition(progress, item.choice))[0]!;
+        prescribed.push(lift);
+        decisions.set(exercise, `${exercise}: ${liftDecision(lift, progress, item.choice)}`);
+        const { setsMin, setsMax } = lift;
+        const time = liftTime(lift, item.restSeconds);
+        rest += time.rest;
+        estimate += time.estimate;
+        const availableSeconds = Math.min(s.minutes * 60 - timed - (rest - time.rest), (stepMinutes?.[j] ?? s.minutes) * 60);
+        if (time.rest >= availableSeconds)
+          throw new ProposalError("lift_time", `Leave time for the reps: ${setsMin - 1} mandatory rests share ${availableSeconds} seconds with the work.`,
+            [...path, "steps", j, "restSeconds"]);
         const check = typeof item.cue === "number" ? `effort stays at or below RPE ${item.cue}` : cues[item.cue];
-        const rest = `${exercise}: Rest ${item.restSeconds} s between sets.`;
-        return setsMin === setsMax ? `${rest} Check that ${check}.`
-          : `${rest} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if ${check}.`;
+        const instruction = `${exercise}: Rest ${item.restSeconds} s between sets.`;
+        return setsMin === setsMax ? `${instruction} Check that ${check}.`
+          : `${instruction} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if time allows and ${check}.`;
       });
+      if (estimate && estimate + timed > s.minutes * 60)
+        notes.push(`${day}: the main lifts and timed work may take about ${Math.ceil((estimate + timed) / 60)} min including rests, assuming ${ESTIMATED_SET_SECONDS} s per set.`);
       if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || s.steps.some((item, j) => {
         const { seconds } = stepFacts(item);
         return seconds !== undefined && seconds !== stepMinutes[j]! * 60;
@@ -221,23 +249,35 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     if (value.intent.length !== sessions.length || sessions.some((s, i) => value.intent[i] !== s.sport))
       throw new ProposalError("schedule_mismatch", "Match the intended sports to the new workouts in day order.");
     const from = state.week > athlete.asOf ? state.week : athlete.asOf;
-    const reason = explain(sessions, value.paused, value.restReason, from, ["proposal"]);
+    const changes = edits?.changes.parse(value.changes);
+    const kept = edits && changes ? edits.editable.filter(row => !changes.refs.includes(row.ref)) : [];
+    const reason = explain([...kept, ...sessions], value.paused, value.restReason, from, ["proposal"]);
     // Scope is broader than delivered work. Describing a pause or a reservation
     // does not add a session or satisfy the checks above.
-    const weekSports = new Set([...committed, ...value.intent, ...value.paused.map(p => p.sport)]);
-    checkNarrative(value.progression, weekSports, sessions, ["proposal", "progression"]);
+    const weekSports = new Set([...committed, ...kept.map(s => s.sport), ...value.intent, ...value.paused.map(p => p.sport)]);
     let start = from;
-    const phases = value.milestones?.map(({ outlook: { paused, restReason, ...outlook }, ...p }, i) => {
+    const phases = value.milestones?.map(({ outlook: { paused, restReason, bridge, ...outlook }, ...p }, i) => {
       const why = explain(outlook.sports, paused, restReason, start, ["proposal", "milestones", i, "outlook"], p.through);
+      const path = checkBridge(bridge, value.milestones?.[i - 1], p.through, outlook, i, athlete, state);
       if (p.through >= start) start = addDaysISO(p.through, 1);
-      return { ...p, outlook, rationale: [p.rationale, why].filter(Boolean).join(" ") };
+      return { ...p, outlook, rationale: [p.rationale, why, path].filter(Boolean).join(" ") };
     }) ?? carry;
     const proposal = plan.parse({
       phases, ...(change && { revision: change }),
       block: [value.progression, reason].filter(Boolean).join(" "), reassess: value.reassess, sessions,
-      ...(sessions.some(s => s.lifts) && { loading }),
+      ...(choices.size && { loading: positions([...choices].map(([exercise, choice]) => ({
+        exercise, ...liftPosition(liftProgress(athlete, state, exercise), choice),
+      }))) }),
     });
-    return { proposal, weekSports };
+    const edit = changes && edits?.revise(changes, proposal, subject);
+    const final = edit?.proposal ?? proposal;
+    if (changes && edits) {
+      const scope = new Set([...weekSports, ...edits.editable.filter(row => changes.refs.includes(row.ref)).map(s => s.sport)]);
+      if (absoluteLoad(changes.reason)) throw new ProposalError("lift_dose", "Keep loads in the main lift steps.");
+      checkNarrative(changes.reason, scope, final.sessions, ["proposal", "changes", "reason"]);
+    }
+    checkNarrative(value.progression, weekSports, final.sessions, ["proposal", "progression"]);
+    return { proposal: final, kept: edit?.kept ?? [], weekSports, details: [...edit?.details ?? [], ...decisions.values(), ...notes] };
   }
   function repairStep(value: unknown) {
     if (!lifts.length) return text;
@@ -248,7 +288,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     if (label) return step.extend({ exercise: z.enum([label]) });
     return step;
   }
-  return { format: schema, build, components: {
+  return { format, build, components: {
     step: repairStep, phase, phaseFields: phase.shape, outlook: example, milestones, purpose: text, explanation, sport, mentionedSports,
     progression: fields.progression, committed,
   } };

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { expandFigureText } from "@hta/domain";
 import type { SpecialistBrief } from "./outbound";
 import type { ModalityProgress } from "./modality-progress";
 import type { ModalityMinutes } from "./progression-eval";
@@ -138,7 +139,7 @@ export function renderer(brief?: SpecialistBrief, mode: "single" | "staged" = "s
   const stageOf = (field: string) => mode === "staged" ? sourceStage(field) : "single";
   function render(text: string, field: string, limit = Infinity) {
     const stage = stageOf(field);
-    const expanded = text.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_, key: string) => {
+    const expanded = expandFigureText(text, (key) => {
       const entries = tables.filter((table) => Object.hasOwn(table, key));
       const parsed = figure.safeParse(entries.length === 1 ? entries[0]![key] : undefined);
       const count = counts.get(stage) ?? 0;

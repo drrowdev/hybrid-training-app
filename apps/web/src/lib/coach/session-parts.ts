@@ -1,5 +1,5 @@
 import {
-  authoredCardioModality, authoredRange, compileAuthoredWorkout, parseAuthoredLoad,
+  authoredCardioModality, authoredRange, compileAuthoredWorkout, parseAuthoredLoad, ESTIMATED_SET_SECONDS,
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
@@ -169,7 +169,6 @@ export function partsToAuthored(
   return { parts: out, problems, warmupIds };
 }
 
-const SET_WORK_SECONDS = 40;
 const PACE_SECONDS_PER_KM: Record<string, number> = { run: 360, bike: 120, row: 240, ski: 250 };
 
 /** Minimum prescribed clock time, not a pace or effort estimate. Optional
@@ -199,7 +198,7 @@ export function estimateMinutes(parts: readonly CoachPart[], catalog: readonly C
   const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
   const station = (part: PartMovement, sets: number): number => {
     const rest = Number.isFinite(part.restSeconds) ? part.restSeconds! : restSecondsForKind(part.role ?? "accessory");
-    const work = typeof part.seconds === "number" ? part.seconds : typeof part.metres === "number" ? part.metres / 1000 * 400 : SET_WORK_SECONDS;
+    const work = typeof part.seconds === "number" ? part.seconds : typeof part.metres === "number" ? part.metres / 1000 * 400 : ESTIMATED_SET_SECONDS;
     return sets * (work + rest);
   };
   let seconds = 0;

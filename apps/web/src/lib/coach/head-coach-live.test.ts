@@ -9,7 +9,7 @@ import type { Send } from "./provider";
 const active = { paused: [], restReason: null };
 const explanation = { basedOn: [], why: "The last longer effort was demanding.", tradeoff: "Hold the duration steady rather than extending it." };
 const milestones = example.goals.flatMap(g => g.date ? [{
-  through: g.date, focus: g.title, rationale: "Event", outlook: { ...sampleOutlook, ...active },
+  through: g.date, focus: g.title, rationale: "Event", outlook: { ...sampleOutlook, ...active, bridge: null },
 }] : []);
 
 function fixture() {
@@ -64,20 +64,23 @@ describe("live Head Coach provider boundary", () => {
       const { schema } = wire.text.format;
       expect(schema.anyOf).toBeUndefined();
       const fields = schema.properties;
-      expect(fields.followUp.anyOf[0].description).toContain("360 characters");
+      const question = fields.followUp.anyOf[0];
+      expect((question.$ref ? schema.$defs[question.$ref.split("/").at(-1)] : question).description).toContain("360 characters");
       if (fields.seasonReview) {
         for (const field of ["comparison", "path"]) expect(fields.seasonReview.properties[field].description).toContain("360 characters");
       }
       if (fields.proposal) {
-        expect(fields.proposal.anyOf[0].properties.progression.description).toContain("320 characters");
+        const branch = fields.proposal.anyOf[0];
+        expect((branch.anyOf?.[0] ?? branch).properties.progression.description).toContain("320 characters");
         for (const field of ["why", "tradeoff"]) expect(fields.message.anyOf[0].properties[field].description).toContain("320 characters");
       }
-      expect(JSON.stringify(schema)).not.toMatch(/"(?:max\w+|minItems|minLength|minimum|pattern|format|exclusiveMinimum|oneOf|allOf|const|\$schema)":/);
       type Node = { type?: string; properties?: Record<string, Node>; additionalProperties?: boolean; required?: string[];
         anyOf?: Node[]; items?: Node; $ref?: string };
       const seen = new Set<Node>();
       let count = 0;
       function visit(node: Node, depth: number) {
+        expect(Object.keys(node).filter(key => !["type", "enum", "description", "properties", "required",
+          "additionalProperties", "items", "anyOf", "$ref", "$defs"].includes(key))).toEqual([]);
         if (node.$ref) return visit(schema.$defs[node.$ref.split("/").at(-1)!], depth);
         if (node.type === "object") {
           expect(depth).toBeLessThan(5);
@@ -111,7 +114,8 @@ describe("live Head Coach provider boundary", () => {
     const available = ["Thu" as const];
     const answer = "Both were meant to be easy.";
     const seasonReview = { decision: "uncertain", comparison: "High effort on both runs.", path: "Hold progression." };
-    const proposal = { ...active, intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare effort", week: {
+    const proposal = { ...active, changes: { refs: ["S3", "S4"], reason: "Use the remaining day." },
+      intent: ["run"], revision: null, milestones: null, progression: "Hold", reassess: "Compare effort", week: {
       Thu: [{ sport: "run", purpose: "Easy", minutes: 15, steps: ["Conversational effort"], stepMinutes: null }],
     } };
     send.mockImplementation(async request => {
@@ -171,7 +175,7 @@ describe("live Head Coach provider boundary", () => {
     const plan = { ...body, revision: record.revision, state: { ...body.state, accepted: null,
       available: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] }, action: "plan" };
     const valid = { message: explanation, followUp: null, proposal: { ...active, intent: ["bike"], milestones, progression: "Build", reassess: "Review",
-      recoveryWeek: false, week: Object.fromEntries(plan.state.available.map(day => [day, []])) } };
+      week: Object.fromEntries(plan.state.available.map(day => [day, []])) } };
     const invalid = { ...valid, proposal: { ...valid.proposal, week: {
       ...valid.proposal.week, Tue: [{ sport: "bike", minutes: 30, purpose: "Endurance",
         steps: Array(13).fill("DO NOT ECHO".repeat(210)), stepMinutes: [50] }],
@@ -371,8 +375,9 @@ describe("live Head Coach provider boundary", () => {
       const { input } = JSON.parse(request.body);
       const data = JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin;
       const label = data.strengthChoices.continue[0].exercise;
-      const step = { exercise: data.problem ? label : "Unavailable lift", cue: "consistent_range", restSeconds: 120 };
-      const proposal = { ...active, intent: ["strength"], revision: null, milestones: null, progression: "Build", reassess: "Check the sets", recoveryWeek: false,
+      const step = { exercise: data.problem ? label : "Unavailable lift", cue: "consistent_range", restSeconds: 120, choice: "continue" };
+      const proposal = { ...active, changes: { refs: ["S1", "S2", "S3", "S4"], reason: "Replace the week." },
+        intent: ["strength"], revision: null, milestones: null, progression: "Build", reassess: "Check the sets",
         week: { Mon: [], Tue: [{ ...workout, steps: [step] }], Thu: [], Sat: [] } };
       return { status: 200, headers: {}, text: JSON.stringify({
         status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
