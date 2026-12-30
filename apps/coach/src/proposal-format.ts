@@ -302,18 +302,19 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   function repairStep(value: unknown, kind: unknown, steps: unknown[]) {
     if (!lifts.length || (kind !== "strength" && kind !== "hyrox")) return text;
     const selection = z.object({ exercise: step.shape.exercise });
-    let label = selection.safeParse(value).data?.exercise;
-    if (typeof value === "string") {
-      // Only a single, unambiguous exercise label with optional numeric notation selects a lift.
-      const match = words(value.normalize("NFKC").replace(/\b\d+\s*[x×]\s*\d+\b/giu, " ")
-        .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|lb)s?\b/giu, " "));
-      const matches = [...exercises].filter(([shared, original]) => words(shared) === match || words(original) === match);
-      if (!match || matches.length !== 1 || !namedLift(value, true)) return text;
-      label = matches[0]?.[0];
-      const selected = steps.flatMap(s => selection.safeParse(s).data?.exercise ?? []);
-      if (!label || selected.length >= 4 || selected.includes(label)) return text;
+    if (typeof value !== "string") {
+      const label = selection.safeParse(value).data?.exercise;
+      return label ? step.extend({ exercise: z.enum([label]) }) : step;
     }
-    return label ? step.extend({ exercise: z.enum([label]) }) : text;
+    // Only a single, unambiguous exercise label with optional numeric notation selects a lift.
+    const match = words(value.normalize("NFKC").replace(/\b\d+\s*[x×]\s*\d+\b/giu, " ")
+      .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|lb)s?\b/giu, " "));
+    const matches = [...exercises].filter(([shared, original]) => words(shared) === match || words(original) === match);
+    const label = matches[0]?.[0];
+    if (!label || matches.length !== 1 || !namedLift(value, true)) return text;
+    const selected = steps.flatMap(s => selection.safeParse(s).data?.exercise ?? []);
+    if (selected.length >= 4 || selected.includes(label)) return text;
+    return step.extend({ exercise: z.enum([label]) });
   }
   // Project only validated coordinates and choices, never draft prose or
   // unshared lift labels. Retained sessions already have refs in editable.
