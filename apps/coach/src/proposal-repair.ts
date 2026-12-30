@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 
 type Rule = "json" | "phase_order" | "goal_date" | "revision_evidence" | "block_dates" | "unavailable" | "double" | "session_limit"
-  | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "set_condition" | "weekly_limit";
+  | "step_minutes" | "duplicate_session" | "lift_sport" | "lift_selection" | "set_condition" | "weekly_limit" | "season_review";
 
 /** Only violations of the model's contract are repairable, not provider or application errors. */
 export class ProposalError extends Error {
@@ -20,6 +20,7 @@ export function parseModelText(text: string): unknown {
 // Like S×C's commitment repair, report only known fields and fixed issue codes. Even keys can contain private text.
 const fields = new Set([
   "decision", "message", "followUp", "proposal", "milestones", "through", "buildUp", "focus", "rationale",
+  "seasonReview", "comparison", "path",
   "outlook", "sports", "sport", "sessions", "minutes", "longestMinutes", "intensity", "checkpoint",
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "addSetIf", "returnToLifting", "recoveryWeek",

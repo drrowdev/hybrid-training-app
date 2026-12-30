@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, changedGoals, days, historyWeeks, linkedWorkout, loggedMinutes, observations, recalledAnswers, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { booked, changedGoals, days, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -18,7 +18,69 @@ function related<T>(rows: T[], question: string, describe: (row: T) => string, c
     .sort((a, b) => b.score - a.score).slice(0, count).reverse().map(m => m.row);
 }
 
-export function conversation(state: Journal, question: string) {
+type Sport = typeof sports[number];
+
+function mentions(words: Set<string>, sport: Sport) {
+  const label = labels[sport].toLowerCase();
+  for (const word of words) if (word.startsWith(sport) || word.startsWith(label)) return true;
+  return false;
+}
+
+/** Use the decision at hand, not the frequency of a sport in the log. */
+export function planningTopics(athlete: Evidence, state: Journal, question: string) {
+  const current = state.accepted ?? state.archive.at(-1)?.plan;
+  const phase = changedGoals(athlete, state) ? undefined : current?.phases.find(p => p.through >= state.week);
+  const goals = relevantGoals(athlete.goals, state.week);
+  const bookings = booked(athlete, state.week);
+  const sessions = [...(current?.sessions ?? []), ...(state.pending?.sessions ?? [])];
+  const words = terms([question, ...state.reminders, ...athlete.preferences].join(" "));
+  const active = new Set([
+    ...goals.flatMap(g => g.sport === "triathlon" ? ["swim", "bike", "run"] : [g.sport]),
+    ...(phase?.outlook?.sports ?? []).map(s => s.sport),
+    ...sessions.map(s => s.sport), ...bookings.map(s => s.sport),
+    ...athlete.external.map(s => s.sport), ...Object.keys(athlete.fixedMinutes ?? {}),
+  ]);
+  return sports.filter(s => active.has(s) || mentions(words, s)).map(sport => {
+    const names = [...goals, ...sessions, ...bookings].filter(s => s.sport === sport).map(s => s.title);
+    names.push(...sessions.filter(s => s.sport === sport).flatMap(s => s.lifts?.map(l => l.exercise) ?? []));
+    if (sport === "strength") names.push(...loadableMaxes(athlete.maxes).map(m => m.exercise));
+    return { sport, names: [...terms(names.join(" "))].filter(word => word.length >= 5) };
+  });
+}
+
+type Topics = ReturnType<typeof planningTopics>;
+
+/** Leave room for a different sport even after many reports on the same workout.
+ * An explicit lookup still gets first choice. Return the evidence in journal order. */
+function recallForPlan<T>(rows: T[], question: string, active: Topics | undefined, describe: (row: T) => string,
+  workout?: (row: T) => { sport: Sport; nearby?: { sport: string }[] }) {
+  const requested = related(rows, question, describe, 3);
+  if (!active?.length) return requested;
+  const candidates = rows.toReversed().flatMap(row => {
+    const session = workout?.(row);
+    const words = terms(describe(row));
+    const topics = active.filter(({ sport, names }) =>
+      sport === session?.sport || mentions(words, sport) || names.some(word => words.has(word)));
+    if (!topics.length) return [];
+    const family = session?.sport ?? topics.map(t => t.sport).join(":");
+    return [{ row, family, priority: topics.length > 1 ? 2 : session?.nearby?.length ? 1 : 0 }];
+  }).sort((a, b) => b.priority - a.priority);
+  const chosen = new Set(requested.slice(-1));
+  const families = new Set<string>();
+  for (const { row, family } of candidates) {
+    if (chosen.size === 3) break;
+    if (families.has(family)) continue;
+    chosen.add(row);
+    families.add(family);
+  }
+  for (const row of [...requested.toReversed(), ...candidates.map(c => c.row)]) {
+    if (chosen.size === 3) break;
+    chosen.add(row);
+  }
+  return rows.filter(row => chosen.has(row));
+}
+
+export function conversation(state: Journal, question: string, active?: Topics) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
@@ -35,7 +97,7 @@ export function conversation(state: Journal, question: string) {
   const recent = messages.slice(-12).map(({ m }) => m);
   const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
     !state.reminders.includes(m.text) && keys[i] === m.text);
-  const older = earlier.flatMap(({ m }) => m.action === "discuss" ? [m] : []);
+  const older = earlier.flatMap(({ m }) => m.action === "discuss" && (!active || m.week) ? [m] : []);
   const since = addDaysISO(state.week, -historyWeeks * 7);
   // A planning request can explain a result. Do not recover it from ambiguous or discarded advice.
   const planningNotes = earlier.flatMap(({ m, i }) => {
@@ -56,8 +118,8 @@ export function conversation(state: Journal, question: string) {
     conversation: recent,
     planningNotes,
     recentAnswers,
-    historicalAnswers: related(olderAnswers, question, a => `${a.week} ${a.text} ${a.answer}`, 3),
-    historicalStatements: related(older, question, m => `${m.week} ${m.text}`, 3),
+    historicalAnswers: recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`),
+    historicalStatements: recallForPlan(older, question, active, m => `${m.week} ${m.text}`),
     decisions: [...relevant, ...decisions.slice(-3)].map(d => ({
       week: d.week, outcome: d.outcome, block: d.proposal.block, reason: d.reason,
       sessions: d.proposal.sessions.map(({ day, sport, minutes }) => ({ day, sport, minutes })),
@@ -177,7 +239,7 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
   return [...new Set(longest.values())].sort((a, b) => a.date.localeCompare(b.date)).map(summary);
 }
 
-export function performance(athlete: Evidence, state: Journal, question: string) {
+export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
   const history: Evidence["history"] = [
     ...athlete.history.filter(s => s.date <= athlete.asOf),
     ...state.archive.flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
@@ -260,17 +322,35 @@ export function performance(athlete: Evidence, state: Journal, question: string)
       unreported: unreportedSessions.length, unreportedSessions,
     };
   });
+  // Compare recorded combinations even when the athlete didn't name the other sport.
+  const byDay = new Map<string, Set<string>>();
+  if (active?.length && state.archive.length > reviewWeeks) {
+    for (const { date, sport } of history) {
+      if (!active.some(t => t.sport === sport)) continue;
+      const onDay = byDay.get(date) ?? new Set<string>();
+      onDay.add(sport);
+      byDay.set(date, onDay);
+    }
+  }
   // Read the current note, not a copy made when the week ended. A later sync can invalidate a match.
   const olderNotes = state.archive.slice(0, -reviewWeeks).flatMap(w => w.plan.sessions.flatMap(s => {
-    const reason = skipped(state, s)?.reason;
+    const plannedDate = sessionDate(w.week, s.day);
+    const missed = plannedDate <= athlete.asOf ? skipped(state, s) : undefined;
     const note = workoutLink(state, s)?.feedback;
     const actual = note && linkedWorkout(athlete, state, w.week, s);
-    if (!reason && !actual) return [];
-    return [{ plannedDate: sessionDate(w.week, s.day), sport: s.sport, title: s.title,
-      ...(actual ? { status: "linked", actual: summary(actual), feedback: note } : { status: "skipped", reason }) }];
+    if (!missed && !actual) return [];
+    const date = actual ? actual.date : plannedDate;
+    const nearby = [-1, 0, 1].flatMap(offset => {
+      const day = addDaysISO(date, offset);
+      return [...(byDay.get(day) ?? [])].filter(sport => sport !== s.sport).map(sport => ({ date: day, sport }));
+    });
+    return [{ plannedDate, sport: s.sport, title: s.title, plannedMinutes: s.minutes,
+      ...(nearby.length && { nearby }),
+      ...(actual ? { status: "linked", actual: summary(actual), feedback: note } : { status: "skipped", reason: missed?.reason }) }];
   }));
-  const historicalFeedback = related(olderNotes, question, s =>
-    `${s.plannedDate} ${s.sport} ${s.title} ${"actual" in s ? `${s.actual.date} ${s.feedback}` : s.reason}`, 3);
+  const historicalFeedback = recallForPlan(olderNotes, question, active, s =>
+    `${s.plannedDate} ${s.sport} ${s.title} ${"actual" in s ? `${s.actual.date} ${s.feedback}` : s.reason}`,
+    s => s);
   return {
     recent, last, earlier, trends, pastEndurance: enduranceHistory(history, since, state.week),
     ...(historicalFeedback.length && { historicalFeedback }),

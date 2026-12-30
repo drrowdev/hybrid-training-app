@@ -111,6 +111,7 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     await assert.rejects(submit(matched, { ...note, feedback: null }), JournalConflict);
     const prompt: Command = { kind: "consult", action: "adjust", mode: "automatic", question: "Review results", available: [...days] };
     const pair = await Promise.allSettled([0, 1].map(() => submit(noted, prompt, {
+      seasonReview: { decision: "uncertain", comparison: "25 of 40 minutes.", path: "Check perceived effort." },
       decision: "ask", followUp: "How did it feel?", proposal: null, message: "You stopped early.",
     })));
     assert.equal(pair.filter(p => p.status === "fulfilled").length, 1);
@@ -118,7 +119,8 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     const asked = await reopen();
     assert.equal(asked.state.question?.text, "How did it feel?");
     const answered = await submit(asked, { ...prompt, question: "Easy, but I ran out of time", mode: "answer" },
-      { decision: "keep", followUp: null, proposal: null, message: "Keep the plan." });
+      { decision: "keep", followUp: null, proposal: null, message: "Keep the plan.",
+        seasonReview: { decision: "retain", comparison: "Easy effort, interrupted.", path: "Retry the planned duration." } });
     assert.deepEqual((await reopen()).state, answered.state);
     assert.equal(answered.state.answers.length, 1);
     assert.equal(answered.state.accepted?.sessions[0]?.minutes, 40);
