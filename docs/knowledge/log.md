@@ -8263,3 +8263,10 @@ ADR 0126, DC-K4. Use one validated week context for the progression,
 observation and trade-off. Historical set evidence is distinct from new
 lift instructions. Offline fixtures cover an entire week away, a partial
 pause alongside commitments and an unrated set.
+
+## [2026-12-30] fix | Keep lift guidance independent of cited history
+
+ADR 0126, DC-K4. A recorded workout supports discussion of the sport
+but cannot exempt either explanation clause from the main-lift rules.
+Matching and unrelated prior sets both require the same message-only
+correction for competing instructions.

@@ -50,47 +50,40 @@ function mentionedSports(line: string) {
 
 /** Scope by the delivered prescription, not by verbs like "add" or "skip".
  * A second source of set/rep guidance can conflict even without a lift name. */
-function checkNarrative(line: string, supported: ReadonlySet<string>, sessions: Plan["sessions"], path: string[],
-  evidence?: { hasSets: boolean; exercises: ReadonlySet<string> }) {
+function checkNarrative(line: string, supported: ReadonlySet<string>, sessions: Plan["sessions"], path: string[]) {
   if (namesDay(line) || mentionedSports(line).some(s => !supported.has(s)))
     throw new ProposalError("schedule_mismatch", "Refer to the week's work, pauses and commitments or cite the observation in basedOn. Leave days and counts to the schedule.", path);
   const lifts = sessions.flatMap(s => s.lifts ?? []);
   if (!lifts.length) return;
   const tokens = ` ${words(line)} `;
   const individualLift = lifts.some(lift => {
-    if (evidence?.exercises.has(lift.exercise)) return false;
     const name = words(lift.exercise.replace(/\s*\([^)]*\)\s*$/, ""));
     const movement = name.split(" ").at(-1)!;
     return tokens.includes(` ${name} `) || (movement.length >= 3 &&
       (tokens.includes(` ${movement} `) || tokens.includes(` ${movement}s `)));
   });
-  if ((!evidence?.hasSets && liftCountUnit.test(tokens)) || individualLift)
+  if (liftCountUnit.test(tokens) || individualLift)
     throw new ProposalError("lift_dose", "Explain effort and priorities. Keep individual movements, sets and reps in the workout alone.", path);
 }
 
 export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal,
-  { proposal, weekSports }: { proposal: Plan; weekSports: ReadonlySet<string> }, last: Evidence["history"]) {
+  { proposal, weekSports }: { proposal: Plan; weekSports: ReadonlySet<string> }) {
   const { basedOn, why, tradeoff } = value;
   if ([why, tradeoff].some(line => /\p{N}/u.test(line) || absoluteLoad(line)))
     throw new ProposalError("schedule_mismatch", "Give qualitative reasons without numbers or loads. Reference observations in basedOn.", ["message"]);
   const history = basedOn.length ? trainingHistory(athlete, state) : [];
   const supported = new Set(weekSports);
   const cited = new Set<string>();
-  const sources = basedOn.map(({ date, sport }) => {
+  for (const { date, sport } of basedOn) {
     const key = `${date}:${sport}`;
     const matches = history.filter(row => row.date === date && row.sport === sport);
     if (matches.length !== 1 || cited.has(key))
       throw new ProposalError("evidence_reference", "Reference each recorded workout once. Omit a reference if its date and sport do not identify one workout.", ["message"]);
     cited.add(key);
     supported.add(sport);
-    return matches[0]!;
-  });
-  // An observation can describe recorded sets. Without a specific reference,
-  // allow the unit if there are logged sets, but do not choose a recording.
-  checkNarrative(why, supported, proposal.sessions, ["message", "why"], {
-    hasSets: (sources.length ? sources : last).some(row => row.sets?.length),
-    exercises: new Set(sources.flatMap(row => row.sets?.map(set => set.exercise) ?? [])),
-  });
+  }
+  // A reference supports discussing a sport, not a second lift prescription.
+  checkNarrative(why, supported, proposal.sessions, ["message", "why"]);
   checkNarrative(tradeoff, weekSports, proposal.sessions, ["message", "tradeoff"]);
   return `${why} ${tradeoff}`;
 }

@@ -248,7 +248,7 @@ Give restSeconds and select a technique cue or a numeric RPE ceiling (0–10) ba
       if (draft) {
         if (typeof answer.message === "string")
           throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);
-        return { proposal, message: proposalMessage(answer.message, athlete, state, draft, brief.last), followUp: answer.followUp };
+        return { proposal, message: proposalMessage(answer.message, athlete, state, draft), followUp: answer.followUp };
       }
       if (typeof answer.message !== "string") throw new ProposalError("open_question", "Give a plain message when not proposing work.");
       return { proposal, message: answer.message, followUp: answer.followUp };

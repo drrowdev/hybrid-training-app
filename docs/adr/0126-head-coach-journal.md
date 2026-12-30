@@ -271,12 +271,11 @@ references internal, not a list appended to the athlete's reply.
 Recall's broad prefix matches are not evidence of a scheduling claim.
 Use whole sport terms. When the week includes a main lift, reserve its
 prescription for the workout, including set and rep guidance that
-doesn't name the lift. An observation can describe sets in referenced
-work or the detailed recent record; a specific prior main lift needs a
-matching referenced set. This evidence never authorizes a competing
-prescription in the trade-off or progression. A conflict requires a
-correction to the explanation, not a
-change to the selected dose or silent removal of part of the reply.
+doesn't name the lift. A reference supports discussion of the sport,
+not a second prescription. Apply the same rule to the observation and
+trade-off: even a historical set or rep mention needs a message-only
+correction to qualitative language about effort or technique. Never
+change the selected dose or silently remove part of the reply.
 Questions and keep decisions can still use ordinary text. `followUp` signals a
 prerequisite, not punctuation in a sentence.
 

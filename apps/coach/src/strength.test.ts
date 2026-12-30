@@ -138,23 +138,20 @@ describe("main lift loading", () => {
     const past = { ...reference, minutes: 32, sets: [{ exercise, reps: 5, kg: 50 }] };
     const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }], history: [past] };
     const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan", mode: "manual" as const };
-    const message = { basedOn: [reference], why: "Your recent lifting log shows only a lighter set without an effort rating.",
+    const message = { basedOn: [reference], why: "Your last strength workout was lighter and has no effort rating.",
       tradeoff: "Use movement speed rather than assuming there is room for more." };
     const work = { ...reply([exercise]), message, followUp: null };
     const result = await consult(request, async (_, raw) => {
       expect(JSON.parse(raw).problem).toBeUndefined();
       return work;
     });
-    const named = { ...message, why: "There was no effort rating on your floor press sets." };
-    expect((await consult(request, async () => ({ ...work, message: named }))).message).toContain(named.why);
-    const general = { ...message, basedOn: [] };
-    expect((await consult(request, async () => ({ ...work, message: general }))).message).toContain(general.why);
     expect(result.message).toBe(`${message.why} ${message.tradeoff}`);
     expect(result.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
     const ambiguous = { ...data, history: [past, { ...past, minutes: 48 }] };
     await expect(consult({ ...request, athlete: ambiguous }, async () => work)).rejects.toThrow();
-    for (const claim of ["The press load is 60 kilograms.", "I scheduled two swims and three bike rides.", "Do not add any sets beyond the minimum."]) {
-      for (const invalid of [claim, { ...message, tradeoff: claim }]) {
+    for (const claim of ["The press load is 60 kilograms.", "I scheduled two swims and three bike rides.",
+      "Do not add any sets beyond the minimum.", "Skip the extra floor press volume.", "The lighter set had no effort rating."]) {
+      for (const invalid of [claim, { ...message, tradeoff: claim }, { ...message, why: claim }]) {
         const corrected = await consult(request, async (_, raw, schema) => {
           if (!JSON.parse(raw).problem) return { ...work, message: invalid };
           expect(schema.required).toEqual(["message"]);
@@ -163,6 +160,27 @@ describe("main lift loading", () => {
         });
         expect(corrected).toEqual(result);
       }
+    }
+  });
+
+  it("a reference to unrelated lifting cannot authorize set directions in either clause", async () => {
+    const reference = { sport: "strength", date: "2027-02-02" };
+    const request = { athlete, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan", mode: "manual" as const };
+    const work = reply(["Back squat"]);
+    const directive = "Do not add any sets beyond the minimum.";
+    for (const field of ["why", "tradeoff"]) {
+      let attempts = 0;
+      const result = await consult(request, async (_, raw, schema) => {
+        attempts++;
+        if (!JSON.parse(raw).problem) return { ...work, followUp: null,
+          message: { ...work.message, basedOn: [reference], [field]: directive } };
+        expect(schema.required).toEqual(["message"]);
+        expect(raw).not.toContain(directive);
+        return { message: { ...work.message, basedOn: [reference], why: "Your last strength workout covered a different movement." } };
+      });
+      expect(attempts).toBe(2);
+      expect(result.message).not.toContain(directive);
+      expect(result.proposal?.sessions[0]?.lifts).toMatchObject([{ exercise: "Back squat", setsMin: 3, setsMax: 5 }]);
     }
   });
 
