@@ -1,8 +1,7 @@
 import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { ProposalError, stepFacts } from "./proposal-repair";
-import { goalSports, mentionedSports, trainingHistory } from "./recall";
-import { fullDate } from "./record";
+import { goalSports, trainingHistory } from "./recall";
 import { prescribeLifts } from "./strength";
 import { booked, checkOutlook, committedTime, days, labels, liftProgress, observations, optionsForDay, outlook,
   outlookTime, outside, plan, recordedSet, relevantGoals, session, sports, timingsFit, type Evidence, type Journal, type Plan } from "./training";
@@ -24,6 +23,7 @@ const cue = z.union([z.enum(Object.keys(cues) as (keyof typeof cues)[]), recorde
 const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const dose = /\d\s*(?:kg|lb|%|[x×]\s*\d)/iu;
 const absoluteLoad = (value: string) => /(?:^|[^\p{L}])(?:kg|kilogram|lb|pound)s?(?!\p{L})/iu.test(value.normalize("NFKC"));
+const liftCountUnit = /\b(?:sets?|reps?|repetitions?)\b/u;
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
 const weekdays = new Set(days.flatMap((day, i) => [day.toLowerCase(), weekday.format(i * 86_400_000).toLowerCase()]));
 const namesDay = (value: string) => words(value).split(" ").some(word => weekdays.has(word));
@@ -33,32 +33,66 @@ export const explanation = z.strictObject({
   why: text.max(320), tradeoff: text.max(320),
 });
 
-/** Keep schedule claims out of the two qualitative clauses. Render measurements
- * from unique observations, never from model-authored numbers or a guessed match. */
+// Recall deliberately matches prefixes. Here "strengthen" isn't a claim about
+// strength training: only match whole words based on the sport and its label.
+const sportTerms = sports.map(sport => {
+  const terms = [sport, labels[sport].toLowerCase()].flatMap(name => {
+    const stem = name.endsWith("e") ? name.slice(0, -1) : name.replace(/([aeiou])([bcdfghjklmnpqrstvwxyz])$/, "$1$2$2");
+    return [name, `${name}s`, `${stem}ing`];
+  });
+  return { sport, terms };
+});
+
+function mentionedSports(line: string) {
+  const tokens = new Set(words(line).split(" "));
+  return sportTerms.filter(({ terms }) => terms.some(t => tokens.has(t))).map(({ sport }) => sport);
+}
+
+function scheduledSports(athlete: Evidence, state: Journal, sessions: Plan["sessions"]) {
+  return new Set([
+    ...sessions.map(s => s.sport),
+    ...booked(athlete, state.week).filter(b => !athlete.live || b.date >= athlete.asOf).map(b => b.sport),
+    ...outside(athlete, state).map(p => p.sport),
+  ]);
+}
+
+/** Scope by the delivered prescription, not by verbs like "add" or "skip".
+ * A second source of set/rep guidance can conflict even without a lift name. */
+function checkNarrative(line: string, supported: Set<string>, sessions: Plan["sessions"], path: string[]) {
+  if (namesDay(line) || mentionedSports(line).some(s => !supported.has(s)))
+    throw new ProposalError("schedule_mismatch", "Name only sports supported by the week or referenced observation. Leave days and counts to the schedule.", path);
+  const lifts = sessions.flatMap(s => s.lifts ?? []);
+  if (!lifts.length) return;
+  const tokens = ` ${words(line)} `;
+  const individualLift = lifts.some(lift => {
+    const name = words(lift.exercise.replace(/\s*\([^)]*\)\s*$/, ""));
+    const movement = name.split(" ").at(-1)!;
+    return tokens.includes(` ${name} `) || (movement.length >= 3 &&
+      (tokens.includes(` ${movement} `) || tokens.includes(` ${movement}s `)));
+  });
+  if (liftCountUnit.test(tokens) || individualLift)
+    throw new ProposalError("lift_dose", "Explain effort and priorities. Keep individual movements, sets and reps in the workout alone.", path);
+}
+
 export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evidence, state: Journal, proposal: Plan) {
   const { basedOn, why, tradeoff } = value;
-  if ([why, tradeoff].some(line => mentionedSports(line).length || namesDay(line) || /\p{N}/u.test(line) || absoluteLoad(line)))
-    throw new ProposalError("schedule_mismatch", "Use qualitative reasons without sport names, numbers or loads. Reference observations in basedOn.", ["message"]);
+  if ([why, tradeoff].some(line => /\p{N}/u.test(line) || absoluteLoad(line)))
+    throw new ProposalError("schedule_mismatch", "Give qualitative reasons without numbers or loads. Reference observations in basedOn.", ["message"]);
   const history = basedOn.length ? trainingHistory(athlete, state) : [];
-  const lifts = new Set(proposal.sessions.flatMap(s => s.lifts?.map(l => l.exercise) ?? []));
+  const scheduled = scheduledSports(athlete, state, proposal.sessions);
+  const supported = new Set(scheduled);
   const cited = new Set<string>();
-  const records = basedOn.map(({ date, sport }) => {
+  for (const { date, sport } of basedOn) {
     const key = `${date}:${sport}`;
     const matches = history.filter(row => row.date === date && row.sport === sport);
-    const [row] = matches;
-    if (!row || matches.length !== 1 || cited.has(key))
+    if (matches.length !== 1 || cited.has(key))
       throw new ProposalError("evidence_reference", "Reference each recorded workout once. Omit a reference if its date and sport do not identify one workout.", ["message"]);
     cited.add(key);
-    const loads = [...lifts].flatMap(name => {
-      const kg = row.sets?.flatMap(s => s.exercise === name && s.kg !== undefined ? [s.kg] : []) ?? [];
-      if (!kg.length) return [];
-      const low = Math.min(...kg), high = Math.max(...kg);
-      return [`${name} ${low === high ? low : `${low}–${high}`} kg`];
-    });
-    return [`${fullDate(date)} · ${labels[sport]}`, row.minutes && `${row.mayBeSetSpan ? "about " : ""}${row.minutes} min`,
-      row.metres !== undefined && `${row.metres} m`, row.effort !== undefined && `effort ${row.effort}/10`, ...loads].filter(Boolean).join(" · ");
-  });
-  return [`${why} ${tradeoff}`, ...records.map(line => `Logged: ${line}`)].join("\n");
+    supported.add(sport);
+  }
+  checkNarrative(why, supported, proposal.sessions, ["message", "why"]);
+  checkNarrative(tradeoff, scheduled, proposal.sessions, ["message", "tradeoff"]);
+  return `${why} ${tradeoff}`;
 }
 
 // Use the actual saved labels. A longer accessory name can share words with a main lift.
@@ -137,7 +171,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   const week = z.strictObject(Object.fromEntries(slots));
   const progress = liftProgress(athlete, state);
   const fields = {
-    progression: plan.shape.block.max(320).describe("Block length, adaptation and progression. No timetable or sport names."),
+    progression: plan.shape.block.max(320).describe("Block length, adaptation and progression in scheduled sports. No timetable or lift instructions."),
     reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
     ...(lifts.length && (progress.repeatWeek
       ? { returnToLifting: z.enum(["continue", "repeat", "lighter"]) }
@@ -147,8 +181,6 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     : z.strictObject({ milestones, ...fields });
   const explain = coverage(athlete, state, available);
   function build(value: z.output<typeof schema>) {
-    if (mentionedSports(value.progression).length || namesDay(value.progression))
-      throw new ProposalError("schedule_mismatch", "Describe the adaptation and how it progresses. Leave sports and days to the schedule.", ["proposal", "progression"]);
     if (absoluteLoad(value.progression))
       throw new ProposalError("lift_dose", "Keep loads in the main lift steps.", ["proposal", "progression"]);
     if (absoluteLoad(value.reassess))
@@ -193,6 +225,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     }));
     if (value.intent.length !== sessions.length || sessions.some((s, i) => value.intent[i] !== s.sport))
       throw new ProposalError("schedule_mismatch", "Match the intended sports to the new workouts in day order.");
+    checkNarrative(value.progression, scheduledSports(athlete, state, sessions), sessions, ["proposal", "progression"]);
     const from = state.week > athlete.asOf ? state.week : athlete.asOf;
     const reason = explain(sessions, value.paused, value.restReason, from, ["proposal"]);
     let start = from;

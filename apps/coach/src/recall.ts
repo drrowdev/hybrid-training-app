@@ -26,11 +26,6 @@ function mentions(words: Set<string>, sport: Sport) {
   return false;
 }
 
-export function mentionedSports(text: string) {
-  const words = terms(text);
-  return sports.filter(s => mentions(words, s));
-}
-
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 

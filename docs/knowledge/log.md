@@ -8249,3 +8249,10 @@ ADR 0126, DC-K4. Expose local character limits in strict field descriptions.
 Repair isolated season review text without replacing a question or week.
 Check block progression separately from the schedule. Synthetic cases cover
 ask, keep, revise and a changed decision in a correction.
+
+## [2026-12-30] fix | Separate past observations from proposed work
+
+ADR 0126, DC-K4. Keep evidence references internal, allow grounded sport
+names in the explanation and reserve individual main-lift directions for
+the workout. Offline cases cover prior work, bookings, conflicting lift
+instructions and preservation of optional sets.

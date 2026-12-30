@@ -14,7 +14,7 @@ const liftStep = (exercise: string, cue: string | number = "steady_speed") => ({
 const estimate = { ...sampleOutlook, paused: [], restReason: null };
 const reply = (lifts: string[] | null, recoveryWeek = false, sport = "strength", carry = false) => ({
   ...(carry && { seasonReview: { decision: "retain", comparison: "No trend established.", path: "Check the next full set." } }),
-  message: { basedOn: [], why: "No comparable sets are available.", tradeoff: "Keep the load submaximal and watch rep speed." },
+  message: { basedOn: [], why: "No comparable work is available.", tradeoff: "Keep the effort submaximal and watch movement speed." },
   proposal: {
     ...(carry ? { revision: null, milestones: null } : { milestones: [
       { ...phases[0], outlook: estimate },
@@ -132,19 +132,19 @@ describe("main lift loading", () => {
     expect(workoutInstructions(request.state.week, session)).not.toContain("77 kg");
   });
 
-  it("renders the reason, trade-off and unique prior observation separately from the proposed dose", async () => {
+  it("validates references internally without displaying historical loads alongside the proposed dose", async () => {
     const exercise = "Floor press";
     const reference = { date: "2027-01-22", sport: "strength" };
     const past = { ...reference, minutes: 32, sets: [{ exercise, reps: 5, kg: 50 }] };
     const data: Evidence = { ...example, maxes: [{ exercise, kg: 100, loadable: true }], history: [past] };
     const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan", mode: "manual" as const };
-    const message = { basedOn: [reference], why: "The last recorded sets have no effort rating.",
-      tradeoff: "Use rep speed rather than assuming there is room for more." };
+    const message = { basedOn: [reference], why: "The last strength workout has no effort rating.",
+      tradeoff: "Use movement speed rather than assuming there is room for more." };
     const work = { ...reply([exercise]), message, followUp: null };
     const result = await consult(request, async () => work);
     expect(result.message).toContain(message.why);
     expect(result.message).toContain(message.tradeoff);
-    expect(result.message).toMatch(/Logged: .*22 Jan 2027.*Floor press 50 kg/);
+    expect(result.message).toBe(`${message.why} ${message.tradeoff}`);
     expect(result.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
     const ambiguous = { ...data, history: [past, { ...past, minutes: 48 }] };
     await expect(consult({ ...request, athlete: ambiguous }, async () => work)).rejects.toThrow();
@@ -159,6 +159,54 @@ describe("main lift loading", () => {
         expect(corrected).toEqual(result);
       }
     }
+  });
+
+  it("DC-K4: rejects competing lift directions while preserving sport-specific coaching and the optional sets", async () => {
+    const data: Evidence = { ...example, maxes: [{ exercise: "Front squat", kg: 80, loadable: true }] };
+    const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan", mode: "manual" as const };
+    const message = { basedOn: [{ date: "2027-02-04", sport: "run" }], why: "Your last run felt harder.",
+      tradeoff: "Keep the strength work while easing the run." };
+    const progression = "Keep easy running comfortable while pressing consistently.";
+    const draft = reply(["Front squat"]);
+    const easy = { sport: "run", minutes: 25, purpose: "Aerobic", steps: ["Conversational"], stepMinutes: null };
+    const work = { message, followUp: null, proposal: { ...draft.proposal, progression, intent: ["run", "strength"],
+      week: { ...draft.proposal.week, Mon: [easy] } } };
+    const first = await consult(request, async (_, raw) => {
+      expect(JSON.parse(raw).problem).toBeUndefined();
+      return work;
+    });
+    expect(first.message).toBe(`${message.why} ${message.tradeoff}`);
+    expect(first.proposal?.block).toBe(progression);
+    expect(first.proposal?.sessions[1]?.lifts).toMatchObject([{ exercise: "Front squat", setsMin: 3, setsMax: 5, kg: 60 }]);
+    expect(first.proposal?.sessions[1]?.steps[1]).toContain("up to 5 total");
+    const bad = "Skip extra squat volume.";
+    for (const [field, invalid] of [
+      ["message", { ...work, message: { ...message, tradeoff: bad } }],
+      ["message", { ...work, message: { ...message, tradeoff: "Do not add any sets beyond the minimum." } }],
+      ["message", { ...work, message: { ...message, why: "Take every set to the upper limit." } }],
+      ["message", { ...work, message: { ...message, why: "No optional front squats today." } }],
+      ["progression", { ...work, proposal: { ...work.proposal, progression: bad } }],
+      ["progression", { ...work, proposal: { ...work.proposal, progression: "Extend the reps as far as possible." } }],
+    ] as const) {
+      const corrected = await consult(request, async (_, raw, schema) => {
+        if (!JSON.parse(raw).problem) return invalid;
+        expect(schema.required).toEqual([field]);
+        expect(raw).not.toContain(bad);
+        return field === "message" ? { message } : { progression };
+      });
+      expect(corrected).toEqual(first);
+    }
+  });
+
+  it("held out: reserves a differently named main movement for the workout without matching unrelated words", async () => {
+    const exercise = "Romanian deadlift";
+    const data: Evidence = { ...example, maxes: [{ exercise, kg: 135, loadable: true }] };
+    const work = reply([exercise]);
+    work.message.why = "A consistent routine will strengthen the aerobic base.";
+    const state = { ...walkthrough(), accepted: null };
+    expect((await propose(state, "plan", work, data)).pending?.sessions[0]?.lifts?.[0]?.exercise).toBe(exercise);
+    work.message.tradeoff = "Drop the remaining deadlifts.";
+    await expect(propose(state, "plan", work, data)).rejects.toMatchObject({ code: "repair_shape" });
   });
 
   it("does not need a matching exercise label to reject absolute loads; effort-based accessory work still fits", async () => {

@@ -211,9 +211,33 @@ describe("what a new proposal accounts for", () => {
         expect(raw).not.toContain(timetable);
         return { progression };
       });
+
       expect(result.proposal?.block).toEqual(progression);
       expect(result.proposal?.sessions).toEqual([run]);
     }
+  });
+
+  it("distinguishes referenced past sports from newly promised workouts and respects bookings", async () => {
+    const work = response(run);
+    const basedOn = [{ date: "2027-02-06", sport: "bike" }];
+    const message = { basedOn, why: "Your last ride was demanding.", tradeoff: "Ease the run to leave more recovery time." };
+    const draft = { ...work, message };
+    expect((await propose(draft)).message).toBe(`${message.why} ${message.tradeoff}`);
+    const promise = { ...work, message: { ...message, tradeoff: "Keep the ride easy." } };
+    const booked = { ...example, bookings: [{ date: request.state.week, sport: "bike", minutes: 40, title: "Group" }] };
+    expect((await propose(promise, booked)).message).toContain(promise.message.tradeoff);
+    for (const invalid of [promise, { ...work, message: { ...message, basedOn: [] } },
+      { ...work, message: { ...message, tradeoff: "I scheduled two swims and three bike rides." } }]) {
+      const result = await consult(request, async (_, raw, schema) => {
+        if (!JSON.parse(raw).problem) return invalid;
+        expect(schema.required).toEqual(["message"]);
+        return { message };
+      });
+      expect(result.message).toBe(`${message.why} ${message.tradeoff}`);
+      expect(result.proposal?.sessions).toEqual([run]);
+    }
+    const natural = { ...work, message: { ...work.message, why: "Short strides will strengthen your cadence." } };
+    expect((await propose(natural)).message).toContain(natural.message.why);
   });
 });
 
