@@ -66,6 +66,11 @@ export const derivedEventId = (event: { date: string; name?: string }): string =
 /** Which event this is: the id it was given, or for an event kept before ids the one worked out from its day and name. */
 export const eventIdOf = (event: { id?: string; date: string; name?: string }): string => (event.id !== undefined && event.id !== "" ? event.id : derivedEventId(event));
 
+export function intakeEventId(entry: Row) {
+  if (typeof entry.id === "string" && entry.id) return entry.id;
+  if (typeof entry.date === "string") return derivedEventId({ date: entry.date, name: typeof entry.name === "string" ? entry.name : undefined });
+}
+
 /** A move or rename preserves the training demand; a different course or goal need not. */
 export function demandChanged(before: TrainingEvent, after: TrainingEvent): boolean {
   return before.kind !== after.kind || before.distanceKm !== after.distanceKm || before.target !== after.target
@@ -206,8 +211,7 @@ export function eventsWithSources(intake: Row, options: { rideKmh?: number } = {
     const triathlon = kind === "triathlon" ? triathlonOf(entry, String(entry["name"] ?? "")) : undefined;
     const from = entry["goal"] === true && typeof entry["from"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry["from"]) && entry["from"] < String(entry["date"]) ? entry["from"] : undefined;
     const name = typeof entry["name"] === "string" ? entry["name"] : undefined;
-    const stored = typeof entry["id"] === "string" && entry["id"] !== "" ? entry["id"] : undefined;
-    const event: TrainingEvent = { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority,
+    const event: TrainingEvent = { id: intakeEventId(entry), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority,
       ...(kind !== "triathlon" && typeof distance === "number" && Number.isFinite(distance) && distance > 0 ? { distanceKm: distance } : {}),
       ...(typeof entry.target === "string" && entry.target.trim() ? { target: entry.target.trim() } : {}),
       ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const, ...(entry["horizon"] === true ? { horizon: true as const } : {}) } : {}), ...(from ? { from } : {}) };

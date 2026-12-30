@@ -1,4 +1,4 @@
-import { derivedEventId, EVENT_KINDS, EVENT_NAME_MAX, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { EVENT_KINDS, EVENT_NAME_MAX, intakeEventId, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { MAX_CARDIO_MINUTES } from "../cardio/units";
@@ -184,10 +184,18 @@ const namesClass = (what: unknown, name: string): boolean => {
 const sameNote = (held: unknown, given: string): boolean => typeof held === "string" && noteKey(held) === noteKey(given);
 /** An event's entry with the id it holds, or the one worked out from its day and name when it holds none. */
 const withEventId = (event: Row): Row => {
-  const date = event["date"];
-  if ((typeof event["id"] === "string" && event["id"] !== "") || typeof date !== "string") return event;
-  return { id: derivedEventId({ date, ...(typeof event["name"] === "string" ? { name: event["name"] } : {}) }), ...event };
+  const id = intakeEventId(event);
+  return id && id !== event.id ? { ...event, id } : event;
 };
+
+export function newEventId(events: Row[], today: string, name: string, date: string) {
+  const ids = new Set(events.map(intakeEventId));
+  const seed = `${today}|${name}|${date}`;
+  let id = eventIdFrom(seed);
+  for (let again = 2; ids.has(id); again++) id = eventIdFrom(`${seed}|${again}`);
+  return id;
+}
+
 /** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
 export const MAX_ABSENCE_DAYS = 180;
 /** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
@@ -283,9 +291,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       throw new TellError(`There is already an event or goal on ${tell.date}. Choose a different date.`);
     }
     const kept = replaced !== undefined && (replaced["goal"] === true) === (tell.goal === true) ? replaced : undefined;
-    const ids = new Set(events.map((event) => event["id"]));
-    let id = eventIdFrom(`${today}|${name}|${tell.date}`);
-    for (let again = 2; ids.has(id); again++) id = eventIdFrom(`${today}|${name}|${tell.date}|${again}`);
+    const id = newEventId(events, today, name, tell.date);
     const from = tell.from ?? (tell.goal === true && typeof kept?.["from"] === "string" ? kept["from"] : undefined);
     const entry: Row = {
       id: kept ? kept["id"] : id, name, date: tell.date,

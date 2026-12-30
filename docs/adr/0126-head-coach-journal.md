@@ -43,6 +43,24 @@ the same sport and week can link the outcome. An explicit unlink sticks.
 Switching back changes visibility, not the diary or either planner's
 approved history. The simulation retains its own theme and local record.
 
+### Direct changes to goals
+
+`/api/head-coach/goals` uses the same evidence projection as the live
+journal, with source information kept outside the brief. Only unambiguous
+reported Coach events, targets and ongoing blocks are editable. The owner
+changes one goal by id, not the intake document. Settings events, matches
+across both sources and free-text goals are read-only here.
+
+The edit version binds the journal, pending proposal, evidence, Settings
+events and exact intake timestamp. Superseding a proposal requires explicit
+confirmation. A journal lease excludes competing decisions and planner
+switches while an intake-only conditional update uses the 0178 timestamp
+protocol. A lost update releases the lease with the original proposal.
+A successful edit records supersession without changing approved training
+or requesting a consultation. These are separate writes: after an interrupted
+response, refresh rather than replaying the change. An abandoned lease
+expires and the normal live read reconciles changed evidence.
+
 ## Original shadow journal
 
 **2026-12-27.** Migration 0181. Extends ADRs 0096 and 0124. DC-K4.
