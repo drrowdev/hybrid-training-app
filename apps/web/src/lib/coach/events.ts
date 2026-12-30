@@ -12,6 +12,7 @@ export type EventKind = "general" | "hyrox" | "ride" | "run" | "swim" | "triathl
 export const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride", "run", "swim", "triathlon"];
 export const isEventKind = (value: unknown): value is EventKind => EVENT_KINDS.includes(value as EventKind);
 export type EventPriority = "A" | "B" | "C";
+export const EVENT_NAME_MAX = 80;
 
 /** The distances a triathlon is raced over, by the name athletes give them. `custom` is a course whose three segments the athlete gives. */
 export const TRI_DISTANCES = ["super-sprint", "sprint", "olympic", "half", "full", "custom"] as const;
@@ -210,6 +211,6 @@ export function eventsWithSources(intake: Row, options: { rideKmh?: number } = {
       ...(kind !== "triathlon" && typeof distance === "number" && Number.isFinite(distance) && distance > 0 ? { distanceKm: distance } : {}),
       ...(typeof entry.target === "string" && entry.target.trim() ? { target: entry.target.trim() } : {}),
       ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const, ...(entry["horizon"] === true ? { horizon: true as const } : {}) } : {}), ...(from ? { from } : {}) };
-    return { event, statedPriority };
+    return { event, statedPriority, entry };
   });
 }

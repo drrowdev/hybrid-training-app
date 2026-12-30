@@ -1,4 +1,4 @@
-import { derivedEventId, EVENT_KINDS, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { derivedEventId, EVENT_KINDS, EVENT_NAME_MAX, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { MAX_CARDIO_MINUTES } from "../cardio/units";
@@ -154,7 +154,7 @@ export const isCalendarDay = (value: string): boolean => {
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
 };
 export const WEEKLY_HOURS_RANGE = { min: 1 / 60, max: 40 } as const;
-export const EVENT_NAME_MAX = 80;
+export { EVENT_NAME_MAX };
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
