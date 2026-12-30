@@ -220,7 +220,7 @@ describe("live Head Coach provider boundary", () => {
     expect(transport).toHaveBeenCalledTimes(3);
   });
 
-  it("fits the historical corrections at 120k per send but never exceeds $1.10 + $1.90 or the send counts", async () => {
+  it.each(["historical", "revision"] as const)("fits %s corrections at 120k per send but never exceeds $1.10 + $1.90 or the send counts", async mode => {
     const config = headCoachConfig(fixture().deps.env)!;
     const transport = vi.fn<Send>(async request => ({ status: 200, headers: {}, text: JSON.stringify({
       model: config.deployment, status: "completed",
@@ -231,20 +231,20 @@ describe("live Head Coach provider boundary", () => {
       return { url: `${config.baseUrl}/responses`, headers: {}, timeoutMs: 1000,
         body: body.replace('""', `"${" ".repeat(input - 1024 - Buffer.byteLength(body))}"`) };
     };
-    const { head, legacy } = comparisonMeters(config, [], transport, "historical");
+    const { head, legacy } = comparisonMeters(config, [], transport, mode);
     for (const max of [12000, 12000]) await head.send(packet(max));
     for (const max of [16000, 24000, 24000]) await legacy.send(packet(max));
     expect(head.summary()).toEqual({ attempts: 2, upperMicros: 1_008_000 });
     expect(legacy.summary()).toEqual({ attempts: 3, upperMicros: 1_848_000 });
     await expect(head.send(packet(12000))).rejects.toThrow(TrialLimit);
     await expect(legacy.send(packet(24000))).rejects.toThrow(TrialLimit);
-    const over = comparisonMeters(config, [], transport, "historical");
+    const over = comparisonMeters(config, [], transport, mode);
     await expect(over.head.send(packet(12000, 120_001))).rejects.toThrow(TrialLimit);
     expect(over.head.refusal()).toBe("input_limit");
     // With higher configured prices these packets land exactly on each arm's ceiling.
     const priced = { ...config, price: { ...config.price, inputPerMTok: 4, outputPerMTok: 16 } };
     for (const extra of [0, 1]) {
-      const pair = comparisonMeters(priced, [], transport, "historical");
+      const pair = comparisonMeters(priced, [], transport, mode);
       await pair.head.send(packet(12000, 89_500));
       await pair.legacy.send(packet(16000, 73_000));
       await pair.legacy.send(packet(24000, 73_000));

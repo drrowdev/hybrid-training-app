@@ -8288,3 +8288,10 @@ ADR 0126, DC-K4. Separate the prior wave step from earlier comparable
 sets. Keep the last exposure and consecutive lighter prescriptions
 visible even when the working dose uses different reps. Message-only
 corrections receive the locked workout times and choices or moves.
+
+## [2026-12-30] feat | Isolate the revised Head Coach comparison
+
+ADR 0126, DC-D5, DC-K4. Bind one prospective comparison for the
+2027-01-04 planning week to its own version and $3 combined ceiling.
+Synthetic cases cover syntax, week boundaries, cross-protocol refusal,
+changed evidence, consumption and both arm limits. No live run.

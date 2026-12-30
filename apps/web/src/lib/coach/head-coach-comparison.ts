@@ -119,7 +119,7 @@ async function arm(meter: Meter, run: () => Promise<{ proposal: unknown } | { fa
 
 /** Called only after the journal version has been claimed. Both arms settle before returning a receipt. */
 export async function comparePlans(input: Inputs, deps: Deps) {
-  const meters = comparisonMeters(deps.config, deps.identity, undefined, input.fingerprint ? "historical" : undefined);
+  const meters = comparisonMeters(deps.config, deps.identity, undefined, input.protocol);
   const validation: Rejection[] = [];
   const [head, legacy] = await Promise.all([
     arm(meters.head, () => headPlan(input, deps, meters.head, validation)),

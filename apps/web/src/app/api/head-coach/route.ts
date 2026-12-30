@@ -31,7 +31,8 @@ async function handle(request: Request, write: boolean) {
   const url = new URL(request.url);
   const comparison = url.searchParams.has("comparison") || url.searchParams.has("cutoff");
   const cutoff = url.searchParams.get("cutoff");
-  if (comparison && url.search !== "?comparison=1" && !historicalQuery(url.searchParams, cutoff, new Date().toISOString()))
+  const revisionComparison = url.search === "?comparison=revision";
+  if (comparison && !revisionComparison && url.search !== "?comparison=1" && !historicalQuery(url.searchParams, cutoff, new Date().toISOString()))
     return json({ error: "Invalid request." }, 422);
   if (write && (request.headers.get("origin") !== url.origin ||
     request.headers.get("content-type") !== "application/json")) return json({ error: "Invalid request." }, 403);
@@ -56,7 +57,7 @@ async function handle(request: Request, write: boolean) {
       const saved = await storage.read();
       const input = saved && forecastConfigured(process.env)
         ? await comparisonInputs(snapshot(record, saved, Date.now()), source, state.intake, user.id, identity,
-          cutoff ? () => readHeadCoachRecord(own, user.id, state.intake, new Date(cutoff), "historical") : undefined)
+          revisionComparison ? "revision" : cutoff ? () => readHeadCoachRecord(own, user.id, state.intake, new Date(cutoff), "historical") : undefined)
         : null;
       const bound = !!input && input.selector === process.env.HEAD_COACH_TRIAL_BINDING;
       if (!write) {

@@ -9,7 +9,7 @@ import { prospectiveWeek, type snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { recordOf } from "./head-coach-projection";
 import type { readHeadCoachRecord } from "./head-coach-record";
-import { historicalProtocol } from "./head-coach-trial";
+import { historicalProtocol, revisionProtocol } from "./head-coach-trial";
 import { isExternallyProgrammed, runScheduleFromIntake, watchRulesFromIntake } from "./intake";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { recentFacts } from "./plan-guidelines";
@@ -56,10 +56,11 @@ function commonTime(raw: Row, intake: Row, athlete: Evidence, week: string) {
 
 /** DC-K4: a delegated run is the only ownership change supported by this comparison. */
 export async function comparisonInputs(current: ReturnType<typeof snapshot>, source: Source, original: Row, owner: string, identity: string[],
-  readHistorical?: () => ReturnType<typeof readHeadCoachRecord>) {
+  mode?: "revision" | (() => ReturnType<typeof readHeadCoachRecord>)) {
   const target = prospectiveWeek(current);
   if (!target || target.blocker) return;
-  const historical = await readHistorical?.();
+  if (mode === "revision" && target.fresh.week !== revisionProtocol.week) return;
+  const historical = typeof mode === "function" ? await mode() : undefined;
   const evidence = historical ? liveRecord(historical.athlete, owner).athlete : current.athlete;
   const { asOf } = evidence;
   const fresh = historical ? { ...start(evidence), available: target.fresh.available, delegated: target.fresh.delegated,
@@ -107,11 +108,14 @@ export async function comparisonInputs(current: ReturnType<typeof snapshot>, sou
   const baseline = startFromCandidateOrBaseline(undefined, context);
   // Bind even legacy-only inputs, but never the wall clock at which this read happened.
   const fingerprint = historical && historicalFingerprint(inputs, original);
-  const selector = createHash("sha256").update(JSON.stringify(historical ? [
+  const selector = createHash("sha256").update(JSON.stringify(mode === "revision" ? [
+    revisionProtocol, current.scope, current.revision, current.version, week, original, tables, record.revision, fresh, identity,
+  ] : historical ? [
     historicalProtocol, current.scope, current.revision, current.version, week, capturedAt, fingerprint,
     record.revision, fresh, identity,
   ] : [
     "comparison", current.scope, current.revision, current.version, week, original, tables,
   ])).digest("hex");
-  return { week, selector, fingerprint, fresh, record, intake, raw, context, baseline, clarification };
+  const protocol = mode === "revision" ? "revision" as const : historical ? "historical" as const : undefined;
+  return { week, selector, protocol, fingerprint, fresh, record, intake, raw, context, baseline, clarification };
 }

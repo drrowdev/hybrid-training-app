@@ -212,6 +212,26 @@ only. POST repeats both reads before the same atomic version claim. Only
 that version and normal cost accounting can change. Remove the binding
 after the attempt, including on failure or timeout.
 
+## One prospective comparison of the revised Head Coach
+
+`revision/v1` is a separate, single-use authorization for the planning
+week starting 2027-01-04, only while that is the next local week. Accept
+only `GET /api/head-coach?comparison=revision` and a same-origin JSON
+`POST {}` to that exact route. No date, cutoff, record or budget comes
+from the caller. Use the ordinary prospective eligibility, owner, sharing,
+matching and limitation checks (DC-D5, DC-K4), with ongoing coaching off.
+
+Bind the protocol version, authorized week, arm limits and attempt counts
+to the current owner scope, journal version, evidence, intake and planning
+inputs. Recompute on POST and rotate the journal version before either
+arm sends. Retire this binding after the one attempt, including on failure.
+Do not rebind this week or either prior comparison. No plan is persisted.
+
+Reserve at most $3 total: $1.10 for Head Coach (two sends) and $1.90
+for S×C (three sends), including corrections. Keep the same input bound,
+monthly ledger, deadline and stop on uncertain usage. The historical
+selector, original prospective selector and ordinary caps are unchanged.
+
 ## Constraining and correcting a proposal
 
 Send one strict JSON schema in Responses `text.format`, not in the
