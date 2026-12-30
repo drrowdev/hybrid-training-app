@@ -56,8 +56,23 @@ Use the same per-sport maximum for standing commitments and outside
 programmes in remaining example weeks. Show only the uncovered portion
 as reserved, and respect delegation. A dated booking or a recorded
 session is not a standing commitment.
+
+Check that the example could fit the athlete's usual days (DC-K4).
+When the athlete rules out doubles, reserve named outside days once,
+then try the remaining sports together on distinct days. A long ride
+and a long swim cannot both use the only uncapped day. Count neither
+the outside programme twice nor a delegated programme as outside.
+Without a stated ban on doubles, check the longest outing against the
+available caps without inventing a session count ceiling. The dated
+week and the example share the tightest applicable per-session limit,
+not a coaching rule. For the example use only limits covering the
+remaining phase, starting next week if the phase continues beyond this
+week. Leave one-off availability, bookings and absences to dated work.
+Keep no placement. A correction replaces only the affected example
+and must pass the checks again.
+
 An approved phase can carry through ordinary weekly updates. If a remaining
-phase exceeds a changed standing time limit or misses a current milestone,
+phase no longer fits the regular calendar or time limits, or misses a current milestone,
 the next proposal must address that conflict. The prior approval stays in
 place until the athlete decides. Earlier plans without these estimates
 still load and retain their original rationale.
