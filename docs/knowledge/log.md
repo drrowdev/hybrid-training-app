@@ -8373,3 +8373,14 @@ Today. Conversation, Training and Results share one journal while changing
 sections. Old `/head-coach` links redirect to Coach, and workout returns
 and cardio skips lead to Results. Synthetic Chromium checks covered the
 navigation and drafts at 320, 390 and 1360 px with simulated keyboard insets.
+
+## [2026-12-30] fix | Read Coach replies and edit goals in place
+
+ADR 0126, DC-K4. Goals & profile separates edits to reported Coach goals,
+instructions and training days from browsing the record. Other goal
+sources stay read-only here. A change that would retire a proposal needs
+confirmation; approved weeks remain in the journal. Conversation and
+training now separate recorded evidence, lift loads and ordered steps
+without changing saved replies. Synthetic native-shell checks covered
+goal changes, cancellation, stale writes, focus and draft return at 320,
+390 and 1360 px. No live record or model was used.

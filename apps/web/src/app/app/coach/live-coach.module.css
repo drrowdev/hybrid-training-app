@@ -103,4 +103,5 @@
 @media (max-width: 400px) {
   .live .tab { font-size: 13px; padding-inline: 8px; }
   .live :global(.chat) textarea { min-height: 0; }
+  .live .profile { font-size: 13px; padding-inline: 8px; }
 }

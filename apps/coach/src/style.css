@@ -19,7 +19,8 @@ button {
   min-height: 44px; padding: 8px 12px; background: none; border: 0; border-radius: .625rem;
   color: var(--cp-accent); overflow-wrap: anywhere;
 }
-button:hover:not(:disabled), summary:hover { color: var(--cp-accent-hover); background: var(--cp-accent-soft); }
+button:hover:not(:disabled) { color: var(--cp-accent-hover); background: var(--cp-accent-soft); }
+summary:hover { color: var(--cp-accent-hover); }
 button:disabled { cursor: not-allowed; color: var(--cp-text-muted); background: var(--cp-surface-soft); }
 .primary { padding: 14px; background: var(--cp-accent); color: var(--cp-accent-fg); }
 .primary:hover:not(:disabled) { background: var(--cp-accent-hover); color: var(--cp-accent-fg); }
@@ -74,18 +75,21 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .segments i { height: 7px; flex-basis: 0; border: 1px solid var(--cp-accent); background: var(--cp-accent-soft); border-radius: 2px; }
 .segments i[data-done=true] { background: var(--cp-accent); }
 .lifts { padding: 4px 16px; list-style: none; margin: 16px 0; border-radius: .625rem; background: var(--cp-accent-soft); }
-.lifts li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 10px 0; }
-.lifts li + li { border-top: 1px solid var(--cp-border); }
+.lifts > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 12px 0; }
+.lifts > li + li { border-top: 1px solid var(--cp-border-strong); }
 .lifts span { text-align: right; margin-left: auto; }
 .lifts b { display: block; font-weight: 600; }
 .lifts small { color: var(--cp-text-muted); }
 .lifts details { flex-basis: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; }
 .lifts li > small { flex-basis: 100%; }
 .lifts summary { color: var(--cp-accent); }
-.lifts details div { padding-block: 4px; }
+.lifts ol { list-style: decimal; padding-left: 24px; margin: 0; }
+.lifts ol li { padding: 4px; }
+.lifts ol li::marker { color: var(--cp-text-muted); }
 .steps { padding: 0; list-style: none; margin: 0; }
 .steps li, .steps label, label.check { display: flex; align-items: center; gap: 16px; }
 .steps li, .goal { padding: 14px 0; border-bottom: 1px solid var(--cp-border); }
+.steps li { align-items: baseline; line-height: 1.6; }
 .steps li span { flex: none; color: var(--cp-accent); font-weight: 600; font-size: .875rem; }
 @supports (grid-template-columns: subgrid) {
   .steps[data-timed=true] { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; }
@@ -95,16 +99,25 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .workout .line:last-child { margin: 4px -12px -12px; }
 .workout-actions { flex-wrap: wrap; row-gap: 0; }
 .workout-actions label { order: 1; flex-basis: 100%; margin: 8px 12px 12px; }
-.row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
+.row { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
+.row > strong { color: var(--cp-accent); }
+.row > div > p:first-child { margin-top: 0; }
+.row > div > p:last-child { margin-bottom: 0; }
 .row small { display: block; font-weight: 400; }
-.timed-review { padding: 0; list-style: none; }
-.timed-review li { display: grid; grid-template-columns: min(10ch, 42%) minmax(0, 1fr); gap: 8px; }
-.timed-review li span { color: var(--cp-text-soft); font-variant-numeric: tabular-nums; font-size: .8125rem; }
-@supports (grid-template-columns: subgrid) {
-  .timed-review { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); column-gap: 8px; }
-  .timed-review li { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.row > strong small { font-size: .8125rem; }
+.row .lifts span { color: var(--cp-text); }
+.row .lifts small { font-size: .8125rem; }
+.session-review > summary { font-size: 1rem; padding-block: 8px; min-height: 44px; }
+.session-review > p { margin: 4px 0 8px; line-height: 1.6; }
+.session-review .steps { font-size: .9375rem; }
+.session-review .steps li:last-child { border: 0; }
+.session-review, .workout { container-type: inline-size; }
+@container (max-width: 380px) {
+  .steps[data-timed=true] { display: block; }
+  .steps[data-timed=true] li { display: block; }
+  .steps[data-timed=true] li span { display: block; margin-bottom: 4px; }
+  .lifts span { flex-basis: 100%; text-align: left; }
 }
-.timed-review li + li { margin-top: 8px; }
 .row button { text-align: left; padding: 8px 0; }
 .match { margin-block: 8px; }
 .match summary { color: var(--cp-accent); }
@@ -120,7 +133,10 @@ aside .line { margin-bottom: 12px; }
 .outlook dd { margin: 0; }
 .outlook dd:last-child { grid-column: 1 / -1; color: var(--cp-text-muted); }
 .outlook .checkpoint { color: var(--cp-text); }
-summary { padding: 12px 0; }
+summary { padding: 12px 0; border-radius: 6px; }
+summary::marker { color: var(--cp-accent); }
+summary:focus:not(:focus-visible) { outline: none; }
+summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .training .primary { margin-bottom: 8px; }
 .chat { display: flex; flex-direction: column; height: calc(100dvh - 156px); min-height: 440px; }
 .trial { margin: 0 0 12px; color: var(--cp-text-muted); font-size: .875rem; }
@@ -137,14 +153,35 @@ summary { padding: 12px 0; }
 .messages h1 { font-size: 2rem; margin: 8% 0 24px; }
 .suggestion { display: block; margin: 12px 0; border: 1px solid var(--cp-border); }
 .messages p { white-space: pre-wrap; margin-block: 20px; }
+.coach-text { max-width: 68ch; line-height: 1.6; font-size: .9375rem; }
+.coach-text p { margin-block: 12px; white-space: pre-wrap; }
+.observations { font-size: .875rem; margin: 16px 0; color: var(--cp-text-soft); }
+.observations > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; }
+.observations > div + div { margin-top: 8px; }
+.observations dt { font-weight: 500; color: var(--cp-accent-hover); }
+.observations dd { margin: 0; }
+.lift-reason { margin-block: 20px; }
+.lift-reason dl { margin: 8px 0 0; }
+.lift-reason dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding-block: 10px; border-top: 1px solid var(--cp-border); }
+.lift-reason dd { display: flex; align-items: baseline; gap: 0 16px; text-align: right; margin: 0; flex: none; }
+.lift-reason dd small { min-width: 11ch; }
+.lift-reason b { color: var(--cp-accent-hover); }
+.lift-reason small { display: block; font-size: .8125rem; color: var(--cp-text-muted); }
 .messages [data-role=athlete] { margin-left: auto; max-width: 85%; width: fit-content; background: var(--cp-accent-soft); padding: 12px 16px; border-radius: 16px 16px 2px 16px; }
 .messages [data-role=decision] { font-size: .875rem; color: var(--cp-text-muted); text-align: center; }
 .recall { display: flex; align-items: center; justify-content: flex-end; margin-top: -20px; font-size: .875rem; color: var(--cp-text-muted); }
 .review-summary { border-bottom: 1px solid var(--cp-border); }
 .review-summary table { width: 100%; margin: 16px 0; border-collapse: collapse; }
 .review-summary caption { text-align: left; font-weight: 600; padding-bottom: 4px; }
-.review-summary th { text-align: left; font-weight: 400; color: var(--cp-text-muted); }
+.review-summary th { text-align: left; font-weight: 400; color: var(--cp-text-muted); padding-right: 12px; }
 .review-summary td { text-align: right; padding-block: 4px; }
+.training > section { container-type: inline-size; }
+@container (max-width: 440px) {
+  .training .row:has(.session-review[open]) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .training .row:has(.session-review[open]) > strong small { display: inline; margin-left: 8px; }
+  .lift-reason dl > div { flex-wrap: wrap; }
+  .lift-reason dd { text-align: left; }
+}
 .composer { padding: 12px; }
 .composer textarea { border: 0; margin: 4px 0 0; }
 .composer .primary { margin-top: 4px; }
@@ -207,6 +244,9 @@ dialog::backdrop { background: var(--cp-panel); }
   @keyframes reveal { from { opacity: .65; transform: translateY(4px); } }
 }
 @media (max-width: 760px) {
+  .lift-reason dl > div { display: block; }
+  .lift-reason dd { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; text-align: left; }
+  .lift-reason b { white-space: nowrap; }
   dialog .goal span { flex-basis: 100%; text-align: left; }
   .bar, main { padding-inline: 16px; }
   .bar { min-height: 60px; }
@@ -241,6 +281,6 @@ dialog::backdrop { background: var(--cp-panel); }
   .composer > .choices:first-child button { font-size: .8125rem; }
   .composer textarea { min-height: 6.5em; }
   .messages h1 { font-size: 1.5rem; margin: 0 0 12px; }
-  .row { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
+  .row { grid-template-columns: 50px minmax(0, 1fr); gap: 8px; }
 }
 }

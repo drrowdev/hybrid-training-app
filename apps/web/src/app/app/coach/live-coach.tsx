@@ -11,6 +11,7 @@ import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
 import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../../coach/src/live";
 import styles from "./live-coach.module.css";
+import { CoachProfile } from "./coach-profile";
 
 const sections = [
   { page: "Coach", label: "Conversation", href: "/app/coach" },
@@ -28,7 +29,7 @@ function navigate(next: Page) {
 export function CoachHeader({ page, navigate, pending, busy, openRecord }: CoachHeaderProps) {
   return <>
     <PageHeader title="Head Coach" actions={
-      <button className="cp-btn" disabled={busy} aria-haspopup="dialog" onClick={openRecord}>My record</button>
+      <button className={`cp-btn ${styles.profile}`} disabled={busy} aria-haspopup="dialog" onClick={openRecord}>Goals &amp; profile</button>
     } />
     <ProgramTabs label="Coach sections">
       {sections.map(section => <Link key={section.page} className={`${tabs.tab} ${styles.tab}`} href={section.href} prefetch={false}
@@ -62,6 +63,7 @@ export function LiveCoach() {
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
   const pending = useRef(false);
+  const reading = useRef<Promise<void> | null>(null);
   function readFailed(error: unknown) {
     if (error instanceof TypeError) {
       setDisconnected(true);
@@ -72,8 +74,7 @@ export function LiveCoach() {
       setError(error instanceof Error ? error.message : "Couldn’t read your training record.");
     }
   }
-  const refresh = useCallback(async () => {
-    if (pending.current || document.hidden) return;
+  const read = useCallback(async () => {
     pending.current = true;
     try {
       let next = await request();
@@ -94,6 +95,16 @@ export function LiveCoach() {
       pending.current = false;
     }
   }, []);
+  const refresh = useCallback(() => {
+    if (pending.current || document.hidden) return;
+    reading.current = read();
+  }, [read]);
+  async function refreshProfile() {
+    // A focus refresh started before the goal write may still be returning the old proposal.
+    await reading.current;
+    reading.current = read();
+    await reading.current;
+  }
   const loading = !record && !error;
   useEffect(() => {
     const initial = loading ? window.setTimeout(refresh, 0) : undefined;
@@ -129,7 +140,9 @@ export function LiveCoach() {
   return <div ref={shell} className={styles.live}>
     {(!record || disconnected) && <PageHeader title="Head Coach" />}
     {record && !disconnected && error && <p role="alert">{error}</p>}
-    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader }} />}
+    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader,
+      renderProfile: close => <CoachProfile record={record} commit={commit} refresh={refreshProfile} close={close} />,
+    }} />}
     {disconnected ? <div><p role="alert">{error}</p><button className="cp-btn" onClick={refresh}>Refresh record</button></div> : !record && <div>
       {error ? <><p role="alert">{error}</p><button className="cp-btn" onClick={() => location.reload()}>Reload</button> <Link href="/app">Today</Link></> :
         <p role="status">Loading training…</p>}

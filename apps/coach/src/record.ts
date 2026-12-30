@@ -2,16 +2,23 @@ import { labels, type Evidence, type RecordedSet, type Session } from "./trainin
 import { liftDose } from "./strength";
 import { clock } from "./execution";
 
+export const distance = (metres: number) => metres >= 1000 ? `${metres / 1000} km` : `${metres} m`;
+export function duration(minutes: number, estimated = false) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${estimated ? "~" : ""}${!hours ? `${minutes} min` : rest ? `${hours} h ${rest} min` : `${hours} h`}`;
+}
+
 export const setDetails = (set: RecordedSet) => [
   set.reps !== undefined && `${set.reps} reps`, set.kg !== undefined && `${set.kg} kg`,
-  set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && `${set.metres} m`,
+  set.seconds !== undefined && `${set.seconds} s`, set.metres !== undefined && distance(set.metres),
   set.rpe !== undefined && `RPE ${set.rpe}`,
 ].filter(Boolean).join(" · ");
 
 export const stamp = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 export const fullDate = (iso: string) => `${stamp(iso)} ${iso.slice(0, 4)}`;
-export const sportName = (sport: string) => Object.entries(labels).find(([key]) => key === sport)?.[1] ?? sport.replaceAll("_", " ");
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+export const sportName = (sport: string) => Object.entries(labels).find(([key]) => key === sport)?.[1] ?? capital(sport.replaceAll("_", " "));
 
 export function workoutSteps(item: Session) {
   let elapsed = 0;
@@ -50,7 +57,7 @@ export function goalDetails({ title, statedPriority, statedExpectedMinutes: minu
   const priority = statedPriority ?? event?.priority;
   const priorities = statedPriority && event?.priority && statedPriority !== event.priority
     ? `Priority ${statedPriority} in Coach · ${event.priority} in Events` : priority && `Priority ${priority}`;
-  const expected = minutes && [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ");
+  const expected = minutes && duration(minutes);
   const lifts = event?.targetLiftsKg;
   const heading = ` ${title.toLowerCase()} `;
   const targets = [
