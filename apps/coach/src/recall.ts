@@ -29,6 +29,13 @@ function mentions(words: Set<string>, sport: Sport) {
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
+export function sportPractice(recent: Evidence["history"], sport: string) {
+  const practice = recent.filter(s => s.sport === sport);
+  const farthest = practice.filter(s => s.metres).sort((a, b) => (b.metres ?? 0) - (a.metres ?? 0))[0];
+  const longest = practice.filter(s => s.minutes && !s.mayBeSetSpan).sort((a, b) => (b.minutes ?? 0) - (a.minutes ?? 0))[0];
+  return { farthest, longest, latest: practice.at(-1) };
+}
+
 /** Use the decision at hand, not the frequency of a sport in the log. */
 export function planningTopics(athlete: Evidence, state: Journal, question: string) {
   const current = state.accepted ?? state.archive.at(-1)?.plan;
@@ -92,8 +99,11 @@ export function conversation(state: Journal, question: string, active?: Topics) 
   };
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
-    if (m.role === "coach" && omitted(i - 1)) withheld.add(`${m.week}:${m.text}`);
-    if (m.withdrawn || omitted(i) || (m.role === "coach" && (omitted(i - 1) ||
+    // A confirmed request has two replies to the same athlete line: discussion, then proposal.
+    const prior = state.messages[i - 1];
+    const hiddenRequest = omitted(i - 1) || (prior?.role === "coach" && prior.action === "discuss" && omitted(i - 2));
+    if (m.role === "coach" && hiddenRequest) withheld.add(`${m.week}:${m.text}`);
+    if (m.withdrawn || omitted(i) || (m.role === "coach" && (hiddenRequest ||
       (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
     return [{ m, i }];
   });
@@ -253,20 +263,19 @@ export function trainingHistory(athlete: Evidence, state: Journal) {
   return history;
 }
 
-export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
-  const history = trainingHistory(athlete, state);
+export function weeklyPerformance(history: Evidence["history"], before: string, asOf?: string) {
   const weekly = new Map<string, Evidence["history"]>();
-  const since = addDaysISO(state.week, -historyWeeks * 7);
+  const since = addDaysISO(before, -historyWeeks * 7);
   for (const item of history) {
-    if (item.date < since || item.date >= state.week) continue;
+    if (item.date < since || item.date >= before) continue;
     const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
     week.push(summary(item));
     weekly.set(monday, week);
   }
-  const currentWeek = athlete.live && weekOf(athlete.asOf);
-  const recent = Array.from({ length: historyWeeks }, (_, i) => {
-    const week = addDaysISO(state.week, (i - historyWeeks) * 7);
+  const currentWeek = asOf && weekOf(asOf);
+  return Array.from({ length: historyWeeks }, (_, i) => {
+    const week = addDaysISO(before, (i - historyWeeks) * 7);
     const sessions = weekly.get(week) ?? [];
     const totals = new Map<string, number>();
     for (const s of sessions) {
@@ -275,6 +284,12 @@ export function performance(athlete: Evidence, state: Journal, question: string,
     return { week, ...(week === currentWeek && { inProgress: true }), sessions,
       minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
   });
+}
+
+export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+  const history = trainingHistory(athlete, state);
+  const since = addDaysISO(state.week, -historyWeeks * 7);
+  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined);
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
   const approvals = state.archive.slice(-reviewWeeks);

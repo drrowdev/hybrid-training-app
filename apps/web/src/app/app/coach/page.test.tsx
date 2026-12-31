@@ -7,7 +7,8 @@ import { CoachText } from "../../../../../coach/src/CoachText";
 import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
-import { liftProgress } from "../../../../../coach/src/training";
+import { liftProgress, type Journal } from "../../../../../coach/src/training";
+import type { Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { goalChange, type EditableGoal } from "./goal-editor";
@@ -91,7 +92,7 @@ describe("Head Coach in the app shell", () => {
     },
   );
 
-  it("returns from a Coach workout to Results even when the workout has gone", async () => {
+  it("returns from a Coach workout to Progress even when the workout has gone", async () => {
     const page = await WorkoutPage({ params: Promise.resolve({ id: "gone" }), searchParams: Promise.resolve({ from: "coach" }) });
     expect(renderToStaticMarkup(page)).toContain('href="/app/coach?view=results"');
   });
@@ -145,20 +146,131 @@ describe("Head Coach in the app shell", () => {
         .toEqual({ action: "create", fields: { type: "block", kind: "swim", date: row.fields.date, name: "Endurance" } });
     });
 
-    it("browses real maxes and session evidence, but not withdrawn messages, opaque references or superseded decisions", () => {
-      const state = walkthrough();
-      const html = renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={{
+    function fixture(): Live {
+      return {
         scope: "test", version: null, revision: "test", sync: false, reviewing: false, canConsult: true,
-        athlete: { ...example, live: true, weeklyLimit: 600, history: [{ sport: "swim", minutes: 20, date: "2027-02-01",
-          refs: ["unpublished-reference"], metres: 750 }], maxes: [{ exercise: "Press", kg: 85 }] },
-        state: { ...state, messages: [{ role: "athlete", text: "withdrawn note", withdrawn: true }, { role: "athlete", text: "Use trails" }],
-          decisions: [{ week: state.week, outcome: "superseded", proposal: { ...state.accepted!, block: "discarded block" } }] },
-      }} />);
+        athlete: { ...example, live: true, weeklyLimit: 600, fixedMinutes: { bike: 90 },
+          external: [{ sport: "run", minutes: 118, days: ["Thu"] }], maxes: [{ exercise: "Press", kg: 85 }],
+          bookings: [{ sport: "swim", minutes: 37, date: "2027-02-10", title: "Pool swim", id: mock.owner }] },
+        state: { ...walkthrough(), delegated: ["run"], reminders: ["Keep Friday free"],
+          messages: [{ role: "athlete", text: "withdrawn note", withdrawn: true }, { role: "athlete", text: "Use trails" }] },
+      };
+    }
+    function section(record: Live, page: "Today" | "Training" | "Coach") {
+      return renderToStaticMarkup(<App live={{ ...record, page, disconnected: false, commit: vi.fn(),
+        navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, renderProfile: vi.fn() }} />);
+    }
+
+    it("keeps instructions and reservations separate from notes, workouts and delegated sports", () => {
+      const record = fixture();
+      const html = renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={record} />);
       expect(html).toContain("10 h");
-      expect(html).toContain("85 kg");
-      expect(html).toContain("750 m");
-      expect(html).toContain("Use trails");
-      expect(html).not.toMatch(/unpublished-reference|withdrawn note|discarded block/);
+      expect(html).toContain("1 h 30 min");
+      expect(html).toMatch(/Run workouts.*Thu/);
+      expect(html).toContain("Keep Friday free");
+      expect(html).toContain('href="/app/settings/training-maxes"');
+      expect(html).not.toMatch(/1 h 58 min|85 kg|withdrawn note|Use trails|Pool swim|Planned elsewhere/);
+      record.state.delegated = [];
+      expect(renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={record} />)).toContain("1 h 58 min");
+    });
+
+    it("DC-K4: shows a dated native swim once even before approval, without adding outside running minutes", () => {
+      const record = fixture();
+      record.state.pending = record.state.accepted;
+      record.state.accepted = null;
+      const html = section(record, "Training");
+      expect(html.match(/Pool swim/g)).toHaveLength(1);
+      expect(html).toContain(`href="/app/swim/${mock.owner}?from=coach"`);
+      expect(html).toContain("~37 min");
+      expect(html).toContain("3 h 57 min"); // 195 prescribed + 37 swim + 5 remaining ride reservation.
+      expect(html).not.toMatch(/Booked|elsewhere|1 h 58 min/);
+      expect(section(record, "Today")).not.toContain('class="outcome"');
+      record.state.accepted = { ...record.state.pending!, sessions: [
+        ...record.state.pending!.sessions,
+        { ...record.state.pending!.sessions[0], day: "Wed", sport: "swim", title: "Replaced swim", minutes: 25 },
+      ] };
+      record.state.pending = null;
+      const approved = section(record, "Training");
+      expect(approved).not.toContain("Replaced swim");
+      expect(approved).toContain("3 h 57 min");
+      record.state.accepted = null;
+      expect(section(record, "Training").match(/Pool swim/g)).toHaveLength(1);
+    });
+
+    it("uses only confirmed results for approved workouts, including an earlier approval and a stale match", () => {
+      const record = fixture();
+      const plan = record.state.accepted!;
+      const past: Journal["archive"][number] = { week: "2027-02-01", plan: structuredClone(plan), results: [] };
+      past.plan.sessions[0].id = mock.owner;
+      past.plan.sessions[1].id = "skip";
+      record.state.archive.push(past);
+      record.state.skips = [{ sessionId: "skip", reason: "Travel" }];
+      record.state.links = [{ sessionId: mock.owner, refs: ["source"], feedback: "Felt easy" }];
+      record.athlete.history = [{ date: past.week, sport: "run", minutes: 32, refs: ["source"] },
+        { date: past.week, sport: "bike", minutes: 120 }];
+      const html = section(record, "Today");
+      expect(html).toContain("1 of 4 confirmed");
+      expect(html).toContain("32 min logged");
+      expect(html).toContain("1 skipped");
+      expect(html).toContain("2 unconfirmed");
+      expect(html).toContain("Felt easy");
+      expect(html).toContain(`id="workout-${mock.owner}"`);
+      expect(html).not.toContain("152 min logged");
+      record.athlete.history[1].refs = ["source"];
+      const stale = section(record, "Today");
+      expect(stale).toContain("0 of 4 confirmed");
+      expect(stale).not.toContain("32 min logged");
+      expect(stale).toMatch(/Match needs review.*Felt easy/);
+    });
+
+    it("shows dated practice per triathlon leg without counting a scheduled swim or guessing durations", () => {
+      const record = fixture();
+      record.athlete.goals = [{ title: "Coastal triathlon", sport: "triathlon", date: "2027-05-02" }];
+      record.athlete.history = [
+        { sport: "run", date: "2027-02-04", minutes: 37, metres: 7500, effort: 5 },
+        { sport: "run", date: "2027-02-05", minutes: 45, metres: 6800, effort: 7 },
+        { sport: "bike", date: "2027-02-06", minutes: 120, mayBeSetSpan: true },
+        { sport: "bike", date: "2027-02-07", minutes: 67, unverifiedLogRpe: 9 },
+        { sport: "bike", date: "2027-01-31", minutes: 50 },
+        { sport: "swim", date: "2026-08-01", minutes: 20, metres: 600 },
+        { sport: "swim", date: "2027-02-09", minutes: 30, metres: 1000 },
+      ];
+      const html = section(record, "Today");
+      const goal = html.slice(html.indexOf("Coastal triathlon"), html.indexOf("</article>"));
+      expect(goal).toMatch(/Swim.*No workout logged.*Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
+      expect(goal).not.toMatch(/Effort 9|600 m|1 km|Skipped/);
+      expect(html).toMatch(/<details><summary>[^<]*<\/summary><table>/);
+    });
+
+    it("compares the proposal with its approval, not a declined alternative or the previous log", () => {
+      const record = fixture();
+      const before = record.state.accepted!;
+      record.state.pending = { ...before, sessions: before.sessions.slice(1) };
+      record.state.draft = { week: record.state.week, reason: "Leave Monday open.", available: ["Thu"] };
+      record.state.decisions.push({ week: record.state.week, outcome: "declined", proposal: { ...before, sessions: [] } });
+      const html = section(record, "Training");
+      expect(html).toContain("3 h 15 min → 2 h 35 min");
+      expect(html).toContain("Mon · Steady intervals · 40 min");
+      expect(html).toContain("Leave Monday open.");
+    });
+
+    it("exposes an unchanged-length workout's old and revised loads, cues and caveats in the comparison", () => {
+      const record = fixture();
+      const before = record.state.accepted!;
+      const lift = before.sessions[1];
+      const maxes = [{ exercise: "Front squat", kg: 100, loadable: true as const }];
+      lift.lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: false });
+      lift.purpose = "Hold form.";
+      lift.steps = ["Stop if it hurts."];
+      const next = structuredClone(before);
+      next.sessions[1].lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: true });
+      next.sessions[1].purpose = "Leave more in reserve.";
+      next.sessions[1].steps = ["Keep full control."];
+      record.state.pending = next;
+      const html = section(record, "Training");
+      const changes = html.slice(html.indexOf('class="changes"'), html.indexOf('class="review-summary"'));
+      expect(changes).toMatch(/Hold form.*75 kg.*Stop if it hurts.*Leave more in reserve.*65 kg.*Keep full control/);
+      expect(changes.match(/<details open=""/g)).toHaveLength(2);
     });
   });
 });

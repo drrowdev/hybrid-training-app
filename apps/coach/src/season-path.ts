@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { keySessionLosses, progressionMargin } from "../../../packages/domain/src/training-schedule";
 import { ProposalError } from "./proposal-repair";
-import { goalSports, trainingHistory } from "./recall";
+import { goalSports, sportPractice, trainingHistory } from "./recall";
 import { approvedMargin, bridgeTerms, historyWeeks, labels, openings, relevantGoals, sports, weekOf,
   type Evidence, type Journal, type Outlook, type Plan } from "./training";
 
@@ -76,9 +76,7 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
     return sports.flatMap(sport => {
       if (!goalSports(goal).includes(sport)) return [];
       const opportunities = open(sport, goal.startsOn ?? state.week, through);
-      const practice = recent.filter(s => s.sport === sport);
-      const farthest = practice.filter(s => s.metres).sort((a, b) => (b.metres ?? 0) - (a.metres ?? 0))[0];
-      const longest = practice.filter(s => s.minutes && !s.mayBeSetSpan).sort((a, b) => (b.minutes ?? 0) - (a.minutes ?? 0))[0];
+      const { farthest, longest } = sportPractice(recent, sport);
       const goalDistance = demand(goal, sport);
       return [{
         goalIndex, through, sport, openWeeks: opportunities?.length ?? null,

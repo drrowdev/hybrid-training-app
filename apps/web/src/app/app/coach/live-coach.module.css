@@ -7,15 +7,6 @@
   color: var(--cp-text-soft);
 }
 .live .tab[aria-current], .live .tab:hover { color: var(--cp-accent); }
-.dot {
-  position: absolute;
-  top: 6px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--cp-accent);
-}
 .live :global(.head-coach) { margin-top: 20px; }
 .live :global(.head-coach) h2 {
   font-size: 19px;
@@ -31,9 +22,7 @@
 }
 .live :global(.head-coach) :global(.spread) { gap: 20px; align-items: start; }
 .live :global(.head-coach) :global(.cp-card) { border-radius: 10px; padding: 20px; }
-.live :global(.head-coach) :global(.duration) { font: 600 30px/1.2 var(--cp-font-display); letter-spacing: normal; }
-.live :global(.duration) small { font: 500 14px var(--cp-font-sans); }
-.live :global(.workout) :global(.workout-actions):last-child { margin: 16px 0 0; gap: 8px; justify-content: start; }
+.live :global(.head-coach) :global(.workout-actions) { margin: 12px 0; gap: 8px; justify-content: start; }
 .live :global(.head-coach) :global(.line) { flex-wrap: wrap; row-gap: 4px; }
 .live :global(.head-coach) :global(.follow-up) { flex-wrap: wrap; }
 .live :global(.head-coach) textarea { font-size: 16px; }
@@ -62,11 +51,13 @@
 .live > nav { flex: none; }
 .live :global(.head-coach) :global(.chat) {
   height: auto;
-  max-width: none;
-  margin: 0;
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
 }
 .live :global(.chat) > :global(.line) { min-height: 0; flex: none; }
 .live :global(.chat) > :global(.line) span { font-size: 13px; }
+.live :global(.chat) :global(.review) { margin: 0; padding: 6px 12px; }
 .live :global(.chat) :global(.messages) {
   min-height: 0;
   padding: 0 4px;
@@ -76,7 +67,7 @@
 .live :global(.messages) h2 { margin: 4px 0 12px; }
 .live :global(.messages) p { font-size: 15px; line-height: 1.6; margin-block: 12px; }
 .live :global(.messages) :global(.recall) { margin-top: -12px; font-size: 13px; }
-.live :global(.messages) :global(.review) { width: auto; margin-bottom: 4px; }
+.live :global(.messages) :global(.coach-text) { max-width: 72ch; }
 .live :global(.chat) :global(.composer) {
   flex: 0 1 auto;
   max-height: 42dvh;
@@ -90,18 +81,63 @@
   gap: 8px;
 }
 .live :global(.composer) > :global(.choices),
-.live :global(.composer) > strong { grid-column: 1 / -1; }
+.live :global(.composer) > :global(.line),
+.live :global(.composer) > :global(.shortcuts) { grid-column: 1 / -1; }
+.live :global(.composer) :global(.line) strong { margin: 0; }
+.live :global(.composer) :global(.shortcuts) { display: flex; flex-wrap: wrap; gap: 0 4px; }
+.live :global(.composer) :global(.shortcuts) button { padding-inline: 8px; font-weight: 500; }
+.live :global(.composer) :global(.shortcuts):empty { display: none; }
 .live :global(.composer) > textarea { margin: 0; line-height: 1.4; padding: 6px 8px; }
 .live :global(.composer) > :global(.primary) { width: auto; margin: 0; }
 .live :global(.composer) > :global(.choices) button { font-size: 13px; font-weight: 500; }
+.live :global(.progress) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.live :global(.progress) > section { min-width: 0; }
+.live :global(.progress) h2 { margin-bottom: 12px; }
+.live :global(.progress) > section > button { margin: 0 8px 16px 0; }
+.live :global(.progress) a:not(:global(.cp-btn)) { color: var(--cp-accent); display: inline-block; padding: 12px 0; }
+.live :global(.progress) summary { min-height: 44px; }
+.live :global(.progress) :global(.approval) { padding-block: 4px; border-top: 1px solid var(--cp-border-strong); }
+.live :global(.approval) > summary { color: var(--cp-accent); font-size: 16px; }
+.live :global(.approval) > summary span { display: block; font-size: 14px; font-weight: 500; color: var(--cp-text); }
+.live :global(.approval) > p { margin-top: 0; }
+.live :global(.outcome) { border-top: 1px solid var(--cp-border); }
+.live :global(.outcome) > summary { display: grid; grid-template-columns: 6.5em 1fr auto; align-items: baseline; gap: 2px 8px; list-style: none; }
+.live :global(.outcome) > summary::-webkit-details-marker { display: none; }
+.live :global(.outcome) > summary::after { grid-area: 1 / 3; content: ""; width: 8px; height: 8px; border: solid var(--cp-accent); border-width: 0 2px 2px 0; margin-right: 6px; transform: rotate(45deg); }
+.live :global(.outcome)[open] > summary::after { transform: rotate(225deg); }
+.live :global(.outcome) > summary span { font-size: 13px; color: var(--cp-text-soft); font-weight: 400; }
+.live :global(.outcome) > summary span:last-child { grid-column: 2 / 4; }
+.live :global(.outcome) b { color: var(--cp-text); font-weight: 500; }
+.live :global(.goal-trends) article { border-top: 1px solid var(--cp-border); padding: 16px 0; }
+.live :global(.goal-trends) article h3 { margin: 0 0 4px; }
+.live :global(.goal-trends) small, .live :global(.goal-trends) > p { display: block; color: var(--cp-text-soft); font-size: 13px; }
+.live :global(.goal-trends) article p { margin-bottom: 0; }
+.live :global(.goal-trends) dl > div { display: grid; grid-template-columns: minmax(5em, auto) 1fr; gap: 12px; margin-top: 12px; }
+.live :global(.goal-trends) dt, .live :global(.goal-trends) summary { color: var(--cp-accent); font-weight: 500; }
+.live :global(.goal-trends) dd { margin: 0; }
+.live :global(.goal-trends) dd strong { font-weight: 500; }
+.live :global(.goal-trends) > details { border-top: 1px solid var(--cp-border-strong); }
+.live :global(.goal-trends) table { width: 100%; table-layout: fixed; font-size: 13px; }
+.live :global(.goal-trends) :is(th, td) { text-align: right; padding-block: 8px; vertical-align: baseline; }
+.live :global(.goal-trends) th { color: var(--cp-text-soft); font-weight: 500; }
+.live :global(.goal-trends) th:first-child { text-align: left; }
+.live :global(.goal-trends) tr { border-bottom: 1px solid var(--cp-border); }
 @media (max-width: 768px) {
   .live :global(.head-coach) { margin-top: 16px; }
   .live :global(.head-coach) :global(.cp-card) { padding: 16px; }
   .live :global(.chat) :global(.composer) { padding: 8px; }
   .live :global(.head-coach) :global(.error) { top: 8px; }
+  .live :global(.progress) > section + section { margin-top: 28px; }
 }
 @media (max-width: 400px) {
   .live .tab { font-size: 13px; padding-inline: 8px; }
   .live :global(.chat) textarea { min-height: 0; }
   .live .profile { font-size: 13px; padding-inline: 8px; }
+  .live :global(.composer) :global(.shortcuts) button { font-size: 13px; padding-inline: 6px; }
+  .live :global(.chat) > :global(.line) { justify-content: end; }
+  .live :global(.chat) > :global(.line) span { margin-right: auto; }
+  .live :global(.outcome) > summary { grid-template-columns: 5.5em 1fr auto; }
+  .live :global(.composer) :global(.line) { font-size: 13px; }
+  .live :global(.composer) :global(.line) strong { font-size: inherit; }
+  .live :global(.composer) :global(.line) button { padding-inline: 4px; }
 }

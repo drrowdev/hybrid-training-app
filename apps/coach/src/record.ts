@@ -1,4 +1,4 @@
-import { labels, type Evidence, type RecordedSet, type Session } from "./training";
+import { labels, sessionDate, workoutLink, type Evidence, type Journal, type RecordedSet, type Session } from "./training";
 import { liftDose } from "./strength";
 import { clock } from "./execution";
 
@@ -19,6 +19,14 @@ export const stamp = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateStri
 export const fullDate = (iso: string) => `${stamp(iso)} ${iso.slice(0, 4)}`;
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 export const sportName = (sport: string) => Object.entries(labels).find(([key]) => key === sport)?.[1] ?? capital(sport.replaceAll("_", " "));
+
+/** Like the native calendar, show an issued swim instead of an overlapping prescription.
+ * Retain matched results and the original approval for review. */
+export function scheduledSessions(athlete: Evidence, state: Journal, week: string, items: Session[]) {
+  if (!athlete.live) return items;
+  const pool = new Set(athlete.bookings.filter(b => b.sport === "swim").map(b => b.date));
+  return items.filter(item => item.sport !== "swim" || workoutLink(state, item) || !pool.has(sessionDate(week, item.day)));
+}
 
 export function workoutSteps(item: Session) {
   let elapsed = 0;
@@ -45,6 +53,11 @@ export function workoutInstructions(date: string, item: Session) {
 function period(from?: string, until?: string) {
   if (from && until) return from === until ? fullDate(from) : `${fullDate(from)} – ${fullDate(until)}`;
   return from ? `From ${fullDate(from)}` : until ? `Until ${fullDate(until)}` : "";
+}
+
+export function byGoalDate(a: Evidence["goals"][number], b: Evidence["goals"][number]) {
+  const first = (g: typeof a) => g.startsOn ?? g.date ?? g.blockThrough ?? "undated";
+  return first(a).localeCompare(first(b));
 }
 
 export function goalDates({ date, startsOn, blockThrough, targetOnly }: Evidence["goals"][number]) {

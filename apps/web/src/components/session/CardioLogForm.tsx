@@ -335,7 +335,7 @@ export function CardioLogForm({
         {/* Fix 5 — completion defaults to "yes". The skip path is the
             edge case (most cardio gets done), so the big yes/no radio
             block becomes a tiny inline link. */}
-        {coachWorkout && <Link href="/app/coach?view=results">Skip in Coach</Link>}
+        {coachWorkout && <Link href={`/app/coach?view=results#workout-${sessionId}`}>Skip in Coach</Link>}
         {!coachWorkout && prescriptionItemIndex === undefined && <button
           type="button"
           onClick={() => setCompleted((c) => !c)}

@@ -47,7 +47,7 @@ const namesDay = (value: string) => words(value).split(" ").some(word => weekday
 
 export const explanation = z.strictObject({
   basedOn: z.array(z.strictObject({ date: z.iso.date(), sport })).max(2),
-  why: text.max(320), tradeoff: text.max(320),
+  tradeoff: text.max(320), why: text.max(320),
 });
 
 // Recall deliberately matches prefixes. Here "strengthen" isn't a claim about
@@ -103,7 +103,7 @@ export function proposalMessage(value: z.infer<typeof explanation>, athlete: Evi
   // A reference supports discussing a sport, not a second lift prescription.
   checkNarrative(prose, supported, proposal.sessions, ["message", "why"]);
   checkNarrative(tradeoff, weekSports, proposal.sessions, ["message", "tradeoff"]);
-  return `${expanded} ${tradeoff}`;
+  return `${tradeoff} ${expanded}`;
 }
 
 function liftForms(name: string) {
@@ -205,7 +205,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   };
   const schema = carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
     : z.strictObject({ milestones, ...fields });
-  const format = edits && carry.length && !subject ? z.union([schema, edits.moves]) : schema;
+  const format = edits?.moves ? z.union([schema, edits.moves]) : schema;
   const { explain, accounted } = coverage(athlete, state, available);
   const committed = sports.filter(s => accounted.has(s) || Object.hasOwn(athlete.fixedMinutes ?? {}, s));
   function build(value: z.output<typeof format>) {

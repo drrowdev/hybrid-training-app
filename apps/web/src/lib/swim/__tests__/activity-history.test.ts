@@ -208,6 +208,7 @@ describe("DC-SW3/SW7 shared history presentation", () => {
       expect(parseSwimOrigin(origin)).toBe(origin);
     }
     expect(swimReturnDestination(parseSwimOrigin("sessions")).href).toBe("/app/sessions");
+    expect(swimReturnDestination(parseSwimOrigin("coach")).href).toBe("/app/coach?view=training");
     for (const origin of ["https://elsewhere.invalid", "/app/settings", ["sessions"], null, undefined]) {
       expect(parseSwimOrigin(origin)).toBeUndefined();
       expect(swimReturnDestination(origin).href).toBe("/app/swim");

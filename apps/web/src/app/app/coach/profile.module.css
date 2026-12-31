@@ -43,7 +43,7 @@ dialog.profile {
 .profile .goal + .goal { border-top: 1px solid var(--cp-border); }
 .goal strong { display: block; color: var(--cp-text); font-size: 16px; margin-bottom: 4px; }
 .profile a { color: var(--cp-accent-hover); text-decoration: underline; text-decoration-color: var(--cp-accent); }
-.profile .record { margin-top: 16px; }
+.profile .record { border-top: 1px solid var(--cp-border-strong); margin-bottom: 16px; }
 .record h3 { margin: 0; }
 .record h4 { font-weight: 600; margin-top: 16px; }
 .record > p { margin: 4px 0 16px; font-size: 14px; }
@@ -75,8 +75,15 @@ dialog.profile {
 .record li + li, .record dl > div + div { border-top: 1px solid var(--cp-border); }
 .record small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; }
 .record li summary { padding: 0; }
-.record button { margin-left: -12px; margin-right: 12px; }
-.profile .links { justify-content: start; gap: 20px; flex-wrap: wrap; }
+.record button { margin-right: -8px; }
+.record button, .top button { flex: none; }
+.profile .planner { padding: 0; border: 0; margin: 24px 0 0; min-width: 0; }
+.planner legend { font-weight: 600; font-size: 16px; }
+.planner > div { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.profile .planner label { display: flex; align-items: center; gap: 8px; font-weight: 400; min-height: 44px; cursor: pointer; margin: 0; }
+.profile .planner input { width: 20px; height: 20px; padding: 0; margin: 0; }
+.planner small { color: var(--cp-text-soft); font-size: 14px; }
+.profile .links { justify-content: start; gap: 0 20px; flex-wrap: wrap; font-size: 14px; }
 .profile .fields {
   border: 0;
   margin: 0;
@@ -105,12 +112,11 @@ dialog.profile {
 }
 .profile .actions { flex-wrap: wrap; margin-top: 24px; }
 .profile .remove, .profile [role="alert"] { color: var(--cp-danger); }
-.instruction { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.instruction { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 @media (max-width: 520px) {
   .profile .fields { column-gap: 10px; }
   .fields label { font-size: 13px; }
   .profile .fields :is(input, select, textarea) { padding-inline: 6px; }
-  .profile .instruction { display: block; }
   .profile .top { padding-block: 4px; }
   .profile .sectionHeading { padding-top: 12px; }
   dialog.profile { max-width: 100%; }

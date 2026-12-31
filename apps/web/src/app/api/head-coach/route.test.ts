@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { example } from "../../../../../coach/src/sample";
+import { InterruptedConsultation, liveSnapshot } from "../../../../../coach/src/live";
+import { example, walkthrough } from "../../../../../coach/src/sample";
 import { start } from "../../../../../coach/src/training";
 import { GET as getRoute, POST } from "./route";
 
@@ -126,12 +127,82 @@ describe("Head Coach access", () => {
     const response = await post({ version: before.version, revision: before.revision, command: {
       kind: "consult", mode: "manual", action: "discuss", question: "Review", available: before.state.available,
     } });
-    expect((await response.json()).athlete.history[0].watch.intervals).toEqual(work);
+    const legacy = liveSnapshot.omit({ suggestedAction: true }).parse(await response.json());
+    expect(legacy.athlete.history[0]!.watch!.intervals).toEqual(work);
+    expect(JSON.parse(mocks.send.mock.calls[0]![0].body).text.format.schema.properties).not.toHaveProperty("suggestedAction");
     const input = JSON.parse(mocks.send.mock.calls[0]![0].body).input;
     expect(JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin.last[0].watch.intervals)
       .toEqual({ ...work, recoverySeconds: 240 });
     load(480);
     expect((await (await GET()).json()).revision).not.toBe(before.revision);
+  });
+
+  it("DC-K4: offers a change in the same reply and uses the original request only on a current, explicit confirmation", async () => {
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    const state = walkthrough();
+    state.delegated = ["run"];
+    const id = crypto.randomUUID();
+    const swim = { date: "2027-02-10", sport: "swim", minutes: 35, title: "Pool", plannedMain: [{ effort: "easy", distance: "500 m" }] };
+    mocks.read.mockResolvedValue({ identity: [], athlete: { ...example, fixedMinutes: { swim: 35 },
+      bookings: [{ ...swim, id }], external: [{ sport: "run", days: [], minutes: null }] } });
+    mocks.journal.mockResolvedValue({ version: crypto.randomUUID(), definition: {
+      planner: "head", state, asOf: example.asOf, basis: "", training: "",
+    } });
+    mocks.replace.mockImplementation(async (_, definition) => {
+      const row = { version: crypto.randomUUID(), definition };
+      mocks.journal.mockResolvedValue(row);
+      return row;
+    });
+    const transport = (output: unknown) => mocks.send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
+    }) });
+    const read = async () => liveSnapshot.omit({ suggestedAction: true }).parse(await (await GET()).json());
+    const { version, revision } = await read();
+    const question = "The gym is closed on Tuesday. Could my strength session share Monday with the intervals?";
+    const manual = { kind: "consult", mode: "manual", question, available: state.available } as const;
+    transport({ message: "I'd pair them and keep the rest of the week intact.", followUp: null, suggestedAction: "adjust" });
+    const offered = liveSnapshot.parse(await (await post({ version, revision,
+      command: { ...manual, action: "discuss", suggestActions: true } })).json());
+    expect(offered.suggestedAction).toBe("adjust");
+    expect(offered.state).toMatchObject({ accepted: state.accepted, pending: null, decisions: [] });
+    expect((await read()).state).toEqual(offered.state);
+    const command = { ...manual, action: "adjust", fromDiscussion: true } as const;
+    const confirm = { revision, version: offered.version, command };
+    for (const invalid of [{ ...confirm, version }, { ...confirm, revision: "0".repeat(64) },
+      { ...confirm, command: { ...command, question: "Different request" } },
+      { ...confirm, command: { ...command, available: ["Mon"] } }]) {
+      expect((await post(invalid)).status).toBe(409);
+    }
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.keepCost).toHaveBeenCalledOnce();
+    const tradeoff = "Pair strength with the run to keep the other sessions apart.";
+    const why = "Your usual gym day is unavailable.";
+    transport({ seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" },
+      message: { tradeoff, why, basedOn: [] }, followUp: null, proposal: { moves: [{ ref: "S2", day: "Mon" }] } });
+    const after = liveSnapshot.parse(await (await post(confirm)).json());
+    expect(after.state.messages.map(m => m.role)).toEqual(["athlete", "coach", "coach"]);
+    expect(after.state.messages.at(-1)?.text.startsWith(`${tradeoff} ${why}`)).toBe(true);
+    expect(after.state.pending?.sessions.map(s => s.day)).toEqual(["Mon", "Mon", "Thu", "Sat"]);
+    expect(after.state.accepted).toEqual(state.accepted);
+    expect(new InterruptedConsultation(offered, command).answeredBy(await read())).toBe(true);
+    expect((await post(confirm)).status).toBe(409);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(mocks.keepCost.mock.calls.map(([cost]) => cost)).toEqual([expect.closeTo(0.0084, 6), expect.closeTo(0.0084, 6)]);
+    const [discussion, draft] = mocks.send.mock.calls.map(([req]) => JSON.parse(req.body));
+    expect(discussion.text.format.schema.properties).not.toHaveProperty("proposal");
+    expect(discussion.text.format.schema.properties.suggestedAction.anyOf[0].enum).toContain("adjust");
+    expect(draft.text.format.schema.properties).not.toHaveProperty("suggestedAction");
+    for (const wire of [discussion, draft]) {
+      expect(wire.input).not.toContain(id);
+      const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+      expect(brief).toMatchObject({ question, committedMinutes: 35, remainingMinutes: 325,
+        externallyProgrammed: [], delegatedToCoach: ["run"], fixedBookings: [swim] });
+      expect(brief.last).toContainEqual(example.history[1]);
+    }
   });
 
   it("rejects consultations before claiming a journal when coaching is off, even for an older client", async () => {

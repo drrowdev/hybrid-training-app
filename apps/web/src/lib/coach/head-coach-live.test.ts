@@ -53,6 +53,7 @@ describe("live Head Coach provider boundary", () => {
       { action: "plan", state: { ...initial, question: { text: "Access?", week: state.week, action: "plan" } }, mode: "answer" },
       { action: "adjust", state: { ...state, approvedGoals: [] } },
       { action: "plan", state: { ...initial, available: [] } },
+      { action: "discuss", state: initial, suggestActions: true },
     ];
     send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
     for (const [i, test] of cases.entries()) {
@@ -101,6 +102,60 @@ describe("live Head Coach provider boundary", () => {
       if (i === 6) expect(schema.properties).not.toHaveProperty("seasonReview");
     }
     expect(send).toHaveBeenCalledTimes(cases.length);
+  });
+
+  it("DC-K4: considers only adjusting a pending proposal, never replaces it on a discussion or an ambiguous request", async () => {
+    const { deps, body, send, keepCost } = fixture();
+    const state = { ...body.state, pending: body.state.accepted,
+      draft: { week: body.state.week, available: body.state.available, reason: "Existing draft" } };
+    const inquire = async (question: string, output: unknown) => {
+      send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+        status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }],
+      }) });
+      return (await liveConsult(deps, { ...body, state, question, suggestActions: true })).reply!;
+    };
+    const question = "If I swapped the trail series for a long cycling event, what might I lose?";
+    const answer = { message: "More time on the bike would leave less room for trail work.", followUp: null };
+    const hypothetical = await inquire(question, { ...answer, suggestedAction: null });
+    expect(hypothetical).toEqual({ ...answer, proposal: null });
+    expect(respond(deps.record.athlete, state, question, hypothetical, "discuss")).toMatchObject({
+      accepted: state.accepted, pending: state.pending, draft: state.draft, decisions: [],
+    });
+    const followUp = "Which session do you want to move?";
+    const unclear = await inquire("Move that one.", { message: "I see two runs.", followUp, suggestedAction: "adjust" });
+    expect(unclear).toEqual({ message: "I see two runs.", followUp, proposal: null });
+    await expect(inquire("Go ahead.", { ...answer, suggestedAction: "next" })).rejects.toThrow();
+    await expect(inquire("Go ahead.", { ...answer, suggestedAction: "accept" })).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(keepCost).toHaveBeenCalledTimes(4);
+    const wire = JSON.parse(send.mock.calls[0]![0].body);
+    expect(wire.instructions).toMatch(/hypothetical/);
+    expect(wire.text.format.schema.properties.suggestedAction.anyOf[0].enum).toEqual(["adjust"]);
+    expect(JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin).toMatchObject({
+      question, actionWeeks: { adjust: state.week }, proposedNotAccepted: state.pending,
+    });
+  });
+
+  it("DC-D5, DC-K4: keeps ordinary answers available when there is no eligible draft and checks the actual target week", async () => {
+    const { deps, body, send } = fixture();
+    const booking = { date: "2027-02-16", sport: "swim", title: "Booked", minutes: null };
+    const ask = async (record: typeof deps.record, state = body.state) => {
+      await liveConsult({ ...deps, record }, { ...body, revision: record.revision, state, suggestActions: true });
+      return JSON.parse(send.mock.calls.at(-1)![0].body).text.format.schema.properties;
+    };
+    expect(await ask(liveRecord({ ...example, limitations: ["Active"] }, "synthetic"))).not.toHaveProperty("suggestedAction");
+    expect(await ask(deps.record, { ...body.state, question: { action: "adjust", week: body.state.week, text: "Which race?" } }))
+      .not.toHaveProperty("suggestedAction");
+    const partial = liveRecord({ ...example, bookings: [booking] }, "synthetic");
+    send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
+        message: "That workout is booked.", followUp: null, suggestedAction: null,
+      }) }] }],
+    }) });
+    expect((await ask(partial)).suggestedAction.anyOf[0].enum).toEqual(["plan", "adjust"]);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("DC-K4: asks once before adjusting an approved week and uses the selected days for the draft after an answer", async () => {
@@ -153,6 +208,44 @@ describe("live Head Coach provider boundary", () => {
     expect(draft).toMatchObject({ available: body.state.available, draft: { available },
       pending: { sessions: [...body.state.accepted!.sessions.slice(0, 2), { day: "Thu", minutes: 15 }] },
       answers: [{ text: followUp, answer }] });
+  });
+
+  it.each([true, false])("DC-K4: offers date-only edits to the first draft without approving or regenerating its season (from discussion: %s)", async fromDiscussion => {
+    const { deps, body, send, keepCost } = fixture();
+    const original = body.state.accepted!;
+    const first = respond(deps.record.athlete, { ...body.state, accepted: null }, "Draft my season.",
+      { message: "First draft.", proposal: original }, "plan");
+    const question = fromDiscussion ? "Put the shorter run on Tuesday instead." : "Swap the ride and the strength workout.";
+    const state = fromDiscussion ? respond(deps.record.athlete, first, question,
+      { message: "That would free up the afternoon.", proposal: null, suggestedAction: "adjust" }) : first;
+    const moves = fromDiscussion ? [{ ref: "S3", day: "Tue" }] : [{ ref: "S4", day: "Tue" }, { ref: "S2", day: "Sat" }];
+    send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
+        proposal: { moves }, message: explanation, followUp: null,
+      }) }] }],
+    }) });
+    const { reply } = await liveConsult(deps, { ...body, state, action: "adjust", question, available: first.draft!.available,
+      ...(fromDiscussion && { fromDiscussion }) });
+    expect(send).toHaveBeenCalledOnce();
+    expect(keepCost).toHaveBeenCalledOnce();
+    const wire = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief).toMatchObject({ question, accepted: null, proposedNotAccepted: original });
+    expect(brief).not.toHaveProperty("approvedPhases");
+    const { schema, strict } = wire.text.format;
+    expect(strict).toBe(true);
+    expect(schema.properties).not.toHaveProperty("seasonReview");
+    expect(schema.properties.proposal.anyOf).toContainEqual(expect.objectContaining({
+      required: ["moves"], additionalProperties: false,
+    }));
+    const [long, strength, short, ride] = original.sessions;
+    const next = respond(deps.record.athlete, state, question, reply!, "adjust", first.draft!.available, "manual", fromDiscussion);
+    expect(next.accepted).toBeNull();
+    expect(next.pending).toEqual({ ...original, sessions: fromDiscussion
+      ? [long, strength, { ...short, day: "Tue" }, ride]
+      : [long, { ...ride, day: "Tue" }, short, { ...strength, day: "Sat" }] });
+    expect(next.decisions).toMatchObject([{ outcome: "superseded", proposal: original }]);
   });
 
   it("does not start a full rewrite with only seconds left, but accounts for the initial response", async () => {

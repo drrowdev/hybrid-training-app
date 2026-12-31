@@ -1,12 +1,12 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { positionFor, positions } from "./strength";
-import { editableSessions, labels, order, plan, sameSession, session, type Evidence, type Journal, type Plan, type Session } from "./training";
+import { editableSessions, labels, order, plan, sameSession, seasonConflict, session, type Evidence, type Journal, type Plan, type Session } from "./training";
 
 const describe = (s: Session) => `${s.day} ${labels[s.sport]} (${s.minutes} min${s.lifts?.map(l => `, ${l.exercise} ${l.kg} kg`).join("") ?? ""})`;
 const invalid = () => new ProposalError("edit_scope", "Use distinct editable references and change only those workouts. Use moves for date changes.");
 
-export function editScope(athlete: Evidence, state: Journal) {
+export function editScope(athlete: Evidence, state: Journal, allowMoves: boolean) {
   const source = state.pending ?? state.accepted;
   const rows = editableSessions(athlete, state);
   if (!source || !rows.length) return;
@@ -52,7 +52,9 @@ export function editScope(athlete: Evidence, state: Journal) {
     if (work.sessions.length) details.push(`Proposed: ${work.sessions.map(describe).join("; ")}.`);
     return { proposal: plan.parse({ ...work, sessions, loading }), details, kept };
   }
-  return { editable, moves, changes, move, revise };
+  // A move copies the draft's own phases, which need not match an approved season (or have one).
+  const canMove = allowMoves && (!state.pending || (state.draft?.week === state.week && !seasonConflict(athlete, state, source.phases)));
+  return { editable, moves: canMove ? moves : undefined, changes, move, revise };
 }
 
 /** A change to dates must never cause a dose to be silently recalculated. */
