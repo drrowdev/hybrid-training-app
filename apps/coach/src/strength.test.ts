@@ -773,10 +773,12 @@ describe("main lift loading", () => {
     const original = approved.accepted!.sessions[0]!;
     original.day = "Thu";
     approved.accepted!.sessions.unshift(walkthrough().accepted!.sessions[0]!);
+    approved.accepted!.reassess = "Compare Monday's run with the previous intervals.";
     const request = { athlete: data, state: approved, action: "adjust" as const, mode: "manual" as const, question: "Move Monday to Saturday" };
     const { seasonReview, message } = reply(null, false, "strength", true);
     const moves = [{ ref: "S1", day: "Sat" }];
-    const move = { seasonReview, message, followUp: null, proposal: { moves } };
+    const reassess = "Compare effort on the final running interval before extending it.";
+    const move = { seasonReview, message, followUp: null, proposal: { moves, reassess } };
     const answer = await consult(request, async (_, raw) => {
       expect(JSON.parse(raw).editable).toMatchObject([{ ref: "S1", day: "Mon" }, { ref: "S2", day: "Thu" }]);
       return move;
@@ -792,10 +794,13 @@ describe("main lift loading", () => {
     expect(corrected).toEqual(answer);
     const updated = reload(respond(data, approved, request.question, answer, "adjust"));
     expect(updated.pending?.sessions[0]).toEqual(original);
+    expect(updated.pending?.reassess).toEqual(reassess);
+    expect(updated.accepted?.reassess).toContain("Monday");
     expect(updated.pending?.sessions[1]).toEqual({ ...approved.accepted!.sessions[0], day: "Sat" });
     expect(updated.accepted).toEqual(approved.accepted);
     expect(decide(updated, true).accepted?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
-    for (const proposal of [{ moves, recoveryWeek: true }, { moves: [...moves, ...moves] }, { moves: [{ ref: "S1", day: "Wed" }] }])
+    for (const proposal of [{ moves }, { moves, reassess: "Add 50 kg." }, { moves, reassess, recoveryWeek: true },
+      { moves: [...moves, ...moves], reassess }, { moves: [{ ref: "S1", day: "Wed" }], reassess }])
       await expect(consult(request, async () => ({ ...move, proposal }))).rejects.toThrow();
     const broader = reply(["Floor press"], true, "strength", true);
     const change = { ...broader, followUp: null, proposal: { ...broader.proposal, changes: { refs: ["S2"], reason: "Ease the next exposure." } } };

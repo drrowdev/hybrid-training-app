@@ -182,7 +182,7 @@ describe("Head Coach access", () => {
     const tradeoff = "Pair strength with the run to keep the other sessions apart.";
     const why = "Your usual gym day is unavailable.";
     transport({ seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" },
-      message: { tradeoff, why, basedOn: [] }, followUp: null, proposal: { moves: [{ ref: "S2", day: "Mon" }] } });
+      message: { tradeoff, why, basedOn: [] }, followUp: null, proposal: { moves: [{ ref: "S2", day: "Mon" }], reassess: "Check the paired workouts." } });
     const after = liveSnapshot.parse(await (await post(confirm)).json());
     expect(after.state.messages.map(m => m.role)).toEqual(["athlete", "coach", "coach"]);
     expect(after.state.messages.at(-1)?.text.startsWith(`${tradeoff} ${why}`)).toBe(true);

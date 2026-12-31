@@ -209,13 +209,13 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   const { explain, accounted } = coverage(athlete, state, available);
   const committed = sports.filter(s => accounted.has(s) || Object.hasOwn(athlete.fixedMinutes ?? {}, s));
   function build(value: z.output<typeof format>) {
+    checkDose(value.reassess, ["proposal", "reassess"]);
     if ("moves" in value) {
       if (!edits) throw new ProposalError("edit_scope", "There is no week to move.");
       const moved = edits.move(value);
       return { ...moved, kept: moved.proposal.sessions, weekSports: new Set([...committed, ...moved.proposal.sessions.map(s => s.sport)]) };
     }
     checkDose(value.progression, ["proposal", "progression"]);
-    checkDose(value.reassess, ["proposal", "reassess"]);
     if (value.restReason) checkDose(value.restReason, ["proposal", "restReason"]);
     value.paused.forEach((p, i) => checkDose(p.reason, ["proposal", "paused", i, "reason"]));
     const change = "revision" in value ? value.revision : null;

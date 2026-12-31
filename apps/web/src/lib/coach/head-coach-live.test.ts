@@ -219,10 +219,11 @@ describe("live Head Coach provider boundary", () => {
     const state = fromDiscussion ? respond(deps.record.athlete, first, question,
       { message: "That would free up the afternoon.", proposal: null, suggestedAction: "adjust" }) : first;
     const moves = fromDiscussion ? [{ ref: "S3", day: "Tue" }] : [{ ref: "S4", day: "Tue" }, { ref: "S2", day: "Sat" }];
+    const reassess = "Check how the new pairing felt before repeating it.";
     send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
       status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
-        proposal: { moves }, message: explanation, followUp: null,
+        proposal: { moves, reassess }, message: explanation, followUp: null,
       }) }] }],
     }) });
     const { reply } = await liveConsult(deps, { ...body, state, action: "adjust", question, available: first.draft!.available,
@@ -237,12 +238,12 @@ describe("live Head Coach provider boundary", () => {
     expect(strict).toBe(true);
     expect(schema.properties).not.toHaveProperty("seasonReview");
     expect(schema.properties.proposal.anyOf).toContainEqual(expect.objectContaining({
-      required: ["moves"], additionalProperties: false,
+      required: ["moves", "reassess"], additionalProperties: false,
     }));
     const [long, strength, short, ride] = original.sessions;
     const next = respond(deps.record.athlete, state, question, reply!, "adjust", first.draft!.available, "manual", fromDiscussion);
     expect(next.accepted).toBeNull();
-    expect(next.pending).toEqual({ ...original, sessions: fromDiscussion
+    expect(next.pending).toEqual({ ...original, reassess, sessions: fromDiscussion
       ? [long, strength, { ...short, day: "Tue" }, ride]
       : [long, { ...ride, day: "Tue" }, short, { ...strength, day: "Sat" }] });
     expect(next.decisions).toMatchObject([{ outcome: "superseded", proposal: original }]);

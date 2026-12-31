@@ -144,7 +144,7 @@ describe("what a new proposal accounts for", () => {
     const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
     const state = respond(example, request.state, "First week", { message: "Draft", proposal: withSessions(run, ride) });
     const change = { ...request, athlete, state, action: "adjust" as const };
-    const move = (ref: string) => ({ message: response(ride).message, proposal: { moves: [{ ref, day: "Thu" }] }, followUp: null });
+    const move = (ref: string) => ({ message: response(ride).message, proposal: { moves: [{ ref, day: "Thu" }], reassess: "Compare ride effort." }, followUp: null });
     await expect(consult(change, async () => move("S1"))).rejects.toThrow();
     const booked = { date: "2027-02-11", sport: "bike", minutes: 30, title: "Club ride" };
     await expect(consult({ ...change, athlete: { ...athlete, bookings: [booked] } }, async () => move("S2")))
@@ -179,7 +179,7 @@ describe("what a new proposal accounts for", () => {
         expect(brief.editable).toMatchObject([{ ref: "S1", sport: "bike" }]);
         return revise;
       });
-      await expect(consult(input, async () => ({ ...revise, proposal: { moves: [{ ref: "S1", day: "Tue" }] } }))).rejects.toThrow();
+      await expect(consult(input, async () => ({ ...revise, proposal: { moves: [{ ref: "S1", day: "Tue" }], reassess: "Compare ride effort." } }))).rejects.toThrow();
       const resolved = journal.parse(respond(example, state, input.question, revised, action, undefined, "answer"));
       expect(resolved.question).toBeUndefined();
       expect(resolved.accepted).toEqual(state.accepted);

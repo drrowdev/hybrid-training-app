@@ -171,7 +171,7 @@ describe("server-owned Head Coach commands", () => {
         proposedNotAccepted: original.pending });
       return { seasonReview: { comparison: "Similar effort", path: "Keep the block", decision: "retain" },
         message: { why: "Your available days changed.", tradeoff: "Pair the run with strength.", basedOn: [] },
-        followUp: null, proposal: { moves: [{ ref: "S1", day: "Tue" }] } };
+        followUp: null, proposal: { moves: [{ ref: "S1", day: "Tue" }], reassess: "Compare the combined effort." } };
     }));
     const updated = await send(update);
     expect(updated.state.draft?.stale).toBeUndefined();
