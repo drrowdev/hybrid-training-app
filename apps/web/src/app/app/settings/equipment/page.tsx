@@ -17,7 +17,7 @@ import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function EquipmentSettingsPage(props: EditorProps = {}) {
+export default async function EquipmentSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },

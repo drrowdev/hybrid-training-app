@@ -7,12 +7,11 @@ export function profileSection(value?: string | null): ProfileSection | undefine
   return (Object.keys(profileSections) as ProfileSection[]).find(key => key === value);
 }
 
-export type EditorProps = { searchParams?: Promise<{ profile?: string; view?: string }> };
+export type EditorProps = { searchParams: Promise<{ profile?: string; view?: string; add?: string }> };
 
 export async function editorBack({ searchParams }: EditorProps) {
-  const query = await searchParams;
-  const section = profileSection(query?.profile);
-  const view = query?.view;
+  const { profile, view } = await searchParams;
+  const section = profileSection(profile);
   if (!section || (view !== "training" && view !== "results" && view !== "chat"))
     return { href: "/app/settings", label: "Settings" };
   return { href: `/app/coach?view=${view}&profile=${section}`, label: profileSections[section] };

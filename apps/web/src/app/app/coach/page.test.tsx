@@ -110,6 +110,7 @@ describe("Head Coach in the app shell", () => {
   });
 
   it("limits shared editor returns to known profile and Coach sections", async () => {
+    expect((await editorBack({ searchParams: Promise.resolve({}) })).href).toBe("/app/settings");
     const back = (profile: string, view: string) => editorBack({ searchParams: Promise.resolve({ profile, view }) });
     expect((await back("details", "chat")).href).toBe("/app/coach?view=chat&profile=details");
     expect((await back("details", "training&other")).href).toBe("/app/settings");

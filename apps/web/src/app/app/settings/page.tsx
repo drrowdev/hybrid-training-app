@@ -23,7 +23,7 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { poolWords } from "@/lib/settings/swim-profile";
 import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
 
-export default async function SettingsPage(props: EditorProps = {}) {
+export default async function SettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },

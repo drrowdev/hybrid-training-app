@@ -54,7 +54,7 @@ function normalise(r: RawRow): EventRowView {
 
 export const dynamic = "force-dynamic";
 
-export default async function EventsSettingsPage(props: EditorProps & { searchParams?: Promise<{ add?: string }> } = {}) {
+export default async function EventsSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -98,7 +98,7 @@ export default async function EventsSettingsPage(props: EditorProps & { searchPa
         />
       ) : null}
 
-      <EventsClient todayYmd={today} upcoming={upcoming} past={past} addStrength={(await props.searchParams)?.add === "strength"} />
+      <EventsClient todayYmd={today} upcoming={upcoming} past={past} addStrength={(await props.searchParams).add === "strength"} />
     </main>
   );
 }

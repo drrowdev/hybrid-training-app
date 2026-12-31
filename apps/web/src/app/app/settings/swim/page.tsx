@@ -13,7 +13,7 @@ import { updateSwimProfile } from "@/lib/settings/swim-profile-actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function SwimSettingsPage(props: EditorProps = {}) {
+export default async function SwimSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");

@@ -72,7 +72,7 @@ function normaliseRow(r: RawRow): LimitationRow {
 
 export const dynamic = "force-dynamic";
 
-export default async function InjuriesPage(props: EditorProps = {}) {
+export default async function InjuriesPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },

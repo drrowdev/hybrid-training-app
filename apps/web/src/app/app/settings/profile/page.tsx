@@ -65,7 +65,7 @@ function asTrainingExperience(v: unknown): TrainingExperience | "" {
  * and the two-a-day training windows the Today page reads to place a morning
  * versus an evening session.
  */
-export default async function ProfileSettingsPage(props: EditorProps = {}) {
+export default async function ProfileSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },

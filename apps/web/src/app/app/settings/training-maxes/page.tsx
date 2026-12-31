@@ -23,7 +23,7 @@ import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 import Link from "next/link";
 import { ScheduledMaxProgressionToggle } from "@/components/settings/ScheduledMaxProgressionToggle";
 import { setScheduledMaxProgression } from "@/lib/training-maxes/progression-actions";
-export default async function TrainingMaxesPage(props: EditorProps = {}) {
+export default async function TrainingMaxesPage(props: EditorProps) {
   const supabase = await createClient();
   const ctx = await getTrainingMaxContext();
   const existingMovementIds = new Set(ctx.rows.map((r) => r.movementId));
