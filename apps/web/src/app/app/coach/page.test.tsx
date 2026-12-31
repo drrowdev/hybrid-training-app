@@ -17,7 +17,7 @@ import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
-import { changedSessions, PhaseChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
+import { changedSessions, PhaseChanges, PlanChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
 import { weeklyView } from "../../../../../coach/src/record";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
@@ -446,6 +446,7 @@ describe("Head Coach in the app shell", () => {
       const timeline = <Season plan={plan} athlete={athlete} preview={state} review />;
       const first = renderToStaticMarkup(timeline);
       const added = renderToStaticMarkup(<PhaseChanges before={{ ...plan, phases: plan.phases.slice(1) }} after={plan} timeline={timeline} />);
+      expect(added).toMatch(/New phase.*→.*Run consistently/);
       for (const html of [first, added]) {
         expect(html).toMatch(/Run consistently.*7 Mar 2027.*Run · 2 sessions · 1 h 10 min.*Strength · 1 session · 40 min.*<\/summary>/);
         expect(html.match(/Keep the two running days/g)).toHaveLength(1);
@@ -495,6 +496,45 @@ describe("Head Coach in the app shell", () => {
       expect(changes.slice(0, changes.indexOf("<details"))).toMatch(/Front squat.*75 kg.*→.*65 kg.*Stop if it hurts.*→.*Keep full control/);
       expect(changes).toMatch(/Hold form.*75 kg.*Stop if it hurts.*Leave more in reserve.*65 kg.*Keep full control/);
       expect(changes.match(/<details open=""/g)).toHaveLength(2);
+    });
+
+    it.each(["timing", "intensity", "purpose", "mixed", "lift"] as const)("DC-K4: moving a workout does not hide %s changes", kind => {
+      const record = fixture();
+      const { state, athlete } = record;
+      const before = state.accepted!;
+      const plan = structuredClone(before);
+      state.pending = plan;
+      const run = plan.sessions[2];
+      run.day = "Fri";
+      if (kind === "timing" || kind === "mixed") {
+        run.minutes = 20;
+        run.stepMinutes = [5, 10, 5];
+      }
+      if (kind === "intensity" || kind === "mixed") run.steps[1] = "Run at threshold effort.";
+      if (kind === "purpose" || kind === "mixed") run.purpose = "Practise sustained effort.";
+      if (kind === "lift") {
+        const maxes = [{ exercise: "Front squat", kg: 100, loadable: true as const }];
+        before.sessions[1].lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: false });
+        plan.sessions[1].lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: true });
+        plan.sessions[1].day = "Wed";
+        plan.sessions[1].steps[1] = "Keep three reps in reserve.";
+      }
+      const changes = changedSessions(before.sessions, plan.sessions);
+      const initial = section(record, "Training");
+      expect(initial).toContain('aria-expanded="false" aria-controls="prescription-details"');
+      expect(initial).not.toContain(">Accept changes");
+      const weekly = renderToStaticMarkup(<PlanChanges state={state} plan={plan} week={state.week} changes={changes}
+        review={{ expanded: true, toggle: vi.fn() }} />);
+      const combined = renderToStaticMarkup(<WeekReview week={state.week} changes={changes}
+        summary={weeklyView(athlete, state, state.week, plan.sessions)}>Full schedule</WeekReview>);
+      const table = (html: string) => html.slice(html.indexOf("<table"), html.indexOf("</table>"));
+      const diff = table(weekly);
+      expect(diff).toBe(table(combined));
+      expect(diff).toMatch(/Thu 11 Feb.*→.*Fri 12 Feb/);
+      if (kind === "timing" || kind === "mixed") expect(diff).toMatch(/30 min.*→.*20 min.*5:00–25:00.*→.*5:00–15:00/);
+      if (kind === "intensity" || kind === "mixed") expect(diff).toMatch(/Conversational pace.*→.*threshold effort/);
+      if (kind === "purpose" || kind === "mixed") expect(diff).toMatch(/Check how your legs feel.*→.*sustained effort/);
+      if (kind === "lift") expect(diff).toMatch(/Tue 9 Feb.*→.*Wed 10 Feb.*75 kg.*→.*65 kg.*→.*three reps in reserve/);
     });
 
     it("shows instruction-only interval edits before weekly approval without expanding the workout", () => {

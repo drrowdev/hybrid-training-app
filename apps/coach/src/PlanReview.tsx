@@ -83,7 +83,8 @@ type Changes = ReturnType<typeof changedSessions>;
 
 export function prescriptionChange(old: Session, next: Session) {
   if (!sameLifts(old.lifts, next.lifts)) return "Lift changes";
-  if (old.day === next.day && old.minutes === next.minutes) return "Workout changes";
+  if (old.purpose !== next.purpose || old.steps.length !== next.steps.length ||
+    old.steps.some((step, i) => step !== next.steps[i] || old.stepMinutes?.[i] !== next.stepMinutes?.[i])) return "Workout changes";
   return undefined;
 }
 
@@ -98,7 +99,7 @@ export function changeSubject(changes: Changes | undefined) {
   const old = removed[0];
   if (next && old && added.length === 1 && removed.length === 1 && pairs.get(next) === old) {
     const prescription = prescriptionChange(old, next);
-    if (prescription) return `${next.day} · ${next.title} · ${prescription}`;
+    if (prescription && old.day === next.day && old.minutes === next.minutes) return `${next.day} · ${next.title} · ${prescription}`;
     const day = old.day === next.day ? next.day : `${old.day} → ${next.day}`;
     const time = old.minutes === next.minutes ? duration(next.minutes) :
       old.minutes < 60 && next.minutes < 60 ? `${old.minutes} → ${duration(next.minutes)}` : `${duration(old.minutes)} → ${duration(next.minutes)}`;
@@ -137,12 +138,12 @@ export function WeekReview({ changes, summary, week, reason, children }: {
     <WeekTotals summary={summary} />
     {reason && <CoachText text={reason} />}
     {changes && (changes.added.length || changes.removed.length
-      ? <Comparison changes={changes} week={week} includeInstructions /> : <p>Workouts unchanged</p>)}
+      ? <Comparison changes={changes} week={week} /> : <p>Workouts unchanged</p>)}
     <details open={!changes}><summary>Full week</summary>{children}</details>
   </section>;
 }
 
-function Comparison({ changes, week, includeInstructions = false }: { changes: Changes; week: string; includeInstructions?: boolean }) {
+function Comparison({ changes, week }: { changes: Changes; week: string }) {
   const { removed: before, added: after, pairs } = changes;
   const unmatched = new Set(after);
   const rows: [string, string, string][] = [];
@@ -174,7 +175,7 @@ function Comparison({ changes, week, includeInstructions = false }: { changes: C
     }
     if (old.lifts && next.lifts && old.lifts.length === next.lifts.length)
       add("Lift order", old.lifts.map(l => l.exercise).join(" → "), next.lifts.map(l => l.exercise).join(" → "));
-    if (includeInstructions) {
+    if (prescriptionChange(old, next)) {
       add(`${next.day} · Purpose`, old.purpose, next.purpose);
       const from = workoutSteps(old);
       const to = workoutSteps(next);
@@ -270,7 +271,6 @@ export function PhaseChanges({ before, after, timeline }: { before: Plan; after:
   };
   const rows = after.phases.flatMap(phase => {
     const old = paired.get(phase);
-    if (!old && timeline) return [];
     const moved = !old || old.focus !== phase.focus || old.through !== phase.through || starts(before, old) !== starts(after, phase);
     const details = old ? phaseDetails(old, phase) : [];
     if (!moved && !details.length) return [];
@@ -290,8 +290,9 @@ export function PhaseChanges({ before, after, timeline }: { before: Plan; after:
     <details className="review-timeline"><summary>All training phases</summary>{timeline}</details>}</>;
 }
 
-export function PlanChanges({ state, plan, week, changes, weeklyReason }: {
+export function PlanChanges({ state, plan, week, changes, weeklyReason, review }: {
   state: Journal; plan: Plan; week: string; changes: Changes | undefined; weeklyReason?: string | undefined;
+  review?: { expanded: boolean; toggle: () => void } | undefined;
 }) {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const pending = !!state.pending;
@@ -312,7 +313,7 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason }: {
   const showDose = !!changes && needsPrescriptionReview(changes);
   const detail = <>
     {plan.revision && <><p>{plan.revision.reason}</p><p>Block through {fullDate(plan.revision.blockThrough)} · Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p></>}
-    {changes && <Comparison changes={changes} week={week} includeInstructions={showDose} />}
+    {changes && <Comparison changes={changes} week={week} />}
     {reason && (showDose || reason !== plan.block && reason !== weeklyReason) && <CoachText text={reason} />}
     {!showDose && weeklyReason && weeklyReason !== plan.block && <CoachText text={plan.block} />}
   </>;
@@ -327,6 +328,11 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason }: {
     {!state.pending && <PhaseChanges before={before} after={plan} />}
     {before.reassess !== plan.reassess && <><strong>Previous review point</strong><p>{before.reassess}</p></>}
   </details>;
+  if (review) return <div className="changes" data-expanded={review.expanded}>
+    <button type="button" className="review-toggle" id="prescription-toggle" aria-expanded={review.expanded} aria-controls="prescription-details"
+      onClick={review.toggle}>{subject}</button>
+    <div id="prescription-details" hidden={!review.expanded}>{detail}{history}</div>
+  </div>;
   return showDose ? <div className="changes"><h3>{subject}</h3>{detail}{history}</div> : <details className="changes" ref={disclosure}>
     <summary aria-label={subject && `${subject}. What changed and why`}>{subject ?? (pending ? "Why this plan" : "Plan history")}</summary>
     {detail}{history}

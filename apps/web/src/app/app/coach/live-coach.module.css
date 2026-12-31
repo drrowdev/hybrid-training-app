@@ -105,7 +105,10 @@
 .live :global(.changes) > h3 { margin: 0; max-width: calc(100% - 82px); padding-block: 10px; }
 .live :global(.decision) { scroll-margin-block: 76px calc(88px + env(safe-area-inset-bottom)); }
 .live :global(.training) :is(summary, button, a) { scroll-margin-top: 72px; }
-.live :global(.proposal):has(> div:global(.changes)) :global(.decision) { position: static; padding-inline: 0; margin-top: 0; background: transparent; }
+.live :global(.review-toggle) { display: flex; align-items: center; gap: 8px; text-align: left; padding-inline: 0; max-width: calc(100% - 82px); font-weight: 500; }
+.live :global(.review-toggle)::before { content: ""; flex: none; width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.live :global(.review-toggle)[aria-expanded=true]::before { transform: rotate(135deg); }
+.live :global(.proposal):has(> div:global(.changes):not([data-expanded=false])) :global(.decision) { position: static; padding-inline: 0; margin-top: 0; background: transparent; }
 .live :global(.proposal)[data-combined=true] :global(.decision) { position: static; padding: 12px 0; margin: 0; background: transparent; }
 .live :global(.proposal)[data-combined=true] :global(.decision):empty { display: none; }
 .live :global(.proposal)[data-combined=true] > :global(.follow-up), .live :global(.proposal)[data-combined=true] > [role=status] { margin-block: 6px; }
@@ -121,6 +124,7 @@
 .live :global(.decision) button:global(.cp-btn), .live :global(.chat) button:global(.review) { white-space: normal; max-width: 100%; }
 .live :global(.proposal)[data-combined=true] :global(.decision) button { flex: 1; }
 .live :global(.instruction-notice) { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cp-accent); }
+.live :global(.instruction-notice) button { flex: none; white-space: nowrap; }
 .live :global(.changes) summary { font-weight: 500; min-height: 44px; color: var(--cp-accent); }
 .live :global(.phase-diff) { padding: 0; margin: 0; }
 .live :global(.phase-diff) li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 12px; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }

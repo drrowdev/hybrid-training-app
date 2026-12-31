@@ -264,6 +264,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     initial.record.workout && { week: state.week, asOf: athlete.asOf, day: initial.record.workout.session.day });
   const [profile, setProfile] = useState(false);
   const [showSeason, setShowSeason] = useState(false);
+  const [weekReviewState, setWeekReviewState] = useState<{ key: string; expanded: boolean }>();
   const input = useRef<HTMLTextAreaElement>(null);
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [drafts, setDrafts] = useState({ discuss: "", plan: "", adjust: "", next: "", context: "" });
@@ -391,6 +392,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const visible = live ? scheduleView.sessions : plan?.sessions ?? [];
   const changes = live && draft && current && preview.week === state.week
     ? changedSessions(weeklyView(athlete, state, state.week, current.sessions, live.nativeSwims).sessions, visible) : undefined;
+  const reviewKey = live && !seasonChange && !proposalStale && changes &&
+    [...changes.pairs].some(([next, old]) => (old.day !== next.day || old.minutes !== next.minutes) && prescriptionChange(old, next))
+    ? binding(live) : undefined;
+  useEffect(() => {
+    if (reviewKey && window.matchMedia("(min-width: 769px)").matches)
+      setWeekReviewState({ key: reviewKey, expanded: true });
+  }, [reviewKey]);
+  const reviewDetails = reviewKey ? {
+    expanded: weekReviewState?.key === reviewKey && weekReviewState.expanded,
+    toggle: () => setWeekReviewState({ key: reviewKey, expanded: weekReviewState?.key !== reviewKey || !weekReviewState.expanded }),
+  } : undefined;
   // The first line is the coach's explanation; generated change and load details follow it.
   const lead = changes && state.draft?.reason.split(/\r?\n/, 1)[0];
   const weeklyReason = lead && lead.length <= 110 ? lead : undefined;
@@ -733,6 +745,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     }}>Ask for update</button>
       : live && seasonChange && !showSeason ? <button className="cp-btn primary" disabled={busy}
         onClick={() => { setShowSeason(true); window.scrollTo(0, 0); }}>Review {scope}</button>
+      : reviewDetails && !reviewDetails.expanded ? <button className="cp-btn primary" disabled={busy} onClick={() => {
+        reviewDetails.toggle();
+        requestAnimationFrame(() => {
+          const heading = document.getElementById("prescription-toggle");
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        });
+      }}>Review changes</button>
       : <button className="cp-btn primary" disabled={busy} onClick={async () => {
         if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
         if (live) {
@@ -943,7 +963,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                   {schedule(visible, true)}
                   <ReservedTime reserved={scheduleView.reserved} />
                 </WeekReview>
-              </> : <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} />}
+              </> : <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} review={reviewDetails} />}
               {decision}
             </div>
             {!draft && <div className="plan-actions">{requestChanges}
@@ -952,7 +972,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           </aside>}
           {!(live && combined) && <div className="workouts">
           {live && showSeason ? season : <>
-          {live && changes && needsPrescriptionReview(changes) ?
+          {live && changes && needsPrescriptionReview(changes) && (!reviewDetails || reviewDetails.expanded) ?
             plan.block !== state.draft?.reason && <details className="review-summary"><summary>Week focus</summary><CoachText text={plan.block} /></details>
             : live && <div className="focus"><CoachText text={weeklyReason ?? plan.block} /></div>}
           {summary?.overrun && athlete.weeklyLimit !== null && <p role="status">You logged {duration(summary.logged, summary.estimated)}, above your {duration(athlete.weeklyLimit)} weekly limit.</p>}

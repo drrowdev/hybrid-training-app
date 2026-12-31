@@ -1156,7 +1156,10 @@ athlete reviews the original wording rather than having it rewritten.
 
 For a combined decision, the week carries its own explanation when it
 differs from the season rationale. First and newly added phases show
-the example sport volumes before the decision. Changes to loads or to
-instructions within the same time slot show the previous and proposed
-work inline. Returning from a conflicting schedule edit requires choosing
-an entry again when the ordered source list changed.
+the example sport volumes before the decision. Compare loads, purpose,
+steps and step durations independently of the day and workout length.
+Both reviews use the same comparison. When a moved or resized workout
+also changes its prescription, the compact week offers review rather
+than acceptance until the comparison is open. Returning from a conflicting
+schedule edit requires choosing an entry again when the ordered source
+list changed.

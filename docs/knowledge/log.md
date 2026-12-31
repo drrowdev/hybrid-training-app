@@ -8459,3 +8459,11 @@ distinct week and season reasons, new phases, an unchanged-duration
 lift adjustment, revised interval cues, decision links and unavailable
 updates. Reopening a reordered limit showed its saved value rather
 than the previous draft. No new approval or consultation was added.
+
+## [2026-12-31] evidence | Keep prescription changes visible when a workout moves
+
+ADR 0126, DC-K4. Weekly and combined reviews compare the actual work
+independently of date and total time. Synthetic Chromium at 320, 390
+and 1360 px covered a shorter moved run with a different effort, a
+changed timed interval, and a moved lift with a different load and cue.
+Collapsing the comparison removed acceptance until it was reopened.
