@@ -6,7 +6,7 @@ import { answerAction, booked, canReportSkip, changedGoals, changePreferences, c
   type Journal, type Result, type ReviewMode, type Session, type SuggestedAction } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
-import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
+import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
 import { changedSessions, changeSubject, PhaseChanges, PlanChanges, ProposalSummary, ReservedTime, Season } from "./PlanReview";
 import { Progress } from "./Progress";
@@ -129,7 +129,7 @@ function Workout({ item, logged, save, discuss, busy, draft, begin, change, froz
 
 function Goals({ goals, detailed = false }: { goals: Saved["athlete"]["goals"]; detailed?: boolean }) {
   return <>{goals.toSorted(byGoalDate).map((g, i) => <div className="goal" key={i}>
-    <strong>{g.title}</strong><span>{goalDates(g)}</span>
+    <strong>{goalTitle(g)}</strong><span>{goalDates(g)}</span>
     {detailed && goalDetails(g).map(line => <small key={line}>{line}</small>)}
   </div>)}</>;
 }
@@ -342,21 +342,34 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const external = outside(athlete, state);
   const update = proposalStale ? updateProposal(state, athlete) : undefined;
   const blocker = planningBlocker(athlete, update ? planningState(state, update.action, update.available, athlete) : preview);
+  const healthPause = live && blocker?.section === "health" ? blocker : undefined;
   const chatAction = activeAnswer?.open && state.question ? answerAction(state, athlete) : action;
-  const chatBlocker = chatAction === "discuss" ? !plan || proposalStale ? blocker : null
+  const chatBlocker = chatAction === "discuss" ? !plan || proposalStale || healthPause ? blocker : null
     : chatAction === "next" && !current ? null
     : planningBlocker(athlete, planningState(state, chatAction, activeAnswer?.open ? undefined : selectedDays,
       athlete, activeAnswer?.open ? "answer" : "manual"));
   function blockerNotice(issue: NonNullable<typeof blocker>) {
+    if (live && issue.section === "health") {
+      const unknown = live.profileDetails?.limitationStatus === "unknown";
+      const from = page === "Training" ? "training" : page === "Today" ? "results" : "chat";
+      return <div className="follow-up limitation" role="status">
+        <p>{unknown ? "Confirm whether you have any training limitations before planning." : "Planning is paused while a training limitation is active."}</p>
+        <div>
+          {unknown ? <button disabled={busy} onClick={() => live.openProfile("details")}>Confirm training limitations</button>
+            : <live.Link className="cp-btn" href={`/app/recovery/injuries?view=${from}&profile=details`}>Manage limitations</live.Link>}
+          {canConsult && page !== "Coach" && <button disabled={busy} onClick={() => ask("discuss", "")}>Discuss with Coach</button>}
+        </div>
+      </div>;
+    }
     return <div className="follow-up" role="status">
       <span>{issue.untimed ? `${sportName(issue.untimed.sport)} · ${issue.untimed.date ? fullDate(issue.untimed.date) : "Planned elsewhere"}. ${issue.message}` : issue.message}</span>
       <button disabled={busy} onClick={() => live ? live.openProfile(issue.section === "health" ? "details" : "availability") : setProfile(true)}>
-        {issue.section === "health" ? live?.profileDetails?.limitationStatus === "unknown" ? "Confirm training limitations" : "Review active limitations" : "Training schedule"}
+        {issue.section === "health" ? "Review limitations" : "Training schedule"}
       </button>
     </div>;
   }
   const due = canConsult && !busy && !workout && reviewReady(state, athlete);
-  const blocked = due && reviewBlocker(state, athlete);
+  const blocked = healthPause ?? (due && reviewBlocker(state, athlete));
   const activeApproval = thisWeeksApproval(state, athlete);
   const warning = page === "Today" && activeApproval ? activeApproval.warning
     : current && !resuming && !blocked && page !== "Coach" && (page === "Today" || !draft)
@@ -365,6 +378,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const visible = live ? scheduleView.sessions : plan?.sessions ?? [];
   const changes = live && draft && current && preview.week === state.week
     ? changedSessions(weeklyView(athlete, state, state.week, current.sessions, live.nativeSwims).sessions, visible) : undefined;
+  // The first line is the coach's explanation; generated change and load details follow it.
+  const lead = changes && state.draft?.reason.split(/\r?\n/, 1)[0];
+  const weeklyReason = lead && lead.length <= 110 ? lead : undefined;
   const summary = plan && (live ? scheduleView : total(athlete, preview, { sessions: visible }));
   const weekly = live && draft && summary ? weekChange(athlete, preview.week, summary) : undefined;
   const estimate = summary && (summary.estimated || !live && booked(athlete, preview.week).some(b => b.minutes));
@@ -695,9 +711,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const alert = stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   const Content = live ? "div" : "main";
-  const requestChanges = canConsult && (!resuming || draft) && <button className={live ? "cp-btn" : undefined}
+  const requestChanges = canConsult && !healthPause && (!resuming || draft) && <button className={live ? "cp-btn" : undefined}
     disabled={busy} onClick={() => ask(update?.action ?? "adjust", "")}>Request changes</button>;
-  const decision = draft && <div className="decision">
+  const decision = draft && !healthPause && <div className="decision">
     {update ? canConsult && !blocker && <button className="cp-btn primary" disabled={busy} onClick={() => {
       if (live) void refreshProposal();
       else ask(update.action, update.question);
@@ -850,8 +866,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         {canConsult && !activeAnswer?.open && action === "discuss" && !context && !question && !suggestion && !live?.suggestedGoal && (!draft || !live) &&
           <div className="shortcuts">
             {!plan && !blocker && (!live || state.messages.length > 0) && <button type="button" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>}
-            {plan && !proposalStale && (!resuming || draft) && <button type="button" disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
-            {current && !draft && <button type="button" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
+            {plan && !healthPause && !proposalStale && (!resuming || draft) && <button type="button" disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
+            {current && !healthPause && !draft && <button type="button" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
           </div>}
         {canConsult && (activeAnswer?.open && state.question && !submitted && !busy ? <form className="composer cp-card" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
           <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswerDraft({ ...activeAnswer, text: e.target.value })} /></label>
@@ -881,7 +897,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <h2 className="week-title">{showSeason ? `Through ${fullDate(plan.phases.at(-1)!.through)}` : dateRange(preview.week, sessionDate(preview.week, "Sun"))}
               {!showSeason && <span>{resuming && !draft ? `${duration(scheduleView.logged)} logged` : weeklyTime}</span>}</h2>
             {phase && <div className="phase">{[phase.phase.focus, phase.position].filter(Boolean).join(" · ")}</div>}
-            {goal && <div className="aim">{goalDate(goal) ? "Next" : "Goal"}: {goal.title}{goalDate(goal) && ` · ${stamp(goalDate(goal)!)}`}</div>}
+            {goal && <div className="aim">{goalDate(goal) ? "Next" : "Goal"}: {goalTitle(goal)}{goalDate(goal) && ` · ${stamp(goalDate(goal)!)}`}</div>}
           </> : <div className="line"><h2>{draft ? `Proposed ${conflict ? "season" : plan.revision?.scope ?? "week"}` : resuming ? "Previous plan" : "Approved week"}</h2><span>Week of {fullDate(preview.week)}</span></div>}
           {!live && <div className="focus"><CoachText text={plan.block} /></div>}
           </div>
@@ -890,13 +906,18 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <div className={draft ? "proposal" : "plan-history"}>
               {decline}
               {proposalStale && <p role="status">Your record changed. This proposal needs an update.</p>}
-              {proposalStale && blocker && blockerNotice(blocker)}
+              {proposalStale && blocker && !healthPause && blockerNotice(blocker)}
+              {showSeason && seasonChange && <div className="season-reason">
+                <h3>{firstSeason ? "Season plan" : "Season changes"}</h3>
+                <CoachText text={plan.revision?.reason ?? state.draft?.reason ?? plan.block} />
+                {plan.revision && <small>Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</small>}
+              </div>}
               {showSeason && seasonChange && previousPlan && <PhaseChanges before={{ ...previousPlan, phases: previousPlan.phases.filter(p => p.through >= preview.week) }} after={plan} />}
-              <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} />
+              {!(showSeason && seasonChange) && <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} />}
               {decision}
             </div>
             {!draft && <div className="plan-actions">{requestChanges}
-              {canConsult && current && !(resuming && blocked) && <button className="cp-btn primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
+              {canConsult && current && !healthPause && !(resuming && blocked) && <button className="cp-btn primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
             </div>}
           </aside>}
           <div className="workouts">
@@ -904,7 +925,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <Season plan={plan} athlete={athlete} preview={preview} timeline={timeline} edit={() => live.openProfile("goals")} />
             {canConsult && <button disabled={busy} onClick={() => ask("discuss", "What should I look for at my next review?")}>Discuss review</button>}
           </> : <>
-          {live && <div className="focus"><CoachText text={plan.block} /></div>}
+          {live && <div className="focus"><CoachText text={weeklyReason ?? plan.block} /></div>}
           {summary?.overrun && athlete.weeklyLimit !== null && <p role="status">You logged {duration(summary.logged, summary.estimated)}, above your {duration(athlete.weeklyLimit)} weekly limit.</p>}
           {live && schedule(visible, true)}
           {!live && summary && <p>{resuming ? "Prescribed" : "Planned"} · {resuming ? duration(prescribedMinutes(plan)) : weeklyTime}</p>}

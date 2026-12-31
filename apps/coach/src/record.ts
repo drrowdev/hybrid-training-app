@@ -5,6 +5,11 @@ import { clock } from "./execution";
 import type { Live } from "./live";
 
 export const distance = (metres: number, sport?: string) => metres >= 1000 && sport !== "swim" ? `${metres / 1000} km` : `${metres} m`;
+export function goalTitle({ title, sport, distanceKm }: Evidence["goals"][number]) {
+  if (sport !== "swim" || !distanceKm) return title;
+  const suffix = ` — ${distanceKm} km`;
+  return title.endsWith(suffix) ? `${title.slice(0, -suffix.length)} — ${distance(Number((distanceKm * 1000).toPrecision(12)), sport)}` : title;
+}
 export function duration(minutes: number, estimated = false) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
@@ -159,15 +164,16 @@ export function goalDates({ date, startsOn, blockThrough, targetOnly }: Evidence
 }
 
 export const priorityLabels = { A: "Main goal", B: "Secondary goal", C: "Participation" };
-export function goalDetails({ title, statedPriority, statedExpectedMinutes: minutes, eventRecord: event }: Evidence["goals"][number]) {
+export function goalDetails(goal: Evidence["goals"][number]) {
+  const { sport, statedPriority, statedExpectedMinutes: minutes, eventRecord: event } = goal;
   const priority = statedPriority ?? event?.priority;
   const priorities = statedPriority && event?.priority && statedPriority !== event.priority
     ? `${priorityLabels[statedPriority]} in Coach · ${priorityLabels[event.priority]} in Events` : priority && priorityLabels[priority];
   const expected = minutes && duration(minutes);
   const lifts = event?.targetLiftsKg;
-  const heading = ` ${title.toLowerCase()} `;
+  const heading = ` ${goalTitle(goal).toLowerCase()} `;
   const targets = [
-    event?.targetDistanceKm && `${event.targetDistanceKm} km`, event?.targetTime,
+    event?.targetDistanceKm && (sport === "swim" ? distance(Number((event.targetDistanceKm * 1000).toPrecision(12)), sport) : `${event.targetDistanceKm} km`), event?.targetTime,
     event?.paceSecPerKm && `${clock(event.paceSecPerKm)}/km`, event?.avgPowerW && `${event.avgPowerW} W`,
     event?.targetTotalKg && `${event.targetTotalKg} kg total`, lifts?.squat && `Squat ${lifts.squat} kg`,
     lifts?.bench && `Bench ${lifts.bench} kg`, lifts?.deadlift && `Deadlift ${lifts.deadlift} kg`,

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { profileSections, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { goalSnapshot, type GoalRequest, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { Availability } from "../../../../../coach/src/App";
-import { byGoalDate, goalDates, goalDetails, sportName } from "../../../../../coach/src/record";
+import { byGoalDate, goalDates, goalDetails, goalTitle, sportName } from "../../../../../coach/src/record";
 import { days, reminderLines } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
@@ -32,7 +32,7 @@ function Goal({ row, edit, query }: { row: GoalRow; edit: (row: EditableGoal) =>
   const course = goal.course;
   return <li className={styles.goal}>
     <div>
-      <strong>{fields?.name || goal.title}</strong>
+      <strong>{fields?.name || goalTitle(goal)}</strong>
       {source !== "note" && <div>{goal.sport !== "general" && `${sportName(goal.sport)} · `}{goalDates(goal)}</div>}
       {fields && <div>{[fields.distanceKm && (fields.kind === "swim" ? `${Number((fields.distanceKm * 1000).toPrecision(12))} m` : `${fields.distanceKm} km`), fields.target].filter(Boolean).join(" · ")}</div>}
       {goalDetails(goal).map(line => <div key={line}>{line}</div>)}
@@ -63,10 +63,13 @@ function PreferencesEditor({ edit, save, busy }: {
   const prefill = message === undefined ? original : reminderLines(state)[message]!;
   const [text, setText] = useState(prefill);
   const expires = state.reminderExpiry?.find(entry => entry.line === original)?.until ?? "";
-  const [until, setUntil] = useState(expires);
+  const [period, setPeriod] = useState<"ongoing" | "temporary">();
+  const [endDate, setEndDate] = useState(expires);
+  const until = period === "ongoing" ? "" : endDate;
+  const periodChosen = message === undefined || period === "ongoing" || (period === "temporary" && endDate >= athlete.asOf);
   const value = text.trim();
   const duplicate = edit.section === "instruction" && value !== original && state.reminders.includes(value);
-  const changed = edit.section === "instruction" ? !!value && (value !== original || expires !== until)
+  const changed = edit.section === "instruction" ? periodChosen && !!value && (value !== original || expires !== until)
     : edit.section === "schedule" ? !sameMembers(available, selected) : !sameMembers(delegated, state.delegated);
   function submit(reminders: string[]) {
     if (message !== undefined && value === prefill)
@@ -104,7 +107,17 @@ function PreferencesEditor({ edit, save, busy }: {
       }) : <>
       <label>Instruction<textarea rows={4} value={text} disabled={busy} onChange={e => setText(e.target.value)} /></label>
       {duplicate && <p role="alert">This instruction is already saved.</p>}
-      <label>Until (optional)<input type="date" min={athlete.asOf} value={until} disabled={busy} onChange={e => setUntil(e.target.value)} /></label>
+      {message !== undefined && <fieldset className={styles.planner} disabled={busy}>
+        <legend>How long should this apply?</legend>
+        <div>
+          <label><input type="radio" name="period" required checked={period === "ongoing"} onChange={() => setPeriod("ongoing")} />Ongoing</label>
+          <label><input type="radio" name="period" required checked={period === "temporary"} onChange={() => setPeriod("temporary")} />Temporary</label>
+        </div>
+      </fieldset>}
+      {(message === undefined || period === "temporary") && <label>{message === undefined ? "Until (optional)" : "Last day"}
+        <input type="date" min={athlete.asOf} required={message !== undefined} value={endDate} disabled={busy} onChange={e => setEndDate(e.target.value)} />
+      </label>}
+      {until && until < athlete.asOf && <p role="alert">Choose today or a later date.</p>}
     </>}
     <div className={styles.actions}>
     <button className="cp-btn primary" disabled={busy || !changed || duplicate || !available.length}>{edit.section === "instruction" && index === undefined ? "Save instruction" : "Save changes"}</button>
@@ -266,7 +279,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       </div>
       {loadError ? <><div role="alert">{loadError} <button onClick={() => reload(n => n + 1)}>Try again</button></div>
         <ul>{record.athlete.goals.toSorted(byGoalDate).map((goal, i) => <li className={styles.goal} key={i}>
-          <div><strong>{goal.title}</strong>{goalDates(goal)}{goalDetails(goal).map(line => <div key={line}>{line}</div>)}</div>
+          <div><strong>{goalTitle(goal)}</strong>{goalDates(goal)}{goalDetails(goal).map(line => <div key={line}>{line}</div>)}</div>
         </li>)}</ul></>
         : !snapshot ? <p role="status">Loading goals…</p>
         : snapshot.goals.length ? <ul>{snapshot.goals.toSorted((a, b) => byGoalDate(a.goal, b.goal)).map((row, i) => <Goal query={query} key={row.source === "coach" ? row.id : i} row={row}

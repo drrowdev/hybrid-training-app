@@ -8434,3 +8434,12 @@ conflicts, stale proposals, restrictions, drafts, focus refresh, goals,
 availability, swimming and strength. At 390 × 844 the first three days
 ended at 486, 612 and 713 px, above the action bar at 721 px, with
 eight scheduled workouts and a separate swim. No live or paid calls.
+
+## [2026-12-31] decision | Separate season decisions from workout changes
+
+ADR 0126, DC-D5, DC-K4. Season review shows its reason and changes to
+example weeks directly. Remember requires an explicit duration choice.
+The SQL rehearsal now reads the issued swim budget separately from
+recorded time. The synthetic 390 × 844 proposal showed four complete
+days above the action bar; reserving another 34 px for a bottom inset
+left three (third day ends at 653 px, bar begins at 687 px).

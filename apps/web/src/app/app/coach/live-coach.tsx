@@ -63,6 +63,7 @@ export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderPro
 }
 
 class RefreshUnavailable extends Error {}
+class RecordConflict extends Error {}
 
 export function sameRecord(before: Live, next: Live) {
   return before.scope === next.scope && before.version === next.version && before.revision === next.revision;
@@ -84,6 +85,7 @@ async function request(current?: Live, command?: Command) {
   });
   if (!command && response.status >= 500) throw new RefreshUnavailable();
   const body = await response.json();
+  if (command && response.status === 409) throw new RecordConflict(body.error);
   if (!response.ok) throw Error(body.error || "Couldn’t read your training record.");
   const snapshot = liveSnapshot.safeParse(body);
   if (!snapshot.success) {
@@ -177,7 +179,15 @@ export function LiveCoach() {
         const refreshed = await request();
         setRecord(previous => refreshedRecord(previous, refreshed));
       }
-      catch (readError) { readFailed(readError); }
+      catch (readError) {
+        readFailed(readError);
+        if (e instanceof RecordConflict) throw new Error("Your record changed. Check it before trying again.");
+      }
+      if (e instanceof RecordConflict) {
+        if (command.kind === "decide") throw new Error("Your plan changed. Review the latest schedule before deciding.");
+        if (command.kind === "consult") throw new Error("Your record changed. Check the conversation before sending again.");
+        throw new Error("Your record changed. Check the latest details before trying again.");
+      }
       if (command.kind === "consult" && command.mode !== "automatic" && (e instanceof TypeError || e instanceof SyntaxError))
         throw new InterruptedConsultation(record, command);
       throw e;

@@ -28,6 +28,8 @@ import postgres from "postgres";
 import { generateSwimPlan } from "../../engine/src/swimming.ts";
 import { poolCourse } from "../../domain/src/swimming.ts";
 import { asClient, prepare } from "./coach-rehearsal-support.ts";
+import { browserSnapshot, liveSnapshot } from "../../../apps/coach/src/live.ts";
+import { start } from "../../../apps/coach/src/training.ts";
 
 // The app's modules are CommonJS to Node, whose named imports do not see through to what they export: they are read from the module itself.
 const app = async <T>(path: string): Promise<T> => { const loaded = (await import(path)) as { default?: T } & T; return loaded.default ?? loaded; };
@@ -43,6 +45,8 @@ const { writeEffort } = await app<typeof import("../../../apps/web/src/lib/coach
 const { standaloneWeekRequests } = await app<typeof import("../../../apps/web/src/lib/swim/model.ts")>("../../../apps/web/src/lib/swim/model.ts");
 const storage = await app<typeof import("../../../apps/web/src/lib/swim/storage.ts")>("../../../apps/web/src/lib/swim/storage.ts");
 const { parseActualForm } = await app<typeof import("../../../apps/web/src/lib/swim/forms.ts")>("../../../apps/web/src/lib/swim/forms.ts");
+const { readHeadCoachRecord } = await app<typeof import("../../../apps/web/src/lib/coach/head-coach-record.ts")>("../../../apps/web/src/lib/coach/head-coach-record.ts");
+const { liveRecord } = await app<typeof import("../../../apps/web/src/lib/coach/head-coach-live.ts")>("../../../apps/web/src/lib/coach/head-coach-live.ts");
 
 const DATABASE = "coach_swim_result_rehearsal";
 const json = JSON.stringify;
@@ -197,6 +201,19 @@ try {
   const result1 = log1!["swim_result"] as { lengths: number; timeMs: number; rpe: number; completion: string; snapshot: { course: unknown; equipment: unknown } };
   assert.deepEqual({ lengths: result1.lengths, timeMs: result1.timeMs, rpe: result1.rpe, completion: result1.completion }, { lengths: planned1, timeMs: 2_700_000, rpe: 7, completion: "completed" });
   assert.deepEqual(result1.snapshot.course, { numerator: 25, denominator: 1, unit: "m" });
+  await database`INSERT INTO public.profiles(id, timezone) VALUES (${a}, 'UTC') ON CONFLICT (id) DO UPDATE SET timezone='UTC'`;
+  const capture = await readHeadCoachRecord(mine, a, {}, new Date());
+  const { athlete, scope, revision, canConsult } = liveRecord(capture.athlete, a);
+  const live = liveSnapshot.parse(browserSnapshot({
+    athlete, scope, revision, canConsult, state: start(athlete), nativeSwims: capture.nativeSwims,
+    version: null, sync: false, reviewing: false,
+  }, true, true));
+  const completedSwim = live.nativeSwims?.find(s => s.id === first.id);
+  assert.equal(completedSwim?.status, "completed");
+  assert.equal(completedSwim.minutes, setup.sessionBudgetMinutes, "v3 reads the issued budget, not the elapsed or moving time");
+  assert.ok(completedSwim.ref);
+  assert.equal(live.athlete.history.filter(s => s.refs?.includes(completedSwim.ref!)).length, 1);
+  assert.deepEqual(live.athlete.bookings.map(s => s.id), [byDate(ahead).id]);
   const marks = await replyStore(mine, mine, a).swimMarks("1970-01-01T00:00:00Z", 10);
   assert.deepEqual(marks.map((mark) => [mark.activityId, mark.outcome, mark.workoutId, mark.sessionId]), [["91001", "recorded", first.id, workout1!["session_id"]]]);
   say(`recorded: swim ${first.id} completed, session dated ${d3}T07:00Z, 45 min, effort 7, cardio log 'swimming', ${planned1} lengths in 2 700 s, kept as settled`);

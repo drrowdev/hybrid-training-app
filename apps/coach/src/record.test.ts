@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, byGoalDate, goalDates, goalDetails, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
+import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
 import { example, walkthrough } from "./sample";
 import { progressComparison } from "./progress-comparison";
@@ -49,6 +49,9 @@ describe("training record wording", () => {
     expect(demand(swim, "swim")?.metres).toBe(1500);
     expect(demand(swim, "bike")).toBeNull();
     expect(demand({ ...swim, eventRecord: { targetDistanceKm: 2 } }, "swim")?.metres).toBe(2000);
+    expect(goalTitle({ ...swim, title: "Lake — 1.5 km" })).toBe("Lake — 1500 m");
+    expect(goalTitle({ ...swim, title: "Lake — 2 km" })).toBe("Lake — 2 km");
+    expect(goalDetails({ ...swim, eventRecord: { targetDistanceKm: 2 } })).toEqual(["Target: 2000 m"]);
   });
 
   it("DC-K4: copies ordered steps and prescribed doses, not the record, identifiers or prior sets", () => {

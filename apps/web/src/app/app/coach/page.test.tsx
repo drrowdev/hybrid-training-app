@@ -217,8 +217,15 @@ describe("Head Coach in the app shell", () => {
       expect(availability).toContain('aria-label="Message"');
       record.athlete.limitations = ["Restricted movement"];
       const health = section(record, "Training");
-      expect(health).toContain("Review active limitations");
+      expect(health).toContain('href="/app/recovery/injuries?view=training&amp;profile=details"');
+      expect(health).toContain("Discuss with Coach");
       expect(health).not.toContain(">Training schedule</button>");
+      record.state.pending = walkthrough().accepted;
+      record.state.draft = { week: record.state.week, reason: "A change", available: ["Thu"], stale: true };
+      expect(section(record, "Training")).not.toMatch(/>Accept |Request changes|Ask for update/);
+      expect(section(record, "Coach")).toContain('aria-label="Message"');
+      record.profileDetails = { limitationStatus: "unknown", limitations: [], background: [], equipment: [], swimming: [], preferences: [] };
+      expect(section(record, "Training")).toContain("Confirm training limitations");
     });
 
     it("keeps instructions and reservations separate from notes, workouts and delegated sports", () => {
@@ -346,7 +353,7 @@ describe("Head Coach in the app shell", () => {
       ];
       const html = section(record, "Today");
       expect(html.match(/27:00/g)).toHaveLength(1);
-      expect(html).toMatch(/Hills.*5:12\/km.*12 s\/km.*27:00.*Coastal/);
+      expect(html).toMatch(/Coastal · 2 May 2027.*Hills · 9 May 2027.*5:12\/km.*12 s\/km.*<details>.*27:00/);
     });
 
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
@@ -395,6 +402,18 @@ describe("Head Coach in the app shell", () => {
       expect(diff).not.toContain(before.phases[2].focus);
     });
 
+    it("shows the actual weekly change even when phase dates and names stay the same", () => {
+      const before = walkthrough().accepted!;
+      const after = structuredClone(before);
+      const run = after.phases[0].outlook!.sports[0];
+      run.minutes = 85;
+      run.longestMinutes = 50;
+      const diff = renderToStaticMarkup(<PhaseChanges before={before} after={after} />);
+      expect(diff.match(/Run consistently/g)).toHaveLength(1);
+      expect(diff).toMatch(/1 h 10 min.*→.*1 h 25 min.*40 min.*→.*50 min/);
+      expect(diff).not.toContain("<details");
+    });
+
     it("compares the proposal with its approval, not a declined alternative or the previous log", () => {
       const record = fixture();
       const before = record.state.accepted!;
@@ -404,7 +423,7 @@ describe("Head Coach in the app shell", () => {
       const html = section(record, "Training");
       expect(html).toContain("3 h 15 min → 2 h 35 min");
       expect(html).toContain("Mon · Steady intervals · 40 min");
-      expect(html).toContain("Leave Monday open.");
+      expect(html).toMatch(/class="focus".*Leave Monday open.*class="row"/);
     });
 
     it("exposes an unchanged-length workout's old and revised loads, cues and caveats in the comparison", () => {

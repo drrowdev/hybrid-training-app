@@ -694,15 +694,17 @@ describe("head coach live record", () => {
     for (const [id, minutes] of [["pool", 32], ["extra", 20]] as const) {
       rows.sessions!.push(owned({ id, performed_at: `${date}T${minutes === 32 ? "07" : "17"}:00:00Z`,
         completed_at: `${date}T18:00:00Z`, duration_min: minutes }));
-      rows.cardio_logs!.push({ id, session_id: id, block_index: 0, modality: "swim", duration_sec: minutes * 60 });
+      rows.cardio_logs!.push({ id, session_id: id, block_index: 0, modality: "swimming", duration_sec: minutes * 60 });
     }
     const original = await read(rows).record;
     const issued = { ...rows.swim_workouts![0], id: "00000000-0000-4000-8000-000000000022",
-      scheduled_date: date, session_id: "pool", status: "completed" };
+      scheduled_date: date, session_id: "pool", status: "completed", definition: {
+        original: { budget: { minutes: 55 } }, issued: { budget: { minutes: 40 } },
+      } };
     rows.swim_workouts!.push(issued);
     const withSource = await read(rows).record;
     const { athlete, nativeSwims } = withSource;
-    expect(nativeSwims).toMatchObject([{ id: issued.id, date, status: "completed", ref: athlete.history.find(w => w.minutes === 32)?.refs?.[0] }]);
+    expect(nativeSwims).toMatchObject([{ id: issued.id, date, status: "completed", minutes: 40, ref: athlete.history.find(w => w.minutes === 32)?.refs?.[0] }]);
     expect(nativeSwims[0]?.ref).toBeTruthy();
     expect(athlete.bookings).toHaveLength(1);
     expect(liveRecord(athlete, USER).basis).toBe(liveRecord(original.athlete, USER).basis);

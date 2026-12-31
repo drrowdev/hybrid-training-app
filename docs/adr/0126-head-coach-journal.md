@@ -1134,5 +1134,13 @@ and recall use the structured distance for the relevant sport, preserving
 event targets and individual course legs. Previous approvals with the
 same distance in the title remain valid. Goal offers are transient and
 bound to the originating record. Remember opens an editable instruction;
-only saving applies it, with an optional inclusive expiry. Edited text
+the athlete explicitly chooses ongoing or temporary before saving. A
+temporary instruction requires an inclusive last day. Edited text
 retires the original statement from recall without removing chat history.
+
+Season approval shows the reason for revising the season separately from
+the week's workout changes. A change to an example week shows the changed
+sport, dose or review point even when the phase dates stay the same.
+Progress associates each comparison with its goals and distinguishes the
+approved week from a pending alternative. Active limitations pause planning,
+not discussion; opening the limitations editor does not clear that gate.

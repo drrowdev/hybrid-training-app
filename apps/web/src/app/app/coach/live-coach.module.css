@@ -26,6 +26,10 @@
 .live :global(.head-coach) :global(.spread) { gap: 0 clamp(32px, 5vw, 72px); align-items: start; }
 .live :global(.head-coach) :global(.cp-card) { border-radius: 14px; padding: 20px; }
 .live :global(.head-coach) :global(.workout-actions) { margin: 12px 0; gap: 8px; justify-content: start; }
+.live :global(.workout-actions) a:global(.cp-btn) { min-height: 44px; padding: 10px 14px; text-decoration: none; white-space: normal; }
+.live :global(.limitation) p { margin: 0; }
+.live :global(.limitation) > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.live :global(.limitation) > div :is(a, button) { min-height: 44px; padding-inline: 12px; white-space: normal; }
 .live :global(.head-coach) :global(.line) { flex-wrap: wrap; row-gap: 4px; }
 .live :global(.head-coach) :global(.follow-up) { flex-wrap: wrap; }
 .live :global(.head-coach) textarea { font-size: 16px; }
@@ -83,12 +87,18 @@
 .live :global(.proposal) > :global(.changes) { grid-row: 1; }
 .live :global(.proposal) > :global(.changes) > summary { width: fit-content; max-width: calc(100% - 82px); }
 .live :global(.proposal) :global(.coach-text) p { color: var(--cp-text-soft); margin-bottom: 0; }
+.live :global(.proposal) :global(.season-reason) { grid-row: 1; }
+.live :global(.season-reason) h3 { margin: 0; padding-block: 11px; max-width: calc(100% - 82px); }
+.live :global(.season-reason) :global(.coach-text) p { margin: 0 0 6px; color: var(--cp-text); }
+.live :global(.season-reason) small { color: var(--cp-text-soft); font-size: 13px; }
 .live :global(.changes) summary { font-weight: 500; min-height: 44px; color: var(--cp-accent); }
 .live :global(.phase-diff) { padding: 0; margin: 0; }
 .live :global(.phase-diff) li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 12px; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
 .live :global(.phase-diff) b { color: var(--cp-accent); }
 .live :global(.phase-diff) small { display: block; font-size: 13px; color: var(--cp-text-soft); }
-.live :global(.phase-diff) details { grid-column: 1 / -1; }
+.live :global(.phase-diff) li > strong, .live :global(.phase-diff) li > div, .live :global(.phase-diff) li > div > small { grid-column: 1 / -1; }
+.live :global(.phase-diff) li > div { display: grid; grid-template-columns: subgrid; margin-top: 8px; }
+.live :global(.phase-diff) li > div > span:first-of-type { color: var(--cp-text-soft); }
 .live :global(.delta) { width: 100%; table-layout: fixed; margin-top: 8px; font-size: 14px; text-align: left; }
 .live :global(.delta) :is(th, td) { padding: 7px 6px 7px 0; vertical-align: top; }
 .live :global(.delta) :is(th, td:last-child) { font-weight: 600; }
@@ -143,7 +153,7 @@
   max-width: 100%;
   margin: 0;
 }
-.live :global(.chat) > :global(.line) { min-height: 0; flex: none; border-bottom: 1px solid var(--cp-border); }
+.live :global(.chat) > :global(.line) { min-height: 0; flex: none; border-bottom: 1px solid var(--cp-border); padding-block: 4px 10px; }
 .live :global(.chat) > :global(.line) strong { flex: 1 1 8em; }
 .live :global(.chat) > :global(.line) span { font-size: 13px; }
 .live :global(.chat) :global(.review) { margin: 0; padding: 6px 12px; min-height: 44px; }
@@ -236,11 +246,14 @@
   .live :global(.head-coach) :global(.training) { display: flex; flex-direction: column; align-items: stretch; }
   .live :global(.week) > :global(.active-controls) { order: 1; }
   .live :global(.plan-actions) { width: 100%; }
-  .live :global(.week) > aside { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+  .live :global(.week) > aside { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 2px; }
   .live :global(.week) :global(.proposal) { width: 100%; }
   .live :global(.week) :global(.coach-text) { font-size: 14px; line-height: 1.5; }
-  .live :global(.week) :global(.focus) p { margin-block: 6px; }
-  .live :global(.week) :global(.week-title) { margin: 12px 0 4px; }
+  .live :global(.week) :global(.focus) { margin: 0 0 8px; }
+  .live :global(.week) :global(.week-title) { margin: 8px 0 4px; }
+  .live :global(.week) :global(.row) { padding-block: 3px; }
+  .live :global(.week) :global(.session-review) > summary, .live :global(.week) :global(.log-row) { padding-block: 5px; }
+  .live :global(.week) :global(.log-row) { min-height: 44px; }
   .live :global(.changes) > details > summary { font-size: 13px; }
   .live :global(.week) :global(.row):has(:global(.session-review)[open]) { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .live :global(.week) :global(.row):has(:global(.session-review)[open]) > strong { padding-bottom: 0; }
@@ -252,7 +265,7 @@
   }
   .live :global(.decision) button:global(.cp-btn) { flex: 1; white-space: normal; padding-inline: 6px; }
   .live :global(.training) :is(summary, button, a, textarea) { scroll-margin-bottom: calc(160px + env(safe-area-inset-bottom)); }
-  .live :global(.head-coach) { margin-top: 16px; }
+  .live :global(.head-coach) { margin-top: 12px; }
   .live :global(.head-coach) :global(.cp-card) { padding: 16px; }
   .live :global(.chat) :global(.composer) { padding: 8px; }
   .live :global(.head-coach) :global(.error) { top: 8px; }
@@ -263,7 +276,6 @@
   .live .tab { font-size: 13px; padding-inline: 8px; }
   .live .profile { font-size: 13px; padding-inline: 8px; }
   .live :global(.composer) :global(.shortcuts) button { font-size: 13px; padding-inline: 6px; }
-  .live :global(.chat) > :global(.line) button { padding-inline: 4px; }
   .live :global(.delta), .live :global(.decision) button:global(.cp-btn) { font-size: 13px; }
   .live :global(.chat) > :global(.line) span { margin-right: auto; }
   .live :global(.outcome) > summary { grid-template-columns: 5.5em 1fr auto; }
