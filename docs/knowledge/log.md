@@ -8485,3 +8485,11 @@ in the weekly change. Synthetic Chromium at 320, 390 and 1360 px covered
 returning to the expanded workout, same-title runs, separate chat drafts,
 refresh, conflict, and lost responses before and after a saved exchange.
 The mocked provider received the selected editable reference, not a log ID.
+
+An independent rehearsal then reproduced a reply moving the other
+same-title run. Both the reply format and the final week now enforce
+the selection. Mocked HTTP cases for an approved week and a first
+proposal refused that reply without a second consultation, preserved
+the earlier plan, and accepted the correctly targeted proposal for review.
+The integrated v4 Progress view used exact catalogue main sets for
+strength targets and linked shared running evidence across goals.

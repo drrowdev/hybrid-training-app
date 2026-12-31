@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import { browserSnapshot, InterruptedConsultation, liveSnapshot, updateProposal, type Command } from "../../../../coach/src/live";
-import { changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
+import { browserSnapshot, changeWorkout, InterruptedConsultation, liveSnapshot, updateProposal, workoutTargets, type Command } from "../../../../coach/src/live";
+import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
+import { answerAction, changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
@@ -181,6 +182,22 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: a focused request keeps the original draft if another workout changes; clarification remains a discussion", async () => {
+    const { state, store, submit } = fixture();
+    for (const s of state.pending!.sessions) s.id = randomUUID();
+    const before = snapshot(record, await store.read(), Date.now());
+    const intent = changeWorkout(workoutTargets(before)[2]!, "Shorten this one.");
+    const changed = structuredClone(state.pending!);
+    changed.sessions[0]!.purpose = "Run hard.";
+    changed.sessions[2]!.purpose = "Keep it easy.";
+    await expect(handleJournal(store, record, submit(intent), async () =>
+      ({ message: "A new week.", proposal: changed }), Date.now() + 10000)).rejects.toBeInstanceOf(WorkoutChangeRejected);
+    expect((await store.read())!.definition.state).toEqual(before.state);
+    const after = await handleJournal(store, record, submit(intent), async () =>
+      ({ message: "Check the time.", proposal: null, followUp: "How long do you have?" }), Date.now() + 10000);
+    expect(after.state.pending).toEqual(before.state.pending);
+    expect(answerAction(after.state, after.athlete)).toBe("discuss");
+  });
   it("DC-K4: preserves the draft on an unsuccessful update, then checks and approves only the explicit replacement", async () => {
     const { store, submit, state } = fixture();
     const original = structuredClone(state);

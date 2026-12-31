@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
+import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
 import { changePreferences, currentDiscussion, decide, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
@@ -258,12 +259,22 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       try {
         const answer = await consult(state, requestedWorkout ? { ...intent, requestedWorkout } : intent, trial);
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion);
+        // A clarification is not permission to replan the week on the next turn.
+        if (intent.workout && next.question) next.question = { ...next.question, action: "discuss" };
         if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
           suggestion = answer.suggestedAction;
         if (intent.suggestGoal && !next.question && !suggestion && answer.suggestedGoal &&
           goalRequest.shape.change.safeParse({ action: "create", fields: answer.suggestedGoal }).success)
           goal = answer.suggestedGoal;
         if (answer.proposal && next.pending) {
+          if (intent.workout) {
+            const selected = intent.workout.sessionId;
+            const before = (state.pending ?? state.accepted)?.sessions;
+            const after = next.pending.sessions;
+            if (!before || after.length > before.length || before.some(item => item.id === selected
+              ? after.some(s => sameSession(s, item))
+              : !after.some(s => s.id === item.id && sameSession(s, item)))) throw new WorkoutChangeRejected();
+          }
           const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
             item, id: item.id, week: state.draft?.week ?? state.week,
           }))];

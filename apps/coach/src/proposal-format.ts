@@ -203,7 +203,8 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     progression: plan.shape.block.max(320).describe("Block length and adaptation by sport. No timetable, individual lifts, sets or reps."),
     reassess: plan.shape.reassess, intent: z.array(sport), ...omissions, week,
   };
-  const schema = carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
+  const schema = edits?.selected ? z.strictObject({ revision: z.null(), milestones: z.null(), ...fields })
+    : carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
     : z.strictObject({ milestones, ...fields });
   const format = edits?.moves ? z.union([schema, edits.moves]) : schema;
   const { explain, accounted } = coverage(athlete, state, available);
@@ -293,7 +294,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       if (p.through >= start) start = addDaysISO(p.through, 1);
       return { ...p, outlook: path ? { ...outlook, bridge: path.terms } : outlook,
         rationale: [p.rationale, why, path?.summary].filter(Boolean).join(" ") };
-    }) ?? carry;
+    }) ?? edits?.selected?.phases ?? carry;
     const proposal = plan.parse({
       phases, ...(change && { revision: change }),
       block: [value.progression, reason].filter(Boolean).join(" "), reassess: value.reassess, sessions,

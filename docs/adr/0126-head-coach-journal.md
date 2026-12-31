@@ -1178,6 +1178,16 @@ claiming the journal, re-resolve its ID and date against the same version,
 training revision, proposal or approved week, availability and eligible
 sessions. A session already opened in the logger is not a target. The v4
 read uses existing session rows for this check, outside the training
-fingerprint. Only the existing editable reference goes to the model.
-The request identifies the subject, not a promise to freeze the rest
-of the week. The resulting proposal still needs the full review.
+fingerprint. The model receives the selected editable reference rather
+than a log ID. Moves, replacements and removals must name that reference
+alone. The resulting week must change the selected workout and preserve
+the others, including their identities and calculated prescriptions.
+An invalid reply leaves the previous proposal open without a correction
+call. A clarification continues as discussion, not permission to change
+the whole week. A valid proposal still needs the full review.
+
+Progress groups dated evidence by goal, linking repeated comparisons to
+one set of workouts. Strength goals use exact catalogue keys from logged
+main sets rather than display names. The v4 view locates those sets in
+the full history before filtering by date. These display coordinates do
+not enter the planning fingerprint or the model brief.

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { consult, context, type Model } from "./head-coach";
+import { WorkoutChangeRejected } from "./proposal-edit";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
@@ -20,6 +21,46 @@ const nextReply = (minutes: number) => ({
 });
 const adjustReply = (minutes: number) => ({ ...nextReply(minutes), proposal: { ...nextReply(minutes).proposal,
   changes: { refs: ["S1", "S2", "S3", "S4"], reason: "Replace the remaining week after the change in availability." } } });
+
+describe("workout requests", () => {
+  const move = (ref: string) => ({ ref, day: "Sat" });
+  const input = () => ({ athlete: { ...example, live: true as const }, state: walkthrough(), mode: "manual" as const,
+    action: "adjust" as const, requestedWorkout: "S1", question: "Change the first run." });
+  const replacement = { ...nextReply(20).proposal, changes: { refs: ["S1"], reason: "Make the run shorter." } };
+
+  it("DC-K4: rejects wrong, mixed and absent refs or extra work without a correction call", async () => {
+    const request = input();
+    for (const proposal of [
+      { moves: [move("S3")], reassess: "Check effort." },
+      { moves: [move("S1"), move("S3")], reassess: "Check effort." },
+      ...[[], ["S3"], ["S1", "S2"]].map(refs => ({ ...replacement, changes: { ...replacement.changes, refs } })),
+      { ...replacement, intent: ["run", "run"], week: { ...replacement.week, Tue: replacement.week.Mon } },
+    ]) {
+      const model = vi.fn(async () => ({ seasonReview, proposal, message: explanation, followUp: null }));
+      await expect(consult(request, model)).rejects.toBeInstanceOf(WorkoutChangeRejected);
+      expect(model).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("DC-K4: replaces or removes the selected session while keeping the pending season and other work", async () => {
+    const request = input();
+    const state = request.state;
+    state.pending = state.accepted;
+    state.accepted = null;
+    state.draft = { week: state.week, available: state.available, reason: "First week" };
+    const source = state.pending!;
+    const ask = (proposal: unknown) => consult(request, async () => ({ proposal, message: explanation, followUp: null }));
+    const shorter = await ask(replacement);
+    expect(shorter.proposal?.sessions).toEqual([expect.objectContaining({ minutes: 20, day: "Mon" }), ...source.sessions.slice(1)]);
+    expect(shorter.proposal?.phases).toEqual(source.phases);
+    const removed = await ask({ ...replacement, intent: [], week: { ...replacement.week, Mon: [] } });
+    expect(removed.proposal?.sessions).toEqual(source.sessions.slice(1));
+    for (const followUp of [null, "Which day works?"]) {
+      const answer = { proposal: null, message: "Keep the run easy.", followUp };
+      await expect(consult(request, async () => answer)).resolves.toEqual(answer);
+    }
+  });
+});
 
 describe("confirmed training", () => {
   const first = "11111111-1111-4111-8111-111111111111";

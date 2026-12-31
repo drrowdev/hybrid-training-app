@@ -150,6 +150,7 @@ export class InterruptedConsultation extends Error {
         answer?.text === asked.text && answer.week === asked.week && answer.action === asked.action && answer.answer === sent?.text;
     }
     if (intent.action === "discuss") return true;
+    if (intent.workout && !state.draft && !state.question) return true;
     const plan = state.draft ?? state.question;
     return plan?.week === target.week && JSON.stringify(plan.available) === JSON.stringify(target.available);
   }

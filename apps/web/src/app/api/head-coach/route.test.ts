@@ -224,7 +224,7 @@ describe("Head Coach access", () => {
     }
   });
 
-  it("DC-K4: rechecks a selected workout before claiming and sends its editable ref, never a log ID", async () => {
+  it.each(["approved", "proposed"])("DC-K4: binds both request and response to the selected %s workout", async source => {
     vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
     vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
@@ -232,6 +232,11 @@ describe("Head Coach access", () => {
     const state = walkthrough();
     const runs = state.accepted!.sessions.filter(s => s.sport === "run");
     for (const run of runs) Object.assign(run, { id: crypto.randomUUID(), title: "Easy run" });
+    if (source === "proposed") {
+      state.pending = state.accepted;
+      state.accepted = null;
+      state.draft = { week: state.week, available: state.available, reason: "First week" };
+    }
     const { basis, training, revision } = liveRecord(example, owner, true);
     const version = crypto.randomUUID();
     mocks.journal.mockResolvedValue({ version, definition: { planner: "head", state, asOf: example.asOf, basis, training } });
@@ -258,17 +263,31 @@ describe("Head Coach access", () => {
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
     sessions.pop();
-    mocks.replace.mockImplementation(async (_, definition) => ({ version: crypto.randomUUID(), definition }));
-    mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
+    mocks.replace.mockImplementation(async (_, definition) => {
+      const saved = { version: crypto.randomUUID(), definition };
+      mocks.journal.mockResolvedValue(saved);
+      return saved;
+    });
+    const move = (ref: string) => mocks.send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
       status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
-        seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" },
+        ...(state.accepted && { seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" } }),
         message: { tradeoff: "Pair the workouts.", why: "You asked for an earlier run.", basedOn: [] }, followUp: null,
-        proposal: { moves: [{ ref: "S3", day: "Tue" }], reassess: "Check the paired workouts." },
+        proposal: { moves: [{ ref, day: "Tue" }], reassess: "Check the paired workouts." },
       }) }] }],
     }) });
-    const after = liveSnapshot.parse(await (await post(body, undefined, "4")).json());
+    move("S1");
+    const refused = await post(body, undefined, "4");
+    expect(refused.status).toBe(422);
     expect(mocks.send).toHaveBeenCalledOnce();
+    const restored = await read();
+    expect(restored.state).toEqual(before.state);
+    expect(restored.reviewing).toBe(false);
+    expect(restored.version).not.toBe(version);
+    expect((await post(body, undefined, "4")).status).toBe(409);
+    move("S3");
+    const after = liveSnapshot.parse(await (await post({ ...body, version: restored.version }, undefined, "4")).json());
+    expect(mocks.send).toHaveBeenCalledTimes(2);
     const { input } = JSON.parse(mocks.send.mock.calls[0]![0].body);
     expect(input).not.toContain(target.sessionId);
     expect(JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin).toMatchObject({

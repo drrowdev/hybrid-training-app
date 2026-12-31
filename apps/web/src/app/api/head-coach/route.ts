@@ -9,6 +9,7 @@ import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore } from "@/lib/coach/reply-store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 import { browserSnapshot, liveRequest, type Live } from "../../../../../coach/src/live";
+import { WorkoutChangeRejected } from "../../../../../coach/src/proposal-edit";
 import { PlanningBlocked } from "../../../../../coach/src/training";
 
 export const maxDuration = 300;
@@ -68,7 +69,7 @@ async function handle(request: Request, write: boolean) {
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);
-    if (error instanceof PlanningBlocked) return json({ error: error.message }, 422);
+    if (error instanceof PlanningBlocked || error instanceof WorkoutChangeRejected) return json({ error: error.message }, 422);
     if (error instanceof ZodError || error instanceof SyntaxError) return json({ error: "The record or response was incomplete. Try again." }, 422);
     if (error instanceof CoachProviderError && error.code === "over_budget")
       return json({ error: "This request would exceed the Coach monthly budget." }, 429);

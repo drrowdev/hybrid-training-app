@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { INVESTIGATE } from "./performance";
 import { strengthChoices } from "./lift-decision";
 import { recordedFigures } from "./proposal-evidence";
-import { checkRetained, editScope } from "./proposal-edit";
+import { checkRetained, editScope, WorkoutChangeRejected } from "./proposal-edit";
 import { explanation, proposalFormat, proposalMessage } from "./proposal-format";
 import { goalOffer, statedGoal } from "./goal-suggestion";
 import { componentRepair, editIssues, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
@@ -198,9 +198,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const brief = context(athlete, state, recallQuery, exercises, producing);
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
-  const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved)) : undefined;
-  if (input.requestedWorkout && !edits?.editable.some(row => row.ref === input.requestedWorkout))
-    throw Error("That workout is no longer available to change.");
+  const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved), input.requestedWorkout) : undefined;
+  if (input.requestedWorkout && (!edits?.selected || input.mode !== "manual")) throw new WorkoutChangeRejected();
   const options = input.suggestActions ? suggestedActions(athlete, state) : [];
   const actionWeeks = Object.fromEntries(options.map(key => [key, planningState(state, key, undefined, athlete).week]));
   const data = JSON.stringify({ ...brief, ...(producing && { figures }), ...(edits && { editable: edits.editable }),
@@ -250,7 +249,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const message = z.union([explanation, discussion.shape.message]);
   const canAskAlongside = interaction === "interactive" && (canClarify || automatic) && !state.question;
   const questionField = canAskAlongside ? z.union([followUp.unwrap(), performanceQuestion, z.null()]) : followUp;
-  const proposed = reviewing ? response({
+  const proposed = edits?.selected ? response({ message, proposal: format.nullable(), followUp })
+    : reviewing ? response({
     decision: canKeep ? z.enum(["ask", "keep", "revise"]) : z.enum(["ask", "revise"]), followUp: questionField, proposal: format.nullable(), message,
   }).superRefine((value, ctx) => {
     if ((value.decision === "ask") !== (typeof value.followUp === "string"))
@@ -263,11 +263,13 @@ export async function consult(input: Request, model: Model, interaction: "intera
     : response({ proposal: format, ...fields.shape, message: explanation });
   const schema = contract(proposed, model);
   const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
-  const horizon = conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
+  const horizon = edits?.selected ? "Keep the source season and all other workouts. If the requested change conflicts with them, explain the conflict instead of replanning."
+    : conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Complete seasonReview before choosing the week, even with unchanged goals and availability. In comparison test remaining approvedPhases' example weeks and checkpoints against dated outcomes across sports: frequency, weekly and longest minutes, performance at similar effort and feedback. Distinguish a trend from an isolated disruption or missing data.
 In path show how actual work can progress through the block to the most doubtful outlook in the time left, or where that path breaks. Check downstream phases too. Retain supported estimates; if uncertain name the missing evidence and next check. A block reset changes no outlook. If the path no longer fits, choose replace and revise the season, not just the block. Give the athlete the decisive comparison and consequence in message.
 Use null revision for weekly changes, block only if outlooks still fit, season to replace them. Cite week starts with relevant recorded training or explicit skips for either revision, give a reason and block end. Respect approvedBlock unless revising it. Preserve unaffected work and dated goals. Only for a season revision, supply all remaining milestones: ${season}` : season;
-  const decision = reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
+  const decision = edits?.selected ? "Change only requestedWorkout. Use its ref once. For a replacement include just one workout, for removal none. Set revision and milestones to null. If this requires other changes or clarification, give a plain message with proposal null and an optional direct followUp."
+    : reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null."
     : "A complete proposal is required. Use null followUp. Do not assume an answer or prescribe work contingent on it.";
   const lifting = exercises.size
@@ -278,8 +280,9 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
   const investigate = interaction === "interactive" && (reviewing || canClarify)
     ? `${INVESTIGATE} Compare intended and reported effort, especially when work still feels unusually hard after easing off. Never prescribe a workout in place of asking.\n` : "";
   const moveTask = edits?.moves ? "For a date-only edit return moves (ref from editable and new day) and reassess for the revised week. Identify the workout by purpose, not weekday. This keeps the source season and all other work. " : "";
-  const editTask = edits ? `${moveTask}For a broader revision put only removed or replaced refs in changes.refs, explain why in changes.reason. In week and intent include only replacements and additions. All unlisted workouts are kept exactly; never repeat them.` : "";
-  const questionTask = canAskAlongside
+  const editTask = edits?.selected ? `${moveTask}For a replacement or removal put requestedWorkout in changes.refs, explain why in changes.reason. Never repeat retained work.`
+    : edits ? `${moveTask}For a broader revision put only removed or replaced refs in changes.refs, explain why in changes.reason. In week and intent include only replacements and additions. All unlisted workouts are kept exactly; never repeat them.` : "";
+  const questionTask = canAskAlongside && !edits?.selected
     ? "Only when no proposed workout depends on the answer, you may pair unrelated work with a performance-only followUp object: date and sport of one recorded workout in last, and text asking about that effort. Leave that sport out of new work. Use a standalone string question and no proposal for any prerequisite. Never repeat an answered investigation."
     : subject ? `The answer concerns ${subject}. Keep the current plan or change only that sport. Leave the rest of the week and season intact.` : "";
   const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${editTask}\n${investigate}${decision}\n${questionTask}`;
@@ -319,8 +322,8 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
         state.answers.some(a => a.week === state.week && a.text === question)))
         throw new ProposalError("open_question", "Use the earlier answer instead of asking the same question.");
       if (draft) checkRetained(draft.kept, checkProposal(athlete, state, draft.proposal));
-      if (answer.seasonReview && (proposal || !answer.followUp)) {
-        const revision = (proposal ?? state.pending)?.revision;
+      if (answer.seasonReview && (proposal || (!answer.followUp && !edits?.selected))) {
+        const revision = edits?.selected ? undefined : (proposal ?? state.pending)?.revision;
         if ((answer.seasonReview.decision === "replace") !== (revision?.scope === "season"))
           throw new ProposalError("season_review", "Match the season review to the proposal. Only replace uses a season revision with new milestones.");
       }
@@ -337,6 +340,7 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
       const issue = edits && error instanceof z.ZodError ? editIssues(output, error) : error;
       const failure = explainRejection(issue, attempt);
       onRejection?.(failure.rejection);
+      if (edits?.selected) throw new WorkoutChangeRejected();
       if (attempt === 2) throw error;
       const patch = componentRepair(output, issue, { ...components, seasonReview, followUp: followUp.unwrap() });
       return generate(patch ? `${patch.detail} ${failure.problem}` : failure.problem, patch);
