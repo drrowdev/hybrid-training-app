@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, reportSkip, respond, reviewBlocker, reviewReady, start, total, type Evidence, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, suggestedActions, total, type Evidence, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -25,6 +25,31 @@ const answer = (sessions: Session[], available: readonly string[] = days) => ({
 });
 
 describe("review, train and adjust", () => {
+  it("DC-K4: suggests the first season or a return after a gap without treating an elapsed week as editable", () => {
+    const athlete = { ...example, live: true as const, asOf: "2027-03-03" };
+    expect(suggestedActions(athlete, start(athlete))).toEqual(["plan"]);
+    expect(suggestedActions(athlete, walkthrough())).toEqual(["next"]);
+    const expired = respond(example, walkthrough(), "Revise", { message: "Revised", proposal: plan }, "adjust");
+    expect(suggestedActions(athlete, expired)).toEqual([]);
+  });
+
+  it("withdraws both replies and the saved reasoning after a one-tap request, without repeating the athlete's message", async () => {
+    const state = start(example);
+    const question = "Prepare a season around my night shifts.";
+    const discussion = respond(example, state, question, { message: "About the shifts.", proposal: null, suggestedAction: "plan" });
+    const intent = { state: discussion, athlete: example, question, mode: "manual", action: "plan", fromDiscussion: true, available: state.available } as const;
+    const provider = vi.fn(async () => ({ ...answer([run, ride]), followUp: null }));
+    const proposal = await consult(intent, provider);
+    const pending = respond(example, discussion, question, proposal, "plan", state.available, "manual", true);
+    expect(pending.messages.map(m => m.role)).toEqual(["athlete", "coach", "coach"]);
+    const forgotten = rememberMessage(decide(pending, false), 0, false);
+    const brief = context(example, forgotten, question);
+    expect(brief.conversation.map(m => m.role)).toEqual(["decision"]);
+    expect(brief.decisions[0]?.reason).toBeUndefined();
+    await expect(consult({ ...intent, state: rememberMessage(discussion, 0, false) }, provider)).rejects.toThrow();
+    expect(provider).toHaveBeenCalledOnce();
+  });
+
   it("imports only an unaccepted proposal, rechecking the week, deadlines and training commitments", () => {
     const athlete = { ...example, external: [{ sport: "run", days: [], minutes: 70 }] };
     const file = { format: "head-coach-trial/v1", athlete, week: "2027-02-08", delegated: ["run"], message: "First week", proposal: plan };
@@ -413,7 +438,7 @@ describe("what a new proposal accounts for", () => {
     const basedOn = [{ date: "2027-02-06", sport: "bike" }];
     const message = { basedOn, why: "Your last ride was demanding.", tradeoff: "Ease the run to leave more recovery time." };
     const draft = { ...work, message };
-    expect((await propose(draft)).message).toBe(`${message.why} ${message.tradeoff}`);
+    expect((await propose(draft)).message).toBe(`${message.tradeoff} ${message.why}`);
     const promise = { ...work, message: { ...message, tradeoff: "Keep the ride easy." } };
     const booked = { ...example, bookings: [{ date: request.state.week, sport: "bike", minutes: 40, title: "Group" }] };
     expect((await propose(promise, booked)).message).toContain(promise.message.tradeoff);
@@ -424,7 +449,7 @@ describe("what a new proposal accounts for", () => {
         expect(schema.required).toEqual(["message"]);
         return { message };
       });
-      expect(result.message).toBe(`${message.why} ${message.tradeoff}`);
+      expect(result.message).toBe(`${message.tradeoff} ${message.why}`);
       expect(result.proposal?.sessions).toEqual([run]);
     }
     const natural = { ...work, message: { ...work.message, why: "Short strides will strengthen your cadence." } };

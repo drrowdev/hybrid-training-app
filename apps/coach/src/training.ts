@@ -129,8 +129,11 @@ export const plan = z.strictObject({
 export type Plan = z.infer<typeof plan>;
 export const followUp = text.max(360).nullable();
 export const performanceSource = z.strictObject({ date, sport: session.shape.sport });
+export const suggestedAction = z.enum(["plan", "adjust", "next"]);
+export type SuggestedAction = z.infer<typeof suggestedAction>;
+export const discussionOptions = { suggestActions: z.literal(true).optional(), fromDiscussion: z.literal(true).optional() };
 export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
-  performance: performanceSource.optional() });
+  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional() });
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
@@ -138,7 +141,7 @@ export const result = z.strictObject({
   checked: z.array(z.number().int().nonnegative()).optional(),
 });
 export type Result = z.infer<typeof result>;
-export const actions = ["discuss", "plan", "adjust", "next"] as const;
+export const actions = ["discuss", ...suggestedAction.options] as const;
 export type Action = typeof actions[number];
 const availability = z.array(z.enum(days));
 const closedWeek = z.strictObject({ week: date, plan, results: z.array(result) });
@@ -775,6 +778,30 @@ export function planningState(state: Journal, action: Action, available?: Journa
   };
 }
 
+/** A suggestion may revise a pending draft, never start another plan over it. */
+export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAction[] {
+  if (state.question) return [];
+  if (state.pending && state.draft?.week !== state.week && !(state.accepted && isNextDraft(state, athlete))) return [];
+  const elapsed = athlete.live && nextWeek(state) <= athlete.asOf;
+  const choices: SuggestedAction[] = state.pending ? ["adjust"]
+    : !state.accepted ? ["plan"] : elapsed ? ["next"] : ["plan", "adjust", "next"];
+  return choices.filter(action => {
+    const target = planningState(state, action, undefined, athlete);
+    return (!state.pending || state.draft?.week === target.week) && !planningBlocker(athlete, target);
+  });
+}
+
+export function currentDiscussion(athlete: Evidence, state: Journal, intent: {
+  action: Action; mode?: ReviewMode | undefined; question: string; available?: Journal["available"] | undefined;
+}) {
+  const sent = state.messages.at(-2), reply = state.messages.at(-1);
+  if (intent.mode !== "manual" || intent.action === "discuss" || !suggestedActions(athlete, state).includes(intent.action) ||
+    sent?.role !== "athlete" || sent.action !== "discuss" || sent.withdrawn || sent.text !== intent.question.trim() ||
+    reply?.role !== "coach" || reply.action !== "discuss" || reply.withdrawn ||
+    sent.week !== state.week || reply.week !== state.week) return false;
+  return JSON.stringify(intent.available) === JSON.stringify(planningState(state, intent.action, undefined, athlete).available);
+}
+
 function closeDraft(state: Journal, outcome: Journal["decisions"][number]["outcome"]): Journal {
   if (!state.pending) return state;
   const { draft, pending, ...rest } = state;
@@ -836,7 +863,11 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
 }
 
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
-  action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual"): Journal {
+  action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual",
+  fromDiscussion = false): Journal {
+  if (action === "discuss" && response.proposal) throw Error("A discussion cannot change the plan.");
+  if (fromDiscussion && !currentDiscussion(athlete, state, { action, mode, question, available }))
+    throw Error("That request is no longer current.");
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
   if (mode === "automatic" && !reviewReady(state, athlete)) throw Error("This review is no longer current.");
   const target = planningState(state, action, available, athlete, mode);
@@ -863,7 +894,7 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   if (reviewed) delete next.reviewDue;
   const messages = [...state.messages];
   if (mode === "answer" && state.question) messages.push({ role: "coach", text: state.question.text, week: state.question.week, action });
-  if (mode !== "automatic") messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });
+  if (mode !== "automatic" && !fromDiscussion) messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });
   messages.push({ role: "coach", text: response.message, week: target.week, action });
   return { ...next, messages };
 }

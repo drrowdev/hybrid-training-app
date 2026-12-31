@@ -142,6 +142,21 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("matches an interrupted answer to the open question and saved exchange, even when no proposal follows", async () => {
+    const { state, store, submit } = fixture();
+    state.question = { text: "Which course?", action: "discuss", week: state.week };
+    const before = snapshot(record, await store.read(), Date.now());
+    const intent = { kind: "consult", mode: "answer", action: "discuss", question: "The flat one.", available: state.available } as const;
+    const lost = new InterruptedConsultation(before, intent);
+    const after = await handleJournal(store, record, submit(intent), async () =>
+      ({ message: "Compare the flat routes.", proposal: null }), Date.now() + 10000);
+    expect(lost.answeredBy(after)).toBe(true);
+    expect(after.state.pending).toEqual(state.pending);
+    expect(lost.answeredBy({ ...after, state: { ...after.state, answers: [] } })).toBe(false);
+    expect(new InterruptedConsultation(before, { ...intent, question: "The steep one." }).answeredBy(after)).toBe(false);
+    expect(new InterruptedConsultation(before, { ...intent, mode: "manual" }).answeredBy(after)).toBe(false);
+  });
+
   it("identifies only the newly saved consultation after losing the response, not a claim or a different plan", async () => {
     const { state, store, submit } = fixture();
     state.pending = null;

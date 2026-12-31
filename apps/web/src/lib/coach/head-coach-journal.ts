@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, decide, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, weekOf,
+import { changePreferences, currentDiscussion, decide, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
@@ -222,6 +222,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         kind: "consult", action: "plan", mode: "manual", available: state.available,
         question: trialQuestion,
       } : command;
+      if ((intent.suggestActions && (intent.action !== "discuss" || intent.mode !== "manual")) ||
+        (intent.fromDiscussion && (current.sync || !currentDiscussion(athlete, state, intent)))) throw new JournalConflict();
       if (intent.action !== "discuss") {
         const target = planningState(state, intent.action, intent.available, athlete, intent.mode);
         const blocker = planningBlocker(athlete, target);
@@ -230,9 +232,12 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       // Claim before inference. Concurrent devices cannot both pay for the same review.
       const claim = await store.replace(version, { ...content, leaseUntil: deadline });
       let next: Journal;
+      let suggestion: Reply["suggestedAction"];
       try {
         const answer = await consult(state, intent, trial);
-        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode);
+        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion);
+        if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
+          suggestion = answer.suggestedAction;
         if (answer.proposal && next.pending) {
           const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
             item, id: item.id, week: state.draft?.week ?? state.week,
@@ -246,7 +251,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         await store.replace(claim.version, content);
         throw error;
       }
-      return commit(next, claim.version);
+      const saved = await commit(next, claim.version);
+      return suggestion ? { ...saved, suggestedAction: suggestion } : saved;
     }
   }
 }

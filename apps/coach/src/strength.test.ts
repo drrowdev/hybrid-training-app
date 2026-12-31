@@ -145,7 +145,7 @@ describe("main lift loading", () => {
       expect(JSON.parse(raw).problem).toBeUndefined();
       return work;
     });
-    expect(result.message).toContain(`${message.why} ${message.tradeoff}`);
+    expect(result.message).toContain(`${message.tradeoff} ${message.why}`);
     expect(result.message).not.toMatch(/Logged:|50 kg/);
     expect(result.proposal?.sessions[0]?.lifts?.[0]?.kg).toBe(75);
     const ambiguous = { ...data, history: [past, { ...past, minutes: 48 }] };
@@ -199,7 +199,7 @@ describe("main lift loading", () => {
       expect(JSON.parse(raw).problem).toBeUndefined();
       return work;
     });
-    expect(first.message).toContain(`${message.why} ${message.tradeoff}`);
+    expect(first.message).toContain(`${message.tradeoff} ${message.why}`);
     expect(first.proposal?.block).toBe(progression);
     expect(first.proposal?.sessions[1]?.lifts).toMatchObject([{ exercise: "Front squat", setsMin: 3, setsMax: 5, kg: 60 }]);
     expect(first.proposal?.sessions[1]?.steps[1]).toContain("up to 5 total");

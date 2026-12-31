@@ -92,8 +92,11 @@ export function conversation(state: Journal, question: string, active?: Topics) 
   };
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
-    if (m.role === "coach" && omitted(i - 1)) withheld.add(`${m.week}:${m.text}`);
-    if (m.withdrawn || omitted(i) || (m.role === "coach" && (omitted(i - 1) ||
+    // A confirmed request has two replies to the same athlete line: discussion, then proposal.
+    const prior = state.messages[i - 1];
+    const hiddenRequest = omitted(i - 1) || (prior?.role === "coach" && prior.action === "discuss" && omitted(i - 2));
+    if (m.role === "coach" && hiddenRequest) withheld.add(`${m.week}:${m.text}`);
+    if (m.withdrawn || omitted(i) || (m.role === "coach" && (hiddenRequest ||
       (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
     return [{ m, i }];
   });
