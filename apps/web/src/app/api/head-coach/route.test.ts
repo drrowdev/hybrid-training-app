@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { InterruptedConsultation, liveSnapshot } from "../../../../../coach/src/live";
+import { changeWorkout, InterruptedConsultation, liveSnapshot, workoutTargets } from "../../../../../coach/src/live";
+import { liveRecord } from "@/lib/coach/head-coach-live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { start } from "../../../../../coach/src/training";
 import { GET as getRoute, POST } from "./route";
@@ -31,8 +32,8 @@ vi.mock("@/lib/coach/head-coach-journal", async importOriginal => ({
 }));
 
 const GET = () => getRoute(new Request("https://example.test/api/head-coach"));
-const post = (body: unknown, origin = "https://example.test", v2: boolean | "3" = false) => POST(new Request("https://example.test/api/head-coach", {
-  method: "POST", headers: { origin, "content-type": "application/json", ...(v2 && { "X-Head-Coach": v2 === "3" ? "3" : "2" }) }, body: JSON.stringify(body),
+const post = (body: unknown, origin = "https://example.test", v2: boolean | "3" | "4" = false) => POST(new Request("https://example.test/api/head-coach", {
+  method: "POST", headers: { origin, "content-type": "application/json", ...(v2 && { "X-Head-Coach": v2 === true ? "2" : v2 }) }, body: JSON.stringify(body),
 }));
 
 describe("Head Coach access", () => {
@@ -218,6 +219,62 @@ describe("Head Coach access", () => {
         externallyProgrammed: [], delegatedToCoach: ["run"], fixedBookings: [swim] });
       expect(brief.last).toContainEqual(example.history[1]);
     }
+  });
+
+  it("DC-K4: rechecks a selected workout before claiming and sends its editable ref, never a log ID", async () => {
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    const state = walkthrough();
+    const runs = state.accepted!.sessions.filter(s => s.sport === "run");
+    for (const run of runs) Object.assign(run, { id: crypto.randomUUID(), title: "Easy run" });
+    const { basis, training, revision } = liveRecord(example, owner, true);
+    const version = crypto.randomUUID();
+    mocks.journal.mockResolvedValue({ version, definition: { planner: "head", state, asOf: example.asOf, basis, training } });
+    const sessions: { id: string }[] = [{ id: crypto.randomUUID() }];
+    mocks.read.mockResolvedValue({ athlete: example, identity: [], source: { tables: { sessions } } });
+    const read = async () => liveSnapshot.parse(await (await getRoute(new Request("https://example.test/api/head-coach",
+      { headers: { "X-Head-Coach": "4" } }))).json());
+    const before = await read();
+    expect(before.startedWorkouts).toEqual([]);
+    const target = workoutTargets(before).find(w => w.date === "2027-02-11")!;
+    const command = changeWorkout(target, "  Move to Tuesday.  ");
+    expect(command.question).toBe("Change Easy run (Run, Thu 11 Feb 2027, 30 min): Move to Tuesday.");
+    const body = { version, revision, command };
+    expect((await post(body, undefined, "3")).status).toBe(409);
+    for (const patch of [{ workout: { ...command.workout, sessionId: runs[0]!.id } },
+      { workout: { ...command.workout, date: "2027-02-18" } }, { action: "next" },
+      { available: ["Tue"] }, { question: "Not the selected workout" }]) {
+      expect((await post({ ...body, command: { ...command, ...patch } }, undefined, "4")).status).toBe(409);
+    }
+    sessions.push({ id: target.sessionId });
+    expect((await read()).startedWorkouts).toEqual([target.sessionId]);
+    expect(await (await GET()).json()).not.toHaveProperty("startedWorkouts");
+    expect((await post(body, undefined, "4")).status).toBe(409);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    sessions.pop();
+    mocks.replace.mockImplementation(async (_, definition) => ({ version: crypto.randomUUID(), definition }));
+    mocks.send.mockResolvedValue({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
+        seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" },
+        message: { tradeoff: "Pair the workouts.", why: "You asked for an earlier run.", basedOn: [] }, followUp: null,
+        proposal: { moves: [{ ref: "S3", day: "Tue" }], reassess: "Check the paired workouts." },
+      }) }] }],
+    }) });
+    const after = liveSnapshot.parse(await (await post(body, undefined, "4")).json());
+    expect(mocks.send).toHaveBeenCalledOnce();
+    const { input } = JSON.parse(mocks.send.mock.calls[0]![0].body);
+    expect(input).not.toContain(target.sessionId);
+    expect(JSON.parse(input.split("Athlete context:\n")[1]).brief.garmin).toMatchObject({
+      requestedWorkout: "S3", question: command.question,
+    });
+    expect(after.state.accepted).toEqual(state.accepted);
+    expect(after.state.pending?.sessions.filter(s => s.sport === "run").map(s => s.day)).toEqual(["Mon", "Tue"]);
+    expect(new InterruptedConsultation(before, command).answeredBy(after)).toBe(true);
+    expect(new InterruptedConsultation(before, changeWorkout(workoutTargets(before)[0]!, "Move to Tuesday.")).answeredBy(after)).toBe(false);
   });
 
   it("DC-K4: returns an unsaved goal only to opted-in discussions, with verified distance on v3 only", async () => {

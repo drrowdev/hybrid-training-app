@@ -15,28 +15,43 @@ export function Season({ plan, athlete, preview, timeline = seasonTimeline(plan,
   plan: Plan; athlete: Evidence; preview: Journal; timeline?: ReturnType<typeof seasonTimeline>; edit?: (() => void) | undefined;
   review?: boolean;
 }) {
+  const phases = timeline.map(entry => ({ ...entry, estimate: entry.phase.outlook &&
+    outlookTime(athlete, preview, entry.phase.outlook, entry.phase.through) }));
+  const first = phases[0];
+  const mix = ({ phase, estimate }: typeof phases[number]) => JSON.stringify([
+    estimate, phase.outlook?.sports.map(({ sport, sessions, minutes }) => [sport, sessions, minutes]),
+  ]);
+  const shared = review && first && phases.length > 1 && first.estimate && phases.every(p => mix(p) === mix(first));
+  function volume({ phase, estimate }: typeof phases[number]) {
+    if (!phase.outlook || !estimate) return null;
+    return <span className="phase-volume">
+      <span>Example week · {duration(estimate.minutes)}{estimate.unknown && " + untimed"}</span>
+      {phase.outlook.sports.map(row => <span key={row.sport}>
+        {labels[row.sport]} {row.sessions}× · {duration(row.minutes)}
+      </span>)}
+    </span>;
+  }
   return <>
-    <div className="line"><h2>{edit ? "Training phases" : "Season"}</h2>{edit && <button onClick={edit}>Edit goals</button>}</div>
-    <ol className="timeline">{timeline.map(({ phase, from, featured, position, goals }) => {
-      const estimate = phase.outlook && outlookTime(athlete, preview, phase.outlook, phase.through);
+    {!review && <div className="line"><h2>{edit ? "Training phases" : "Season"}</h2>{edit && <button onClick={edit}>Edit goals</button>}</div>}
+    {shared && volume(first)}
+    <ol className="timeline">{phases.map(entry => {
+      const { phase, from, featured, position, goals, estimate } = entry;
       return <li key={phase.through} data-featured={featured}>
         <details className="outlook" open={!review && featured}>
           <summary><strong>{phase.focus}{position && ` · ${position}`}</strong>
             <span>{from ? dateRange(from, phase.through) : `Through ${fullDate(phase.through)}`}</span>
-            {review && phase.outlook && estimate && <span className="phase-volume">
-              Example week · {duration(estimate.minutes)}{estimate.unknown && " + untimed"}
-              {phase.outlook.sports.map(row => <span key={row.sport}>
-                {labels[row.sport]} · {row.sessions === 1 ? "1 session" : `${row.sessions} sessions`} · {duration(row.minutes)}
-              </span>)}
-            </span>}
+            {review && !shared && volume(entry)}
+            {review && goals.map((goal, n) => <span key={n} className="phase-goal">{goalTitle(goal)}
+              {(goal.date ?? goal.blockThrough) !== phase.through && ` · ${goalDates(goal)}`}</span>)}
           </summary>
           <p>{phase.rationale}</p>
+          {review && goals.map((goal, n) => <p key={n}>{[goalDates(goal), ...goalDetails(goal)].join(" · ")}</p>)}
           {review && phase.outlook && estimate ? <>
             <ReservedTime reserved={estimate.reserved} />
             {phase.outlook.sports.map(row => <p key={row.sport}>
               {labels[row.sport]} · {row.sessions > 1 && `Longest: ${duration(row.longestMinutes)} · `}{row.intensity}
             </p>)}
-            <p className="checkpoint">{phase.outlook.checkpoint}</p>
+            <p className="checkpoint"><strong>Check:</strong> {phase.outlook.checkpoint}</p>
           </> : phase.outlook && estimate && <details>
             <summary>Example week · {duration(estimate.minutes)}{estimate.unknown && " + untimed"}</summary>
             <ReservedTime reserved={estimate.reserved} />
@@ -48,13 +63,13 @@ export function Season({ plan, athlete, preview, timeline = seasonTimeline(plan,
             <p className="checkpoint">{phase.outlook.checkpoint}</p>
           </details>}
         </details>
-        {goals.map((goal, n) => <div className="milestone" key={n}>
+        {!review && goals.map((goal, n) => <div className="milestone" key={n}>
           <strong>{goalTitle(goal)}</strong><small>{goalDates(goal)}</small>
           {goalDetails(goal).map(line => <small key={line}>{line}</small>)}
         </div>)}
       </li>;
     })}</ol>
-    <h3>{sessionDate(preview.week, "Sun") < athlete.asOf ? "Review" : "Next review"} · week of {stamp(preview.week)}</h3><p>{plan.reassess}</p>
+    {!review && <><h3>{sessionDate(preview.week, "Sun") < athlete.asOf ? "Review" : "Next review"} · week of {stamp(preview.week)}</h3><p>{plan.reassess}</p></>}
   </>;
 }
 
@@ -152,13 +167,13 @@ export function ProposalSummary({ changes, summary, plan, week, children, season
 export function WeekReview({ changes, summary, week, reason, children }: {
   changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; week: string; reason?: string | undefined; children: ReactNode;
 }) {
-  return <section className="week-review">
+  return <section className="week-review" id="review-week" tabIndex={-1}>
     <h3>{dateRange(week, sessionDate(week, "Sun"))}</h3>
     <WeekTotals summary={summary} />
     {reason && <CoachText text={reason} />}
     {changes && (changes.added.length || changes.removed.length
       ? <Comparison changes={changes} week={week} /> : <p>Workouts unchanged</p>)}
-    <details open={!changes}><summary>Full week</summary>{children}</details>
+    {changes ? <details><summary>Full week</summary>{children}</details> : children}
   </section>;
 }
 

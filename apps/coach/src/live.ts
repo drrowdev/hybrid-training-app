@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, currentDiscussion, discussionOptions, evidence, isNextDraft, journal, nextWeek, planningState, result, skippedWorkout, suggestedAction, type Evidence, type Journal } from "./training";
+import { actions, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, optionsForDay, planningState, result, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { duration, fullDate } from "./record";
 
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
@@ -12,6 +13,7 @@ export const liveSnapshot = z.strictObject({
   nativeSwims: z.array(evidence.shape.bookings.element.extend({
     status: z.enum(["scheduled", "started", "completed", "skipped"]), ref: z.string().length(64).optional(),
   })).optional(),
+  startedWorkouts: z.array(z.uuid()).optional(),
   athlete: evidence.extend({ live: z.literal(true) }),
   state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(), canConsult: z.boolean(),
   suggestedAction: suggestedAction.optional(),
@@ -49,12 +51,38 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
   return snapshot;
 }
 
+const workoutTarget = z.strictObject({ sessionId: z.uuid(), date: z.iso.date() });
+
+/** Resolve the same editable prescription on the client and again before
+ * claiming the journal. Neither the title nor the weekday is an identity. */
+export function workoutTargets(live: Live) {
+  const { state, athlete } = live;
+  if (!live.canConsult || live.sync || live.reviewing || !live.version || state.draft?.stale ||
+    !suggestedActions(athlete, state).includes("adjust")) return [];
+  const target = planningState(state, "adjust", undefined, athlete);
+  const plan = target.pending ?? target.accepted;
+  if (!plan) return [];
+  return editableSessions(athlete, target).flatMap(({ session, ref }) => {
+    const { id, day, sport, title, minutes } = session;
+    if (!id || live.startedWorkouts?.includes(id) || workoutLink(state, session) || completed(target, session) ||
+      !optionsForDay(athlete, target, day).includes(sport) || plan.sessions.filter(s => s.id === id).length !== 1) return [];
+    const date = sessionDate(target.week, day);
+    const subject = `${title} · ${day} ${fullDate(date)} · ${duration(minutes)}`;
+    const prefix = `Change ${title} (${labels[sport]}, ${day} ${fullDate(date)}, ${duration(minutes)}): `;
+    if (prefix.length >= 1600) return [];
+    return [{ sessionId: id, date, subject, prefix, available: target.available, ref }];
+  });
+}
+
+export type WorkoutTarget = ReturnType<typeof workoutTargets>[number];
+
 export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sync") }),
   z.strictObject({ kind: z.literal("trial") }),
   z.strictObject({ kind: z.literal("forecast") }),
   z.strictObject({ kind: z.literal("consult"), action: z.enum(actions), question: z.string().trim().min(1).max(1600),
     mode: z.enum(["manual", "answer", "automatic"]), requestedReview: z.literal(true).optional(), available: journal.shape.available,
+    workout: workoutTarget.optional(),
     ...discussionOptions }),
   z.strictObject({ kind: z.literal("decide"), accept: z.boolean() }),
   z.strictObject({ kind: z.literal("remember"), index: z.number().int().nonnegative(), keep: z.boolean(), until: z.iso.date().optional() }),
@@ -67,6 +95,12 @@ export const command = z.discriminatedUnion("kind", [
 ]);
 export type Command = z.infer<typeof command>;
 export const liveRequest = liveSnapshot.pick({ version: true, revision: true }).extend({ command });
+
+export function changeWorkout(target: WorkoutTarget, text: string): Extract<Command, { kind: "consult" }> {
+  const { sessionId, date, prefix, available } = target;
+  return { kind: "consult", mode: "manual", action: "adjust", available,
+    workout: { sessionId, date }, question: prefix + text.trim() };
+}
 
 export function updateProposal(state: Journal, athlete: Evidence): Extract<Command, { kind: "consult" }> {
   if (!state.pending) throw Error("This proposal is no longer open.");

@@ -43,18 +43,22 @@ async function handle(request: Request, write: boolean) {
     if (input && input.version !== saved?.version) throw new JournalConflict();
     const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const { athlete, identity } = capture;
-    const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
-    const version3 = request.headers.get("X-Head-Coach") === "3";
+    const version4 = request.headers.get("X-Head-Coach") === "4";
+    const record = { ...liveRecord(athlete, user.id, !!headCoachConfig(process.env)),
+      ...(version4 && { startedWorkouts: capture.source.tables.sessions.flatMap(s =>
+        typeof s.id === "string" ? [s.id] : []) }) };
+    const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
       nativeSwims: capture.nativeSwims }, version2, version3));
     if (!input) return view(snapshot(record, saved, Date.now()));
+    if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
-        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions,
+        available: intent.available, mode: intent.mode, requestedWorkout: intent.requestedWorkout, suggestActions: intent.suggestActions,
         suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();

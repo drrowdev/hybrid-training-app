@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
-import { liveRequest, type Live } from "../../../../coach/src/live";
+import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { changePreferences, currentDiscussion, decide, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
 
-type RecordData = ReturnType<typeof liveRecord>;
+type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[] };
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
   planner: z.enum(["head", "sxc"]).optional(),
@@ -143,12 +143,14 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
   if (current && sync) state = refreshRecord(state, !!current.training && current.training !== record.training);
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
+    ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
+      (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
     state: unstarted ? { ...state, week: firstWeek, available: state.regularDays ?? state.available, question: undefined } : state,
     sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
 
 type Consultation = Extract<z.infer<typeof liveRequest>["command"], { kind: "consult" }>;
-type Consult = (state: Journal, request: Consultation, trial: boolean) => Promise<Reply>;
+type Consult = (state: Journal, request: Consultation & { requestedWorkout?: string }, trial: boolean) => Promise<Reply>;
 export const trialQuestion = "Build my season around my goals. Give me the first week of workouts and explain the trade-offs.";
 
 function afterFirstTrial(state: Journal, asOf: string) {
@@ -234,6 +236,15 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       } : command;
       if (((intent.suggestActions || intent.suggestGoal) && (intent.action !== "discuss" || intent.mode !== "manual")) ||
         (intent.fromDiscussion && (current.sync || !currentDiscussion(athlete, state, intent)))) throw new JournalConflict();
+      let requestedWorkout: string | undefined;
+      if (intent.workout) {
+        const selected = intent.workout;
+        const workout = workoutTargets(current).find(w => w.sessionId === selected.sessionId && w.date === selected.date);
+        if (intent.mode !== "manual" || intent.action !== "adjust" || intent.fromDiscussion || !workout ||
+          !intent.question.startsWith(workout.prefix) || !intent.question.slice(workout.prefix.length).trim() ||
+          JSON.stringify(intent.available) !== JSON.stringify(workout.available)) throw new JournalConflict();
+        requestedWorkout = workout.ref;
+      }
       if (intent.action !== "discuss") {
         const target = planningState(state, intent.action, intent.available, athlete, intent.mode);
         const blocker = planningBlocker(athlete, target);
@@ -245,7 +256,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       let suggestion: Reply["suggestedAction"];
       let goal: Reply["suggestedGoal"];
       try {
-        const answer = await consult(state, intent, trial);
+        const answer = await consult(state, requestedWorkout ? { ...intent, requestedWorkout } : intent, trial);
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion);
         if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
           suggestion = answer.suggestedAction;

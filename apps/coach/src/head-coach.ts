@@ -14,6 +14,7 @@ import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
   action: z.enum(actions), available: journal.shape.available.optional(),
+  requestedWorkout: z.string().regex(/^S[1-9]\d*$/).optional(),
   mode: z.enum(["manual", "automatic", "answer"]).optional(),
   ...discussionOptions,
 });
@@ -198,9 +199,12 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved)) : undefined;
+  if (input.requestedWorkout && !edits?.editable.some(row => row.ref === input.requestedWorkout))
+    throw Error("That workout is no longer available to change.");
   const options = input.suggestActions ? suggestedActions(athlete, state) : [];
   const actionWeeks = Object.fromEntries(options.map(key => [key, planningState(state, key, undefined, athlete).week]));
   const data = JSON.stringify({ ...brief, ...(producing && { figures }), ...(edits && { editable: edits.editable }),
+    requestedWorkout: input.requestedWorkout,
     ...(options.length && { actionWeeks }),
     ...(producing && { preparation: seasonBrief(athlete, state, previousGoals ? [] : carry) }),
     ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),

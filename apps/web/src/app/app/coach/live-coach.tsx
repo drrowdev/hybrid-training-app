@@ -78,7 +78,7 @@ export function refreshedRecord(before: Live | undefined, next: Live): Live {
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
     cache: "no-store",
-    headers: { "X-Head-Coach": "3", ...(command && { "content-type": "application/json" }) },
+    headers: { "X-Head-Coach": "4", ...(command && { "content-type": "application/json" }) },
     ...(current && command && {
       method: "POST",
       body: JSON.stringify({ version: current.version, revision: current.revision, command }),
@@ -194,6 +194,7 @@ export function LiveCoach() {
       }
       if (e instanceof RecordConflict) {
         if (command.kind === "decide") throw new Error("Your plan changed. Review the latest schedule before deciding.");
+        if (command.kind === "consult" && command.workout) throw new Error("Your training record changed.");
         if (command.kind === "consult") throw new Error("Your record changed. Check the conversation before sending again.");
         throw new Error("Your record changed. Check the latest details before trying again.");
       }

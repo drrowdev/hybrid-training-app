@@ -8,7 +8,7 @@ import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
 import { liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
-import type { Live } from "../../../../../coach/src/live";
+import { workoutTargets, type Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
@@ -376,6 +376,34 @@ describe("Head Coach in the app shell", () => {
       expect(html).toMatch(/Coastal · 2 May 2027.*Hills · 9 May 2027.*5:12\/km.*12 s\/km.*<details>.*27:00/);
     });
 
+    it("DC-K4: offers a change only for editable work in the displayed week, including a next-week proposal", () => {
+      const record = fixture();
+      record.version = crypto.randomUUID();
+      const sessions = record.state.accepted!.sessions;
+      for (const session of sessions) session.id = crypto.randomUUID();
+      const changes = () => section(record, "Training").match(/Change workout/g) ?? [];
+      expect(changes()).toHaveLength(4);
+      record.athlete.asOf = "2027-02-09";
+      record.state.skips = [{ sessionId: sessions[1]!.id!, reason: "Away" }];
+      record.state.links = [{ sessionId: sessions[2]!.id!, refs: ["a".repeat(64)] }];
+      expect(workoutTargets(record).map(w => w.date)).toEqual(["2027-02-13"]);
+      expect(changes()).toHaveLength(1);
+      record.startedWorkouts = [sessions[3]!.id!];
+      expect(changes()).toHaveLength(0);
+      record.startedWorkouts = [];
+      record.state.pending = structuredClone(record.state.accepted);
+      for (const session of record.state.pending!.sessions) session.id = crypto.randomUUID();
+      record.state.draft = { week: "2027-02-15", reason: "New week", available: record.state.available };
+      record.state.delegated = [];
+      expect(workoutTargets(record).map(w => w.date)).toEqual(["2027-02-16", "2027-02-20"]);
+      expect(changes()).toHaveLength(2);
+      record.athlete.limitations = ["Pause training"];
+      expect(changes()).toHaveLength(0);
+      record.athlete.limitations = [];
+      record.state.draft.stale = true;
+      expect(changes()).toHaveLength(0);
+    });
+
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
       const record = fixture();
       const next = structuredClone(record.state.accepted!);
@@ -437,7 +465,8 @@ describe("Head Coach in the app shell", () => {
       expect(revised.indexOf("Start with a walk.")).toBeGreaterThan(0);
       expect(revised.indexOf("Start with a walk.")).toBeLessThan(revised.indexOf("<details>"));
       expect(render(changedSessions(before, before))).not.toContain("<table");
-      expect(render()).toContain('<details open="">');
+      expect(render()).toContain("Schedule</section>");
+      expect(render()).not.toContain("<details");
     });
 
     it("keeps new phase dates, sport doses and rationale together before the decision", () => {
@@ -448,10 +477,14 @@ describe("Head Coach in the app shell", () => {
       const added = renderToStaticMarkup(<PhaseChanges before={{ ...plan, phases: plan.phases.slice(1) }} after={plan} timeline={timeline} />);
       expect(added).toMatch(/New phase.*→.*Run consistently/);
       for (const html of [first, added]) {
-        expect(html).toMatch(/Run consistently.*7 Mar 2027.*Run · 2 sessions · 1 h 10 min.*Strength · 1 session · 40 min.*<\/summary>/);
+        expect(html).toMatch(/Run consistently.*7 Mar 2027.*Run 2× · 1 h 10 min.*Strength 1× · 40 min.*<\/summary>/);
         expect(html.match(/Keep the two running days/g)).toHaveLength(1);
         expect(html).not.toContain('class="review-timeline"');
       }
+      for (const phase of plan.phases) phase.outlook = structuredClone(plan.phases[0].outlook);
+      expect(renderToStaticMarkup(timeline).match(/class="phase-volume"/g)).toHaveLength(1);
+      plan.phases[1].outlook!.sports[0].minutes = 85;
+      expect(renderToStaticMarkup(timeline)).toMatch(/1 h 10 min.*Prepare for the 10 km.*Run 2× · 1 h 25 min.*Build riding endurance.*1 h 10 min/);
     });
 
     it("shows the actual weekly change even when phase dates and names stay the same", () => {

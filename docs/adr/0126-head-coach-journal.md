@@ -1165,3 +1165,19 @@ change the prescription, the compact week offers review rather than
 acceptance until the comparison is open. Returning from a conflicting
 schedule edit requires choosing an entry again when the ordered source
 list changed.
+
+In the combined review, show a shared example week once only when the
+sport counts, durations and time accounting agree across phases. Keep
+phase-specific rationale, checkpoints and training evidence with their
+phase. Section links move focus without adding entries to tab history.
+The decision stays after both the season and the affected week.
+
+An expanded, editable workout can open a separate change draft in Ask
+Coach. The athlete sends a manual adjustment, not a calendar edit. Before
+claiming the journal, re-resolve its ID and date against the same version,
+training revision, proposal or approved week, availability and eligible
+sessions. A session already opened in the logger is not a target. The v4
+read uses existing session rows for this check, outside the training
+fingerprint. Only the existing editable reference goes to the model.
+The request identifies the subject, not a promise to freeze the rest
+of the week. The resulting proposal still needs the full review.

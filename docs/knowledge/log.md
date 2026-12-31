@@ -8475,3 +8475,13 @@ full removed and added prescriptions without guessing which moved.
 Synthetic Chromium at 320, 390 and 1360 px covered weekly and combined
 approval, mixed changes, an added lift and a removed lift. Each case
 made one decision after review and no write before it.
+
+## [2026-12-31] evidence | Shorter season review and dated workout requests
+
+ADR 0126, DC-K4. On the same busy first plan at 390 × 844, the combined
+decision ended at document y=1,310 instead of 2,055. Jumping to it
+scrolled 618 px instead of 1,319. Four full days fit above the controls
+in the weekly change. Synthetic Chromium at 320, 390 and 1360 px covered
+returning to the expanded workout, same-title runs, separate chat drafts,
+refresh, conflict, and lost responses before and after a saved exchange.
+The mocked provider received the selected editable reference, not a log ID.
