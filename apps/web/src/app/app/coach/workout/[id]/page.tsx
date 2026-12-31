@@ -21,17 +21,17 @@ export default async function WorkoutPage({ params, searchParams }: {
   const { error, from } = await searchParams;
   const message = Object.entries(workoutErrors).find(([code]) => code === error)?.[1];
   const workout = (await headWorkouts(own, user.id, today)).find(w => w.id === id);
-  const back = from === "coach" ? "coach" : from === "today" ? "today" : "plan";
+  const back = from === "coach" || from === "training" || from === "today" ? from : "plan";
   return <div className={styles.preview}>
-    <BackLink href={back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
-      label={back === "coach" ? "Head Coach" : back === "today" ? "Today" : "Plan"} />
+    <BackLink href={back === "training" ? "/app/coach?view=training" : back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
+      label={back === "training" ? "My plan" : back === "coach" ? "Progress" : back === "today" ? "Today" : "Plan"} />
     {workout?.headCoach ? <article className="cp-card">
       <div><h1>{workout.title}</h1>
         <time dateTime={workout.date}>{new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(workout.date))}</time>
         {" · "}{workout.minutes} min</div>
       <HeadWorkout item={workout.headCoach} />
       {message && <p role="alert">{message}</p>}
-      {workout.done ? <a className="cp-btn primary" href={workout.href}>View result</a> :
+      {workout.done ? <a className="cp-btn primary" href={`${workout.href}?from=${back}`}>View result</a> :
         (workout.date === today || workout.sessionId) && <form action={startWorkout.bind(null, id, back)}>
           <button className="cp-btn primary">{workout.action}</button>
         </form>}

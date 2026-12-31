@@ -6,30 +6,50 @@ import { useSearchParams } from "next/navigation";
 import { CopyWorkout } from "@/components/ui/CopyWorkout";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ProgramTabs } from "@/components/program/ProgramTabs";
+import { ProgramIcon } from "@/components/program/ProgramDialog";
 import tabs from "@/components/program/ProgramBuilder.module.css";
 import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
+import { profileSection, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
 import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../../coach/src/live";
 import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
 
 const sections = [
-  { page: "Coach", label: "Ask Coach", href: "/app/coach" },
   { page: "Training", label: "My plan", href: "/app/coach?view=training" },
+  { page: "Coach", label: "Ask Coach", href: "/app/coach?view=chat" },
   { page: "Today", label: "Progress", href: "/app/coach?view=results" },
 ] as const;
 
-function navigate(next: Page) {
-  const target = sections.find(section => section.page === next);
+export function coachPage(view: string | null, state?: Live["state"]): Page {
+  return sections.find(section => section.href === `/app/coach?view=${view}`)?.page
+    ?? (state?.pending || state?.accepted ? "Training" : "Coach");
+}
+
+function navigate(next: Page, profile?: ProfileSection) {
+  const target = sections.find(section => section.page === next)!;
+  const url = target.href + (profile ? `&profile=${profile}` : "");
   // Next synchronizes useSearchParams with native history without remounting the journal.
-  if (target && location.pathname === "/app/coach" && location.pathname + location.search !== target.href)
-    history.pushState(null, "", target.href);
+  if (location.pathname !== "/app/coach" || location.pathname + location.search === url) return;
+  if (history.state?.coachBack === url) history.back();
+  else history.pushState({ coachBack: location.pathname + location.search }, "", url);
+}
+
+function SportIcon({ sport }: { sport: string }) {
+  return <span className={styles.sport} data-sport={sport}>
+    {sport === "bike" ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <circle cx="5" cy="16" r="4" /><circle cx="19" cy="16" r="4" /><path d="M5 16l4-8 4 8H5m8 0 4-8H9L8 5H5m14 11L16 5h4" />
+    </svg> : <ProgramIcon kind={sport === "strength" ? "strength" : sport === "swim" ? "swimming" : sport === "run" ? "running" : "hybrid"} />}
+  </span>;
 }
 
 export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderProps) {
   return <>
     <PageHeader title="Head Coach" actions={
-      <button className={`cp-btn ${styles.profile}`} disabled={busy} aria-haspopup="dialog" onClick={openRecord}>Goals &amp; profile</button>
+      <button className={`cp-btn ${styles.profile}`} disabled={busy} onClick={openRecord}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="12" cy="7" r="4" /><path d="M3 22v-2a7 7 0 0 1 7-7h4a7 7 0 0 1 7 7v2" />
+        </svg>My profile</button>
     } />
     <ProgramTabs label="Coach sections">
       {sections.map(section => <Link key={section.page} className={`${tabs.tab} ${styles.tab}`} href={section.href} prefetch={false}
@@ -44,8 +64,9 @@ export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderPro
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
     cache: "no-store",
+    headers: { "X-Head-Coach": "2", ...(command && { "content-type": "application/json" }) },
     ...(current && command && {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "POST",
       body: JSON.stringify({ version: current.version, revision: current.revision, command }),
     }),
   });
@@ -56,9 +77,11 @@ async function request(current?: Live, command?: Command) {
 
 export function LiveCoach() {
   const shell = useCoachKeyboard();
-  const view = useSearchParams().get("view");
-  const page = view === "results" ? "Today" : view === "training" ? "Training" : "Coach";
+  const query = useSearchParams();
+  const profile = profileSection(query.get("profile"));
   const [record, setRecord] = useState<Live>();
+  const page = coachPage(query.get("view"), record?.state);
+  const origin = sections.find(section => section.page === page)!;
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
   const pending = useRef(false);
@@ -139,8 +162,10 @@ export function LiveCoach() {
   return <div ref={shell} className={styles.live}>
     {(!record || disconnected) && <PageHeader title="Head Coach" />}
     {record && !disconnected && error && <p role="alert">{error}</p>}
-    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader,
-      renderProfile: close => <CoachProfile record={record} commit={commit} refresh={refreshProfile} close={close} />,
+    {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader, SportIcon,
+      openProfile: section => navigate(page, section ?? "home"),
+      profile: profile && <CoachProfile key={profile} record={record} commit={commit} refresh={refreshProfile}
+        section={profile} origin={origin} show={section => navigate(page, section)} />,
     }} />}
     {disconnected ? <div><p role="alert">{error}</p><button className="cp-btn" onClick={refresh}>Refresh record</button></div> : !record && <div>
       {error ? <><p role="alert">{error}</p><button className="cp-btn" onClick={() => location.reload()}>Reload</button> <Link href="/app">Today</Link></> :

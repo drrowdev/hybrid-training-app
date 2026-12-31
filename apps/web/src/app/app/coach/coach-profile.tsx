@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { profileSections, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { goalSnapshot, type GoalRequest, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { Availability } from "../../../../../coach/src/App";
 import { byGoalDate, goalDates, goalDetails, sportName } from "../../../../../coach/src/record";
@@ -7,6 +8,7 @@ import { days } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
 import { CoachRecord, SportDays, type PreferenceEdit } from "./coach-record";
+import { Limits } from "./limits";
 import styles from "./profile.module.css";
 
 type Preferences = Extract<Command, { kind: "preferences" }>;
@@ -16,14 +18,15 @@ type Edit = { kind: "goals"; row?: EditableGoal; snapshot: GoalSnapshot }
 async function goals(request?: GoalRequest) {
   const response = await fetch("/api/head-coach/goals", {
     cache: "no-store",
-    ...(request && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) }),
+    headers: { "X-Head-Coach": "2", ...(request && { "content-type": "application/json" }) },
+    ...(request && { method: "POST", body: JSON.stringify(request) }),
   });
   const data = await response.json();
   if (!response.ok) return { error: data.error || "Couldn’t load your goals.", stale: response.status === 409 || response.status >= 500 };
   return { snapshot: goalSnapshot.parse(data) };
 }
 
-function Goal({ row, edit }: { row: GoalRow; edit: (row: EditableGoal) => void }) {
+function Goal({ row, edit, query }: { row: GoalRow; edit: (row: EditableGoal) => void; query: string }) {
   const { goal, source } = row;
   const fields = source === "coach" ? row.fields : null;
   const course = goal.course;
@@ -39,7 +42,7 @@ function Goal({ row, edit }: { row: GoalRow; edit: (row: EditableGoal) => void }
       {source === "ambiguous" && <div>Multiple matches · Read only</div>}
     </div>
     {source === "coach" ? <button aria-label={`Edit ${fields?.name || goal.title}`} onClick={() => edit(row)}>Edit</button>
-      : (source === "settings" || source === "both") && <Link href="/app/settings/events" prefetch={false}>Events</Link>}
+      : (source === "settings" || source === "both") && <Link href={`/app/settings/events${query}`} prefetch={false}>Events</Link>}
   </li>;
 }
 
@@ -55,24 +58,29 @@ function PreferencesEditor({ edit, save, busy }: {
   const index = edit.section === "instruction" ? edit.index : undefined;
   const original = index === undefined ? "" : state.reminders[index]!;
   const [text, setText] = useState(original);
+  const expires = state.reminderExpiry?.find(entry => entry.line === original)?.until ?? "";
+  const [until, setUntil] = useState(expires);
   const value = text.trim();
-  const changed = edit.section === "instruction" ? !!value && value !== original
+  const duplicate = edit.section === "instruction" && value !== original && state.reminders.includes(value);
+  const changed = edit.section === "instruction" ? !!value && (value !== original || expires !== until)
     : !sameMembers(available, regular) || !sameMembers(delegated, state.delegated);
   function submit(reminders: string[]) {
+    const reminderExpiry = (state.reminderExpiry ?? []).filter(entry => entry.line !== original);
+    if (until && reminders.length >= state.reminders.length && reminders.includes(value)) reminderExpiry.push({ line: value, until });
     save({ kind: "preferences", available: sameMembers(available, regular) ? regular : days.filter(d => available.includes(d)),
-      reminders, delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)) });
+      reminders, ...(edit.section === "instruction" && { reminderExpiry }),
+      delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)) });
   }
   return <form onSubmit={e => {
     e.preventDefault();
-    if (!changed || !available.length) return;
-    submit(edit.section === "schedule" ? state.reminders : index === undefined
+    if (!changed || !available.length || duplicate) return;
+    submit(edit.section !== "instruction" ? state.reminders : index === undefined
       ? [...state.reminders, value] : state.reminders.with(index, value));
   }}>
     {edit.section === "schedule" ? <>
-      <h3>Usual training days</h3>
       <Availability available={available} change={setAvailable} disabled={busy} />
       {!available.length && <p role="alert">Choose at least one training day.</p>}
-      {athlete.external.map(program => {
+    </> : edit.section === "planner" ? athlete.external.map(program => {
         const { sport } = program;
         const coach = delegated.includes(sport);
         return <fieldset key={sport} disabled={busy} className={styles.planner}>
@@ -85,20 +93,22 @@ function PreferencesEditor({ edit, save, busy }: {
           </div>
           <SportDays program={program} coach={coach} />
         </fieldset>;
-      })}
-    </> : <>
+      }) : <>
       <label>Instruction<textarea rows={4} value={text} disabled={busy} onChange={e => setText(e.target.value)} /></label>
+      {duplicate && <p role="alert">This instruction is already saved.</p>}
+      <label>Until (optional)<input type="date" min={athlete.asOf} value={until} disabled={busy} onChange={e => setUntil(e.target.value)} /></label>
     </>}
-    <button className="cp-btn primary" disabled={busy || !changed || !available.length}>Save changes</button>
+    <button className="cp-btn primary" disabled={busy || !changed || duplicate || !available.length}>Save changes</button>
     {index !== undefined && <button className={styles.remove} type="button" disabled={busy || !available.length}
       onClick={() => submit(state.reminders.filter((_, i) => i !== index))}>Forget instruction</button>}
   </form>;
 }
 
-export function CoachProfile({ record, commit, refresh, close }: {
-  record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<void>; close: () => void;
+export function CoachProfile({ record, commit, refresh, section, origin, show }: {
+  record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<void>;
+  section: ProfileSection; origin: { href: string; label: string }; show: (section?: ProfileSection) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const query = `${origin.href.slice(origin.href.indexOf("?"))}&profile=${section}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [edit, setEdit] = useState<Edit>();
@@ -108,12 +118,8 @@ export function CoachProfile({ record, commit, refresh, close }: {
   const [stale, setStale] = useState(false);
   const [attempt, reload] = useState(0);
   const [loadError, setLoadError] = useState("");
-  useLayoutEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   useEffect(() => {
+    if (section !== "goals") return;
     let current = true;
     goals().then(result => {
       if (!current) return;
@@ -125,16 +131,14 @@ export function CoachProfile({ record, commit, refresh, close }: {
       setLoadError("Couldn’t load your goals.");
     });
     return () => { current = false; };
-  }, [attempt, record.version, record.revision]);
+  }, [attempt, record.version, record.revision, section]);
   useLayoutEffect(() => {
-    if (edit) {
-      dialog.current!.scrollTop = 0;
-      heading.current?.focus();
-    } else if (opener.current) {
-      if (opener.current.isConnected) opener.current.focus();
-      else heading.current?.focus();
-      opener.current = null;
+    if (!edit && opener.current?.isConnected) opener.current.focus();
+    else {
+      window.scrollTo(0, 0);
+      heading.current?.focus({ preventScroll: true });
     }
+    if (!edit) opener.current = null;
   }, [edit]);
   function open(next: Edit) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -142,7 +146,7 @@ export function CoachProfile({ record, commit, refresh, close }: {
   }
   async function back() {
     if (busy) return;
-    if (!edit) return close();
+    if (!edit) return show(section === "home" ? undefined : "home");
     if (stale) {
       setBusy(true);
       setSnapshot(undefined);
@@ -156,14 +160,12 @@ export function CoachProfile({ record, commit, refresh, close }: {
   }
   async function saveGoal(change: GoalChange) {
     if (busy || edit?.kind !== "goals") return;
-    const { version, pending } = edit.snapshot;
-    if (change.action === "remove") {
-      if (!confirm(`Remove “${edit.row?.fields.name}”${pending ? " and discard the proposed plan" : ""}?`)) return;
-    } else if (pending && !confirm("Save this goal and discard the proposed plan?")) return;
+    const { version } = edit.snapshot;
+    if (change.action === "remove" && !confirm(`Remove “${edit.row?.fields.name}”?`)) return;
     setBusy(true);
     setError("");
     try {
-      const result = await goals({ version, change, ...(pending && { discardPending: true }) });
+      const result = await goals({ version, change });
       if (!result.snapshot) {
         setError(result.error);
         setStale(result.stale);
@@ -185,28 +187,30 @@ export function CoachProfile({ record, commit, refresh, close }: {
       return;
     }
     const forget = value.reminders.length < record.state.reminders.length;
-    if (forget ? !confirm(record.state.pending ? "Forget this instruction and discard the proposed plan?" : "Forget this instruction?")
-      : record.state.pending && !confirm("Save changes and discard the proposed plan?")) return;
+    if (forget && !confirm("Forget this instruction?")) return;
     setBusy(true);
     setError("");
     try {
       await commit(value);
       setEdit(undefined);
+      if (edit.section === "instruction" && section !== "memory") show("memory");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t save changes.");
     } finally { setBusy(false); }
   }
-  const title = !edit ? "Goals & profile" : edit.kind === "goals" ? edit.row ? "Edit goal" : "Add goal"
-    : edit.section === "instruction" ? edit.index === undefined ? "Add instruction" : "Edit instruction" : "Training preferences";
-  return <dialog ref={dialog} className={styles.profile} aria-labelledby="profile-heading"
-    onCancel={e => { e.preventDefault(); back(); }}>
+  const title = !edit ? profileSections[section] : edit.kind === "goals" ? edit.row ? "Edit goal" : "Add goal"
+    : edit.section === "instruction" ? edit.index === undefined ? "Add instruction" : "Edit instruction"
+    : edit.section === "planner" ? "Who plans my workouts" : "Usual training days";
+  return <section className={styles.profile} aria-labelledby="profile-heading"
+    onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) void back(); }}>
     <div className={styles.top}>
-      <h2 id="profile-heading" tabIndex={-1} ref={heading}>{title}</h2>
-      <button disabled={busy} onClick={back}>{edit ? "Cancel" : "Close"}</button>
+      <button disabled={busy} onClick={back}><span aria-hidden="true">‹</span> {edit ? "Cancel" : section === "home" ? origin.label : "My profile"}</button>
+      <h1 id="profile-heading" tabIndex={-1} ref={heading}>{title}</h1>
     </div>
     <div hidden={!!edit} inert={busy}>
+      {section === "goals" && <>
       <div className={styles.sectionHeading}>
-        <h3>Goals</h3>
+        <Link href={`/app/settings/events${query}`} prefetch={false}>Manage events</Link>
         {snapshot && <button className="cp-btn primary" onClick={() => open({ kind: "goals", snapshot })}>Add goal</button>}
       </div>
       {loadError ? <><div role="alert">{loadError} <button onClick={() => reload(n => n + 1)}>Try again</button></div>
@@ -214,13 +218,16 @@ export function CoachProfile({ record, commit, refresh, close }: {
           <div><strong>{goal.title}</strong>{goalDates(goal)}{goalDetails(goal).map(line => <div key={line}>{line}</div>)}</div>
         </li>)}</ul></>
         : !snapshot ? <p role="status">Loading goals…</p>
-        : snapshot.goals.length ? <ul>{snapshot.goals.toSorted((a, b) => byGoalDate(a.goal, b.goal)).map((row, i) => <Goal key={row.source === "coach" ? row.id : i} row={row}
+        : snapshot.goals.length ? <ul>{snapshot.goals.toSorted((a, b) => byGoalDate(a.goal, b.goal)).map((row, i) => <Goal query={query} key={row.source === "coach" ? row.id : i} row={row}
           edit={row => open({ kind: "goals", snapshot, row })} />)}</ul> : <p>No goals yet.</p>}
-      <CoachRecord record={record} edit={target => open({ kind: "preferences", record, ...target })} />
+      </>}
+      <CoachRecord record={record} section={section} show={show} query={query} edit={target => open({ kind: "preferences", record, ...target })} />
+      {section === "availability" && <Limits refresh={refresh} record={record} setBusy={setBusy} />}
     </div>
-    {edit?.kind === "goals" && <GoalEditor row={edit.row} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale} />}
+    {edit?.kind === "goals" && <GoalEditor row={edit.row} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale}
+      query={query} instruction={() => open({ kind: "preferences", record, section: "instruction" })} />}
     {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy || stale} />}
     {busy && <p role="status">{stale ? "Refreshing…" : "Saving…"}</p>}
     {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error}{stale && <> <button onClick={back}>Reload profile</button></>}</p>}
-  </dialog>;
+  </section>;
 }

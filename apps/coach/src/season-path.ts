@@ -2,12 +2,11 @@ import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { keySessionLosses, progressionMargin } from "../../../packages/domain/src/training-schedule";
 import { ProposalError } from "./proposal-repair";
-import { goalSports, sportPractice, trainingHistory } from "./recall";
+import { demand, goalSports, sportPractice, trainingHistory } from "./recall";
 import { approvedMargin, bridgeTerms, historyWeeks, labels, openings, relevantGoals, sports, weekOf,
   type Evidence, type Journal, type Outlook, type Plan } from "./training";
 
 type Sport = keyof typeof labels;
-type Goal = Evidence["goals"][number];
 
 export const SEASON_GUIDANCE = `Use preparation as a stress test, not a schedule. Compare dated practice with each event's demands, time left and competing goals. Address the weakest leg and what gives way if a build is lost. Check terrain, pool vs open water, or station transitions where relevant. No catch-up or readiness verdict.
 Use regularDays for later weeks and availableDays for this one. In approvedSteps, negative spareWeeks means too few weeks; zero leaves no margin. limitedToMinutes is an optimistic ceiling under dated limits and the chosen step. Compare free days with includingBookings only if bookedWeeksToCheck could cover the work. Bookings aren't free days or completed sessions; their minutes are estimates. Elapsed weeks need not have been easier. In an active phase, restarting from the last recorded week is hypothetical. Check earlier comparable work: a lighter week alone doesn't show lost fitness.
@@ -37,16 +36,6 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
       `${labels[sport]}: ${from} to ${to} min needs ${steps} increases at ${maxStepMinutes} min plus ${easierWeeks} easier weeks; ${weeks.length} open weeks outside events. Reconcile the estimate or leave the progression open.`, path);
   return { terms: { ...value, after: previous.through, fromMinutes: from },
     summary: `${labels[sport]}: from ${from} to ${to} min in steps of up to ${maxStepMinutes} min${easierWeeks ? `, with ${easierWeeks} easier ${easierWeeks === 1 ? "week" : "weeks"}` : ""}.` };
-}
-
-function demand(goal: Goal, sport: Sport) {
-  const course = goal.course;
-  if (course && goal.sport === "triathlon") {
-    const metres = sport === "swim" ? course.swimMetres : 1000 * (sport === "run" ? course.runKm : course.rideKm);
-    return { metres, basis: course.from };
-  }
-  const target = goal.eventRecord?.targetDistanceKm;
-  return target && goal.sport === sport ? { metres: target * 1000, basis: "event target" } : null;
 }
 
 /** Even steps are a comparison only. Never turn a missed week into catch-up work. */

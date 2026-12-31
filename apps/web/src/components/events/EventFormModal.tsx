@@ -29,6 +29,7 @@ export type EventFormModalProps = {
   open: boolean;
   onClose: () => void;
   initial?: EventRowView | null;
+  defaultModality?: EventModality;
 };
 
 function paceFromString(s: string): number | null {
@@ -140,12 +141,13 @@ export function EventFormModal({
   open,
   onClose,
   initial = null,
+  defaultModality = "run",
 }: EventFormModalProps): ReactElement | null {
   const [name, setName] = useState(initial?.name ?? "");
   const [eventDate, setEventDate] = useState(initial?.eventDate ?? "");
   const [priority, setPriority] = useState<EventPriority>(initial?.priority ?? "A");
   const [modality, setModality] = useState<EventModality>(
-    (initial?.modality as EventModality) ?? "run",
+    (initial?.modality as EventModality) ?? defaultModality,
   );
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [perf, setPerf] = useState<PerfState>(perfFromInitial(initial?.targetPerformance));

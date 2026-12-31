@@ -19,10 +19,11 @@ import {
 } from "@/lib/settings/equipment-presets";
 import { TmSection, type PickerGroup, type RoleGroupInput } from "@/components/training-maxes/TmSection";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 import Link from "next/link";
 import { ScheduledMaxProgressionToggle } from "@/components/settings/ScheduledMaxProgressionToggle";
 import { setScheduledMaxProgression } from "@/lib/training-maxes/progression-actions";
-export default async function TrainingMaxesPage() {
+export default async function TrainingMaxesPage(props: EditorProps = {}) {
   const supabase = await createClient();
   const ctx = await getTrainingMaxContext();
   const existingMovementIds = new Set(ctx.rows.map((r) => r.movementId));
@@ -139,7 +140,7 @@ export default async function TrainingMaxesPage() {
     // right edge. Capping the track keeps every child inside the viewport.
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 20 }}>
       <PageHeader
-        back={{ href: "/app/settings", label: "Settings" }}
+        back={await editorBack(props)}
         title="1-rep maxes"
       />
       {bodyweightOnly ? (

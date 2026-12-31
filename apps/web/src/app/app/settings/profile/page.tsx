@@ -12,6 +12,7 @@ import { SettingInfo } from "@/components/settings/SettingInfo";
 import { TrainingNotesEditor } from "@/components/settings/TrainingNotesEditor";
 import { updateTrainingNotes } from "@/lib/profile/actions";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 
 type TrainingExperience =
   | "beginner_lt_6m"
@@ -64,7 +65,7 @@ function asTrainingExperience(v: unknown): TrainingExperience | "" {
  * and the two-a-day training windows the Today page reads to place a morning
  * versus an evening session.
  */
-export default async function ProfileSettingsPage() {
+export default async function ProfileSettingsPage(props: EditorProps = {}) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -89,7 +90,7 @@ export default async function ProfileSettingsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        back={{ href: "/app/settings", label: "Settings" }}
+        back={await editorBack(props)}
         title="Training profile"
       />
 

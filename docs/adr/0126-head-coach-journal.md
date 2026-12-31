@@ -52,22 +52,27 @@ changes one goal by id, not the intake document. Settings events, matches
 across both sources and free-text goals are read-only here.
 
 The edit version binds the journal, pending proposal, evidence, Settings
-events and exact intake timestamp. Superseding a proposal requires explicit
-confirmation. A journal lease excludes competing decisions and planner
+events and exact intake timestamp. `/api/head-coach/limits` uses the same
+protocol for weekly time, doubles, dated absences, session limits and
+reservations. A journal lease excludes competing decisions and planner
 switches while an intake-only conditional update uses the 0178 timestamp
 protocol. A lost update releases the lease with the original proposal.
-A successful edit records supersession without changing approved training
+A successful edit marks an open proposal stale without changing approved training
 or requesting a consultation. These are separate writes: after an interrupted
 response, refresh rather than replaying the change. An abandoned lease
 expires and the normal live read reconciles changed evidence.
 
 ### Reading the record and proposals
 
-Goals & profile opens from each Coach section. The goal editor and the
+My profile opens from each Coach section. The goal editor and the
 standing-instruction and schedule editors have separate saves. Opening
 or cancelling one is not a preference change. A stale or unconfirmed
 goal edit needs a fresh read before another save. The conversation draft
-stays in the same shell.
+stays in the same shell. Shared editors return to the originating profile
+section and Coach tab. Dated strength events use Events; an ongoing
+strength preference is a standing instruction, not an invented event.
+Planner changes require confirmation in Coach settings. Sharing and monthly
+spending use the existing Settings controls.
 
 The profile orders goals chronologically. Usual days and sport ownership
 are preferences, not a list of programs. Show outside time only for
@@ -77,26 +82,42 @@ preferred days visible when Coach plans it. A scheduled S×C swim appears
 on its day in My plan, with its estimate and a return link. Training
 notes stay distinct from individually
 editable instructions. The journal does not date when each instruction
-was saved. Removing a reminder still uses the withdrawal rules.
+was saved. An optional `reminderExpiry` associates the saved line with its
+last valid local day. Expired instructions follow the same withdrawal
+rules as forgotten instructions, including when planning a future week.
 
-Ask Coach, My plan (`view=training`) and Progress (`view=results`) share
-the signed-in shell. The conversation retains drafts across sections.
+My plan (`view=training`), Ask Coach (`view=chat`) and Progress
+(`view=results`) share the signed-in shell. Open My plan for an approval
+or proposal, otherwise Ask Coach. Explicit links take precedence.
+The conversation retains drafts across sections. A reply can lead to a
+review; only a separate decision accepts the proposal. The initial
+decision covers the season and the first week. A phase range starts
+after the preceding milestone or at its first recorded plan week.
+The review criterion belongs to the displayed week, not a scheduled call.
 Only the display separates exact recorded-workout phrases and groups
 of rounded lift loads; unrecognized prose stays in order. Compare the
 proposed or approved prescription with its preceding approval, not a
 declined proposal. Compare weeks by date and distinguish a same-week
 revision. Identical headings open both prescriptions, including exact
 working loads, steps and qualifications. The decision reason is shown
-only when recorded.
+only when recorded. With `X-Head-Coach: 2`, stale proposals remain
+readable and can be declined or explicitly updated, never accepted.
+Older clients do not see stale work as actionable. Approval rechecks
+the prescription, comparing each lift's resolved position rather than
+the order in which mixed loading positions were assembled.
 
 Progress uses `weekReview` for approved weeks that have started, including
 the week archived by an early acceptance. Unmatched activities contribute
 to logged time by sport, not to confirmed workout counts. For each goal,
 show practice in the last twelve weeks through the athlete's local day.
-Use the season brief's selection of farthest and longest timed sessions,
-with each triathlon leg separate. Show latest sets for strength and
-avoid a readiness verdict. The four full calendar weeks before the
-athlete's current week use the same weekly
+Compare logged times only at the same distance and reported effort,
+with compatible measurement types and recorded conditions. Pool swims
+need moving time and matching pool length. Compare sets of the same lift,
+load and reps. Show shared comparisons once and keep a target-specific
+gap with its goal. Without a pair, use dated goal-distance practice or
+the season brief's farthest and longest timed sessions, with each
+triathlon leg separate. Avoid a readiness verdict. Without goals the
+four full calendar weeks before the athlete's current week use the same weekly
 grouping as `performance`. Missing, estimated and untimed work stay
 distinct. The training log and Coach's access to history are unchanged.
 The cardio skip link targets its approved workout; opening a link never
@@ -486,8 +507,11 @@ week, retains the question and continues the replay.
 
 Give editable workouts references local to the version being reviewed.
 Use the pending week when present, otherwise the approval. Omit fixed,
-elapsed, skipped and completed work. A date-only response contains just
-references and destination days. Even the first pending draft can be
+elapsed, skipped and completed work. A date-only response contains
+`moves` (references and destination days) and `reassess` for the new
+ordering. Ask for a workout-based criterion, not a weekday. Validate
+it like a full edit rather than copying or rewriting old review prose.
+Even the first pending draft can be
 moved if its own season still fits. Retain its proposed phases without
 marking them approved or requiring a `seasonReview` of a nonexistent
 approval. A performance answer cannot use moves. The application copies
@@ -630,8 +654,7 @@ and local record update date, when known, are not proof of a recent test.
 For a new week the Coach can ask for missing information before proposing
 any workouts. A question can carry that week's availability until the
 athlete answers. It does not change the approved week or regular days.
-While a proposal for that week is open, its days take precedence. If
-a sync retires the proposal, carry its days with the open question.
+While a proposal for that week is open, its days take precedence.
 An explicit change to usual days replaces the selection; changing
 only a reminder does not. Discussion never sets planning days.
 
@@ -730,8 +753,8 @@ An athlete can mark an approved workout as skipped on or after its
 local day, including in a past week. The optional journal entry holds
 the workout reference and an optional reason. It is not a result, a
 watch match or evidence of effort. The workout stays in the approved
-plan but reserves no time. Marking or undoing a skip supersedes any
-open proposal after confirmation and leaves the training due for review.
+plan but reserves no time. Marking or undoing a skip makes any open
+proposal stale and leaves the training due for review.
 Undo before matching a late result; unlink before reporting a skip.
 The model sees the prescription and reason, not the reference.
 

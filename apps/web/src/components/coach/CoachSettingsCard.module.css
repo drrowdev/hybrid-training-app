@@ -1,4 +1,6 @@
 .card { padding: 14px 16px; }
+.privacy { font-size: 14px; max-width: 65ch; }
+.privacy summary { color: var(--cp-accent); padding-block: 12px; cursor: pointer; }
 /* The quick search above it is an inline box on a phone, which keeps the page's own spacing from reaching this card. */
 @media (max-width: 768px) {
   :global(.cp-mobile-only) + .card { margin-top: 24px; }
@@ -96,10 +98,11 @@
 .meter i {
   display: block;
   height: 100%;
-  width: calc(var(--p) * 1%);
+  transform-origin: left;
+  transform: scaleX(calc(var(--p) / 100));
   border-radius: 3px;
   background: var(--cp-accent);
-  transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s;
+  transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s;
 }
 .meter[data-full="true"] i { background: var(--cp-warning); }
 

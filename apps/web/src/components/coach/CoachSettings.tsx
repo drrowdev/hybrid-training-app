@@ -6,8 +6,9 @@ import type { Planner } from "@/lib/coach/head-coach-journal";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 
 /** The coach's switch in Settings. The switch follows what the server kept, and says so when a change was not kept. */
-export function CoachSettings({ shared, spentUsd, capUsd, choice }: {
-  shared: boolean; spentUsd: number; capUsd: number; choice?: { planner: Planner; selection: string | null } | null;
+export function CoachSettings({ shared, spentUsd, capUsd, choice, standalone = false }: {
+  standalone?: boolean;
+  shared: boolean; spentUsd: number | null; capUsd: number; choice?: { planner: Planner; selection: string | null } | null;
 }): ReactElement {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -15,6 +16,7 @@ export function CoachSettings({ shared, spentUsd, capUsd, choice }: {
   const [next, setNext] = useState<boolean | null>(null);
 
   const save = (value: boolean | Planner) => {
+    if (typeof value !== "boolean" && !confirm(`Switch your training planner to ${value === "head" ? "Head Coach" : "S×C"}?`)) return;
     setError(null);
     if (typeof value === "boolean") setNext(value);
     start(async () => {
@@ -28,6 +30,6 @@ export function CoachSettings({ shared, spentUsd, capUsd, choice }: {
     });
   };
 
-  return <CoachSettingsCard shared={next ?? shared} pending={pending} error={error} spentUsd={spentUsd} capUsd={capUsd}
+  return <CoachSettingsCard standalone={standalone} shared={next ?? shared} pending={pending} error={error} spentUsd={spentUsd} capUsd={capUsd}
     onToggle={save} choice={choice && { planner: choice.planner, select: save }} />;
 }

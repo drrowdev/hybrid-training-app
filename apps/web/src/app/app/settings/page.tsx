@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsIcon } from "@/components/settings/SettingsIcons";
 import { swimImportStorageAvailable } from "@/lib/swim/import-storage";
 import { CoachSettings } from "@/components/coach/CoachSettings";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { coachSummary } from "@/lib/coach/coach-server";
 import { selectedJournal } from "@/lib/coach/planner-gate";
@@ -22,7 +23,7 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { poolWords } from "@/lib/settings/swim-profile";
 import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
 
-export default async function SettingsPage() {
+export default async function SettingsPage(props: EditorProps = {}) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -102,7 +103,15 @@ export default async function SettingsPage() {
   const journal = owner ? await selectedJournal(user.id) : null;
   const planner = plannerOf(journal);
   const canChoose = owner && (planner === "head" || (process.env.HEAD_COACH_ENABLED === "1" && !!headCoachConfig(process.env)));
-  const coachSpentUsd = coach ? await coachStore(supabase, user.id).spentInMonth(today).catch(() => 0) : 0;
+  const coachSpentUsd = coach ? await coachStore(supabase, user.id).spentInMonth(today).catch(() => null) : null;
+  const back = await editorBack(props);
+  const standalone = back.href !== "/app/settings";
+  const settings = coach && <CoachSettings standalone={standalone} shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)}
+    choice={canChoose ? { planner, selection: journal?.definition.selection ?? null } : null} />;
+  if (settings && standalone) return <div className="space-y-6" style={{ maxWidth: 680 }}>
+    <PageHeader title="Coach settings" back={back} />
+    {settings}
+  </div>;
 
   return (
     <div className="space-y-6">
@@ -115,8 +124,7 @@ export default async function SettingsPage() {
         <QuickSearchRow />
       </div>
 
-      {coach && <CoachSettings shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)}
-        choice={canChoose ? { planner, selection: journal?.definition.selection ?? null } : null} />}
+      {settings}
 
       <div className="settings-hub-grid">
         {(importsAvailable || process.env.SWIM_IMPORT_ENABLED === "true") && (

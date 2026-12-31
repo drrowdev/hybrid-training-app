@@ -15,5 +15,5 @@ export default async function HeadCoachPage({ searchParams }: { searchParams: Pr
   const coach = await coachSummary(user.id);
   if (!coach?.shared || process.env.HEAD_COACH_ENABLED !== "1") redirect("/app/settings");
   const { view } = await searchParams;
-  redirect(view === "training" || view === "results" ? `/app/coach?view=${view}` : "/app/coach");
+  redirect(view === "training" || view === "results" || view === "chat" ? `/app/coach?view=${view}` : "/app/coach");
 }

@@ -20,6 +20,7 @@ import { redirect } from "next/navigation";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 import { ALL_MUSCLE_GROUPS, type MuscleGroup } from "@/lib/muscle/muscle-groups";
 import { ActiveLimitationsList } from "@/components/limitations/ActiveLimitationsList";
 import { AddLimitationButton } from "@/components/limitations/AddLimitationButton";
@@ -71,7 +72,7 @@ function normaliseRow(r: RawRow): LimitationRow {
 
 export const dynamic = "force-dynamic";
 
-export default async function InjuriesPage() {
+export default async function InjuriesPage(props: EditorProps = {}) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -141,7 +142,7 @@ export default async function InjuriesPage() {
       style={{ display: "grid", gap: 24, maxWidth: 880, margin: "0 auto" }}
     >
       <PageHeader
-        back={{ href: "/app/settings", label: "Settings" }}
+        back={await editorBack(props)}
         title="Limitations"
       />
 

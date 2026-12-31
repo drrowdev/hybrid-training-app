@@ -8397,3 +8397,16 @@ Synthetic Chromium checks at 320, 390 and 1360 px covered pending and
 approved weeks, confirmation, editing and failure recovery, workout
 links, skip, match, notes and return navigation. No live data or paid
 model calls were used for these checks.
+
+## [2026-12-31] decision | Review the season and week together in Head Coach
+
+ADR 0126, DC-D5, DC-K4. My plan connects phase dates and goals to
+the week and compares prescriptions before approval. Changes to the
+record keep an out-of-date proposal available for review, update or
+decline. Move-only responses refresh the review criterion without
+rewriting saved history. Profile sections share existing editors and
+add versioned availability and expiring instructions. Progress separates
+completed, unmatched and upcoming work and shares comparisons across goals.
+Synthetic Chromium checks at 320, 390 and 1360 px covered first proposals,
+updated schedules, drafts, stale decisions, planner cancellation, weekly
+time and instruction expiry. No live data, planner switch or paid call.
