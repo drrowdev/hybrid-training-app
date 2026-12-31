@@ -73,6 +73,8 @@
 .live :global(.outlook) > summary::-webkit-details-marker, .live :global(.session-review) > summary::-webkit-details-marker { display: none; }
 .live :global(.outlook) > summary strong { margin: 0; font-size: 15px; }
 .live :global(.outlook) > summary span { grid-row: 2; font-size: 13px; }
+.live :global(.outlook) > summary :global(.phase-volume) { grid-area: 3 / 1 / 4 / -1; margin-top: 6px; color: var(--cp-text); }
+.live :global(.phase-volume) > span { display: block; margin-top: 2px; color: var(--cp-text-soft); }
 .live :global(.outlook) > summary::after, .live :global(.session-review) > summary::after {
   content: ""; height: 7px; width: 7px; margin-right: 4px; border: solid var(--cp-text-soft);
   border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); grid-column: 3; grid-row: 1;
@@ -91,14 +93,31 @@
 .live :global(.season-reason) h3 { margin: 0; padding-block: 11px; max-width: calc(100% - 82px); }
 .live :global(.season-reason) :global(.coach-text) p { margin: 0 0 6px; color: var(--cp-text); }
 .live :global(.season-reason) small { color: var(--cp-text-soft); font-size: 13px; }
-.live :global(.season-reason) summary, .live :global(.week-review) > details > summary { color: var(--cp-accent); font-weight: 500; min-height: 44px; }
+.live :global(.season-reason) a { display: inline-flex; align-items: center; min-height: 44px; color: var(--cp-accent); font-weight: 500; }
+.live :global(.season-reason) details { display: inline-block; margin-right: 12px; }
+.live :global(.review-phases) { min-width: 0; }
+.live :global(.season-reason) summary, .live :global(.review-timeline) > summary, .live :global(.week-review) > details > summary { color: var(--cp-accent); font-weight: 500; min-height: 44px; }
 .live :global(.week-review) { min-width: 0; padding-top: 14px; border-top: 1px solid var(--cp-border-strong); }
 .live :global(.week-review) h3 { margin: 0 0 4px; }
 .live :global(.week-review) > span { color: var(--cp-text-soft); }
 .live :global(.week-review) > p { margin: 8px 0 0; }
-.live :global(.first-season) { margin: 8px 0 16px; padding-left: 20px; }
-.live :global(.first-season) li { margin-block: 4px; }
+.live :global(.week-review) > :global(.coach-text) p { margin-block: 8px; color: var(--cp-text); }
+.live :global(.changes) > h3 { margin: 0; max-width: calc(100% - 82px); padding-block: 10px; }
+.live :global(.decision) { scroll-margin-block: 76px calc(88px + env(safe-area-inset-bottom)); }
+.live :global(.training) :is(summary, button, a) { scroll-margin-top: 72px; }
+.live :global(.proposal):has(> div:global(.changes)) :global(.decision) { position: static; padding-inline: 0; margin-top: 0; background: transparent; }
 .live :global(.proposal)[data-combined=true] :global(.decision) { position: static; padding: 12px 0; margin: 0; background: transparent; }
+.live :global(.proposal)[data-combined=true] :global(.decision):empty { display: none; }
+.live :global(.proposal)[data-combined=true] > :global(.follow-up), .live :global(.proposal)[data-combined=true] > [role=status] { margin-block: 6px; }
+@media (min-width: 769px) {
+  .live :global(.training)[data-review=true] { grid-template-columns: minmax(0, 1fr); }
+  .live :global(.training)[data-review=true] :global(.week) > aside { grid-column: 1; grid-row: 2; margin-top: 18px; }
+  .live :global(.proposal)[data-combined=true] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(32px, 5vw, 72px); }
+  .live :global(.proposal)[data-combined=true] > button { grid-area: 1 / 1; justify-self: end; }
+  .live :global(.proposal)[data-combined=true] > :not(button) { grid-column: 1; }
+  .live :global(.proposal)[data-combined=true] > :global(.week-review) { grid-area: 1 / 2 / span 4; align-self: start; border: 0; padding-top: 10px; }
+  .live :global(.proposal)[data-combined=true] > :global(.decision) { grid-column: 1 / -1; justify-self: end; width: calc(50% - clamp(16px, 2.5vw, 36px)); }
+}
 .live :global(.decision) button:global(.cp-btn), .live :global(.chat) button:global(.review) { white-space: normal; max-width: 100%; }
 .live :global(.proposal)[data-combined=true] :global(.decision) button { flex: 1; }
 .live :global(.instruction-notice) { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cp-accent); }
@@ -283,6 +302,9 @@
   .live :global(.progress) > section + section { margin-top: 28px; }
 }
 @media (max-width: 400px) {
+  .live div:global(.changes) :global(.delta) tr { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); gap: 2px; }
+  .live div:global(.changes) :global(.delta) th { grid-column: 1 / -1; padding-block: 4px 0; }
+  .live div:global(.changes) :global(.delta) td { padding-top: 0; }
   .live :global(.plan-switch) { gap: 8px; font-size: 13px; }
   .live .tab { font-size: 13px; padding-inline: 8px; }
   .live .profile { font-size: 13px; padding-inline: 8px; }

@@ -1153,3 +1153,10 @@ version can be used only after checking that the original target is still
 the same; for indexed schedule entries that means the entire ordered list.
 If the distance changes without an edit to the performance target, the
 athlete reviews the original wording rather than having it rewritten.
+
+For a combined decision, the week carries its own explanation when it
+differs from the season rationale. First and newly added phases show
+the example sport volumes before the decision. Changes to loads or to
+instructions within the same time slot show the previous and proposed
+work inline. Returning from a conflicting schedule edit requires choosing
+an entry again when the ordered source list changed.

@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { prescribedMinutes } from "./recall";
 import { dateRange, duration, fullDate, goalDates, goalDetails, goalTitle, seasonTimeline, sportName, stamp, workoutSteps, type weeklyView } from "./record";
-import { liftDose } from "./strength";
+import { liftDose, sameLifts } from "./strength";
 import { labels, order, outlookTime, sameSession, sessionDate, type Evidence, type Journal, type Plan, type Session } from "./training";
 
 export function ReservedTime({ reserved }: Pick<ReturnType<typeof outlookTime>, "reserved">) {
@@ -11,19 +11,33 @@ export function ReservedTime({ reserved }: Pick<ReturnType<typeof outlookTime>, 
     `${sportName(r.sport)} · ${duration(r.minutes)} ${r.outside ? "planned elsewhere" : "reserved"}`).join(" · ")}</p>;
 }
 
-export function Season({ plan, athlete, preview, timeline = seasonTimeline(plan, preview, athlete), edit }: {
+export function Season({ plan, athlete, preview, timeline = seasonTimeline(plan, preview, athlete), edit, review = false }: {
   plan: Plan; athlete: Evidence; preview: Journal; timeline?: ReturnType<typeof seasonTimeline>; edit?: (() => void) | undefined;
+  review?: boolean;
 }) {
   return <>
     <div className="line"><h2>{edit ? "Training phases" : "Season"}</h2>{edit && <button onClick={edit}>Edit goals</button>}</div>
     <ol className="timeline">{timeline.map(({ phase, from, featured, position, goals }) => {
       const estimate = phase.outlook && outlookTime(athlete, preview, phase.outlook, phase.through);
       return <li key={phase.through} data-featured={featured}>
-        <details className="outlook" open={featured}>
+        <details className="outlook" open={!review && featured}>
           <summary><strong>{phase.focus}{position && ` · ${position}`}</strong>
-            <span>{from ? dateRange(from, phase.through) : `Through ${fullDate(phase.through)}`}</span></summary>
+            <span>{from ? dateRange(from, phase.through) : `Through ${fullDate(phase.through)}`}</span>
+            {review && phase.outlook && estimate && <span className="phase-volume">
+              Example week · {duration(estimate.minutes)}{estimate.unknown && " + untimed"}
+              {phase.outlook.sports.map(row => <span key={row.sport}>
+                {labels[row.sport]} · {row.sessions === 1 ? "1 session" : `${row.sessions} sessions`} · {duration(row.minutes)}
+              </span>)}
+            </span>}
+          </summary>
           <p>{phase.rationale}</p>
-          {phase.outlook && estimate && <details>
+          {review && phase.outlook && estimate ? <>
+            <ReservedTime reserved={estimate.reserved} />
+            {phase.outlook.sports.map(row => <p key={row.sport}>
+              {labels[row.sport]} · {row.sessions > 1 && `Longest: ${duration(row.longestMinutes)} · `}{row.intensity}
+            </p>)}
+            <p className="checkpoint">{phase.outlook.checkpoint}</p>
+          </> : phase.outlook && estimate && <details>
             <summary>Example week · {duration(estimate.minutes)}{estimate.unknown && " + untimed"}</summary>
             <ReservedTime reserved={estimate.reserved} />
             <dl>{phase.outlook.sports.map(row => <div key={row.sport}>
@@ -67,12 +81,24 @@ export function changedSessions(before: Session[], after: Session[]) {
 
 type Changes = ReturnType<typeof changedSessions>;
 
+export function prescriptionChange(old: Session, next: Session) {
+  if (!sameLifts(old.lifts, next.lifts)) return "Lift changes";
+  if (old.day === next.day && old.minutes === next.minutes) return "Workout changes";
+  return undefined;
+}
+
+export function needsPrescriptionReview(changes: Changes) {
+  return [...changes.pairs].some(([next, old]) => prescriptionChange(old, next));
+}
+
 export function changeSubject(changes: Changes | undefined) {
   if (!changes) return;
   const { added, removed, pairs } = changes;
   const next = added[0];
   const old = removed[0];
   if (next && old && added.length === 1 && removed.length === 1 && pairs.get(next) === old) {
+    const prescription = prescriptionChange(old, next);
+    if (prescription) return `${next.day} · ${next.title} · ${prescription}`;
     const day = old.day === next.day ? next.day : `${old.day} → ${next.day}`;
     const time = old.minutes === next.minutes ? duration(next.minutes) :
       old.minutes < 60 && next.minutes < 60 ? `${old.minutes} → ${duration(next.minutes)}` : `${duration(old.minutes)} → ${duration(next.minutes)}`;
@@ -103,12 +129,13 @@ export function ProposalSummary({ changes, summary, plan, week, children, season
   </div>;
 }
 
-export function WeekReview({ changes, summary, week, children }: {
-  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; week: string; children: ReactNode;
+export function WeekReview({ changes, summary, week, reason, children }: {
+  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; week: string; reason?: string | undefined; children: ReactNode;
 }) {
   return <section className="week-review">
     <h3>{dateRange(week, sessionDate(week, "Sun"))}</h3>
     <WeekTotals summary={summary} />
+    {reason && <CoachText text={reason} />}
     {changes && (changes.added.length || changes.removed.length
       ? <Comparison changes={changes} week={week} includeInstructions /> : <p>Workouts unchanged</p>)}
     <details open={!changes}><summary>Full week</summary>{children}</details>
@@ -138,8 +165,15 @@ function Comparison({ changes, week, includeInstructions = false }: { changes: C
     add(identified ? "Session" : `${next.day} · ${name}`, old.title, next.title);
     add(identified || old.title !== next.title ? "Duration" : `${next.day} · ${name}`, duration(old.minutes), duration(next.minutes));
     const exercises = new Set([...(old.lifts ?? []), ...(next.lifts ?? [])].map(l => l.exercise));
-    for (const exercise of exercises)
-      add(exercise, dose(old.lifts?.find(l => l.exercise === exercise)), dose(next.lifts?.find(l => l.exercise === exercise)));
+    for (const exercise of exercises) {
+      const from = old.lifts?.find(l => l.exercise === exercise);
+      const to = next.lifts?.find(l => l.exercise === exercise);
+      add(exercise, dose(from), dose(to));
+      if (from && to && dose(from) === dose(to))
+        add(exercise, `${from.percent}% of ${from.maxKg} kg`, `${to.percent}% of ${to.maxKg} kg`);
+    }
+    if (old.lifts && next.lifts && old.lifts.length === next.lifts.length)
+      add("Lift order", old.lifts.map(l => l.exercise).join(" → "), next.lifts.map(l => l.exercise).join(" → "));
     if (includeInstructions) {
       add(`${next.day} · Purpose`, old.purpose, next.purpose);
       const from = workoutSteps(old);
@@ -208,7 +242,7 @@ function phaseDetails(old: Phase, next: Phase) {
   return changes;
 }
 
-export function PhaseChanges({ before, after }: { before: Plan; after: Plan }) {
+export function PhaseChanges({ before, after, timeline }: { before: Plan; after: Plan; timeline?: ReactNode }) {
   const available = new Set(before.phases);
   const paired = new Map<Plan["phases"][number], Plan["phases"][number]>();
   for (const key of ["focus", "through"] as const) {
@@ -236,6 +270,7 @@ export function PhaseChanges({ before, after }: { before: Plan; after: Plan }) {
   };
   const rows = after.phases.flatMap(phase => {
     const old = paired.get(phase);
+    if (!old && timeline) return [];
     const moved = !old || old.focus !== phase.focus || old.through !== phase.through || starts(before, old) !== starts(after, phase);
     const details = old ? phaseDetails(old, phase) : [];
     if (!moved && !details.length) return [];
@@ -247,9 +282,12 @@ export function PhaseChanges({ before, after }: { before: Plan; after: Plan }) {
       </div>)}
     </li>];
   });
-  return rows.length || available.size ? <ul className="phase-diff" aria-label="Season changes">{rows}
+  const diff = rows.length || available.size ? <ul className="phase-diff" aria-label="Season changes">{rows}
     {[...available].map(old => <li key={`old-${old.through}`}><span>{describe(before, old)}</span><b>→</b><span>Removed</span></li>)}
   </ul> : null;
+  if (!timeline) return diff;
+  return <>{diff}{after.phases.some(p => !paired.has(p)) ? timeline :
+    <details className="review-timeline"><summary>All training phases</summary>{timeline}</details>}</>;
 }
 
 export function PlanChanges({ state, plan, week, changes, weeklyReason }: {
@@ -271,22 +309,26 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason }: {
   const { added, removed } = changes ?? changedSessions(before?.sessions ?? [], plan.sessions);
   const sameWeek = previous?.week === week;
   const subject = changeSubject(changes);
-  return <details className="changes" ref={disclosure}>
-    <summary aria-label={subject && `${subject}. What changed and why`}>{subject ?? (pending ? "Why this plan" : "Plan history")}</summary>
+  const showDose = !!changes && needsPrescriptionReview(changes);
+  const detail = <>
     {plan.revision && <><p>{plan.revision.reason}</p><p>Block through {fullDate(plan.revision.blockThrough)} · Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p></>}
-    {changes && <Comparison changes={changes} week={week} />}
-    {reason && reason !== plan.block && reason !== weeklyReason && <CoachText text={reason} />}
-    {weeklyReason && weeklyReason !== plan.block && <CoachText text={plan.block} />}
-    {before && previous && <details>
-      <summary>{sameWeek ? "Compare workouts" : `Compare with week of ${fullDate(previous.week)}`}</summary>
-      {prescribedMinutes(before) !== prescribedMinutes(plan) && <p>Coach workouts · {duration(prescribedMinutes(before))} → {duration(prescribedMinutes(plan))}</p>}
-      {before.sessions.length !== plan.sessions.length && <p>Coach workouts · {before.sessions.length} → {plan.sessions.length}</p>}
-      <ChangedWorkouts items={removed} compare={added} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
-      <ChangedWorkouts items={added} compare={removed} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
-      {!removed.length && !added.length && <p>Same workout prescriptions</p>}
-      {before.block !== plan.block && <><strong>Previous focus</strong><p>{before.block}</p></>}
-      {!state.pending && <PhaseChanges before={before} after={plan} />}
-      {before.reassess !== plan.reassess && <><strong>Previous review point</strong><p>{before.reassess}</p></>}
-    </details>}
+    {changes && <Comparison changes={changes} week={week} includeInstructions={showDose} />}
+    {reason && (showDose || reason !== plan.block && reason !== weeklyReason) && <CoachText text={reason} />}
+    {!showDose && weeklyReason && weeklyReason !== plan.block && <CoachText text={plan.block} />}
+  </>;
+  const history = before && previous && <details>
+    <summary>{sameWeek ? "Compare workouts" : `Compare with week of ${fullDate(previous.week)}`}</summary>
+    {prescribedMinutes(before) !== prescribedMinutes(plan) && <p>Coach workouts · {duration(prescribedMinutes(before))} → {duration(prescribedMinutes(plan))}</p>}
+    {before.sessions.length !== plan.sessions.length && <p>Coach workouts · {before.sessions.length} → {plan.sessions.length}</p>}
+    <ChangedWorkouts items={removed} compare={added} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
+    <ChangedWorkouts items={added} compare={removed} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
+    {!removed.length && !added.length && <p>Same workout prescriptions</p>}
+    {before.block !== plan.block && <><strong>Previous focus</strong><p>{before.block}</p></>}
+    {!state.pending && <PhaseChanges before={before} after={plan} />}
+    {before.reassess !== plan.reassess && <><strong>Previous review point</strong><p>{before.reassess}</p></>}
+  </details>;
+  return showDose ? <div className="changes"><h3>{subject}</h3>{detail}{history}</div> : <details className="changes" ref={disclosure}>
+    <summary aria-label={subject && `${subject}. What changed and why`}>{subject ?? (pending ? "Why this plan" : "Plan history")}</summary>
+    {detail}{history}
   </details>;
 }

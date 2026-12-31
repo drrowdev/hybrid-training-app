@@ -8451,3 +8451,11 @@ Synthetic Chromium at 320, 390 and 1360 px covered first and next weeks,
 a moved run and an unchanged week. Each review made no write before
 acceptance and one decision afterward. Profile and schedule recovery
 retained drafts, and a reordered list did not accept the old index.
+
+## [2026-12-31] evidence | Show the work before the decision
+
+ADR 0126, DC-K4. Synthetic Chromium at 320, 390 and 1360 px covered
+distinct week and season reasons, new phases, an unchanged-duration
+lift adjustment, revised interval cues, decision links and unavailable
+updates. Reopening a reordered limit showed its saved value rather
+than the previous draft. No new approval or consultation was added.

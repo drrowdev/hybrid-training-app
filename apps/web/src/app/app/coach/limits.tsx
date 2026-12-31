@@ -129,6 +129,7 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const [stale, setStale] = useState(false);
+  const [sourceChanged, setSourceChanged] = useState(false);
   const [restored, setRestored] = useState(false);
   useEffect(() => {
     let active = true;
@@ -172,8 +173,13 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
     setEdit(undefined);
     setRestored(false);
     setStale(false);
-    setSnapshot(undefined);
+    setSourceChanged(false);
     setError("");
+    if (sourceChanged) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    setSnapshot(undefined);
     retry(n => n + 1);
   }
   async function reload() {
@@ -183,7 +189,8 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
       const latest = await requestLimits();
       setSnapshot(latest);
       if (!sameLimitSource(edit, latest)) {
-        setError("This part of your schedule changed. Check your edits here, then cancel and reopen the saved entry.");
+        setSourceChanged(true);
+        setError("Your schedule changed. Return to the schedule and choose the entry to edit.");
         setStale(true);
         return;
       }
@@ -220,6 +227,7 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
         open({ action: "external", index, snapshot });
       }} />
     </> : !error && <p role="status">Loading availability…</p>}
-    {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error} <button onClick={reload}>Reload availability</button></p>}
+    {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error} {sourceChanged ?
+      <button onClick={cancel}>Back to schedule</button> : <button onClick={reload}>Reload availability</button>}</p>}
   </section></>;
 }

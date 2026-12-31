@@ -17,7 +17,7 @@ import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
-import { changedSessions, PhaseChanges, WeekReview } from "../../../../../coach/src/PlanReview";
+import { changedSessions, PhaseChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
 import { weeklyView } from "../../../../../coach/src/record";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
@@ -278,7 +278,7 @@ describe("Head Coach in the app shell", () => {
       expect(stale).toContain("Ask for update");
       expect(stale).toContain(record.state.pending!.sessions[0].title);
       record.canConsult = false;
-      expect(section(record, "Training")).not.toContain("Ask for update");
+      expect(section(record, "Training")).toMatch(/<button [^>]*disabled=""[^>]*>Ask for update/);
     });
 
     it("passes the originating Coach tab into an available workout", () => {
@@ -429,15 +429,28 @@ describe("Head Coach in the app shell", () => {
       after[2].day = "Fri";
       const summary = weeklyView(athlete, state, state.week, after);
       const render = (changes?: ReturnType<typeof changedSessions>) => renderToStaticMarkup(
-        <WeekReview week={state.week} changes={changes} summary={summary}>Schedule</WeekReview>);
+        <WeekReview week={state.week} changes={changes} summary={summary} reason="Leave time before the ride.">Schedule</WeekReview>);
       const moved = render(changedSessions(before, after));
-      expect(moved).toMatch(/8–14 Feb 2027.*5 planned.*Thu 11 Feb.*→.*Fri 12 Feb.*<details>/);
+      expect(moved).toMatch(/8–14 Feb 2027.*5 planned.*Leave time before the ride.*Thu 11 Feb.*→.*Fri 12 Feb.*<details>/);
       after[2].steps[0] = "Start with a walk.";
       const revised = render(changedSessions(before, after));
       expect(revised.indexOf("Start with a walk.")).toBeGreaterThan(0);
       expect(revised.indexOf("Start with a walk.")).toBeLessThan(revised.indexOf("<details>"));
       expect(render(changedSessions(before, before))).not.toContain("<table");
       expect(render()).toContain('<details open="">');
+    });
+
+    it("keeps new phase dates, sport doses and rationale together before the decision", () => {
+      const { athlete, state } = fixture();
+      const plan = state.accepted!;
+      const timeline = <Season plan={plan} athlete={athlete} preview={state} review />;
+      const first = renderToStaticMarkup(timeline);
+      const added = renderToStaticMarkup(<PhaseChanges before={{ ...plan, phases: plan.phases.slice(1) }} after={plan} timeline={timeline} />);
+      for (const html of [first, added]) {
+        expect(html).toMatch(/Run consistently.*7 Mar 2027.*Run · 2 sessions · 1 h 10 min.*Strength · 1 session · 40 min.*<\/summary>/);
+        expect(html.match(/Keep the two running days/g)).toHaveLength(1);
+        expect(html).not.toContain('class="review-timeline"');
+      }
     });
 
     it("shows the actual weekly change even when phase dates and names stay the same", () => {
@@ -479,8 +492,19 @@ describe("Head Coach in the app shell", () => {
       record.state.pending = next;
       const html = section(record, "Training");
       const changes = html.slice(html.indexOf('class="changes"'), html.indexOf('class="review-summary"'));
+      expect(changes.slice(0, changes.indexOf("<details"))).toMatch(/Front squat.*75 kg.*→.*65 kg.*Stop if it hurts.*→.*Keep full control/);
       expect(changes).toMatch(/Hold form.*75 kg.*Stop if it hurts.*Leave more in reserve.*65 kg.*Keep full control/);
       expect(changes.match(/<details open=""/g)).toHaveLength(2);
+    });
+
+    it("shows instruction-only interval edits before weekly approval without expanding the workout", () => {
+      const record = fixture();
+      record.state.pending = structuredClone(record.state.accepted!);
+      record.state.pending.sessions[0].steps[1] = "Two easy intervals with a walk between them.";
+      const html = section(record, "Training");
+      const comparison = html.slice(html.indexOf('class="changes"'), html.indexOf("<details"));
+      expect(comparison).toMatch(/3 rounds.*→.*Two easy intervals/);
+      expect(html.indexOf("Two easy intervals")).toBeLessThan(html.indexOf("Accept changes"));
     });
   });
 });
