@@ -84,20 +84,38 @@ export function changeSubject(changes: Changes | undefined) {
   return count ? `${count} workout changes` : undefined;
 }
 
-export function ProposalSummary({ changes, summary, plan, week, children, first }: {
-  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; plan: Plan; week: string; children: ReactNode; first: boolean;
+function WeekTotals({ summary }: { summary: ReturnType<typeof weeklyView> }) {
+  return <span>{summary.entries.length} planned{summary.extra.length > 0 && ` + ${summary.extra.length} other logged`} · {summary.time}</span>;
+}
+
+export function ProposalSummary({ changes, summary, plan, week, children, season }: {
+  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; plan: Plan; week: string; children: ReactNode; season: boolean;
 }) {
   const next = changes?.added.length === 1 && changes.pairs.has(changes.added[0]!) ? changes.added[0] : undefined;
-  const title = changeSubject(changes) ?? (first ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : dateRange(week, sessionDate(week, "Sun")));
+  const dates = dateRange(week, sessionDate(week, "Sun"));
+  const subject = changeSubject(changes);
   return <div className="proposal-link">
-    <strong>{title}</strong>
+    <strong>{season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : subject ?? dates}</strong>
+    {season && <span>{dates}{subject && ` · ${subject}`}</span>}
     {next && <span>{next.title}</span>}
-    <span>{summary.entries.length} planned{summary.extra.length > 0 && ` + ${summary.extra.length} other logged`} · {summary.time}</span>
+    <WeekTotals summary={summary} />
     {children}
   </div>;
 }
 
-function Comparison({ changes, week }: { changes: Changes; week: string }) {
+export function WeekReview({ changes, summary, week, children }: {
+  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; week: string; children: ReactNode;
+}) {
+  return <section className="week-review">
+    <h3>{dateRange(week, sessionDate(week, "Sun"))}</h3>
+    <WeekTotals summary={summary} />
+    {changes && (changes.added.length || changes.removed.length
+      ? <Comparison changes={changes} week={week} includeInstructions /> : <p>Workouts unchanged</p>)}
+    <details open={!changes}><summary>Full week</summary>{children}</details>
+  </section>;
+}
+
+function Comparison({ changes, week, includeInstructions = false }: { changes: Changes; week: string; includeInstructions?: boolean }) {
   const { removed: before, added: after, pairs } = changes;
   const unmatched = new Set(after);
   const rows: [string, string, string][] = [];
@@ -122,6 +140,18 @@ function Comparison({ changes, week }: { changes: Changes; week: string }) {
     const exercises = new Set([...(old.lifts ?? []), ...(next.lifts ?? [])].map(l => l.exercise));
     for (const exercise of exercises)
       add(exercise, dose(old.lifts?.find(l => l.exercise === exercise)), dose(next.lifts?.find(l => l.exercise === exercise)));
+    if (includeInstructions) {
+      add(`${next.day} · Purpose`, old.purpose, next.purpose);
+      const from = workoutSteps(old);
+      const to = workoutSteps(next);
+      const step = (s: typeof from[number] | undefined) => s ? [s.range, s.step].filter(Boolean).join(" · ") : "—";
+      for (let i = 0; i < Math.max(from.length, to.length); i++) {
+        if (from[i]?.step !== to[i]?.step)
+          add(`Step ${i + 1}`, step(from[i]), step(to[i]));
+        else if (old.stepMinutes?.[i] !== next.stepMinutes?.[i])
+          add(`Step ${i + 1}`, from[i]?.range ?? "Untimed", to[i]?.range ?? "Untimed");
+      }
+    }
     if (count === rows.length) add(`${old.day} · ${name}`, old.title, "Revised instructions");
   }
   for (const item of unmatched) add(labels[item.sport], "Added", `${item.day} · ${item.title} · ${duration(item.minutes)}`);

@@ -1144,3 +1144,12 @@ sport, dose or review point even when the phase dates stay the same.
 Progress associates each comparison with its goals and distinguishes the
 approved week from a pending alternative. Active limitations pause planning,
 not discussion; opening the limitations editor does not clear that gate.
+
+Season and week share a single approval. Whether opened from chat or the
+schedule, the final decision follows the season reason, phase differences,
+week dates, totals and workout changes. New weeks open in full. A profile
+reload keeps the draft in the editor and never retries a write. A new
+version can be used only after checking that the original target is still
+the same; for indexed schedule entries that means the entire ordered list.
+If the distance changes without an edit to the performance target, the
+athlete reviews the original wording rather than having it rewritten.

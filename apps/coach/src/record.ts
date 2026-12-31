@@ -5,10 +5,11 @@ import { clock } from "./execution";
 import type { Live } from "./live";
 
 export const distance = (metres: number, sport?: string) => metres >= 1000 && sport !== "swim" ? `${metres / 1000} km` : `${metres} m`;
+export const goalDistance = (km: number, sport: string) => sport === "swim" ? distance(Number((km * 1000).toPrecision(12)), sport) : `${km} km`;
 export function goalTitle({ title, sport, distanceKm }: Evidence["goals"][number]) {
   if (sport !== "swim" || !distanceKm) return title;
   const suffix = ` — ${distanceKm} km`;
-  return title.endsWith(suffix) ? `${title.slice(0, -suffix.length)} — ${distance(Number((distanceKm * 1000).toPrecision(12)), sport)}` : title;
+  return title.endsWith(suffix) ? `${title.slice(0, -suffix.length)} — ${goalDistance(distanceKm, sport)}` : title;
 }
 export function duration(minutes: number, estimated = false) {
   const hours = Math.floor(minutes / 60);
@@ -173,7 +174,7 @@ export function goalDetails(goal: Evidence["goals"][number]) {
   const lifts = event?.targetLiftsKg;
   const heading = ` ${goalTitle(goal).toLowerCase()} `;
   const targets = [
-    event?.targetDistanceKm && (sport === "swim" ? distance(Number((event.targetDistanceKm * 1000).toPrecision(12)), sport) : `${event.targetDistanceKm} km`), event?.targetTime,
+    event?.targetDistanceKm && goalDistance(event.targetDistanceKm, sport), event?.targetTime,
     event?.paceSecPerKm && `${clock(event.paceSecPerKm)}/km`, event?.avgPowerW && `${event.avgPowerW} W`,
     event?.targetTotalKg && `${event.targetTotalKg} kg total`, lifts?.squat && `Squat ${lifts.squat} kg`,
     lifts?.bench && `Bench ${lifts.bench} kg`, lifts?.deadlift && `Deadlift ${lifts.deadlift} kg`,

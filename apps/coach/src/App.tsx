@@ -1,4 +1,4 @@
-import { Activity, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Activity, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
@@ -8,7 +8,7 @@ import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview 
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
-import { changedSessions, changeSubject, PhaseChanges, PlanChanges, ProposalSummary, ReservedTime, Season } from "./PlanReview";
+import { changedSessions, changeSubject, PhaseChanges, PlanChanges, ProposalSummary, ReservedTime, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
@@ -32,6 +32,7 @@ type Connection = Live & {
   SportIcon?: ComponentType<{ sport: string }>;
   openProfile: (section?: "goals" | "availability" | "details", reviewGoal?: boolean) => void;
   remember?: (index: number) => void;
+  instructionNotice?: ReactNode;
   profile?: ReactNode;
 };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
@@ -50,6 +51,15 @@ function loggedTime(review: ReturnType<typeof weekReview>) {
 }
 const requestPlan = "Plan my season and the first week of workouts.";
 const lines = (value: string) => value.split("\n").map(r => r.trim()).filter(Boolean);
+
+function submitShortcut(event: KeyboardEvent<HTMLFormElement>) {
+  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey ||
+    !(event.target instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  const send = event.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]:enabled');
+  if (send) event.currentTarget.requestSubmit(send);
+}
 
 export function Availability({ available, change, disabled, elapsed = [] }: {
   available: Journal["available"]; change: (days: Journal["available"]) => void; disabled?: boolean;
@@ -322,6 +332,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const previousPlan = current ?? state.archive.at(-1)?.plan;
   const seasonChange = !!draft && (firstSeason || draft.revision?.scope === "season" || !!conflict ||
     !!previousPlan && JSON.stringify(previousPlan.phases.filter(p => p.through >= preview.week)) !== JSON.stringify(draft.phases));
+  const combined = showSeason && seasonChange;
+  const scope = firstSeason ? "season and first week" : upcoming && preview.week > athlete.asOf ? "season and next week" : "season and week";
   const block = plan && !plan.revision && approvedBlock(athlete, preview, plan);
   const prior = !live && upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
@@ -559,10 +571,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const review = draft && <button className="cp-btn review" onClick={() => {
     navigate("Training");
     if (seasonChange) setShowSeason(true);
-  }}>{seasonChange ? "Review season" : "Review changes"}</button>;
+  }}>{seasonChange ? `Review ${scope}` : "Review changes"}</button>;
   const proposalMessage = draft && state.draft ? state.messages.findLastIndex(m =>
     m.role === "coach" && m.week === state.draft?.week && m.text === state.draft?.reason && m.action !== "discuss") : -1;
-  const proposalLink = live && draft && <ProposalSummary changes={changes} summary={scheduleView} plan={draft} week={preview.week} first={!!firstSeason}>{review}</ProposalSummary>;
+  const proposalLink = live && draft && <ProposalSummary changes={changes} summary={scheduleView} plan={draft} week={preview.week} season={seasonChange}>{review}</ProposalSummary>;
   function match(week: string, item: Session) {
     const sessionId = item.id;
     if (!live || !sessionId) return null;
@@ -719,7 +731,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       else ask(update.action, update.question);
     }}>Ask for update</button>
       : live && seasonChange && !showSeason ? <button className="cp-btn primary" disabled={busy}
-        onClick={() => { setShowSeason(true); window.scrollTo(0, 0); }}>Review season</button>
+        onClick={() => { setShowSeason(true); window.scrollTo(0, 0); }}>Review {scope}</button>
       : <button className="cp-btn primary" disabled={busy} onClick={async () => {
         if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
         if (live) {
@@ -736,7 +748,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           selectDay({ week: next.week, asOf: athlete.asOf, day: draft.sessions.find(s => !completed(next, s))?.day ?? "Mon" });
           setAvailable(undefined); setAction("discuss"); navigate("Today");
         }
-      }}>{!live ? "Accept in simulation" : firstSeason ? "Accept plan" : seasonChange ? "Accept season changes" : upcoming && !draft.revision ? "Accept week" : "Accept changes"}</button>}
+      }}>{!live ? "Accept in simulation" : seasonChange ? `Accept ${scope}` : upcoming && !draft.revision ? "Accept week" : "Accept changes"}</button>}
     {update && blocker ? null : requestChanges}
   </div>;
   const decline = draft && <button disabled={busy} onClick={() => {
@@ -803,6 +815,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </aside>
       </div></Activity>}
       {page === "Coach" && <section className="narrow chat">
+        {live?.instructionNotice}
         {!live && <div className="line"><h2>Coach</h2><strong>{dateRange(messageWeek, sessionDate(messageWeek, "Sun"))}</strong>{review}</div>}
         {live && draft && proposalMessage >= 0 && proposalMessage !== state.messages.length - 1 &&
           <div className="line"><strong>{proposalStale ? "Needs an update" : changeSubject(changes) ?? dateRange(preview.week, sessionDate(preview.week, "Sun"))}</strong>{review}</div>}
@@ -869,11 +882,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             {plan && !healthPause && !proposalStale && (!resuming || draft) && <button type="button" disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
             {current && !healthPause && !draft && <button type="button" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
           </div>}
-        {canConsult && (activeAnswer?.open && state.question && !submitted && !busy ? <form className="composer cp-card" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
+        {canConsult && (activeAnswer?.open && state.question && !submitted && !busy ? <form className="composer cp-card" onKeyDown={submitShortcut} onSubmit={e => { e.preventDefault(); void send("answer"); }}>
           <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswerDraft({ ...activeAnswer, text: e.target.value })} /></label>
-          <button className="cp-btn primary" disabled={busy || !answer.trim() || !!live && chatAction !== "discuss" && !!chatBlocker}>Send answer</button>
+          <button type="submit" className="cp-btn primary" disabled={busy || !answer.trim() || !!live && chatAction !== "discuss" && !!chatBlocker}>Send answer</button>
           <button type="button" disabled={busy} onClick={deferAnswer}>Later</button>
-        </form> : <form className="composer cp-card" onSubmit={e => { e.preventDefault(); void send(); }}>
+        </form> : <form className="composer cp-card" onKeyDown={submitShortcut} onSubmit={e => { e.preventDefault(); void send(); }}>
           {context && <div className="shortcuts"><button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to my draft</button></div>}
           {live && action !== "discuss" && <div className="shortcuts">
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>{drafts.discuss ? "Back to my draft" : "Cancel"}</button>
@@ -882,7 +895,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to chat</button></div>
             <Availability available={available} change={setAvailable} disabled={busy} elapsed={days.filter(d => pastDay(athlete, messageWeek, d))} /></>}
           <textarea ref={input} aria-label="Message" rows={live ? 1 : 3} placeholder={action === "adjust" && !submitted ? "What would you like to change?" : "Message Coach"} disabled={!live && busy} maxLength={1600} value={submitted ? nextMessage : question} onChange={e => submitted ? setNextMessage(e.target.value) : setQuestion(e.target.value)} />
-          <button className="cp-btn primary" disabled={busy || !question.trim() || !!live && action !== "discuss" && !!chatBlocker}>{live && !submitted && action !== "discuss" ? actionNames[action] : "Send"}</button>
+          <button type="submit" className="cp-btn primary" disabled={busy || !question.trim() || !!live && action !== "discuss" && !!chatBlocker}>{live && !submitted && action !== "discuss" ? actionNames[action] : "Send"}</button>
         </form>)}
       </section>}
       {page === "Training" && (plan ? <div className="spread training">
@@ -903,17 +916,26 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           </div>
           {live && <aside className={draft || conflict ? undefined : "active-controls"}>
             {!draft && conflict && <p role="status">{conflict}</p>}
-            <div className={draft ? "proposal" : "plan-history"}>
+            <div className={draft ? "proposal" : "plan-history"} data-combined={combined}>
               {decline}
               {proposalStale && <p role="status">Your record changed. This proposal needs an update.</p>}
               {proposalStale && blocker && !healthPause && blockerNotice(blocker)}
-              {showSeason && seasonChange && <div className="season-reason">
+              {combined && <div className="season-reason">
                 <h3>{firstSeason ? "Season plan" : "Season changes"}</h3>
                 <CoachText text={plan.revision?.reason ?? state.draft?.reason ?? plan.block} />
-                {plan.revision && <small>Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</small>}
+                {plan.revision && <details><summary>Training behind this change</summary>
+                  <small>Weeks starting {plan.revision.weeks.map(fullDate).join(", ")}</small>
+                </details>}
               </div>}
-              {showSeason && seasonChange && previousPlan && <PhaseChanges before={{ ...previousPlan, phases: previousPlan.phases.filter(p => p.through >= preview.week) }} after={plan} />}
-              {!(showSeason && seasonChange) && <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} />}
+              {combined ? <>
+                {previousPlan ? <PhaseChanges before={{ ...previousPlan, phases: previousPlan.phases.filter(p => p.through >= preview.week) }} after={plan} />
+                  : <ol className="first-season">{plan.phases.map(p => <li key={p.through}>{p.focus} · Through {fullDate(p.through)}</li>)}</ol>}
+                <WeekReview changes={changes} summary={scheduleView} week={preview.week}>
+                  <CoachText text={plan.block} />
+                  {schedule(visible, true)}
+                  <ReservedTime reserved={scheduleView.reserved} />
+                </WeekReview>
+              </> : <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} />}
               {decision}
             </div>
             {!draft && <div className="plan-actions">{requestChanges}

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { profileSections, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { goalSnapshot, type GoalRequest, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { Availability } from "../../../../../coach/src/App";
-import { byGoalDate, goalDates, goalDetails, goalTitle, sportName } from "../../../../../coach/src/record";
+import { byGoalDate, distance, goalDates, goalDetails, goalDistance, goalTitle, sportName } from "../../../../../coach/src/record";
 import { days, reminderLines } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
@@ -34,9 +34,9 @@ function Goal({ row, edit, query }: { row: GoalRow; edit: (row: EditableGoal) =>
     <div>
       <strong>{fields?.name || goalTitle(goal)}</strong>
       {source !== "note" && <div>{goal.sport !== "general" && `${sportName(goal.sport)} · `}{goalDates(goal)}</div>}
-      {fields && <div>{[fields.distanceKm && (fields.kind === "swim" ? `${Number((fields.distanceKm * 1000).toPrecision(12))} m` : `${fields.distanceKm} km`), fields.target].filter(Boolean).join(" · ")}</div>}
+      {fields && <div>{[fields.distanceKm && goalDistance(fields.distanceKm, fields.kind), fields.target].filter(Boolean).join(" · ")}</div>}
       {goalDetails(goal).map(line => <div key={line}>{line}</div>)}
-      {course && <div>{course.distance} · {course.swimMetres} m swim, {course.rideKm} km ride, {course.runKm} km run
+      {course && <div>{course.distance} · {distance(course.swimMetres, "swim")} swim, {course.rideKm} km ride, {course.runKm} km run
         {course.from === "the standard lengths of this distance" && " (standard distances)"}</div>}
       {source === "note" && <div>Goal from a training note</div>}
       {source === "ambiguous" && <div>Check for duplicate dates or missing details.</div>}
@@ -49,8 +49,27 @@ function Goal({ row, edit, query }: { row: GoalRow; edit: (row: EditableGoal) =>
 
 const sameMembers = (a: string[], b: string[]) => a.every(v => b.includes(v)) && b.every(v => a.includes(v));
 
-function PreferencesEditor({ edit, save, busy }: {
-  edit: Extract<Edit, { kind: "preferences" }>; save: (command: Preferences) => void; busy: boolean;
+export function sameGoalSource(original: GoalSnapshot, next: GoalSnapshot, row?: EditableGoal) {
+  if (original.asOf !== next.asOf) return false;
+  if (!row) return JSON.stringify(original.goals) === JSON.stringify(next.goals);
+  const matches = next.goals.filter(g => g.source === "coach" && g.id === row.id);
+  return matches.length === 1 && JSON.stringify(matches[0]) === JSON.stringify(row);
+}
+
+function samePreferences(edit: Extract<Edit, { kind: "preferences" }>, next: Live) {
+  // The preferences command replaces all three lists. Never rebase just the
+  // edited field onto a new version while carrying stale sibling values.
+  const basis = ({ scope, state, athlete }: Live) => [
+    scope, athlete.asOf, athlete.external, state.regularDays ?? state.available, state.daysConfirmed,
+    state.delegated, state.reminders, state.reminderExpiry,
+    ...(edit.section === "instruction" && edit.message !== undefined
+      ? [state.messages[edit.message], reminderLines(state)[edit.message]] : []),
+  ];
+  return JSON.stringify(basis(edit.record)) === JSON.stringify(basis(next));
+}
+
+function PreferencesEditor({ edit, save, busy, stale }: {
+  edit: Extract<Edit, { kind: "preferences" }>; save: (command: Preferences) => void; busy: boolean; stale: boolean;
 }) {
   const { state, athlete } = edit.record;
   const regular = state.regularDays ?? state.available;
@@ -84,7 +103,7 @@ function PreferencesEditor({ edit, save, busy }: {
   }
   return <form onSubmit={e => {
     e.preventDefault();
-    if (!changed || !available.length || duplicate) return;
+    if (busy || stale || !changed || !available.length || duplicate) return;
     submit(edit.section !== "instruction" ? state.reminders : index === undefined
       ? [...state.reminders, value] : state.reminders.with(index, value));
   }}>
@@ -120,15 +139,15 @@ function PreferencesEditor({ edit, save, busy }: {
       {until && until < athlete.asOf && <p role="alert">Choose today or a later date.</p>}
     </>}
     <div className={styles.actions}>
-    <button className="cp-btn primary" disabled={busy || !changed || duplicate || !available.length}>{edit.section === "instruction" && index === undefined ? "Save instruction" : "Save changes"}</button>
-    {index !== undefined && <button className={styles.remove} type="button" disabled={busy || !available.length}
+    <button className="cp-btn primary" disabled={busy || stale || !changed || duplicate || !available.length}>{edit.section === "instruction" && index === undefined ? "Save instruction" : "Save changes"}</button>
+    {index !== undefined && <button className={styles.remove} type="button" disabled={busy || stale || !available.length}
       onClick={() => submit(state.reminders.filter((_, i) => i !== index))}>Forget instruction</button>}
     </div>
   </form>;
 }
 
 export function CoachProfile({ record, commit, refresh, section, origin, show, suggestion, rememberIndex, openPlan }: {
-  record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<void>;
+  record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<Live | undefined>;
   section: ProfileSection; origin: { href: string; label: string }; show: (section?: ProfileSection) => void;
   suggestion?: Live["suggestedGoal"];
   rememberIndex?: number; openPlan?: () => void;
@@ -146,6 +165,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<GoalSnapshot>();
   const [stale, setStale] = useState(false);
+  const [restored, setRestored] = useState(false);
   const [attempt, reload] = useState(0);
   const [loadError, setLoadError] = useState("");
   useEffect(() => {
@@ -177,29 +197,65 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
   }, [edit]);
   function open(next: Edit) {
     setSaved(false);
+    setRestored(false);
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEdit(next);
   }
-  async function back() {
+  async function reloadEditor() {
+    if (busy || !edit) return;
+    setBusy(true);
+    try {
+      const current = await refresh();
+      if (!current || current.scope !== record.scope || current.reviewing || current.sync) {
+        setError("Couldn’t refresh the record yet. Try again.");
+        return;
+      }
+      if (edit.kind === "goals") {
+        const latest = await goals();
+        if (!latest.snapshot) {
+          setError(latest.error);
+          return;
+        }
+        setSnapshot(latest.snapshot);
+        if (!sameGoalSource(edit.snapshot, latest.snapshot, edit.row) ||
+          (edit.suggestion && (!suggestion || current.version !== record.version || current.revision !== record.revision))) {
+          setError("The saved goal or suggestion changed. Copy any edits you want to keep, then cancel and reopen it.");
+          return;
+        }
+        setEdit({ ...edit, snapshot: latest.snapshot });
+      } else {
+        if (!samePreferences(edit, current)) {
+          setError("The saved preferences changed. Copy any edits you want to keep, then cancel and reopen them.");
+          return;
+        }
+        setEdit({ ...edit, record: current });
+      }
+      setRestored(true);
+      setError("");
+      setStale(false);
+    } catch {
+      setError("Couldn’t reload your profile. Try again.");
+    } finally { setBusy(false); }
+  }
+  function back() {
     if (busy) return;
     if (!edit) return show(section === "home" || direct ? undefined : "home");
     if (stale) {
-      setBusy(true);
       setSnapshot(undefined);
-      await refresh();
       reload(n => n + 1);
-      setBusy(false);
       setStale(false);
     }
+    setRestored(false);
     if (edit.kind === "goals" ? edit.suggestion : edit.section === "instruction" && edit.message !== undefined) return show();
     setEdit(undefined);
     setError("");
   }
   async function saveGoal(change: GoalChange) {
-    if (busy || edit?.kind !== "goals") return;
+    if (busy || stale || edit?.kind !== "goals") return;
+    setRestored(false);
     const { version } = edit.snapshot;
     if (record.reviewing || record.sync || version !== snapshot?.version || (edit.suggestion && !suggestion)) {
-      setError("Your record changed. Cancel and reopen the editor.");
+      setError("Your record changed. Reload to check your edits.");
       setStale(true);
       return;
     }
@@ -223,9 +279,10 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
     } finally { setBusy(false); }
   }
   async function savePreferences(value: Preferences) {
-    if (busy || edit?.kind !== "preferences") return;
+    if (busy || stale || edit?.kind !== "preferences") return;
+    setRestored(false);
     if (edit.record.scope !== record.scope || edit.record.version !== record.version || edit.record.revision !== record.revision) {
-      setError("Your record changed. Cancel and reopen the editor.");
+      setError("Your record changed. Reload to check your edits.");
       setStale(true);
       return;
     }
@@ -241,6 +298,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       if (edit.section === "instruction" && section !== "memory") show("memory");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t save changes.");
+      setStale(true);
     } finally { setBusy(false); }
   }
   async function confirmNone() {
@@ -288,10 +346,11 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       {section === "availability" ? <Limits refresh={refresh} record={record} setBusy={setBusy} setSaved={setSaved}
         editPlanner={() => open({ kind: "preferences", record, section: "planner" })}>{overview}</Limits> : overview}
     </div>
-    {edit?.kind === "goals" && <GoalEditor row={edit.row} suggestion={edit.suggestion} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale}
+    {edit && restored && <p role="status">Check your edits, then save.</p>}
+    {edit?.kind === "goals" && <GoalEditor row={edit.row} suggestion={edit.suggestion} today={edit.snapshot.asOf} save={saveGoal} busy={busy} stale={stale}
       query={query} instruction={() => open({ kind: "preferences", record, section: "instruction" })} />}
-    {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy || stale} />}
+    {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy} stale={stale} />}
     {busy && <p role="status">{stale ? "Refreshing…" : "Saving…"}</p>}
-    {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error}{stale && <> <button onClick={back}>Reload profile</button></>}</p>}
+    {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error}{stale && <> <button disabled={busy} onClick={reloadEditor}>Reload profile</button></>}</p>}
   </section>;
 }

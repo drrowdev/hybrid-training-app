@@ -8443,3 +8443,11 @@ The SQL rehearsal now reads the issued swim budget separately from
 recorded time. The synthetic 390 × 844 proposal showed four complete
 days above the action bar; reserving another 34 px for a bottom inset
 left three (third day ends at 653 px, bar begins at 687 px).
+
+## [2026-12-31] decision | One approval for the season and its week
+
+ADR 0126, DC-K4. The approval follows both scopes, including from chat.
+Synthetic Chromium at 320, 390 and 1360 px covered first and next weeks,
+a moved run and an unchanged week. Each review made no write before
+acceptance and one decision afterward. Profile and schedule recovery
+retained drafts, and a reordered list did not accept the old index.

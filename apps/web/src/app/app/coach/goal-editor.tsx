@@ -2,7 +2,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { EVENT_KINDS, EVENT_NAME_MAX, kindOf, TRI_DISTANCES, TRI_LABEL, TRI_RANGE, type EventKind } from "@/lib/coach/events";
 import type { GoalFields, GoalRequest, GoalRow } from "@/lib/coach/head-coach-goals";
-import { priorityLabels } from "../../../../../coach/src/record";
+import { goalDistance, priorityLabels } from "../../../../../coach/src/record";
 import styles from "./profile.module.css";
 
 export type EditableGoal = Extract<GoalRow, { source: "coach" }>;
@@ -27,8 +27,8 @@ export function goalChange(fields: GoalFields, original?: EditableGoal): GoalCha
   return changed.length ? { action: "edit", id: original.id, patch: Object.fromEntries(changed) } : undefined;
 }
 
-export function GoalEditor({ row, suggestion, today, save, busy, query, instruction }: {
-  row?: EditableGoal; today: string; save: (value: GoalChange) => void; busy: boolean;
+export function GoalEditor({ row, suggestion, today, save, busy, stale = false, query, instruction }: {
+  row?: EditableGoal; today: string; save: (value: GoalChange) => void; busy: boolean; stale?: boolean;
   suggestion?: GoalFields;
   query: string; instruction: () => void;
 }) {
@@ -48,6 +48,11 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
   const distanceText = kind && distances[kind] !== undefined ? distances[kind] : originalDistance === undefined ? ""
     : String(swim ? Number((originalDistance * 1000).toPrecision(12)) : originalDistance);
 
+  const distanceKm = !kind || !distance || !distanceText ? undefined : distances[kind] === undefined ? originalDistance
+    : Number(distanceText) / (swim ? 1000 : 1);
+  const checkTarget = !!base?.target && (inputs.target ?? base.target).trim() === base.target.trim() && base.distanceKm !== distanceKm;
+  const [confirmed, setConfirmed] = useState(false);
+  const reviewed = !checkTarget || confirmed;
   function read() {
     const value = (name: keyof GoalFields) => inputs[name] ?? String(base?.[name] ?? "");
     const number = (name: keyof GoalFields) => value(name) ? Number(value(name)) : undefined;
@@ -59,8 +64,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
       from: event ? undefined : value("from") || undefined,
       priority: !event && priority === "C" ? undefined : priority,
       target: target === base?.target ? target : target.trim() || undefined,
-      distanceKm: !distance || !distanceText ? undefined : distances[kind] === undefined ? originalDistance
-        : Number(distanceText) / (swim ? 1000 : 1),
+      distanceKm,
       expectedHours: event || base?.expectedHours ? number("expectedHours") : undefined,
       triDistance: tri ? course : undefined,
       swimM: tri ? number("swimM") : undefined, bikeKm: tri ? number("bikeKm") : undefined,
@@ -70,12 +74,13 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
 
   const change = read();
   return <form onChange={e => {
+    setConfirmed(false);
     const field = e.target;
     if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
       setInputs({ ...inputs, [field.name]: field.value });
   }} onSubmit={e => {
     e.preventDefault();
-    if (change) save(change);
+    if (change && reviewed && !busy && !stale) save(change);
   }}>
     <fieldset disabled={busy} className={styles.fields}>
       <label>Sport<select required value={strength ? "strength" : kind ?? ""} onChange={e => {
@@ -88,7 +93,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
       </select></label>
       {strength && <div className={`${styles.wide} ${styles.links}`}>
         <Link href={`/app/settings/events${query}&add=strength`} prefetch={false}>Add a strength event</Link>
-        <button type="button" onClick={instruction}>Add a strength preference</button>
+        <button type="button" disabled={stale} onClick={instruction}>Add a strength preference</button>
       </div>}
       <label hidden={strength}>Goal type<select value={type} onChange={e => setType(e.target.value as GoalFields["type"])}>
         {Object.entries(types).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
@@ -119,11 +124,15 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
       <label hidden={!event && !base?.expectedHours}>Expected time (hours, optional)<input name="expectedHours" type="number"
         disabled={!event && !base?.expectedHours} step="any" min="0" inputMode="decimal" defaultValue={base?.expectedHours} /></label>
       <label className={styles.wide}>Performance target (optional)<textarea rows={2} name="target" defaultValue={base?.target} /></label>
+      {checkTarget && <div className={`${styles.wide} ${styles.notice}`}>
+        <p role="status">{distanceKm && kind ? `Distance changed to ${goalDistance(distanceKm, kind)}.` : "Distance removed."} Check the performance target above.</p>
+        <button type="button" aria-pressed={confirmed} onClick={() => setConfirmed(!confirmed)}>{confirmed ? "Keeping this target" : "Keep this target"}</button>
+      </div>}
       </fieldset>
     </fieldset>
     <div className={styles.actions} hidden={strength}>
-      <button className="cp-btn primary" disabled={busy || !change}>{row ? "Save changes" : "Add goal"}</button>
-      {row && <button className={styles.remove} disabled={busy} type="button" onClick={() => save({ action: "remove", id: row.id })}>Remove goal</button>}
+      <button className="cp-btn primary" disabled={busy || stale || !change || !reviewed}>{row ? "Save changes" : "Add goal"}</button>
+      {row && <button className={styles.remove} disabled={busy || stale} type="button" onClick={() => save({ action: "remove", id: row.id })}>Remove goal</button>}
     </div>
   </form>;
 }

@@ -91,6 +91,17 @@
 .live :global(.season-reason) h3 { margin: 0; padding-block: 11px; max-width: calc(100% - 82px); }
 .live :global(.season-reason) :global(.coach-text) p { margin: 0 0 6px; color: var(--cp-text); }
 .live :global(.season-reason) small { color: var(--cp-text-soft); font-size: 13px; }
+.live :global(.season-reason) summary, .live :global(.week-review) > details > summary { color: var(--cp-accent); font-weight: 500; min-height: 44px; }
+.live :global(.week-review) { min-width: 0; padding-top: 14px; border-top: 1px solid var(--cp-border-strong); }
+.live :global(.week-review) h3 { margin: 0 0 4px; }
+.live :global(.week-review) > span { color: var(--cp-text-soft); }
+.live :global(.week-review) > p { margin: 8px 0 0; }
+.live :global(.first-season) { margin: 8px 0 16px; padding-left: 20px; }
+.live :global(.first-season) li { margin-block: 4px; }
+.live :global(.proposal)[data-combined=true] :global(.decision) { position: static; padding: 12px 0; margin: 0; background: transparent; }
+.live :global(.decision) button:global(.cp-btn), .live :global(.chat) button:global(.review) { white-space: normal; max-width: 100%; }
+.live :global(.proposal)[data-combined=true] :global(.decision) button { flex: 1; }
+.live :global(.instruction-notice) { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cp-accent); }
 .live :global(.changes) summary { font-weight: 500; min-height: 44px; color: var(--cp-accent); }
 .live :global(.phase-diff) { padding: 0; margin: 0; }
 .live :global(.phase-diff) li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 12px; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
@@ -257,7 +268,7 @@
   .live :global(.changes) > details > summary { font-size: 13px; }
   .live :global(.week) :global(.row):has(:global(.session-review)[open]) { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .live :global(.week) :global(.row):has(:global(.session-review)[open]) > strong { padding-bottom: 0; }
-  .live :global(.training):has(:global(.decision):not(:empty)) { padding-bottom: 92px; }
+  .live :global(.training):has([data-combined=false] :global(.decision):not(:empty)) { padding-bottom: 92px; }
   .live :global(.decision) {
     position: fixed; z-index: 35; bottom: calc(var(--cp-bottomnav-h) + env(safe-area-inset-bottom));
     left: 0; right: 0; padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));

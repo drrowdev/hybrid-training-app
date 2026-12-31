@@ -11,11 +11,14 @@ import { liftProgress, type Journal } from "../../../../../coach/src/training";
 import type { Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
+import { sameGoalSource } from "./coach-profile";
+import { sameLimitSource } from "./limits";
 import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
-import { PhaseChanges } from "../../../../../coach/src/PlanReview";
+import { changedSessions, PhaseChanges, WeekReview } from "../../../../../coach/src/PlanReview";
+import { weeklyView } from "../../../../../coach/src/record";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
 
@@ -160,11 +163,28 @@ describe("Head Coach in the app shell", () => {
       expect(goalChange({ ...row.fields, target: undefined, distanceKm: 102 }, row)).toEqual({
         action: "edit", id: row.id, patch: { target: null, distanceKm: 102 },
       });
+
       expect(goalChange({ ...row.fields, name: "Hill challenge" }, row)).toEqual({
         action: "edit", id: row.id, patch: { name: "Hill challenge", kind: "ride" },
       });
       expect(goalChange({ type: "block", kind: "swim", date: row.fields.date, name: "Endurance" }))
         .toEqual({ action: "create", fields: { type: "block", kind: "swim", date: row.fields.date, name: "Endurance" } });
+    });
+
+    it("DC-K4: rechecks the original goal or ordered schedule before reusing an edit on reload", () => {
+      const row: EditableGoal = { source: "coach", id: "first", goal: example.goals[0],
+        fields: { name: "Lake", date: "2027-09-18", type: "target", kind: "swim", distanceKm: 1.5 } };
+      const goals = { version: "old", asOf: example.asOf, pending: false, goals: [row] };
+      const updated = { ...goals, version: "new", goals: [{ ...row, id: "other" }, row] };
+      expect(sameGoalSource(goals, updated, row)).toBe(true);
+      expect(sameGoalSource(goals, updated)).toBe(false);
+      expect(sameGoalSource(goals, { ...updated, goals: [{ ...row, fields: { ...row.fields, distanceKm: 2 } }] }, row)).toBe(false);
+      const snapshot = { version: "old", asOf: example.asOf, weeklyLimit: 400, allowsDoubles: null, reserved: [], absences: [],
+        limits: [{ modality: "swim" as const, maxMinutes: 40 }, { modality: "run" as const, maxMinutes: 35 }] };
+      const edit = { snapshot, action: "limits" as const, index: 0 };
+      expect(sameLimitSource(edit, { ...snapshot, version: "new", weeklyLimit: 350 })).toBe(true);
+      expect(sameLimitSource(edit, { ...snapshot, version: "new", limits: snapshot.limits.toReversed() })).toBe(false);
+      expect(sameLimitSource({ snapshot, action: "weeklyLimit" }, { ...snapshot, weeklyLimit: 350 })).toBe(false);
     });
 
     function fixture(): Live {
@@ -249,8 +269,8 @@ describe("Head Coach in the app shell", () => {
       record.state.accepted = null;
       record.state.draft = { week: record.state.week, available: ["Thu"], reason: "A revised season." };
       const first = section(record, "Training");
-      expect(first).toMatch(/Proposed season.*Run consistently.*Review season/);
-      expect(first).not.toContain(">Accept plan");
+      expect(first).toMatch(/Proposed season.*Run consistently.*Review season and first week/);
+      expect(first).not.toContain(">Accept ");
       record.state.draft.stale = true;
       const stale = section(record, "Training");
       expect(stale).not.toMatch(/>Accept /);
@@ -400,6 +420,24 @@ describe("Head Coach in the app shell", () => {
       const diff = renderToStaticMarkup(<PhaseChanges before={before} after={after} />);
       expect(diff).toMatch(/7 Mar 2027.*→.*28 Feb 2027.*Prepare for the 10 km.*→.*Build speed/);
       expect(diff).not.toContain(before.phases[2].focus);
+    });
+
+    it("DC-K4: season review includes the dated week and visible workout diff, opening new schedules in full", () => {
+      const { athlete, state } = fixture();
+      const before = state.accepted!.sessions;
+      const after = structuredClone(before);
+      after[2].day = "Fri";
+      const summary = weeklyView(athlete, state, state.week, after);
+      const render = (changes?: ReturnType<typeof changedSessions>) => renderToStaticMarkup(
+        <WeekReview week={state.week} changes={changes} summary={summary}>Schedule</WeekReview>);
+      const moved = render(changedSessions(before, after));
+      expect(moved).toMatch(/8–14 Feb 2027.*5 planned.*Thu 11 Feb.*→.*Fri 12 Feb.*<details>/);
+      after[2].steps[0] = "Start with a walk.";
+      const revised = render(changedSessions(before, after));
+      expect(revised.indexOf("Start with a walk.")).toBeGreaterThan(0);
+      expect(revised.indexOf("Start with a walk.")).toBeLessThan(revised.indexOf("<details>"));
+      expect(render(changedSessions(before, before))).not.toContain("<table");
+      expect(render()).toContain('<details open="">');
     });
 
     it("shows the actual weekly change even when phase dates and names stay the same", () => {

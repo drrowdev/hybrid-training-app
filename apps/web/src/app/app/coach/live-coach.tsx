@@ -12,6 +12,7 @@ import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
 import { profileSection, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
 import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../../coach/src/live";
+import { fullDate } from "../../../../../coach/src/record";
 import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
 
@@ -101,6 +102,7 @@ export function LiveCoach() {
   const profile = profileSection(query.get("profile"));
   const [record, setRecord] = useState<Live>();
   const [remember, setRemember] = useState<{ index: number; source: Live }>();
+  const [instruction, setInstruction] = useState<{ scope: string; version: Live["version"]; until?: string }>();
   const rememberIndex = profile === "memory" && remember && String(remember.index) === query.get("remember") &&
     record && sameRecord(remember.source, record) && !record.sync && !record.reviewing ? remember.index : undefined;
   const page = coachPage(query.get("view"), record?.state);
@@ -108,7 +110,7 @@ export function LiveCoach() {
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
   const pending = useRef(false);
-  const reading = useRef<Promise<void> | null>(null);
+  const reading = useRef<Promise<Live | undefined> | null>(null);
   function readFailed(error: unknown) {
     if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RefreshUnavailable) {
       setDisconnected(true);
@@ -134,8 +136,10 @@ export function LiveCoach() {
       setRecord(previous => refreshedRecord(previous, next));
       setDisconnected(false);
       setError("");
+      return next;
     } catch (e) {
       readFailed(e);
+      return undefined;
     } finally {
       pending.current = false;
     }
@@ -148,7 +152,7 @@ export function LiveCoach() {
     // A focus refresh started before the goal write may still be returning the old proposal.
     await reading.current;
     reading.current = read();
-    await reading.current;
+    return reading.current;
   }
   const loading = !record && !error;
   useEffect(() => {
@@ -172,6 +176,11 @@ export function LiveCoach() {
     try {
       const next = await request(record, command);
       setRecord(next);
+      if ((command.kind === "remember" && command.keep) || (command.kind === "preferences" && command.fromMessage !== undefined)) {
+        const until = command.kind === "remember" ? command.until :
+          command.reminderExpiry?.find(e => !record.state.reminders.includes(e.line))?.until;
+        setInstruction({ scope: next.scope, version: next.version, until });
+      }
       setError("");
       return next;
     } catch (e) {
@@ -199,9 +208,15 @@ export function LiveCoach() {
     {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader, SportIcon,
       openProfile: (section, reviewGoal) => navigate(page, section ?? "home", reviewGoal),
       remember: index => {
+        setInstruction(undefined);
         setRemember({ index, source: record });
         navigate(page, "memory", false, index);
       },
+      instructionNotice: instruction?.scope === record.scope && instruction.version === record.version &&
+        <div className="instruction-notice" role="status">
+          <span>{instruction.until ? `Instruction saved through ${fullDate(instruction.until)}` : "Ongoing instruction saved"}</span>
+          <button aria-label="View saved instructions" onClick={() => { setInstruction(undefined); navigate(page, "memory"); }}>View</button>
+        </div>,
       profile: profile && <CoachProfile key={`${profile}:${query.get("remember") ?? ""}`} record={record} commit={commit} refresh={refreshProfile}
         rememberIndex={rememberIndex} openPlan={() => navigate("Training")}
         suggestion={profile === "goals" && query.get("review") === "goal" ? record.suggestedGoal : undefined}

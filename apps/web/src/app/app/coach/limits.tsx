@@ -13,19 +13,29 @@ const labels = { weeklyLimit: "Weekly limit", allowsDoubles: "Two workouts a day
 type Action = keyof typeof labels;
 type Edit = { snapshot: LimitSnapshot; action: Action; index?: number | undefined };
 
+// These lists have no stable row IDs. Reuse an index only if the complete
+// ordered list is unchanged, including insertions and removals around it.
+export function sameLimitSource(edit: Edit, latest: LimitSnapshot) {
+  const { snapshot, action } = edit;
+  return snapshot.asOf === latest.asOf && JSON.stringify(snapshot[action]) === JSON.stringify(latest[action]);
+}
+
+class ScheduleChanged extends Error {}
+
 export async function requestLimits(body?: LimitRequest) {
   const response = await fetch("/api/head-coach/limits", {
     cache: "no-store", headers: { "X-Head-Coach": "2", ...(body && { "content-type": "application/json" }) },
     ...(body && { method: "POST", body: JSON.stringify(body) }),
   });
   const data = await response.json();
+  if (body && response.status === 409) throw new ScheduleChanged();
   if (!response.ok) throw Error(data.error || "Couldn’t load availability.");
   const parsed = limitSnapshot.safeParse(data);
   if (!parsed.success) throw Error(body ? "Reload availability to check whether the change was saved." : "Couldn’t read availability.");
   return parsed.data;
 }
 
-function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; save: (change: LimitRequest["change"]) => void }) {
+function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => void; save: (change: LimitRequest["change"]) => void; stale: boolean }) {
   const { snapshot, action, index } = edit;
   const limit = action === "limits" && index !== undefined ? snapshot.limits[index] : undefined;
   const booking = action === "reserved" && index !== undefined ? snapshot.reserved[index] : undefined;
@@ -96,14 +106,14 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
     </fieldset>
     {error && <p role="alert">{error}</p>}
     <div className={styles.actions}>
-      <button className="cp-btn primary">Save changes</button>
-      {removable && index !== undefined && <button type="button" className={styles.remove} onClick={() => {
+      <button className="cp-btn primary" disabled={stale}>Save changes</button>
+      {removable && index !== undefined && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
         if (confirm("Remove this entry?")) save({ action, index, value: null });
       }}>Remove</button>}
-      {action === "weeklyLimit" && minutes !== null && <button type="button" className={styles.remove} onClick={() => {
+      {action === "weeklyLimit" && minutes !== null && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
         if (confirm("Remove the weekly limit?")) save({ action, value: null });
       }}>Remove limit</button>}
-      {external && external.minutesPerWeek !== null && <button type="button" className={styles.remove} onClick={() => {
+      {external && external.minutesPerWeek !== null && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
         if (confirm("Clear the weekly time?")) save({ action: "external", modality: external.modality, value: null });
       }}>Clear time</button>}
     </div>
@@ -111,13 +121,15 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
 }
 
 export function Limits({ record, refresh, setBusy, children, editPlanner, setSaved }: {
-  record: Live; refresh: () => Promise<void>; setBusy: (busy: boolean) => void; children: ReactNode;
+  record: Live; refresh: () => Promise<Live | undefined>; setBusy: (busy: boolean) => void; children: ReactNode;
   editPlanner: () => void; setSaved: (value: boolean) => void;
 }) {
   const [snapshot, setSnapshot] = useState<LimitSnapshot>();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
+  const [stale, setStale] = useState(false);
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
     let active = true;
     requestLimits().then(value => { if (active) setSnapshot(value); }).catch(() => {
@@ -126,7 +138,13 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
     return () => { active = false; };
   }, [record.version, record.revision, attempt]);
   async function save(change: LimitRequest["change"]) {
-    if (!edit) return;
+    if (!edit || stale) return;
+    setRestored(false);
+    if (snapshot?.version !== edit.snapshot.version || record.reviewing || record.sync) {
+      setStale(true);
+      setError("Your schedule changed. Reload to check your edits.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -136,21 +154,46 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
       await refresh();
       setSaved(true);
     } catch (e) {
-      setError(e instanceof TypeError || e instanceof SyntaxError ? "Couldn’t confirm the change. Reload availability before trying again."
+      setStale(true);
+      setError(e instanceof ScheduleChanged ? "Your schedule changed. Reload to check your edits."
+        : e instanceof TypeError || e instanceof SyntaxError ? "Couldn’t confirm the change. Reload availability before trying again."
         : e instanceof Error ? e.message : "Couldn’t save availability.");
     } finally { setBusy(false); }
   }
   function open(next: Edit) {
     setSaved(false);
+    setRestored(false);
+    setStale(false);
     setEdit(next);
     setError("");
     window.scrollTo(0, 0);
   }
-  function reload() {
+  function cancel() {
     setEdit(undefined);
+    setRestored(false);
+    setStale(false);
     setSnapshot(undefined);
     setError("");
     retry(n => n + 1);
+  }
+  async function reload() {
+    if (!edit) return cancel();
+    setBusy(true);
+    try {
+      const latest = await requestLimits();
+      setSnapshot(latest);
+      if (!sameLimitSource(edit, latest)) {
+        setError("This part of your schedule changed. Check your edits here, then cancel and reopen the saved entry.");
+        setStale(true);
+        return;
+      }
+      setEdit({ ...edit, snapshot: latest });
+      setError("");
+      setRestored(true);
+      setStale(false);
+    } catch {
+      setError("Couldn’t reload your schedule. Try again.");
+    } finally { setBusy(false); }
   }
   const row = (action: Action, value?: string, index?: number) => snapshot &&
     <div key={index ?? action} className={styles.sectionHeading}>
@@ -161,7 +204,8 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
   return <>
     {!edit && children}
     <section className={styles.record}>
-    {edit ? <LimitForm edit={edit} save={save} cancel={reload} /> : snapshot ? <>
+    {restored && edit && <p role="status">Check your edits, then save.</p>}
+    {edit ? <LimitForm edit={edit} save={save} cancel={cancel} stale={stale} /> : snapshot ? <>
       {row("weeklyLimit", snapshot.weeklyLimit ? duration(snapshot.weeklyLimit) : "Not set")}
       {row("allowsDoubles", snapshot.allowsDoubles === null ? "Not set" : snapshot.allowsDoubles ? "Yes" : "No")}
       {row("limits")}{snapshot.limits.map((l, i) => !l.from && !l.until && row("limits", limitText(l), i))}
@@ -176,6 +220,6 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
         open({ action: "external", index, snapshot });
       }} />
     </> : !error && <p role="status">Loading availability…</p>}
-    {error && <p role="alert">{error} <button onClick={reload}>Reload availability</button></p>}
+    {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error} <button onClick={reload}>Reload availability</button></p>}
   </section></>;
 }
