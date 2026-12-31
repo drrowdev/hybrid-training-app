@@ -1,6 +1,6 @@
-import type { Evidence } from "../../../../coach/src/training";
+import { outside, type Evidence, type Journal } from "../../../../coach/src/training";
 import { limitSnapshot, type LimitRequest } from "./head-coach-limits";
-import { commitmentListFromIntake } from "./intake";
+import { commitmentListFromIntake, EXTERNAL_PROGRAM_MINUTES_MAX } from "./intake";
 import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { applyTell, TellError, type Tell } from "./tell";
 
@@ -8,13 +8,43 @@ type Row = Record<string, unknown>;
 const isRow = (entry: unknown): entry is Row => entry !== null && typeof entry === "object" && !Array.isArray(entry);
 const held = (intake: Row) => commitmentListFromIntake(intake).filter(entry => entry.held);
 
-export function readLimits(intake: Row, athlete: Evidence, version: string) {
+export function readLimits(intake: Row, athlete: Evidence, state: Journal, version: string) {
   const { asOf, weeklyLimit, allowsDoubles, limits, absences } = athlete;
   const reserved = held(intake).map(({ modality, minutesPerWeek, what }) => ({ modality, minutesPerWeek, what }));
-  return limitSnapshot.parse({ version, asOf, weeklyLimit, allowsDoubles, limits, absences, reserved });
+  const external = outside(athlete, state).map(({ sport, minutes }) => ({ modality: sport, minutesPerWeek: minutes }));
+  return limitSnapshot.parse({ version, asOf, weeklyLimit, allowsDoubles, limits, absences, reserved,
+    ...(external.length && { external }) });
 }
 
-export function editLimit(intake: Row, change: LimitRequest["change"], today: string): Row {
+export function editLimit(intake: Row, change: LimitRequest["change"], athlete: Evidence, state: Journal): Row {
+  const today = athlete.asOf;
+  if (change.action === "external") {
+    const { modality, value } = change;
+    const program = outside(athlete, state).find(p => p.sport === modality);
+    if (!program) throw new TellError("Choose training planned elsewhere.");
+    if (value !== null && value > EXTERNAL_PROGRAM_MINUTES_MAX)
+      throw new TellError(`Enter between 1 and ${EXTERNAL_PROGRAM_MINUTES_MAX} minutes a week.`);
+    if (value === program.minutes) throw new TellError("Change the weekly time before saving.");
+    const saved = intake.externalPrograms;
+    if (saved !== undefined && !Array.isArray(saved)) throw new TellError("Check the saved training schedule.");
+    const programs: unknown[] = [...(saved ?? [])];
+    const matches = programs.flatMap((row, index) => isRow(row) && row.modality === modality && row.provenance === "reported"
+      ? [{ row, index }] : []);
+    if (matches.length > 1) throw new TellError("More than one program is saved for this sport.");
+    const existing = matches[0];
+    const updated: Row = { ...existing?.row, modality, provenance: "reported", reportedOn: today };
+    if (!existing) {
+      // Older running schedules own the source and day details. Keep the day lookup there.
+      const schedule = intake.runSchedule;
+      if (modality !== "run" || !isRow(schedule) || schedule.provenance !== "reported" ||
+        typeof schedule.source !== "string" || !schedule.source.trim()) throw new TellError("Check the saved training schedule.");
+      updated.source = schedule.source;
+    }
+    if (value === null) delete updated.minutesPerWeek;
+    else updated.minutesPerWeek = value;
+    programs[existing?.index ?? programs.length] = updated;
+    return { ...intake, externalPrograms: programs };
+  }
   if (change.action === "weeklyLimit") {
     if (intake.availability !== undefined && !isRow(intake.availability)) throw new TellError("Check the saved schedule.");
     const result = applyTell(intake, change.value === null ? { kind: "clear-weekly-hours" }
