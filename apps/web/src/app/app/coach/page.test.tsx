@@ -166,6 +166,7 @@ describe("Head Coach in the app shell", () => {
       const html = renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={record} />);
       expect(html).toContain("10 h");
       expect(html).toContain("1 h 30 min");
+      expect(html).toMatch(/Run workouts.*Thu/);
       expect(html).toContain("Keep Friday free");
       expect(html).toContain('href="/app/settings/training-maxes"');
       expect(html).not.toMatch(/1 h 58 min|85 kg|withdrawn note|Use trails|Pool swim|Planned elsewhere/);
@@ -222,6 +223,25 @@ describe("Head Coach in the app shell", () => {
       expect(stale).toMatch(/Match needs review.*Felt easy/);
     });
 
+    it("shows dated practice per triathlon leg without counting a scheduled swim or guessing durations", () => {
+      const record = fixture();
+      record.athlete.goals = [{ title: "Coastal triathlon", sport: "triathlon", date: "2027-05-02" }];
+      record.athlete.history = [
+        { sport: "run", date: "2027-02-04", minutes: 37, metres: 7500, effort: 5 },
+        { sport: "run", date: "2027-02-05", minutes: 45, metres: 6800, effort: 7 },
+        { sport: "bike", date: "2027-02-06", minutes: 120, mayBeSetSpan: true },
+        { sport: "bike", date: "2027-02-07", minutes: 67, unverifiedLogRpe: 9 },
+        { sport: "bike", date: "2027-01-31", minutes: 50 },
+        { sport: "swim", date: "2026-08-01", minutes: 20, metres: 600 },
+        { sport: "swim", date: "2027-02-09", minutes: 30, metres: 1000 },
+      ];
+      const html = section(record, "Today");
+      const goal = html.slice(html.indexOf("Coastal triathlon"), html.indexOf("</article>"));
+      expect(goal).toMatch(/Swim.*No workout logged.*Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
+      expect(goal).not.toMatch(/Effort 9|600 m|1 km|Skipped/);
+      expect(html).toMatch(/<details><summary>[^<]*<\/summary><table>/);
+    });
+
     it("compares the proposal with its approval, not a declined alternative or the previous log", () => {
       const record = fixture();
       const before = record.state.accepted!;
@@ -232,6 +252,25 @@ describe("Head Coach in the app shell", () => {
       expect(html).toContain("3 h 15 min → 2 h 35 min");
       expect(html).toContain("Mon · Steady intervals · 40 min");
       expect(html).toContain("Leave Monday open.");
+    });
+
+    it("exposes an unchanged-length workout's old and revised loads, cues and caveats in the comparison", () => {
+      const record = fixture();
+      const before = record.state.accepted!;
+      const lift = before.sessions[1];
+      const maxes = [{ exercise: "Front squat", kg: 100, loadable: true as const }];
+      lift.lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: false });
+      lift.purpose = "Hold form.";
+      lift.steps = ["Stop if it hurts."];
+      const next = structuredClone(before);
+      next.sessions[1].lifts = prescribeLifts(maxes, ["Front squat"], { week: 1, recovery: true });
+      next.sessions[1].purpose = "Leave more in reserve.";
+      next.sessions[1].steps = ["Keep full control."];
+      record.state.pending = next;
+      const html = section(record, "Training");
+      const changes = html.slice(html.indexOf('class="changes"'), html.indexOf('class="review-summary"'));
+      expect(changes).toMatch(/Hold form.*75 kg.*Stop if it hurts.*Leave more in reserve.*65 kg.*Keep full control/);
+      expect(changes.match(/<details open=""/g)).toHaveLength(2);
     });
   });
 });

@@ -1,6 +1,7 @@
 import { CoachText } from "./CoachText";
 import { prescribedMinutes } from "./recall";
-import { duration, fullDate, sportName, stamp } from "./record";
+import { duration, fullDate, sportName, workoutSteps } from "./record";
+import { liftDose } from "./strength";
 import { labels, order, outlookTime, sameSession, type Evidence, type Journal, type Plan, type Session } from "./training";
 
 export function ReservedTime({ reserved }: Pick<ReturnType<typeof outlookTime>, "reserved">) {
@@ -35,7 +36,25 @@ export function Season({ plan, athlete, preview }: { plan: Plan; athlete: Eviden
   </>;
 }
 
-const describe = (s: Session) => `${s.day} · ${s.title} · ${duration(s.minutes)}`;
+function ChangedWorkouts({ items, compare, label }: { items: Session[]; compare: Session[]; label: string }) {
+  if (!items.length) return null;
+  return <section className="changed-workouts">
+    <strong>{label}</strong>
+    {items.map((item, i) => {
+      const sameHeading = compare.some(s => s.day === item.day && s.title === item.title && s.minutes === item.minutes);
+      return <details key={i} open={sameHeading}>
+        <summary>{item.day} · {item.title} · {duration(item.minutes)}</summary>
+        {item.title !== labels[item.sport] && <strong>{labels[item.sport]}</strong>}
+        <p>{item.purpose}</p>
+        {item.lifts?.map(lift => <p key={lift.exercise}>
+          {lift.exercise} · <b>{liftDose(lift)} · {lift.kg} kg</b> · {lift.percent}% of {lift.maxKg} kg 1RM
+        </p>)}
+        <ol>{workoutSteps(item).map(({ step, range }, n) =>
+          <li key={n}>{range && `${range} · `}{step}</li>)}</ol>
+      </details>;
+    })}
+  </section>;
+}
 
 export function PlanChanges({ state, plan, week }: { state: Journal; plan: Plan; week: string }) {
   const accepted = state.decisions.filter(d => d.outcome === "accepted");
@@ -49,14 +68,15 @@ export function PlanChanges({ state, plan, week }: { state: Journal; plan: Plan;
   const removed = before?.sessions.filter(s => !plan.sessions.some(t => sameSession(s, t))).sort(order) ?? [];
   const added = before ? plan.sessions.filter(s => !before.sessions.some(t => sameSession(s, t))).sort(order) : [];
   const phases = before && JSON.stringify(before.phases) !== JSON.stringify(plan.phases);
-  const changed = before && (removed.length || added.length || phases || before.block !== plan.block || before.reassess !== plan.reassess);
+  const sameWeek = previous?.week === week;
   return <div className="changes">
     {before && previous && <details>
-      <summary>{changed ? "Changes" : "Compare"} · {previous.week === week ? "previous approval" : `week of ${stamp(previous.week)}`}
+      <summary>{sameWeek ? "Changes to this week" : `Compare with week of ${fullDate(previous.week)}`}
         {prescribedMinutes(before) !== prescribedMinutes(plan) && ` · ${duration(prescribedMinutes(before))} → ${duration(prescribedMinutes(plan))}`}</summary>
       {before.sessions.length !== plan.sessions.length && <p>Coach workouts · {before.sessions.length} → {plan.sessions.length}</p>}
-      {removed.length > 0 && <><strong>Before</strong><ul>{removed.map((s, i) => <li key={i}>{describe(s)}</li>)}</ul></>}
-      {added.length > 0 && <><strong>{state.pending ? "Proposed" : "Now"}</strong><ul>{added.map((s, i) => <li key={i}>{describe(s)}</li>)}</ul></>}
+      <ChangedWorkouts items={removed} compare={added} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
+      <ChangedWorkouts items={added} compare={removed} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
+      {!removed.length && !added.length && <p>Same workout prescriptions</p>}
       {before.block !== plan.block && <><strong>Previous focus</strong><p>{before.block}</p></>}
       {phases && <><strong>Previous season</strong>{before.phases.map(p => <p key={p.through}>Through {fullDate(p.through)} · {p.focus}</p>)}</>}
       {before.reassess !== plan.reassess && <><strong>Previous review point</strong><p>{before.reassess}</p></>}

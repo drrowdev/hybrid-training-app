@@ -1,21 +1,57 @@
 import { useEffect, type ReactNode } from "react";
-import { trainingHistory, weeklyPerformance, weekReview } from "./recall";
-import { byGoalDate, duration, fullDate, goalDates, sportName, stamp } from "./record";
-import { order, sessionDate, weekOf, type Evidence, type Journal, type Session } from "./training";
+import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { goalSports, sportPractice, trainingHistory, weeklyPerformance, weekReview } from "./recall";
+import { byGoalDate, distance, duration, fullDate, goalDates, setDetails, sportName, stamp } from "./record";
+import { historyWeeks, order, sessionDate, weekOf, type Evidence, type Journal, type Session } from "./training";
+
+function GoalPractice({ goal, history }: { goal: Evidence["goals"][number]; history: Evidence["history"] }) {
+  if (goal.sport === "general") {
+    const last = history.at(-1);
+    return <p>{last ? `${history.length} ${history.length === 1 ? "workout" : "workouts"} logged · Latest: ${sportName(last.sport)}, ${fullDate(last.date)}`
+      : "No workouts logged"}</p>;
+  }
+  return <dl>{goalSports(goal).map(sport => {
+    const { longest, farthest, latest } = sportPractice(history, sport);
+    const row = sport === "strength" ? latest : farthest ?? longest ?? latest;
+    const label = sport === "strength" ? "Latest" : row === farthest ? "Farthest" : row === longest ? "Longest" : "Latest";
+    const detail = row && [
+      row.metres !== undefined && distance(row.metres),
+      row.minutes !== null && duration(row.minutes, row.mayBeSetSpan),
+      row.effort !== undefined && `Effort ${row.effort}/10`,
+    ].filter(Boolean).join(" · ");
+    return <div key={sport}>
+      <dt>{sportName(sport)}</dt>
+      <dd>{row ? <>
+        <strong>{detail || "Time unknown"}</strong>
+        <small>{label} · {fullDate(row.date)}</small>
+        {sport === "strength" && !!row.sets?.length && <details>
+          <summary>Recorded sets</summary>
+          {row.sets.map((set, i) => <p key={i}>{set.exercise} · {setDetails(set)}</p>)}
+        </details>}
+      </> : "No workout logged"}</dd>
+    </div>;
+  })}</dl>;
+}
 
 function GoalTrends({ athlete, state }: { athlete: Evidence; state: Journal }) {
-  const recent = weeklyPerformance(trainingHistory(athlete, state), weekOf(athlete.asOf)).slice(-4);
+  const history = trainingHistory(athlete, state);
+  const since = addDaysISO(athlete.asOf, 1 - historyWeeks * 7);
+  const practice = history.filter(s => s.date >= since && s.date <= athlete.asOf);
+  const recent = weeklyPerformance(history, weekOf(athlete.asOf)).slice(-4);
   const goals = athlete.goals.toSorted(byGoalDate);
   const sports = new Set(recent.flatMap(w => w.sessions.map(s => s.sport)));
-  const relevant = [...new Set(goals.flatMap(g => g.course ? ["swim", "bike", "run"] : [g.sport]))];
+  const relevant = goals.flatMap(goalSports);
   const columns = [...new Set([...relevant.filter(s => sports.has(s)), ...sports])];
   return <section className="goal-trends">
     <h2>{goals.length ? "Training toward your goals" : "Recent training"}</h2>
-    {goals.map((goal, i) => <div key={i} className="goal">
-      <strong>{goal.title}</strong><span>{goalDates(goal)}</span>
-    </div>)}
-    {columns.length ? <table>
-      <caption>Logged minutes · last four full weeks</caption>
+    {goals.length > 0 && <p>Logged workouts · {fullDate(since)} – {fullDate(athlete.asOf)}</p>}
+    {goals.map((goal, i) => <article key={i}>
+      <h3>{goal.title}</h3><small>{goalDates(goal)}</small>
+      <GoalPractice goal={goal} history={practice} />
+    </article>)}
+    {columns.length ? <details open={!goals.length}>
+      <summary>Logged minutes · last four full weeks</summary>
+      <table>
       <thead><tr><th scope="col">Week of</th>{recent.map(w => <th scope="col" key={w.week}>{stamp(w.week)}</th>)}</tr></thead>
       <tbody>{columns.map(sport => <tr key={sport}>
         <th scope="row">{sportName(sport)}</th>
@@ -29,7 +65,7 @@ function GoalTrends({ athlete, state }: { athlete: Evidence; state: Journal }) {
             </>}</td>;
         })}
       </tr>)}</tbody>
-    </table> : <p>No workouts logged in the last four full weeks.</p>}
+    </table></details> : !goals.length && <p>No workouts logged in the last four full weeks.</p>}
     <a href="/app/sessions">Training log</a>
   </section>;
 }
@@ -93,6 +129,7 @@ export function Progress({ athlete, state, actions, review, ask }: {
     return () => window.removeEventListener("hashchange", openWorkout);
   }, []);
   return <div className="spread progress">
+    <GoalTrends athlete={athlete} state={state} />
     <section>
       <h2>Planned vs confirmed</h2>
       {!started.length && <p>{state.accepted ? `Your first approved week starts ${fullDate(state.week)}.` : "No approved weeks yet."}</p>}
@@ -101,6 +138,5 @@ export function Progress({ athlete, state, actions, review, ask }: {
       {started.map((approval, i) => <Approval key={approval.week} approval={approval}
         athlete={athlete} state={state} actions={actions} latest={i === 0} />)}
     </section>
-    <GoalTrends athlete={athlete} state={state} />
   </div>;
 }

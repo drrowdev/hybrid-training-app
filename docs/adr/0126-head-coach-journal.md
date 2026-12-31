@@ -72,8 +72,10 @@ stays in the same shell.
 The profile orders goals chronologically. Usual days and sport ownership
 are preferences, not a list of programs. Show outside time only for
 sports still planned elsewhere; time reserved for training is a separate
-commitment. A scheduled S×C swim appears on its day in My plan, with its
-estimate and a return link. Training notes stay distinct from individually
+commitment. Each applicable sport has its own planner choice. Keep its
+preferred days visible when Coach plans it. A scheduled S×C swim appears
+on its day in My plan, with its estimate and a return link. Training
+notes stay distinct from individually
 editable instructions. The journal does not date when each instruction
 was saved. Removing a reminder still uses the withdrawal rules.
 
@@ -82,12 +84,19 @@ the signed-in shell. The conversation retains drafts across sections.
 Only the display separates exact recorded-workout phrases and groups
 of rounded lift loads; unrecognized prose stays in order. Compare the
 proposed or approved prescription with its preceding approval, not a
-declined proposal. The decision reason is shown only when recorded.
+declined proposal. Compare weeks by date and distinguish a same-week
+revision. Identical headings open both prescriptions, including exact
+working loads, steps and qualifications. The decision reason is shown
+only when recorded.
 
 Progress uses `weekReview` for approved weeks that have started, including
 the week archived by an early acceptance. Unmatched activities contribute
-to logged time by sport, not to confirmed workout counts. The four full
-calendar weeks before the athlete's current week use the same weekly
+to logged time by sport, not to confirmed workout counts. For each goal,
+show practice in the last twelve weeks through the athlete's local day.
+Use the season brief's selection of farthest and longest timed sessions,
+with each triathlon leg separate. Show latest sets for strength and
+avoid a readiness verdict. The four full calendar weeks before the
+athlete's current week use the same weekly
 grouping as `performance`. Missing, estimated and untimed work stay
 distinct. The training log and Coach's access to history are unchanged.
 The cardio skip link targets its approved workout; opening a link never

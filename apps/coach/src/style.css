@@ -134,7 +134,12 @@ aside .line { margin-bottom: 12px; }
 .timeline summary strong { display: block; font-size: 1rem; margin-top: 4px; }
 .timeline summary span { color: var(--cp-text-muted); font-size: .875rem; font-weight: 400; }
 .changes summary, .review-summary summary { color: var(--cp-accent); }
-.changes ul { list-style: disc; padding-left: 20px; margin: 4px 0 12px; }
+.changed-workouts { margin: 8px 0 16px; }
+.changed-workouts ol { list-style: decimal; padding-left: 20px; margin: 4px 0 12px; }
+.changed-workouts li + li { margin-top: 6px; }
+.changed-workouts details { padding-inline: 12px; }
+.changed-workouts details[open] { background: var(--cp-surface-soft); padding-bottom: 4px; margin-block: 8px; border-radius: 8px; }
+.changed-workouts b { color: var(--cp-accent); }
 .outlook dl { margin: 16px 0; }
 .outlook dl div { padding-block: 10px; border-top: 1px solid var(--cp-border); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .outlook dt { font-weight: 600; }
@@ -263,7 +268,7 @@ dialog::backdrop { background: var(--cp-panel); }
   nav button { flex: 1; padding-inline: 4px; }
   .spread { display: block; }
   aside { display: none; }
-  .training section + section:not(.row) { margin-top: 32px; }
+  .training > section + section { margin-top: 32px; }
   .trial ~ .chat { height: calc(100dvh - 208px - env(safe-area-inset-bottom)); }
   .days { margin: 4px 0 16px; }
   .days button { padding: 4px 0 8px; }

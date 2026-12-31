@@ -108,8 +108,16 @@
 .live :global(.outcome) > summary span { font-size: 13px; color: var(--cp-text-soft); font-weight: 400; }
 .live :global(.outcome) > summary span:last-child { grid-column: 2 / 4; }
 .live :global(.outcome) b { color: var(--cp-text); font-weight: 500; }
-.live :global(.goal-trends) table { width: 100%; table-layout: fixed; margin-top: 24px; font-size: 13px; }
-.live :global(.goal-trends) caption { text-align: left; font-weight: 600; font-size: 15px; margin-bottom: 12px; }
+.live :global(.goal-trends) article { border-top: 1px solid var(--cp-border); padding: 16px 0; }
+.live :global(.goal-trends) article h3 { margin: 0 0 4px; }
+.live :global(.goal-trends) small, .live :global(.goal-trends) > p { display: block; color: var(--cp-text-soft); font-size: 13px; }
+.live :global(.goal-trends) article p { margin-bottom: 0; }
+.live :global(.goal-trends) dl > div { display: grid; grid-template-columns: minmax(5em, auto) 1fr; gap: 12px; margin-top: 12px; }
+.live :global(.goal-trends) dt, .live :global(.goal-trends) summary { color: var(--cp-accent); font-weight: 500; }
+.live :global(.goal-trends) dd { margin: 0; }
+.live :global(.goal-trends) dd strong { font-weight: 500; }
+.live :global(.goal-trends) > details { border-top: 1px solid var(--cp-border-strong); }
+.live :global(.goal-trends) table { width: 100%; table-layout: fixed; font-size: 13px; }
 .live :global(.goal-trends) :is(th, td) { text-align: right; padding-block: 8px; vertical-align: baseline; }
 .live :global(.goal-trends) th { color: var(--cp-text-soft); font-weight: 500; }
 .live :global(.goal-trends) th:first-child { text-align: left; }
@@ -119,7 +127,7 @@
   .live :global(.head-coach) :global(.cp-card) { padding: 16px; }
   .live :global(.chat) :global(.composer) { padding: 8px; }
   .live :global(.head-coach) :global(.error) { top: 8px; }
-  .live :global(.progress) :global(.goal-trends) { margin-top: 28px; }
+  .live :global(.progress) > section + section { margin-top: 28px; }
 }
 @media (max-width: 400px) {
   .live .tab { font-size: 13px; padding-inline: 8px; }

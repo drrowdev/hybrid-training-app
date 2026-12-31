@@ -6,7 +6,7 @@ import { byGoalDate, goalDates, goalDetails, sportName } from "../../../../../co
 import { days } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
-import { CoachRecord, type PreferenceEdit } from "./coach-record";
+import { CoachRecord, SportDays, type PreferenceEdit } from "./coach-record";
 import styles from "./profile.module.css";
 
 type Preferences = Extract<Command, { kind: "preferences" }>;
@@ -72,12 +72,20 @@ function PreferencesEditor({ edit, save, busy }: {
       <h3>Usual training days</h3>
       <Availability available={available} change={setAvailable} disabled={busy} />
       {!available.length && <p role="alert">Choose at least one training day.</p>}
-      {athlete.external.length > 0 && <h3>Let Coach plan</h3>}
-      {athlete.external.map(({ sport }) => <label key={sport} className="check">
-        <input type="checkbox" disabled={busy} checked={delegated.includes(sport)}
-          onChange={e => setDelegated(e.target.checked ? [...delegated, sport] : delegated.filter(s => s !== sport))} />
-        {sportName(sport)}
-      </label>)}
+      {athlete.external.map(program => {
+        const { sport } = program;
+        const coach = delegated.includes(sport);
+        return <fieldset key={sport} disabled={busy} className={styles.planner}>
+          <legend>{sportName(sport)} workouts</legend>
+          <div>
+            <label><input type="radio" name={sport} checked={coach}
+              onChange={() => setDelegated([...delegated, sport])} />Planned by Coach</label>
+            <label><input type="radio" name={sport} checked={!coach}
+              onChange={() => setDelegated(delegated.filter(s => s !== sport))} />Planned elsewhere</label>
+          </div>
+          <SportDays program={program} coach={coach} />
+        </fieldset>;
+      })}
     </> : <>
       <label>Instruction<textarea rows={4} value={text} disabled={busy} onChange={e => setText(e.target.value)} /></label>
     </>}

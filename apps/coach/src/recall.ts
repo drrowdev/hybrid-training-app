@@ -29,6 +29,13 @@ function mentions(words: Set<string>, sport: Sport) {
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
+export function sportPractice(recent: Evidence["history"], sport: string) {
+  const practice = recent.filter(s => s.sport === sport);
+  const farthest = practice.filter(s => s.metres).sort((a, b) => (b.metres ?? 0) - (a.metres ?? 0))[0];
+  const longest = practice.filter(s => s.minutes && !s.mayBeSetSpan).sort((a, b) => (b.minutes ?? 0) - (a.minutes ?? 0))[0];
+  return { farthest, longest, latest: practice.at(-1) };
+}
+
 /** Use the decision at hand, not the frequency of a sport in the log. */
 export function planningTopics(athlete: Evidence, state: Journal, question: string) {
   const current = state.accepted ?? state.archive.at(-1)?.plan;

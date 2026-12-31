@@ -6,6 +6,12 @@ import styles from "./profile.module.css";
 
 export type PreferenceEdit = { section: "schedule" } | { section: "instruction"; index?: number };
 
+export function SportDays({ program, coach }: { program: Live["athlete"]["external"][number]; coach: boolean }) {
+  const schedule = days.filter(d => program.days.includes(d)).join(", ");
+  if (coach) return schedule ? <small>Preferred days: {schedule}</small> : null;
+  return <small>{[schedule, program.minutes ? `${duration(program.minutes)} a week` : "Weekly time unknown"].filter(Boolean).join(" · ")}</small>;
+}
+
 export function CoachRecord({ record, edit }: {
   record: Live; edit: (target: PreferenceEdit) => void;
 }) {
@@ -27,9 +33,9 @@ export function CoachRecord({ record, edit }: {
           <div key={sport}><dt>{sportName(sport)} time reserved</dt><dd>{duration(minutes)} a week</dd></div>)}
         {athlete.external.map(p => <div key={p.sport}>
           <dt>{sportName(p.sport)} workouts</dt>
-          <dd>{elsewhere.includes(p) ? <>Planned elsewhere<small>
-            {[p.days.join(", "), p.minutes ? `${duration(p.minutes)} a week` : "Weekly time unknown"].filter(Boolean).join(" · ")}
-          </small></> : "Planned by Coach"}</dd>
+          <dd>{elsewhere.includes(p) ? "Planned elsewhere" : "Planned by Coach"}
+            <SportDays program={p} coach={!elsewhere.includes(p)} />
+          </dd>
         </div>)}
       </dl>
       {athlete.limits.map((limit, i) => <p key={i}>{limitText(limit)}</p>)}
