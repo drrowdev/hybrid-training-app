@@ -907,11 +907,29 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   return { ...next, messages };
 }
 
+function samePrescription(saved: Plan, checked: Plan) {
+  if (saved.sessions.length !== checked.sessions.length || !!saved.loading !== !!checked.loading) return false;
+  for (const [i, original] of saved.sessions.entries()) {
+    const current = checked.sessions[i]!;
+    if (original.id !== current.id || original.stepMinutes?.length !== current.stepMinutes?.length ||
+      !sameSession(original, current)) return false;
+    // Loading is assembled before sessions are sorted. Its first lift sets a fallback,
+    // but only the position resolved for each prescribed exercise affects this plan.
+    if (!saved.loading || !checked.loading) continue;
+    for (const { exercise } of original.lifts ?? []) {
+      const before = positionFor(saved.loading, exercise);
+      const after = positionFor(checked.loading, exercise);
+      if (before.week !== after.week || before.recovery !== after.recovery) return false;
+    }
+  }
+  return true;
+}
+
 /** Recheck the saved prescription, not just the client version. checkProposal adds
  * fixed work back and computes loads; neither may silently change on approval. */
 export function proposalIsCurrent(state: Journal, athlete: Evidence) {
   const pending = state.pending;
-  if (!pending || state.draft?.stale || expireReminders(state, athlete.asOf) !== state) return false;
+  if (!pending || state.draft?.stale || !plan.safeParse(pending).success || expireReminders(state, athlete.asOf) !== state) return false;
   const week = state.draft?.week ?? state.week;
   if (week !== state.week && (!state.accepted || !isNextDraft(state, athlete))) return false;
   if (athlete.live && week < weekOf(athlete.asOf)) return false;
@@ -922,7 +940,7 @@ export function proposalIsCurrent(state: Journal, athlete: Evidence) {
   if (sessions.some(s => s.lifts?.some(l => !maxes.some(m => m.exercise === l.exercise)))) return false;
   try {
     const checked = checkProposal(athlete, target, { ...pending, sessions });
-    return JSON.stringify(plan.parse(checked)) === JSON.stringify(plan.parse(pending));
+    return samePrescription(pending, checked);
   } catch (error) {
     if (error instanceof PlanningBlocked || error instanceof ProposalError) return false;
     throw error;
