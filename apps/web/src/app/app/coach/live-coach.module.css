@@ -267,11 +267,23 @@
 .live :global(.outcome) > summary span { font-size: 13px; color: var(--cp-text-soft); font-weight: 400; }
 .live :global(.outcome) > summary span:last-child { grid-column: 2 / 4; }
 .live :global(.outcome) b { color: var(--cp-text); font-weight: 500; }
-.live :global(.goal-trends) article { border-top: 1px solid var(--cp-border); padding: 12px 0 4px; }
-.live :global(.goal-trends) article h3 { margin: 0 0 6px; color: var(--cp-text-soft); font-size: 14px; }
-.live :global(.goal-trends) article > p:first-of-type { font-size: 17px; font-weight: 500; }
+.live :global(.goal-trends) article { border-top: 1px solid var(--cp-border-strong); padding-block: 18px; }
+.live :global(.goal-trends) article h3 { margin: 0 0 4px; font-size: 17px; text-wrap: pretty; }
 .live :global(.goal-trends) small, .live :global(.goal-trends) > p { display: block; color: var(--cp-text-soft); font-size: 13px; }
-.live :global(.goal-trends) article p { margin: 0 0 6px; }
+.live :global(.goal-trends) dl { margin: 10px 0 0; }
+.live :global(.goal-trends) dl > div {
+  display: grid; grid-template-columns: minmax(76px, 19%) minmax(0, 1fr); gap: 8px;
+  padding-block: 10px; scroll-margin-top: 100px;
+}
+.live :global(.goal-trends) dl > div + div { border-top: 1px solid var(--cp-border); }
+.live :global(.goal-trends) dl > div:last-child { padding-bottom: 0; }
+.live :global(.goal-trends) dl > div:target { background: var(--cp-accent-soft); }
+.live :global(.goal-trends) dt { font-weight: 600; }
+.live :global(.goal-trends) dt small { font-weight: 400; }
+.live :global(.goal-trends) dd { margin: 0; }
+.live :global(.goal-trends) article p { margin: 0; }
+.live :global(.goal-trends) article details p { margin-bottom: 6px; color: var(--cp-text-soft); }
+.live :global(.goal-trends) dd a { margin-block: -10px; }
 .live :global(.goal-trends) summary { color: var(--cp-accent); font-weight: 500; }
 .live :global(.goal-trends) > details { border-top: 1px solid var(--cp-border-strong); }
 .live :global(.goal-trends) table { width: 100%; table-layout: fixed; font-size: 13px; }

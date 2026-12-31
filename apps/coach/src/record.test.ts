@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
 import { example, walkthrough } from "./sample";
-import { progressComparison } from "./progress-comparison";
+import { currentReview, goalPractice, progressComparison } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
 
 const goal = { title: "Goal", sport: "run", date: null };
@@ -114,11 +114,53 @@ describe("training record wording", () => {
   });
 
   it("counts only repeated sets of the same lift, reps and load", () => {
-    const set = { exercise: "Push press", kg: 42, reps: 5 };
+    const goal = { sport: "strength", title: "Meet", date: null, eventRecord: { targetLiftsKg: { deadlift: 85 } } };
+    const set = { exercise: "Deadlift", kg: 42, reps: 5 };
     const work = { sport: "strength", date: "2027-02-01", minutes: null, sets: [set, { ...set, reps: 4 }] };
     const next = { ...work, date: "2027-02-06", sets: [set, set] };
     expect(progressComparison([work, next], goal, "strength")?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
     expect(progressComparison([work, { ...next, sets: [{ ...set, exercise: "Press" }] }], goal, "strength")).toBeUndefined();
+    const unrelated = [work, next].map(w => ({ ...w, sets: [{ ...set, exercise: "Deadlift high pull" }] }));
+    expect(goalPractice(unrelated, goal, "strength").row).toBeUndefined();
+    expect(goalPractice([...unrelated, work], { ...goal, eventRecord: {} }, "strength")).toEqual({
+      row: work, sets: undefined, comparison: undefined,
+    });
+  });
+
+  it("uses recent practice at the actual target instead of comparing an unrelated distance or estimated time", () => {
+    const workout = { sport: "run", date: "2027-02-01", minutes: 27, metres: 5000, effort: 5 };
+    const latest = { ...workout, date: "2027-02-07", minutes: 45, metres: 8000 };
+    const history = [workout, { ...workout, date: "2027-02-02" }, latest];
+    expect(goalPractice(history, goal, "run").row).toBe(latest);
+    expect(goalPractice(history, { ...goal, distanceKm: 5 }, "run").comparison).toBeDefined();
+    const estimated = { ...workout, date: "2027-02-06", mayBeSetSpan: true as const };
+    const exact = goalPractice([...history.slice(0, 2), estimated, latest], { ...goal, distanceKm: 5 }, "run");
+    expect(exact.row).toBe(estimated);
+    expect(exact.comparison).toBeUndefined();
+  });
+
+  it("keeps the most recent open-water swim instead of presenting an old pair of pool swims as the latest result", () => {
+    const tri = { ...goal, sport: "triathlon" };
+    const pool = { sport: "swim", date: "2027-02-01", minutes: 28, metres: 1400, effort: 6, watch: { movingSeconds: 1500, poolLengthM: 25 } };
+    const lake = { ...pool, date: "2027-02-07", watch: { movingSeconds: 1600, openWater: true as const } };
+    const latest = goalPractice([pool, { ...pool, date: "2027-02-03" }, lake], tri, "swim");
+    expect(latest.row).toBe(lake);
+    expect(latest.comparison).toBeUndefined();
+  });
+
+  it("DC-K4: keeps only the applicable approved phase checkpoint, never a proposal or prior phase", () => {
+    const state = walkthrough();
+    const athlete = { ...example, asOf: state.week, live: true as const };
+    state.approvedGoals = athlete.goals;
+    const active = state.accepted!.phases[0]!;
+    state.pending = structuredClone(state.accepted);
+    state.pending!.phases[0]!.outlook!.checkpoint = "Proposed only";
+    expect(currentReview(athlete, state)).toEqual({ checkpoint: active.outlook!.checkpoint, reassess: state.accepted!.reassess });
+    expect(currentReview({ ...athlete, asOf: "2027-02-15" }, state)).toBeUndefined();
+    expect(currentReview({ ...athlete, limitations: ["Knee"] }, state)).toBeUndefined();
+    expect(currentReview({ ...athlete, goals: [goal] }, state)).toBeUndefined();
+    active.outlook!.sports = [{ ...active.outlook!.sports[0]!, sport: "swim" }];
+    expect(currentReview(athlete, state)?.checkpoint).toBeUndefined();
   });
 
   it("keeps a fitness block end apart from an event date, with years", () => {
