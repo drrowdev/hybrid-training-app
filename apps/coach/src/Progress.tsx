@@ -3,7 +3,8 @@ import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { clock } from "./execution";
 import { goalSports, trainingHistory, weeklyPerformance } from "./recall";
 import { byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalDistance, goalTitle, setDetails, sportName, stamp, weeklyView, type NativeSwim } from "./record";
-import { currentReview, goalPractice } from "./progress-comparison";
+import { currentReview, goalPractice, liftIndex, liftNames, liftPractice, targetLifts } from "./progress-comparison";
+import type { Live } from "./live";
 import { historyWeeks, relevantGoals, weekOf, type Evidence, type Journal, type Session } from "./training";
 
 type Workout = Evidence["history"][number];
@@ -18,11 +19,11 @@ function workoutResult(row: Workout) {
   ].filter(Boolean).join(" · ") || "Logged without a time";
 }
 
-function Result({ practice, shared, liftTarget }: {
-  practice: ReturnType<typeof goalPractice>; shared: string | undefined; liftTarget: boolean;
+function Result({ practice, shared, missing }: {
+  practice: ReturnType<typeof goalPractice | typeof liftPractice>; shared: string | undefined; missing: string;
 }) {
   const { row, comparison, sets, target } = practice;
-  if (!row) return <small>{liftTarget ? "No matching lift logged" : "No recent log"}</small>;
+  if (!row) return <small>{missing}</small>;
   if (shared) return <>
     <a href={`#${shared}`}>View {comparison ? "comparison" : "workout"} · {stamp(row.date)}</a>
     {comparison?.implication && <p>{comparison.implication}</p>}
@@ -37,44 +38,54 @@ function Result({ practice, shared, liftTarget }: {
   </>;
   const set = sets?.[0];
   return <>
-    <p>{set ? `${set.exercise} · ${setDetails(set)}` : workoutResult(row)}</p>
+    <p>{set ? setDetails(set) : workoutResult(row)}</p>
     <small>{target && row.metres === target ? "At goal distance" : "Latest"} · {fullDate(row.date)}</small>
     {sets && sets.length > 1 && <details><summary>Other sets</summary>
-      {sets.slice(1).map((other, i) => <p key={i}>{other.exercise} · {setDetails(other)}</p>)}
+      {sets.slice(1).map((other, i) => <p key={i}>{setDetails(other)}</p>)}
     </details>}
   </>;
 }
 
-function GoalResults({ goals, practice }: { goals: Evidence["goals"]; practice: Workout[] }) {
+function GoalResults({ goals, practice, index }: {
+  goals: Evidence["goals"]; practice: Workout[]; index: ReturnType<typeof liftIndex>;
+}) {
   const shown = new Map<string, string>();
-  return goals.map((goal, index) => {
+  return goals.map((goal, position) => {
     const title = goalTitle(goal);
     const course = goal.sport === "triathlon" && goal.course;
     const stated = goal.distanceKm && goalDistance(goal.distanceKm, goal.sport);
-    return <article key={index}>
+    const lifts = targetLifts(goal);
+    const rows = lifts.length ? lifts.map(({ lift, kg }) => ({
+      key: lift, name: liftNames[lift], target: `${kg} kg goal`, result: liftPractice(practice, index, lift), missing: "No matching set logged",
+    })) : goalSports(goal).map(sport => {
+      const result = goalPractice(practice, goal, sport);
+      return { key: sport, name: sportName(sport), target: course && result.target && `${distance(result.target, sport)} leg`, result,
+        missing: sport !== "strength" ? "No recent log" : goal.eventRecord?.targetTotalKg ? "No total recorded" : "No lift target set" };
+    });
+    const details = lifts.length ? { ...goal, eventRecord: { ...goal.eventRecord, targetLiftsKg: undefined } } : goal;
+    return <article key={position}>
       <h3>{title}</h3>
       <small>{goalDates(goal)}{course && ` · ${course.distance}${course.from === "the standard lengths of this distance" ? " (standard distances)" : ""}`}</small>
       {stated && !title.endsWith(` — ${stated}`) && !goal.eventRecord?.targetDistanceKm && <small>Target: {stated}</small>}
-      {goalDetails(goal).map(line => <small key={line}>{line}</small>)}
-      {goal.sport !== "general" && <dl>{goalSports(goal).map(sport => {
-        const result = goalPractice(practice, goal, sport);
-        const { row, target, sets } = result;
-        const id = `practice-${index}-${sport}`;
+      {goalDetails(details).map(line => <small key={line}>{line}</small>)}
+      {goal.sport !== "general" && <dl>{rows.map(({ key, name, target, result, missing }) => {
+        const id = `practice-${position}-${key}`;
         // A strength session can supply different lifts to different goals.
-        const key = row && JSON.stringify([practice.indexOf(row), sets?.map(s => s.exercise)]);
-        const shared = key && shown.get(key);
-        if (key && !shared) shown.set(key, id);
-        return <div key={sport} id={id} tabIndex={-1}>
-          <dt>{sportName(sport)}{course && target && <small>{distance(target, sport)} leg</small>}</dt>
-          <dd><Result practice={result} shared={shared} liftTarget={!!goal.eventRecord?.targetLiftsKg} /></dd>
+        const source = result.row && `${practice.indexOf(result.row)}-${key}`;
+        const shared = source && shown.get(source);
+        if (source && !shared) shown.set(source, id);
+        return <div key={key} id={id} tabIndex={-1}>
+          <dt>{name}{target && <small>{target}</small>}</dt>
+          <dd><Result practice={result} shared={shared} missing={missing} /></dd>
         </div>;
       })}</dl>}
     </article>;
   });
 }
 
-function GoalTrends({ athlete, state, ask, checkpoint }: {
+function GoalTrends({ athlete, state, ask, checkpoint, liftTargets }: {
   athlete: Evidence; state: Journal; ask: (() => void) | undefined; checkpoint: string | undefined;
+  liftTargets: Live["liftTargets"];
 }) {
   const history = trainingHistory(athlete, state);
   const since = addDaysISO(athlete.asOf, 1 - historyWeeks * 7);
@@ -90,7 +101,7 @@ function GoalTrends({ athlete, state, ask, checkpoint }: {
     </div>
     {goals.length > 0 ? <>
       <p>{dateRange(since, athlete.asOf)}</p>
-      <GoalResults goals={goals} practice={practice} />
+      <GoalResults goals={goals} practice={practice} index={liftIndex(athlete.history, liftTargets)} />
       {checkpoint && <article><h3>Current phase checkpoint</h3><p>{checkpoint}</p></article>}
     </> : columns.length ? <details open>
       <summary>Logged minutes · last four full weeks</summary>
@@ -164,9 +175,10 @@ function Approval({ week, plan, athlete, state, actions, latest, swims, reassess
   </details>;
 }
 
-export function Progress({ athlete, state, actions, review, ask, swims = [] }: {
+export function Progress({ athlete, state, actions, review, ask, swims = [], liftTargets }: {
   athlete: Evidence; state: Journal; actions: (week: string, item: Session) => ReactNode;
   review: ReactNode; ask: (() => void) | undefined; swims?: NativeSwim[] | undefined;
+  liftTargets?: Live["liftTargets"];
 }) {
   const approvals = [...state.archive];
   if (state.accepted) approvals.push({ week: state.week, plan: state.accepted, results: state.results });
@@ -194,7 +206,7 @@ export function Progress({ athlete, state, actions, review, ask, swims = [] }: {
     return () => window.removeEventListener("hashchange", openWorkout);
   }, []);
   return <div className="spread progress">
-    <GoalTrends athlete={athlete} state={state} ask={ask} checkpoint={current?.checkpoint} />
+    <GoalTrends athlete={athlete} state={state} ask={ask} checkpoint={current?.checkpoint} liftTargets={liftTargets} />
     <section>
       {started[0]?.week !== weekOf(athlete.asOf) && <>
         <Approval week={weekOf(athlete.asOf)} plan={null} athlete={athlete} state={state} actions={actions} latest swims={swims} />

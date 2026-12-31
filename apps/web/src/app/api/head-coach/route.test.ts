@@ -107,16 +107,18 @@ describe("Head Coach access", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
   });
 
-  it("DC-K4: serves native history to v3 only, without changing the training revision", async () => {
+  it("DC-K4: serves native swims from v3 and exact lift matches from v4 without changing the revision", async () => {
     const nativeSwims = [{ id: crypto.randomUUID(), sport: "swim", date: example.asOf,
       status: "completed", ref: "a".repeat(64), minutes: 40, title: "Pool swim" }];
     const before = await (await GET()).json();
-    mocks.read.mockResolvedValue({ athlete: example, identity: [], nativeSwims });
-    for (const version of ["2", "3"]) {
+    const liftTargets = [{ workout: 1, set: 0, lift: "squat" }];
+    mocks.read.mockResolvedValue({ athlete: example, identity: [], nativeSwims, liftTargets });
+    for (const version of ["2", "3", "4"]) {
       const response = await getRoute(new Request("https://example.test/api/head-coach", { headers: { "X-Head-Coach": version } }));
       const view = liveSnapshot.parse(await response.json());
       expect(view.revision).toBe(before.revision);
-      expect(view.nativeSwims).toEqual(version === "3" ? nativeSwims : undefined);
+      expect(view.nativeSwims).toEqual(version !== "2" ? nativeSwims : undefined);
+      expect(view.liftTargets).toEqual(version === "4" ? liftTargets : undefined);
       expect(view.athlete.bookings).toEqual([]);
     }
     expect(mocks.send).not.toHaveBeenCalled();

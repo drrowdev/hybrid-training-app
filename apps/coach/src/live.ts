@@ -2,6 +2,9 @@ import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
 import { actions, currentDiscussion, discussionOptions, evidence, isNextDraft, journal, nextWeek, planningState, result, skippedWorkout, suggestedAction, type Evidence, type Journal } from "./training";
 
+export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
+export type GoalLift = z.infer<typeof goalLift>;
+
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
   profileDetails: z.strictObject({
@@ -12,6 +15,9 @@ export const liveSnapshot = z.strictObject({
   nativeSwims: z.array(evidence.shape.bookings.element.extend({
     status: z.enum(["scheduled", "started", "completed", "skipped"]), ref: z.string().length(64).optional(),
   })).optional(),
+  liftTargets: z.array(z.strictObject({
+    workout: z.int().nonnegative(), set: z.int().nonnegative(), lift: goalLift,
+  })).optional(),
   athlete: evidence.extend({ live: z.literal(true) }),
   state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(), canConsult: z.boolean(),
   suggestedAction: suggestedAction.optional(),
@@ -20,7 +26,7 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live, version2 = false, version3 = false): Live {
+export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
@@ -36,6 +42,7 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
     }
   }
   const snapshot = { ...current, state, athlete: { ...current.athlete, history } };
+  if (!version4) delete snapshot.liftTargets;
   if (!version3) {
     delete snapshot.profileDetails;
     delete snapshot.nativeSwims;

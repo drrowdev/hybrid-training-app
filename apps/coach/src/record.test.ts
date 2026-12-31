@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
 import { example, walkthrough } from "./sample";
-import { currentReview, goalPractice, progressComparison } from "./progress-comparison";
+import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
 
 const goal = { title: "Goal", sport: "run", date: null };
@@ -114,17 +114,19 @@ describe("training record wording", () => {
   });
 
   it("counts only repeated sets of the same lift, reps and load", () => {
-    const goal = { sport: "strength", title: "Meet", date: null, eventRecord: { targetLiftsKg: { deadlift: 85 } } };
-    const set = { exercise: "Deadlift", kg: 42, reps: 5 };
+    const goal = { sport: "strength", title: "Meet", date: null, eventRecord: { targetLiftsKg: { squat: 100, deadlift: 85 } } };
+    const set = { exercise: "Conventional Deadlift", kg: 42, reps: 5 };
     const work = { sport: "strength", date: "2027-02-01", minutes: null, sets: [set, { ...set, reps: 4 }] };
-    const next = { ...work, date: "2027-02-06", sets: [set, set] };
-    expect(progressComparison([work, next], goal, "strength")?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
-    expect(progressComparison([work, { ...next, sets: [{ ...set, exercise: "Press" }] }], goal, "strength")).toBeUndefined();
-    const unrelated = [work, next].map(w => ({ ...w, sets: [{ ...set, exercise: "Deadlift high pull" }] }));
-    expect(goalPractice(unrelated, goal, "strength").row).toBeUndefined();
-    expect(goalPractice([...unrelated, work], { ...goal, eventRecord: {} }, "strength")).toEqual({
-      row: work, sets: undefined, comparison: undefined,
-    });
+    const next = { ...work, date: "2027-02-06", sets: [{ ...set }, { ...set }, { ...set, kg: 45 }, { ...set, exercise: "Squat" }] };
+    const history = [example.history[0]!, work, next];
+    const index = liftIndex(history, [{ workout: 1, set: 0, lift: "deadlift" }, { workout: 1, set: 1, lift: "deadlift" },
+      { workout: 2, set: 0, lift: "deadlift" }, { workout: 2, set: 1, lift: "deadlift" }, { workout: 2, set: 2, lift: "deadlift" }]);
+    const practice = history.slice(1);
+    const [squat, deadlift] = targetLifts(goal).map(({ lift }) => liftPractice(practice, index, lift));
+    expect(squat?.row).toBeUndefined();
+    expect(deadlift?.comparison?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
+    expect(liftPractice(practice, new Map(), "deadlift").row).toBeUndefined();
+    expect(goalPractice(history, { ...goal, eventRecord: { targetTotalKg: 300 } }, "strength").row).toBeUndefined();
   });
 
   it("uses recent practice at the actual target instead of comparing an unrelated distance or estimated time", () => {

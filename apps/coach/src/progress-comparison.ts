@@ -1,30 +1,57 @@
 import { clock } from "./execution";
+import { goalLift, type GoalLift, type Live } from "./live";
 import { demand, goalSports } from "./recall";
 import { distance, duration, fullDate } from "./record";
-import { changedGoals, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal } from "./training";
+import { changedGoals, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
 
 type Workout = Evidence["history"][number];
 type Goal = Evidence["goals"][number];
 type Comparison = { finding: string; change: string; basis: string[]; implication?: string | undefined };
 
+export const liftNames: Record<GoalLift, string> = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" };
+
+// Resolve positions against the full snapshot before narrowing or ordering the history.
+export function liftIndex(history: Workout[], targets: Live["liftTargets"]) {
+  const index = new Map<RecordedSet, GoalLift>();
+  for (const { workout, set, lift } of targets ?? []) {
+    const entry = history[workout]?.sets?.[set];
+    if (entry?.kg && entry.reps && !entry.seconds && !entry.metres) index.set(entry, lift);
+  }
+  return index;
+}
+
+export function targetLifts(goal: Goal) {
+  const targets = goal.sport === "strength" && goal.eventRecord?.targetLiftsKg;
+  return targets ? goalLift.options.flatMap(lift => targets[lift] ? [{ lift, kg: targets[lift] }] : []) : [];
+}
+
 function liftComparison(work: Workout[]): Comparison | undefined {
   const latest = work.at(-1);
   if (!latest) return;
   for (const set of latest.sets ?? []) {
-    const { exercise, reps, kg } = set;
+    const { reps, kg } = set;
     if (!reps || !kg || set.seconds || set.metres) continue;
-    const count = (w: Workout) => w.sets?.filter(s => s.exercise === exercise && s.reps === reps &&
-      s.kg === kg && !s.seconds && !s.metres).length ?? 0;
+    const count = (w: Workout) => w.sets?.filter(s => s.reps === reps && s.kg === kg).length ?? 0;
     const prior = work.findLast(w => w.date < latest.date && count(w));
     if (!prior) continue;
     const before = count(prior), now = count(latest);
     return {
-      finding: `${exercise} · ${now} × ${reps} at ${kg} kg`,
+      finding: `${now} × ${reps} at ${kg} kg`,
       change: before === now ? "Same sets, reps and load" : `Previously ${before} ${before === 1 ? "set" : "sets"} at the same reps and load`,
       basis: [prior, latest].map(w => `${fullDate(w.date)} · ${count(w)} × ${reps} at ${kg} kg`),
     };
   }
   return undefined;
+}
+
+export function liftPractice(history: Workout[], index: ReadonlyMap<RecordedSet, GoalLift>, lift: GoalLift) {
+  const matches = history.flatMap(row => {
+    const sets = row.sets?.filter(s => index.get(s) === lift);
+    return sets?.length ? [{ row, sets }] : [];
+  });
+  const last = matches.at(-1);
+  return { row: last?.row, sets: last?.sets, target: undefined,
+    comparison: liftComparison(matches.map(({ row, sets }) => ({ ...row, sets }))) };
 }
 
 function timing(w: Workout) {
@@ -75,18 +102,8 @@ function timedComparison(work: Workout[], latest: Workout, goal: Goal, target: n
 
 /** Keep a single log at the requested distance even if a different distance has a comparable pair. */
 export function goalPractice(history: Workout[], goal: Goal, sport: string) {
+  if (sport === "strength") return { row: undefined, target: undefined, sets: undefined, comparison: undefined };
   const work = history.filter(w => w.sport === sport);
-  if (sport === "strength") {
-    const targets = goal.eventRecord?.targetLiftsKg;
-    // The log has exercise names, not event lift IDs. Never infer lift variants from the title.
-    if (!targets) return { row: work.at(-1), comparison: undefined, sets: undefined };
-    const matches = work.flatMap(row => {
-      const sets = row.sets?.filter(s => Object.hasOwn(targets, s.exercise.toLowerCase()) && s.kg && s.reps && !s.seconds && !s.metres);
-      return sets?.length ? [{ row, sets }] : [];
-    });
-    const last = matches.at(-1);
-    return { row: last?.row, sets: last?.sets, comparison: liftComparison(matches.map(({ row, sets }) => ({ ...row, sets }))) };
-  }
   const required = demand(goal, sport)?.metres;
   const target = required && Number(required.toPrecision(12));
   const row = (target && work.findLast(w => w.metres === target)) || work.at(-1);
