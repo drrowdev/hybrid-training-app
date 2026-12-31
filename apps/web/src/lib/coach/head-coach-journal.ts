@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, type Live } from "../../../../coach/src/live";
-import { changePreferences, currentDiscussion, decide, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { changePreferences, currentDiscussion, decide, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
@@ -71,7 +71,7 @@ export async function selectPlanner(store: JournalStore, expectedVersion: string
     // Retain the shadow journal for history, outside the conversation and recommendation context.
     if (saved) next.prior = state;
     next.state = { ...start({ asOf: today }), available: state.regularDays ?? state.available,
-      delegated: state.delegated, reminders: state.reminders };
+      delegated: state.delegated, reminders: state.reminders, reminderExpiry: state.reminderExpiry };
     next.training = "";
     next.basis = "";
   } else {
@@ -132,14 +132,15 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   const monday = weekOf(record.athlete.asOf);
   const firstWeek = current?.planner === "head" ? start(record.athlete).week : monday;
   const unstarted = current && !current.state.accepted && current.state.week < firstWeek;
-  const elapsed = current && draft && (draft.week < monday || current.state.pending?.sessions.some(s => {
+  const elapsed = current && draft && !draft.stale && (draft.week < monday || current.state.pending?.sessions.some(s => {
     const date = sessionDate(draft.week, s.day);
     return date >= current.asOf && date < record.athlete.asOf;
   }));
   const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
-  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted || matched !== current.state;
-  const state = !current ? start(record.athlete) : sync
-    ? refreshRecord(matched!, !!current.training && current.training !== record.training) : current.state;
+  let state = matched ? expireReminders(matched, record.athlete.asOf) : start(record.athlete);
+  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted || state !== current.state ||
+    (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
+  if (current && sync) state = refreshRecord(state, !!current.training && current.training !== record.training);
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
     state: unstarted ? { ...state, week: firstWeek, available: state.regularDays ?? state.available, question: undefined } : state,
     sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
@@ -163,7 +164,7 @@ function afterFirstTrial(state: Journal, asOf: string) {
 export function prospectiveWeek({ athlete, state, scope, revision, version, reviewing, canConsult }: Live) {
   if (reviewing || canConsult || !version || !afterFirstTrial(state, athlete.asOf)) return;
   const available = state.regularDays ?? state.available;
-  const fresh = { ...start(athlete), available, delegated: state.delegated, reminders: state.reminders };
+  const fresh = { ...start(athlete), available, delegated: state.delegated, reminders: state.reminders, reminderExpiry: state.reminderExpiry };
   return { fresh, binding: forecastBinding(scope, revision, version, fresh.week), blocker: planningBlocker(athlete, fresh) };
 }
 
@@ -180,14 +181,18 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   switch (command.kind) {
     case "sync": return current.sync ? commit(state) : current;
     case "decide": {
-      if (!state.pending) throw new JournalConflict();
+      if (!state.pending || (command.accept && state.draft?.stale)) throw new JournalConflict();
       return commit(decide(state, command.accept, athlete));
     }
-    case "remember": return commit(rememberMessage(state, command.index, command.keep));
+    case "remember":
+      if (command.until && (!command.keep || command.until < athlete.asOf)) throw new JournalConflict();
+      return commit(rememberMessage(state, command.index, command.keep, command.until));
     case "preferences": {
-      const { available, delegated, reminders } = command;
+      const { available, delegated, reminders, reminderExpiry } = command;
       if (!available.length || delegated.some(s => !athlete.external.some(p => p.sport === s))) throw new JournalConflict();
-      return commit(changePreferences(state, { available, delegated, reminders }));
+      if (reminderExpiry && (new Set(reminderExpiry.map(e => e.line)).size !== reminderExpiry.length ||
+        reminderExpiry.some(e => !reminders.includes(e.line) || e.until < athlete.asOf))) throw new JournalConflict();
+      return commit(changePreferences(state, { available, delegated, reminders, reminderExpiry }));
     }
     case "match": {
       const detached = (content.detached ?? []).filter(id => id !== command.sessionId);
@@ -242,10 +247,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
           const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
             item, id: item.id, week: state.draft?.week ?? state.week,
           }))];
-          for (const item of next.pending.sessions) {
+          next.pending.sessions = next.pending.sessions.map(item => {
             const kept = prior.find(p => p.week === next.draft?.week && p.id === item.id && sameSession(p.item, item));
-            item.id = kept?.id ?? randomUUID();
-          }
+            return { ...item, id: kept?.id ?? randomUUID() };
+          });
+          if (!proposalIsCurrent(next, athlete)) throw new JournalConflict();
         }
       } catch (error) {
         await store.replace(claim.version, content);

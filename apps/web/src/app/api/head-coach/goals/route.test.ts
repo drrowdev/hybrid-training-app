@@ -5,7 +5,9 @@ import { start } from "../../../../../../coach/src/training";
 import { fakeClient } from "@/lib/coach/fake-client";
 import { goalSnapshot, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { journalStore, selectPlanner } from "@/lib/coach/head-coach-journal";
-import { GET as live } from "../route";
+import { limitSnapshot, type LimitRequest } from "@/lib/coach/head-coach-limits";
+import { GET as live, POST as send } from "../route";
+import { GET as limits, POST as saveLimit } from "../limits/route";
 import { GET, POST } from "./route";
 
 const server = vi.hoisted(() => ({ getAuthUser: vi.fn(), createClient: vi.fn(), createAdmin: vi.fn() }));
@@ -163,13 +165,12 @@ describe("Head Coach goals", () => {
     expect(server.createAdmin).not.toHaveBeenCalled();
   });
 
-  it("DC-K4: requires confirmation for this exact pending proposal and evidence, preserving approved history", async () => {
+  it.each([true, undefined])("DC-K4: keeps stale drafts after goal edits even from older clients (discardPending: %s)", async discardPending => {
     const { propose, state, tables, store } = await setup();
     const stale = await read();
     const pending = await propose();
     const { version } = await read();
-    expect((await post({ version, change: create })).status).toBe(409);
-    const save = (version: string) => post({ version, change: create, discardPending: true });
+    const save = (version: string) => post({ version, change: create, discardPending });
     expect((await save(stale.version)).status).toBe(409);
     tables.profiles![0]!.ai_notes = "A new instruction";
     expect((await save(version)).status).toBe(409);
@@ -178,14 +179,88 @@ describe("Head Coach goals", () => {
     const latest = await read();
     expect(latest.pending).toBe(true);
     const saved = await read(save(latest.version));
-    expect(saved.pending).toBe(false);
+    expect(saved.pending).toBe(true);
     const journal = (await store.read())!.definition.state;
     expect(journal).toMatchObject({ accepted: plan, archive: pending.definition.state.archive,
-      approvedGoals: pending.definition.state.approvedGoals, pending: null,
-      decisions: [{ proposal: pending.definition.state.pending, outcome: "superseded" }] });
-    expect(journal.draft).toBeUndefined();
+      approvedGoals: pending.definition.state.approvedGoals, pending: pending.definition.state.pending, decisions: [] });
+    expect(journal.draft).toEqual({ ...pending.definition.state.draft, stale: true });
     expect(journal.messages).toEqual([]);
     expect((await save(latest.version)).status).toBe(409);
+    const path = `${origin}/api/head-coach`;
+    const modern = liveSnapshot.parse(await (await live(new Request(path, { headers: { "X-Head-Coach": "2" } }))).json());
+    expect(modern.state.pending).toEqual(journal.pending);
+    expect(modern.state.draft?.stale).toBe(true);
+    const legacy = await (await live(new Request(path))).json();
+    expect(legacy.state.pending).toBeNull();
+    expect(legacy.state.draft).toBeUndefined();
+    for (const headers of [new Headers(), new Headers({ "X-Head-Coach": "2" })]) {
+      headers.set("origin", origin);
+      headers.set("content-type", "application/json");
+      const body = JSON.stringify({ version: modern.version, revision: modern.revision, command: { kind: "decide", accept: true } });
+      expect((await send(new Request(path, { method: "POST", headers, body }))).status).toBe(409);
+    }
+    expect((await store.read())!.definition.state).toEqual(journal);
+  });
+
+  it("DC-K4: edits the same reported limits used by the Coach without disturbing other intake rows or approvals", async () => {
+    const { state, propose, store } = await setup();
+    const saved = (await propose()).definition.state;
+    const expired = { ...reported, from: "2026-12-01", until: "2026-12-02" };
+    const other = { ...reported, modality: "run", minutesPerWeek: 15, what: "Jog" };
+    const hidden = { provenance: "suggested", modality: "bike", maxMinutes: 150 };
+    state.intake = { ...intake, unavailable: [expired], sessionLimits: [hidden], commitments: [other],
+      sameDayTraining: { ...reported, allowsTwoADays: true, athleteStatement: "Doubles are fine", extra: "PRIVATE" } };
+    const path = `${origin}/api/head-coach/limits`;
+    const load = async () => limitSnapshot.parse(await (await limits(new Request(path))).json());
+    const post = (version: string, change: unknown) => saveLimit(new Request(path, {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ version, change }),
+    }));
+    const initial = await load();
+    expect(initial).toMatchObject({ asOf: today, weeklyLimit: null, allowsDoubles: true, limits: [], absences: [], reserved: [] });
+    expect(JSON.stringify(initial)).not.toContain("PRIVATE");
+    let view = initial;
+    const change = async (change: LimitRequest["change"]) => {
+      const result = await post(view.version, change);
+      expect(result.status).toBe(200);
+      view = limitSnapshot.parse(await result.json());
+      expect(await load()).toEqual(view);
+    };
+    await change({ action: "weeklyLimit", value: 255 });
+    expect((await post(initial.version, { action: "weeklyLimit", value: 90 })).status).toBe(409);
+    await change({ action: "allowsDoubles", value: false });
+    await change({ action: "absences", value: { from: today, until: "2027-01-13", modality: "run" } });
+    await change({ action: "limits", value: { modality: "bike", maxMinutes: 50, days: ["Fri"] } });
+    await change({ action: "reserved", value: { modality: "swim", minutesPerWeek: 45, what: "Class" } });
+    const readLive = async () => liveSnapshot.parse(await (await live(new Request(`${origin}/api/head-coach`,
+      { headers: { "X-Head-Coach": "2" } }))).json());
+    const current = await readLive();
+    expect(current.athlete).toMatchObject({ weeklyLimit: 255, allowsDoubles: false, absences: view.absences,
+      limits: view.limits, fixedMinutes: { swim: 45 } });
+    expect(current.athlete.preferences).not.toContain("Doubles are fine");
+    expect(current.state).toMatchObject({ pending: saved.pending, accepted: saved.accepted, archive: saved.archive, draft: { stale: true } });
+    expect(view.reserved).toEqual([{ modality: "swim", minutesPerWeek: 45, what: "Class" }]);
+    const before = await store.read();
+    for (const invalid of [
+      { action: "weeklyLimit", value: 2401 }, { action: "limits", value: view.limits[0] },
+      { action: "absences", value: { modality: "run", from: today, until: today } },
+      { action: "reserved", value: { modality: "run", minutesPerWeek: 30, what: "Jog" } },
+      { action: "reserved", index: 1, value: null }, { action: "limits", value: { modality: "run", maxMinutes: 2 } },
+      { action: "allowsDoubles", value: "false" }, { action: "reserved", value: null },
+    ]) expect((await post(view.version, invalid)).status).toBe(422);
+    expect(await store.read()).toEqual(before);
+    await change({ action: "limits", index: 0, value: { modality: "bike", maxMinutes: 120 } });
+    await change({ action: "absences", index: 0, value: { from: today, until: today } });
+    await change({ action: "reserved", index: 0, value: { modality: "mobility", minutesPerWeek: 30, what: null } });
+    expect(view).toMatchObject({ limits: [{ modality: "bike", maxMinutes: 120 }], absences: [{ from: today, until: today }],
+      reserved: [{ modality: "mobility", minutesPerWeek: 30, what: null }] });
+    expect(view.limits[0]).not.toHaveProperty("days");
+    expect(view.absences[0]).not.toHaveProperty("modality");
+    for (const action of ["limits", "absences", "reserved"] as const) await change({ action, index: 0, value: null });
+    await change({ action: "weeklyLimit", value: null });
+    await change({ action: "allowsDoubles", value: null });
+    expect((await readLive()).athlete).toMatchObject({ weeklyLimit: null, allowsDoubles: null, absences: [], limits: [] });
+    expect(state.intake).toMatchObject({ ...intake, unavailable: [expired], sessionLimits: [hidden], commitments: [other],
+      sameDayTraining: { extra: "PRIVATE" } });
   });
 
   it("allows one competing edit and rejects a stale intake version even if the visible record is unchanged", async () => {

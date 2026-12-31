@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { actions, currentDiscussion, discussionOptions, evidence, journal, planningState, result, skippedWorkout, suggestedAction } from "./training";
+import { actions, currentDiscussion, discussionOptions, evidence, isNextDraft, journal, nextWeek, planningState, result, skippedWorkout, suggestedAction, type Evidence, type Journal } from "./training";
 
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
@@ -10,13 +10,22 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live): Live {
+export function browserSnapshot(current: Live, version2 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
     return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
   });
-  return { ...current, athlete: { ...current.athlete, history } };
+  const state = { ...current.state };
+  if (!version2) {
+    delete state.reminderExpiry;
+    // A strict older tab must not present obsolete work as ready to accept.
+    if (state.draft?.stale) {
+      delete state.draft;
+      state.pending = null;
+    }
+  }
+  return { ...current, state, athlete: { ...current.athlete, history } };
 }
 
 export const command = z.discriminatedUnion("kind", [
@@ -27,14 +36,24 @@ export const command = z.discriminatedUnion("kind", [
     mode: z.enum(["manual", "answer", "automatic"]), requestedReview: z.literal(true).optional(), available: journal.shape.available,
     ...discussionOptions }),
   z.strictObject({ kind: z.literal("decide"), accept: z.boolean() }),
-  z.strictObject({ kind: z.literal("remember"), index: z.number().int().nonnegative(), keep: z.boolean() }),
-  z.strictObject({ kind: z.literal("preferences"), ...journal.pick({ available: true, reminders: true, delegated: true }).shape }),
+  z.strictObject({ kind: z.literal("remember"), index: z.number().int().nonnegative(), keep: z.boolean(), until: z.iso.date().optional() }),
+  z.strictObject({ kind: z.literal("preferences"), ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),
 ]);
 export type Command = z.infer<typeof command>;
 export const liveRequest = liveSnapshot.pick({ version: true, revision: true }).extend({ command });
+
+export function updateProposal(state: Journal, athlete: Evidence): Extract<Command, { kind: "consult" }> {
+  if (!state.pending) throw Error("This proposal is no longer open.");
+  const elapsed = athlete.live && nextWeek(state) <= athlete.asOf;
+  const sameWeek = (state.draft?.week === state.week && !elapsed) || (state.accepted && isNextDraft(state, athlete));
+  const action = sameWeek ? "adjust" : state.accepted ? "next" : "plan";
+  const target = planningState(state, action, undefined, athlete);
+  return { kind: "consult", mode: "manual", action, available: target.available,
+    question: "Update my proposal using my latest goals, instructions, availability and training. Keep what still fits." };
+}
 
 /** A changed version alone can be a claim or another device's edit. Require the new exchange. */
 export class InterruptedConsultation extends Error {

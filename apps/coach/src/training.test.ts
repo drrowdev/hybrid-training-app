@@ -113,7 +113,9 @@ describe("review, train and adjust", () => {
     const state = respond(example, walkthrough(), "Adjust", { message: "Draft", proposal: plan });
     const entry = { session: plan.sessions[0]!, minutes: 0, effort: null, feedback: "Away", sets: [] };
     const next = recordResult(state, entry);
-    expect(next.pending).toBeNull();
+    expect(next.pending).toEqual(state.pending);
+    expect(next.draft?.stale).toBe(true);
+    expect(() => decide(next, true, example)).toThrow();
     expect(context(example, next).remainingMinutes).toBe(example.weeklyLimit);
     expect(() => recordResult(state, { ...entry, effort: 5 })).toThrow();
   });
