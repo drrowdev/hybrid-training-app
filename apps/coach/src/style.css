@@ -47,7 +47,7 @@ h2 { font-size: 1.6rem; }
 h3 { margin: 24px 0 8px; font-size: 1.25rem; }
 p { margin: 12px 0; max-width: 68ch; }
 .line { min-height: 44px; }
-.line > span, .phase span, .goal span, .row span, .row small { color: var(--cp-text-muted); font-size: .9rem; }
+.line > span, .goal span, .row span, .row small { color: var(--cp-text-muted); font-size: .9rem; }
 .line > span, .goal span { text-align: right; flex-shrink: 0; }
 .goal { flex-wrap: wrap; row-gap: 4px; }
 .goal strong { min-width: 0; }
@@ -70,7 +70,7 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .workout h1 { margin-top: 0; }
 .duration { font-size: 3.25rem; letter-spacing: -.04em; font-weight: 700; line-height: 1.15; }
 .duration small { font-size: 1.35rem; letter-spacing: normal; font-weight: 500; }
-.workout p, .phase p, .row p, dialog p { color: var(--cp-text-muted); }
+.workout p, .outlook p, .row p, dialog p { color: var(--cp-text-muted); }
 .segments { display: flex; gap: 4px; margin: 24px 0 12px; }
 .segments i { height: 7px; flex-basis: 0; border: 1px solid var(--cp-accent); background: var(--cp-accent-soft); border-radius: 2px; }
 .segments i[data-done=true] { background: var(--cp-accent); }
@@ -99,7 +99,7 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .workout .line:last-child { margin: 4px -12px -12px; }
 .workout-actions { flex-wrap: wrap; row-gap: 0; }
 .workout-actions label { order: 1; flex-basis: 100%; margin: 8px 12px 12px; }
-.row { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
+.row { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--cp-border); }
 .row > strong { color: var(--cp-accent); }
 .row > div > p:first-child { margin-top: 0; }
 .row > div > p:last-child { margin-bottom: 0; }
@@ -118,15 +118,23 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
   .steps[data-timed=true] li span { display: block; margin-bottom: 4px; }
   .lifts span { flex-basis: 100%; text-align: left; }
 }
-.row button { text-align: left; padding: 8px 0; }
+.row button:not(.cp-btn) { text-align: left; padding: 8px 0; }
+.scheduled { display: flex; align-items: baseline; gap: 0 12px; flex-wrap: wrap; }
+.scheduled a, .scheduled strong { font-size: 1rem; font-weight: 600; }
+.scheduled small { flex-basis: 100%; }
+.other-week { margin-top: 16px; }
 .match { margin-block: 8px; }
 .match summary { color: var(--cp-accent); }
 .match button { width: 100%; text-align: left; border-bottom: 1px solid var(--cp-border); }
 aside .line { margin-bottom: 12px; }
-.focus { margin: 20px 0; }
-.phase { margin-top: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--cp-border); }
-.phase h3 { margin-top: 4px; }
-.outlook summary { color: var(--cp-accent); }
+.focus { margin: 8px 0 16px; }
+.timeline { list-style: none; padding: 0; margin: 12px 0; }
+.timeline > li { border-bottom: 1px solid var(--cp-border); }
+.timeline [data-featured=true] strong { color: var(--cp-accent); }
+.timeline summary strong { display: block; font-size: 1rem; margin-top: 4px; }
+.timeline summary span { color: var(--cp-text-muted); font-size: .875rem; font-weight: 400; }
+.changes summary, .review-summary summary { color: var(--cp-accent); }
+.changes ul { list-style: disc; padding-left: 20px; margin: 4px 0 12px; }
 .outlook dl { margin: 16px 0; }
 .outlook dl div { padding-block: 10px; border-top: 1px solid var(--cp-border); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .outlook dt { font-weight: 600; }
@@ -160,7 +168,8 @@ summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .observations > div + div { margin-top: 8px; }
 .observations dt { font-weight: 500; color: var(--cp-accent-hover); }
 .observations dd { margin: 0; }
-.lift-reason { margin-block: 20px; }
+.coach-text details summary { color: var(--cp-accent); font-size: .875rem; font-weight: 500; }
+.coach-text details { border-top: 1px solid var(--cp-border); }
 .lift-reason dl { margin: 8px 0 0; }
 .lift-reason dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding-block: 10px; border-top: 1px solid var(--cp-border); }
 .lift-reason dd { display: flex; align-items: baseline; gap: 0 16px; text-align: right; margin: 0; flex: none; }
@@ -170,6 +179,10 @@ summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .messages [data-role=athlete] { margin-left: auto; max-width: 85%; width: fit-content; background: var(--cp-accent-soft); padding: 12px 16px; border-radius: 16px 16px 2px 16px; }
 .messages [data-role=decision] { font-size: .875rem; color: var(--cp-text-muted); text-align: center; }
 .recall { display: flex; align-items: center; justify-content: flex-end; margin-top: -20px; font-size: .875rem; color: var(--cp-text-muted); }
+.recall summary { list-style: none; width: 44px; min-height: 40px; padding: 8px; text-align: center; margin-left: auto; }
+.recall summary::-webkit-details-marker { display: none; }
+.recall details[open] { text-align: right; }
+.recall button { border: 1px solid var(--cp-border); }
 .review-summary { border-bottom: 1px solid var(--cp-border); }
 .review-summary table { width: 100%; margin: 16px 0; border-collapse: collapse; }
 .review-summary caption { text-align: left; font-weight: 600; padding-bottom: 4px; }
@@ -189,16 +202,6 @@ summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .composer label textarea { border: 1px solid var(--cp-border-strong); margin: 12px 0; }
 .choices { justify-content: flex-start; gap: 4px; flex-wrap: wrap; }
 .choices button { color: var(--cp-text-muted); font-size: .9rem; padding: 8px; }
-.composer > .choices:first-child button[aria-pressed=true] {
-  background: var(--cp-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--cp-accent);
-  color: var(--cp-text);
-}
-.composer > .choices:first-child button:disabled:not([aria-pressed=true]) {
-  background: transparent;
-  color: var(--cp-text-soft);
-  opacity: .6;
-}
 .composer strong { display: block; font-size: .875rem; margin: 12px 0 4px; }
 .choices.availability { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .choices.availability button { padding-inline: 0; }
@@ -270,15 +273,12 @@ dialog::backdrop { background: var(--cp-panel); }
   .segments { margin-top: 16px; }
   .steps li { padding-block: 12px; }
   .choices button { padding: 6px; font-size: .875rem; }
-  .composer > .choices:first-child { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .composer > .choices:first-child button { padding-inline: 2px; line-height: 1.2; }
   .line { gap: 4px; flex-wrap: wrap; }
   .profile { font-size: .875rem; padding-inline: 0; }
 }
 @media (max-width: 360px) {
   nav { padding-inline: 6px; gap: 2px; }
   nav button { font-size: .875rem; padding-inline: 2px; flex: auto; }
-  .composer > .choices:first-child button { font-size: .8125rem; }
   .composer textarea { min-height: 6.5em; }
   .messages h1 { font-size: 1.5rem; margin: 0 0 12px; }
   .row { grid-template-columns: 50px minmax(0, 1fr); gap: 8px; }

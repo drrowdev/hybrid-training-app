@@ -256,20 +256,19 @@ export function trainingHistory(athlete: Evidence, state: Journal) {
   return history;
 }
 
-export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
-  const history = trainingHistory(athlete, state);
+export function weeklyPerformance(history: Evidence["history"], before: string, asOf?: string) {
   const weekly = new Map<string, Evidence["history"]>();
-  const since = addDaysISO(state.week, -historyWeeks * 7);
+  const since = addDaysISO(before, -historyWeeks * 7);
   for (const item of history) {
-    if (item.date < since || item.date >= state.week) continue;
+    if (item.date < since || item.date >= before) continue;
     const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
     week.push(summary(item));
     weekly.set(monday, week);
   }
-  const currentWeek = athlete.live && weekOf(athlete.asOf);
-  const recent = Array.from({ length: historyWeeks }, (_, i) => {
-    const week = addDaysISO(state.week, (i - historyWeeks) * 7);
+  const currentWeek = asOf && weekOf(asOf);
+  return Array.from({ length: historyWeeks }, (_, i) => {
+    const week = addDaysISO(before, (i - historyWeeks) * 7);
     const sessions = weekly.get(week) ?? [];
     const totals = new Map<string, number>();
     for (const s of sessions) {
@@ -278,6 +277,12 @@ export function performance(athlete: Evidence, state: Journal, question: string,
     return { week, ...(week === currentWeek && { inProgress: true }), sessions,
       minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
   });
+}
+
+export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
+  const history = trainingHistory(athlete, state);
+  const since = addDaysISO(state.week, -historyWeeks * 7);
+  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined);
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
   const approvals = state.archive.slice(-reviewWeeks);

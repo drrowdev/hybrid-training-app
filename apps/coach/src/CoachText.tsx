@@ -16,12 +16,12 @@ function narrative(line: string) {
   });
   return <>
     {paragraphs(prose).map((part, index) => <p key={index}>{part}</p>)}
-    {recorded.length > 0 && <dl className="observations" aria-label="Recorded workouts">
+    {recorded.length > 0 && <details><summary>Recorded workouts</summary><dl className="observations">
       {recorded.map(({ sport, date, values }, i) => <div key={i}>
         <dt>{sport === "hyrox" ? "HYROX" : sport.charAt(0).toUpperCase() + sport.slice(1)} · {date}</dt>
         <dd>{values.join(" · ")}</dd>
       </div>)}
-    </dl>}
+    </dl></details>}
   </>;
 }
 
@@ -32,13 +32,13 @@ function liftGroup(line: string) {
     /^(.+): (\d+(?:\.\d+)? kg) \((\d+(?:\.\d+)?)% of your saved (\d+(?:\.\d+)? kg) max, rounded\)$/.exec(row));
   if (rows.some(row => !row)) return;
   const percent = rows.every(row => row?.[3] === rows[0]?.[3]) && rows[0]?.[3];
-  return <section className="lift-reason">
-    <strong>{line.slice(0, split)}</strong>
+  return <details className="lift-reason">
+    <summary>{line.slice(0, split)} · {rows.length === 1 ? "1 lift" : `${rows.length} lifts`}</summary>
     <small>{percent ? `${percent}% of each saved max, rounded` : "Rounded from your saved maxes"}</small>
     <dl>{rows.map((row, i) => row && <div key={i}>
       <dt>{row[1]}</dt><dd><b>{row[2]}</b><small>{percent ? `Max ${row[4]}` : `${row[3]}% of ${row[4]}`}</small></dd>
     </div>)}</dl>
-  </section>;
+  </details>;
 }
 
 const sentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en", { granularity: "sentence" }) : null;

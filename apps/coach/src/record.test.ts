@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, goalDates, goalDetails, limitText, workoutInstructions } from "./record";
+import { absenceText, byGoalDate, goalDates, goalDetails, limitText, workoutInstructions } from "./record";
 import { walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 
@@ -48,6 +48,12 @@ describe("training record wording", () => {
     expect(goalDates(goal)).toBe("No date");
     expect(goalDates({ ...goal, startsOn: "2027-01-04" })).toBe("From 4 Jan 2027");
     expect(limitText({ modality: "bike", maxMinutes: 60 })).toBe("Ride · up to 60 min");
+  });
+
+  it("orders blocks from their start, then dated goals, leaving undated goals last", () => {
+    const event = { ...goal, date: "2027-02-14" };
+    const block = { ...goal, startsOn: "2027-01-10", blockThrough: "2027-03-01" };
+    expect([goal, event, block].toSorted(byGoalDate)).toEqual([block, event, goal]);
   });
 
   it("states what a limit or absence covers", () => {

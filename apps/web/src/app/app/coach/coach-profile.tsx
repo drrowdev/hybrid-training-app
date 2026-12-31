@@ -2,16 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { goalSnapshot, type GoalRequest, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { Availability } from "../../../../../coach/src/App";
-import { goalDates, goalDetails, sportName } from "../../../../../coach/src/record";
+import { byGoalDate, goalDates, goalDetails, sportName } from "../../../../../coach/src/record";
 import { days } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
-import { CoachRecord } from "./coach-record";
+import { CoachRecord, type PreferenceEdit } from "./coach-record";
 import styles from "./profile.module.css";
 
 type Preferences = Extract<Command, { kind: "preferences" }>;
 type Edit = { kind: "goals"; row?: EditableGoal; snapshot: GoalSnapshot }
-  | { kind: "preferences"; record: Live; section: "schedule" | "instructions" };
+  | ({ kind: "preferences"; record: Live } & PreferenceEdit);
 
 async function goals(request?: GoalRequest) {
   const response = await fetch("/api/head-coach/goals", {
@@ -52,16 +52,21 @@ function PreferencesEditor({ edit, save, busy }: {
   const regular = state.regularDays ?? state.available;
   const [available, setAvailable] = useState(regular);
   const [delegated, setDelegated] = useState(state.delegated);
-  const [instructions, setInstructions] = useState(state.reminders);
-  const reminders = instructions.map((line, i) => line === state.reminders[i] ? line : line.trim()).filter(Boolean);
-  const changed = !sameMembers(available, regular) || !sameMembers(delegated, state.delegated)
-    || JSON.stringify(reminders) !== JSON.stringify(state.reminders);
+  const index = edit.section === "instruction" ? edit.index : undefined;
+  const original = index === undefined ? "" : state.reminders[index]!;
+  const [text, setText] = useState(original);
+  const value = text.trim();
+  const changed = edit.section === "instruction" ? !!value && value !== original
+    : !sameMembers(available, regular) || !sameMembers(delegated, state.delegated);
+  function submit(reminders: string[]) {
+    save({ kind: "preferences", available: sameMembers(available, regular) ? regular : days.filter(d => available.includes(d)),
+      reminders, delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)) });
+  }
   return <form onSubmit={e => {
     e.preventDefault();
-    if (changed && available.length) save({
-      kind: "preferences", available: sameMembers(available, regular) ? regular : days.filter(d => available.includes(d)),
-      reminders, delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)),
-    });
+    if (!changed || !available.length) return;
+    submit(edit.section === "schedule" ? state.reminders : index === undefined
+      ? [...state.reminders, value] : state.reminders.with(index, value));
   }}>
     {edit.section === "schedule" ? <>
       <h3>Usual training days</h3>
@@ -74,14 +79,11 @@ function PreferencesEditor({ edit, save, busy }: {
         {sportName(sport)}
       </label>)}
     </> : <>
-      {instructions.map((line, i) => <div className={styles.instruction} key={i}>
-        <textarea aria-label={`Instruction ${i + 1}`} rows={3} value={line} disabled={busy}
-          onChange={e => setInstructions(instructions.with(i, e.target.value))} />
-        <button disabled={busy} type="button" onClick={() => setInstructions(instructions.filter((_, n) => n !== i))}>Remove</button>
-      </div>)}
-      <button type="button" disabled={busy} onClick={() => setInstructions([...instructions, ""])}>Add instruction</button>
+      <label>Instruction<textarea rows={4} value={text} disabled={busy} onChange={e => setText(e.target.value)} /></label>
     </>}
     <button className="cp-btn primary" disabled={busy || !changed || !available.length}>Save changes</button>
+    {index !== undefined && <button className={styles.remove} type="button" disabled={busy || !available.length}
+      onClick={() => submit(state.reminders.filter((_, i) => i !== index))}>Forget instruction</button>}
   </form>;
 }
 
@@ -174,7 +176,9 @@ export function CoachProfile({ record, commit, refresh, close }: {
       setStale(true);
       return;
     }
-    if (record.state.pending && !confirm("Save changes and discard the proposed plan?")) return;
+    const forget = value.reminders.length < record.state.reminders.length;
+    if (forget ? !confirm(record.state.pending ? "Forget this instruction and discard the proposed plan?" : "Forget this instruction?")
+      : record.state.pending && !confirm("Save changes and discard the proposed plan?")) return;
     setBusy(true);
     setError("");
     try {
@@ -185,7 +189,7 @@ export function CoachProfile({ record, commit, refresh, close }: {
     } finally { setBusy(false); }
   }
   const title = !edit ? "Goals & profile" : edit.kind === "goals" ? edit.row ? "Edit goal" : "Add goal"
-    : edit.section === "instructions" ? "Standing instructions" : "Training schedule";
+    : edit.section === "instruction" ? edit.index === undefined ? "Add instruction" : "Edit instruction" : "Training preferences";
   return <dialog ref={dialog} className={styles.profile} aria-labelledby="profile-heading"
     onCancel={e => { e.preventDefault(); back(); }}>
     <div className={styles.top}>
@@ -198,13 +202,13 @@ export function CoachProfile({ record, commit, refresh, close }: {
         {snapshot && <button className="cp-btn primary" onClick={() => open({ kind: "goals", snapshot })}>Add goal</button>}
       </div>
       {loadError ? <><div role="alert">{loadError} <button onClick={() => reload(n => n + 1)}>Try again</button></div>
-        <ul>{record.athlete.goals.map((goal, i) => <li className={styles.goal} key={i}>
+        <ul>{record.athlete.goals.toSorted(byGoalDate).map((goal, i) => <li className={styles.goal} key={i}>
           <div><strong>{goal.title}</strong>{goalDates(goal)}{goalDetails(goal).map(line => <div key={line}>{line}</div>)}</div>
         </li>)}</ul></>
         : !snapshot ? <p role="status">Loading goals…</p>
-        : snapshot.goals.length ? <ul>{snapshot.goals.map((row, i) => <Goal key={row.source === "coach" ? row.id : i} row={row}
+        : snapshot.goals.length ? <ul>{snapshot.goals.toSorted((a, b) => byGoalDate(a.goal, b.goal)).map((row, i) => <Goal key={row.source === "coach" ? row.id : i} row={row}
           edit={row => open({ kind: "goals", snapshot, row })} />)}</ul> : <p>No goals yet.</p>}
-      <CoachRecord record={record} edit={section => open({ kind: "preferences", record, section })} />
+      <CoachRecord record={record} edit={target => open({ kind: "preferences", record, ...target })} />
     </div>
     {edit?.kind === "goals" && <GoalEditor row={edit.row} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale} />}
     {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy || stale} />}

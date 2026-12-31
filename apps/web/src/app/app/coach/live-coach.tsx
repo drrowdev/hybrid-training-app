@@ -14,9 +14,9 @@ import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
 
 const sections = [
-  { page: "Coach", label: "Conversation", href: "/app/coach" },
-  { page: "Training", label: "Training", href: "/app/coach?view=training" },
-  { page: "Today", label: "Results", href: "/app/coach?view=results" },
+  { page: "Coach", label: "Ask Coach", href: "/app/coach" },
+  { page: "Training", label: "My plan", href: "/app/coach?view=training" },
+  { page: "Today", label: "Progress", href: "/app/coach?view=results" },
 ] as const;
 
 function navigate(next: Page) {
@@ -26,7 +26,7 @@ function navigate(next: Page) {
     history.pushState(null, "", target.href);
 }
 
-export function CoachHeader({ page, navigate, pending, busy, openRecord }: CoachHeaderProps) {
+export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderProps) {
   return <>
     <PageHeader title="Head Coach" actions={
       <button className={`cp-btn ${styles.profile}`} disabled={busy} aria-haspopup="dialog" onClick={openRecord}>Goals &amp; profile</button>
@@ -36,7 +36,6 @@ export function CoachHeader({ page, navigate, pending, busy, openRecord }: Coach
         aria-current={page === section.page ? "page" : undefined}
         onNavigate={event => { event.preventDefault(); navigate(section.page); }}>
         {section.label}
-        {section.page === "Training" && pending && <span className={styles.dot} role="img" aria-label="Plan to review" />}
       </Link>)}
     </ProgramTabs>
   </>;
@@ -132,7 +131,7 @@ export function LiveCoach() {
     } catch (e) {
       try { setRecord(await request()); }
       catch (readError) { readFailed(readError); }
-      if (command.kind === "consult" && command.mode === "manual" && (e instanceof TypeError || e instanceof SyntaxError))
+      if (command.kind === "consult" && command.mode !== "automatic" && (e instanceof TypeError || e instanceof SyntaxError))
         throw new InterruptedConsultation(record, command);
       throw e;
     } finally { pending.current = false; }

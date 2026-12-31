@@ -8384,3 +8384,16 @@ training now separate recorded evidence, lift loads and ordered steps
 without changing saved replies. Synthetic native-shell checks covered
 goal changes, cancellation, stale writes, focus and draft return at 320,
 390 and 1360 px. No live record or model was used.
+
+## [2026-12-31] decision | One Coach conversation, plan and progress view
+
+ADR 0126, DC-D5, DC-K4. Ask Coach can offer a planning action in the
+discussion response. Requesting the draft and approving it are separate
+choices. My plan puts scheduled S×C swims on their day and compares
+prescriptions with prior approvals. Progress distinguishes confirmed
+outcomes from all logged training. Goals & profile keeps ownership,
+reserved time, training notes and editable instructions distinct.
+Synthetic Chromium checks at 320, 390 and 1360 px covered pending and
+approved weeks, confirmation, editing and failure recovery, workout
+links, skip, match, notes and return navigation. No live data or paid
+model calls were used for these checks.

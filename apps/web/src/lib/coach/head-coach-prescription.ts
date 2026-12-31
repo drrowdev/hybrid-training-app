@@ -13,7 +13,7 @@ export const workoutErrors = {
   max: "Review your training maxes before starting.",
   sharing: "Enable Coach sharing in Settings to start this workout.",
   limited: "Review your limitations before starting this workout.",
-  booking: "Open the booked workout from Plan.",
+  booking: "Open the scheduled workout from Plan.",
   date: "Start this workout on its scheduled day.",
   recorded: "Check the recorded workout in Coach before starting another.",
   failed: "Couldn’t start this workout. Try again.",
