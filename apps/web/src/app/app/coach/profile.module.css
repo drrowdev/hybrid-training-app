@@ -1,0 +1,121 @@
+body:has(.profile[open]) { overflow: hidden; }
+dialog.profile {
+  --gutter: clamp(16px, 4vw, 28px);
+  width: min(640px, 96vw);
+  max-height: min(90dvh, 100dvh - var(--keyboard, 0px) - 16px);
+  overscroll-behavior: contain;
+  scroll-padding-top: 76px;
+  padding: 0 var(--gutter) var(--gutter);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.profile [hidden] { display: none; }
+.profile .top, .profile .sectionHeading, .profile .actions, .profile .links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.profile .top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--cp-border-strong);
+  background: var(--cp-surface);
+}
+.top h2:focus { outline: none; }
+.top button, .goal > button { margin-right: -8px; }
+.profile .sectionHeading { padding-top: 16px; }
+.sectionHeading h3 { margin: 0; }
+.profile .sectionHeading button, .profile .actions button { width: auto; min-height: 44px; margin-top: 0; }
+.profile ul, .profile dl { padding: 0; margin: 0; list-style: none; }
+.profile .goal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding-block: 16px;
+  color: var(--cp-text-soft);
+  font-size: 14px;
+}
+.profile .goal + .goal { border-top: 1px solid var(--cp-border); }
+.goal strong { display: block; color: var(--cp-text); font-size: 16px; margin-bottom: 4px; }
+.profile a { color: var(--cp-accent-hover); text-decoration: underline; text-decoration-color: var(--cp-accent); }
+.profile .record { margin-top: 16px; }
+.record h3 { margin: 0; }
+.record h4 { font-weight: 600; margin-top: 16px; }
+.record > p { margin: 4px 0 16px; font-size: 14px; }
+.record > details { border-top: 1px solid var(--cp-border-strong); }
+.record > details[open] { padding-bottom: 12px; }
+.record > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 16px;
+  list-style: none;
+}
+.record > details > summary::-webkit-details-marker { display: none; }
+.record summary span { color: var(--cp-text-soft); font-weight: 400; }
+.record > details > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin: 0 6px 4px auto;
+  border: solid var(--cp-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.record > details[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px; }
+.record dl > div { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.record dd { text-align: right; margin-left: auto; font-weight: 600; }
+.record li, .record dl > div { padding-block: 10px; white-space: pre-line; }
+.record li + li, .record dl > div + div { border-top: 1px solid var(--cp-border); }
+.record small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; }
+.record li summary { padding: 0; }
+.record button { margin-left: -12px; margin-right: 12px; }
+.profile .links { justify-content: start; gap: 20px; flex-wrap: wrap; }
+.profile .fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+  align-items: end;
+}
+.wide { grid-column: 1 / -1; }
+.fields label { font-size: 14px; min-width: 0; }
+.profile .fields :is(input, select, textarea) {
+  display: block;
+  margin-top: 6px;
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text);
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 400;
+  padding: 8px;
+}
+.profile .actions { flex-wrap: wrap; margin-top: 24px; }
+.profile .remove, .profile [role="alert"] { color: var(--cp-danger); }
+.instruction { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+@media (max-width: 520px) {
+  .profile .fields { column-gap: 10px; }
+  .fields label { font-size: 13px; }
+  .profile .fields :is(input, select, textarea) { padding-inline: 6px; }
+  .profile .instruction { display: block; }
+  .profile .top { padding-block: 4px; }
+  .profile .sectionHeading { padding-top: 12px; }
+  dialog.profile { max-width: 100%; }
+}
+@media (max-width: 385px) {
+  .profile .fields { grid-template-columns: minmax(0, 1fr); }
+  .profile .actions button { width: 100%; }
+}

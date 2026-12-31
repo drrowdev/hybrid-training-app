@@ -91,7 +91,9 @@ function eventTargets(row: Row): Pick<Evidence["goals"][number], "eventRecord"> 
   return Object.keys(eventRecord).length ? { eventRecord } : {};
 }
 
-function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: ActivityResult[]): Pick<HeadCoachEvidence, "goals" | "recentEvents"> {
+export type GoalOrigin = "settings" | "note" | (ReturnType<typeof eventsWithSources>[number] & { settings?: true });
+
+function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: ActivityResult[]) {
   const sportOf = (kind: string) => (kind === "ride" ? "bike" : kind);
   const key = (date: string, name: string) => `${date}|${name.toLowerCase()}`;
   const events = eventsWithSources(intake);
@@ -122,6 +124,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
   }
   const planned = events.filter(({ event }) => relevantFrom(event, asOf) &&
     (event.goal || !recent.has(key(event.date, eventName(event)))));
+  const origins: GoalOrigin[] = [...planned];
   const goals: HeadCoachEvidence["goals"] = planned.map(({ event, statedPriority }) => {
     const { startsOn, course } = eventBrief(event);
     const ongoing = isOngoingGoal(event);
@@ -144,17 +147,25 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
     const match = planned.findIndex(({ event }) => key(event.date, eventName(event)) === key(date, name) &&
       (sport === "general" || sport === "other" || event.kind === "general" || sportOf(event.kind) === sport));
     const goal = goals[match];
-    if (goal && !goal.eventRecord) Object.assign(goal, eventTargets(row));
-    else goals.push({ title: scrub(name), date, sport, ...eventTargets(row) });
+    if (goal && !goal.eventRecord) {
+      Object.assign(goal, eventTargets(row));
+      origins[match] = { ...planned[match]!, settings: true };
+    } else {
+      goals.push({ title: scrub(name), date, sport, ...eventTargets(row) });
+      origins.push("settings");
+    }
   }
   const freeText = isRow(intake.goals) ? intake.goals : {};
   const said = text(freeText.reportedOn);
   const current = freeText.provenance === "reported" && /^\d{4}-\d\d-\d\d$/.test(said) &&
     said <= asOf && said >= addDaysToYmd(asOf, -FREE_TEXT_GOAL_DAYS);
   for (const value of current ? [freeText.main, ...list(freeText.alsoWants)] : []) {
-    if (text(value)) goals.push({ title: scrub(text(value)), date: null, sport: "general" });
+    if (text(value)) {
+      goals.push({ title: scrub(text(value)), date: null, sport: "general" });
+      origins.push("note");
+    }
   }
-  return { goals, ...(recent.size && { recentEvents: [...recent.values()].sort((a, b) => a.date.localeCompare(b.date)) }) };
+  return { origins, goals, ...(recent.size && { recentEvents: [...recent.values()].sort((a, b) => a.date.localeCompare(b.date)) }) };
 }
 
 function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
@@ -415,6 +426,11 @@ function bookingsOf(intake: Row, raw: Row, tables: EvidenceTables, asOf: string,
 
 /** The evidence of one athlete's records, from a capture or a live read. `tables.profiles` holds their one profile. */
 export function projectEvidence(capturedAt: string, intake: Row, tables: EvidenceTables, reference?: (key: string) => string): HeadCoachEvidence {
+  return projectWithOrigins(capturedAt, intake, tables, reference).athlete;
+}
+
+/** Keep the editor's source references out of evidence, including the model brief and live snapshot. */
+export function projectWithOrigins(capturedAt: string, intake: Row, tables: EvidenceTables, reference?: (key: string) => string) {
   const profile = tables.profiles![0]!;
   const timeZone = profileTimeZone({ profile });
   const asOf = localDate(capturedAt, timeZone);
@@ -427,9 +443,10 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
   const raw = recordOf(profile, tables, capturedAt);
   const current = { ...intake, activityResults: currentReports(intake, raw, asOf) };
   const fixedMinutes = commitmentsFromIntake(intake, { held: true });
-  return {
+  const { origins, ...goals } = goalsOf(intake, tables, asOf, current.activityResults);
+  const athlete: HeadCoachEvidence = {
     asOf,
-    ...goalsOf(intake, tables, asOf, current.activityResults),
+    ...goals,
     ...(Object.keys(fixedMinutes).length && { fixedMinutes }),
     weeklyLimit: availability ? maxWeeklyMinutesFromIntake(intake) ?? null : null,
     external: externalProgramsFromIntake(intake).map(p => ({ sport: p.modality, days: p.days ?? [], minutes: p.minutesPerWeek ?? null })),
@@ -452,4 +469,5 @@ export function projectEvidence(capturedAt: string, intake: Row, tables: Evidenc
       }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),
   };
+  return { athlete, origins };
 }

@@ -2,7 +2,7 @@ import { trainingRef } from "./head-coach-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { EvidenceError, projectEvidence } from "./head-coach-projection";
+import { EvidenceError, projectWithOrigins } from "./head-coach-projection";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 
 type Row = Record<string, unknown>;
@@ -191,8 +191,9 @@ export async function readHeadCoachRecord(
     })),
     coach_memory: historical ? observations.filter(row => known(row.recorded_at)) : observations,
   };
-  const project = (input: Row) => projectEvidence(capturedAt, input, tables,
+  const projectGoals = (input: Row) => projectWithOrigins(capturedAt, input, tables,
     key => trainingRef(userId, key));
-  return { athlete: project(intake), identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
-    source: { capturedAt, tables, project } };
+  const project = (input: Row) => projectGoals(input).athlete;
+  return { ...projectGoals(intake), identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
+    source: { capturedAt, tables, project, projectGoals } };
 }
