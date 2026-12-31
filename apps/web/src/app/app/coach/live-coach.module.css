@@ -126,6 +126,12 @@
 .live :global(.instruction-notice) { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cp-accent); }
 .live :global(.instruction-notice) button { flex: none; white-space: nowrap; }
 .live :global(.changes) summary { font-weight: 500; min-height: 44px; color: var(--cp-accent); }
+.live :global(.changed-workouts):has(> article) > strong { color: var(--cp-accent); }
+.live :global(.changed-workouts) article { padding-block: 10px; border-bottom: 1px solid var(--cp-border); }
+.live :global(.changed-workouts) article h4 { margin: 0; font-size: 15px; }
+.live :global(.changed-workouts) article > strong { font-size: 13px; color: var(--cp-text-soft); font-weight: 500; }
+.live :global(.changed-workouts) article :is(p, ol) { margin: 6px 0 0; }
+.live :global(.changed-workouts) article ol { padding-left: 22px; }
 .live :global(.phase-diff) { padding: 0; margin: 0; }
 .live :global(.phase-diff) li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0 12px; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
 .live :global(.phase-diff) b { color: var(--cp-accent); }

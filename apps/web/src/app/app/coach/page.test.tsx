@@ -7,7 +7,7 @@ import { CoachText } from "../../../../../coach/src/CoachText";
 import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
-import { liftProgress, type Journal } from "../../../../../coach/src/training";
+import { liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
 import type { Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
@@ -17,7 +17,7 @@ import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
-import { changedSessions, PhaseChanges, PlanChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
+import { changedSessions, needsExpandedReview, PhaseChanges, PlanChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
 import { weeklyView } from "../../../../../coach/src/record";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
@@ -535,6 +535,64 @@ describe("Head Coach in the app shell", () => {
       if (kind === "intensity" || kind === "mixed") expect(diff).toMatch(/Conversational pace.*→.*threshold effort/);
       if (kind === "purpose" || kind === "mixed") expect(diff).toMatch(/Check how your legs feel.*→.*sustained effort/);
       if (kind === "lift") expect(diff).toMatch(/Tue 9 Feb.*→.*Wed 10 Feb.*75 kg.*→.*65 kg.*→.*three reps in reserve/);
+    });
+
+    it("DC-K4: every changed workout is covered by a pair or a fully visible addition or removal in both reviews", () => {
+      const record = fixture();
+      const { state, athlete } = record;
+      const plan = state.accepted!;
+      const run = (day: Session["day"], title = "Easy run"): Session => ({
+        day, title, sport: "run", purpose: `Purpose ${day}`, steps: [`Warm-up ${day}`, `Main ${day}`], stepMinutes: [5, 20], minutes: 25,
+      });
+      const lift = (day: Session["day"]): Session => ({
+        day, title: "Lifting", sport: "strength", purpose: `Purpose ${day}`, steps: [`Cues ${day}`], minutes: 40,
+        lifts: prescribeLifts([{ exercise: "Back squat", kg: 100, loadable: true }], ["Back squat"], { week: 1, recovery: false }),
+      });
+      const original = [run("Mon"), run("Thu")];
+      const proposed = [run("Tue"), run("Fri")];
+      const held = { ...plan.sessions[3], purpose: "Unchanged ride" };
+      const cases: [Session[], Session[], number][] = [
+        [original, proposed, 0],
+        [original, [run("Tue", "Hill run"), run("Fri", "Speed work")], 0],
+        [[], [...proposed, lift("Sun")], 0],
+        [[...original, lift("Sat")], [], 0],
+        [[...original, lift("Wed")], [...proposed, lift("Sun")], 1],
+        [[run("Mon")], [run("Tue", "Easy intervals")], 1],
+      ];
+      for (const [removed, added, pairCount] of cases) for (const reverse of [false, true]) {
+        const before = [held, ...removed];
+        const after = [...added, held];
+        if (reverse) { before.reverse(); after.reverse(); }
+        plan.sessions = before;
+        state.pending = { ...plan, sessions: after };
+        const changes = changedSessions(before, after);
+        expect(changes.pairs.size).toBe(pairCount);
+        expect(needsExpandedReview(changes)).toBe(true);
+        expect(section(record, "Training")).not.toContain(">Accept changes");
+        const weekly = renderToStaticMarkup(<PlanChanges state={state} plan={state.pending} week={state.week} changes={changes}
+          review={{ expanded: true, toggle: vi.fn() }} />);
+        const combined = renderToStaticMarkup(<WeekReview week={state.week} changes={changes}
+          summary={weeklyView(athlete, state, state.week, after)}>Full schedule</WeekReview>);
+        for (const html of [weekly, combined]) {
+          const visible = html.split("<details", 1)[0];
+          expect(visible).not.toContain(held.purpose);
+          if (!pairCount) expect(visible).not.toContain("→");
+          for (const work of [...removed, ...added]) {
+            expect(visible.split(work.purpose)).toHaveLength(2);
+            for (const step of work.steps) expect(visible.split(step)).toHaveLength(2);
+          }
+          for (const [label, list] of [["Removed", changes.unpaired.removed], ["Added", changes.unpaired.added]] as const) {
+            if (!list.length) continue;
+            const group = visible.slice(visible.indexOf(`>${label}</strong>`)).split("</section>")[0];
+            for (const work of list) {
+              expect(group).toContain(`${work.day} · ${work.title}`);
+              if (work.lifts) expect(group).toMatch(/Back squat.*75 kg.*75% of 100 kg/);
+              else expect(group).toContain(`5:00–25:00 · Main ${work.day}`);
+            }
+          }
+        }
+      }
+      expect(needsExpandedReview(changedSessions([original[0]], [{ ...original[0], day: "Tue" }]))).toBe(false);
     });
 
     it("shows instruction-only interval edits before weekly approval without expanding the workout", () => {

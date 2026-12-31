@@ -1158,8 +1158,10 @@ For a combined decision, the week carries its own explanation when it
 differs from the season rationale. First and newly added phases show
 the example sport volumes before the decision. Compare loads, purpose,
 steps and step durations independently of the day and workout length.
-Both reviews use the same comparison. When a moved or resized workout
-also changes its prescription, the compact week offers review rather
-than acceptance until the comparison is open. Returning from a conflicting
+Both reviews use the same comparison. Each change is either a paired
+difference or a full removed or added prescription. Ambiguous workouts
+stay separate. For additions, removals and moves or resizes that also
+change the prescription, the compact week offers review rather than
+acceptance until the comparison is open. Returning from a conflicting
 schedule edit requires choosing an entry again when the ordered source
 list changed.

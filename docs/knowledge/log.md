@@ -8467,3 +8467,11 @@ independently of date and total time. Synthetic Chromium at 320, 390
 and 1360 px covered a shorter moved run with a different effort, a
 changed timed interval, and a moved lift with a different load and cue.
 Collapsing the comparison removed acceptance until it was reopened.
+
+## [2026-12-31] evidence | Review every added and removed workout
+
+ADR 0126, DC-K4. Two same-title runs on different days now show their
+full removed and added prescriptions without guessing which moved.
+Synthetic Chromium at 320, 390 and 1360 px covered weekly and combined
+approval, mixed changes, an added lift and a removed lift. Each case
+made one decision after review and no write before it.

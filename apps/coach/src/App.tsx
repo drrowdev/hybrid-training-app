@@ -8,7 +8,7 @@ import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview 
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
-import { changedSessions, changeSubject, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, Season, WeekReview } from "./PlanReview";
+import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
@@ -392,8 +392,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const visible = live ? scheduleView.sessions : plan?.sessions ?? [];
   const changes = live && draft && current && preview.week === state.week
     ? changedSessions(weeklyView(athlete, state, state.week, current.sessions, live.nativeSwims).sessions, visible) : undefined;
-  const reviewKey = live && !seasonChange && !proposalStale && changes &&
-    [...changes.pairs].some(([next, old]) => (old.day !== next.day || old.minutes !== next.minutes) && prescriptionChange(old, next))
+  const reviewKey = live && !seasonChange && !proposalStale && changes && needsExpandedReview(changes)
     ? binding(live) : undefined;
   useEffect(() => {
     if (reviewKey && window.matchMedia("(min-width: 769px)").matches)
