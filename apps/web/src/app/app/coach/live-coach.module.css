@@ -28,6 +28,13 @@
 .live :global(.head-coach) :global(.workout-actions) { margin: 12px 0; gap: 8px; justify-content: start; }
 .live :global(.workout-actions) a:global(.cp-btn) { min-height: 44px; padding: 10px 14px; text-decoration: none; white-space: normal; }
 .live :global(.week) :global(.workout-actions) button:global(.cp-btn) { min-height: 44px; padding-inline: 12px; white-space: normal; }
+.live :global(.week) :global(.workout-actions)[data-editable=true] a:global(.cp-btn) {
+  background: var(--cp-accent); color: var(--cp-accent-fg); border-color: transparent;
+}
+.live :global(.week) :global(.workout-actions)[data-editable=true] a:global(.cp-btn):hover { background: var(--cp-accent-hover); }
+.live :global(.week) :global(.workout-actions)[data-editable=true] button:global(.cp-btn):not(:global(.change-workout)) {
+  background: transparent; border-color: transparent; color: var(--cp-text-soft); font-weight: 500;
+}
 .live :global(.limitation) p { margin: 0; }
 .live :global(.limitation) > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .live :global(.limitation) > div :is(a, button) { min-height: 44px; padding-inline: 12px; white-space: normal; }
@@ -98,7 +105,7 @@
 .live :global(.proposal) > :global(.changes) > summary { width: fit-content; max-width: calc(100% - 82px); }
 .live :global(.proposal) :global(.coach-text) p { color: var(--cp-text-soft); margin-bottom: 0; }
 .live :global(.proposal) :global(.season-reason) { grid-row: 1; }
-.live :global(.season-reason) h3 { margin: 0; padding-block: 11px; max-width: calc(100% - 82px); }
+.live :global(.season-reason) h2 { margin: 0; padding-block: 10px; max-width: calc(100% - 82px); }
 .live :global(.season-reason) :global(.coach-text) p { margin: 0 0 6px; color: var(--cp-text); }
 .live :global(.season-reason) small { color: var(--cp-text-soft); font-size: 13px; }
 .live :global(.review-links), .live :global(.review-return) {
@@ -275,13 +282,22 @@
 .live :global(.change-context), .live :global(.change-actions) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.live :global(.change-context) strong { font-weight: 600; padding-left: 6px; margin: 0; text-wrap: balance; }
-.live :global(.change-context) button { flex: none; }
+.live :global(.change-context) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.live :global(.change-context) details { grid-area: 1 / 1 / 2 / -1; min-width: 0; }
+.live :global(.change-context) summary { margin-right: 108px; padding: 4px 0 6px 6px; overflow-wrap: anywhere; }
+.live :global(.change-context) summary::marker { color: var(--cp-accent); }
+.live :global(.change-context) summary strong { display: inline; font-weight: 600; margin: 0; }
+.live :global(.change-context) summary > span { display: block; font-size: 13px; font-weight: 400; color: var(--cp-text-soft); }
+.live :global(.change-context) summary > span > span { white-space: nowrap; }
+.live :global(.change-context) button { grid-area: 1 / 2; min-height: 44px; padding-inline: 6px; z-index: 1; }
+.live :global(.change-context) details > p { margin: 6px; }
+.live :global(.change-context) :global(.steps) li { flex-wrap: wrap; gap: 4px 12px; padding: 10px 6px; }
+.live :global(.change-context) :global(.lifts) strong { margin: 0; }
 .live :global(.focused-change) > textarea {
   background: var(--cp-bg); border: 1px solid var(--cp-border-strong); border-radius: 10px;
   min-height: 70px; flex-shrink: 0;
 }
-.live :global(.focused-change) p { color: var(--cp-danger); margin: 0 6px; }
+.live :global(.focused-change) > [role=alert] { color: var(--cp-danger); margin: 0 6px; }
 .live :global(.change-actions) button:global(.primary) { margin: 0; width: auto; white-space: normal; min-height: 44px; }
 .live :global(.composer) > :global(.choices) button { font-size: 13px; font-weight: 500; }
 .live :global(.progress) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
@@ -364,6 +380,7 @@
   .live :global(.week) :global(.workout-actions)[data-editable=true] > :global(.cp-btn) {
     width: 100%; height: 100%; padding-inline: 10px; margin: 0;
   }
+  .live :global(.week) :global(.workout-actions)[data-editable=true] label { grid-column: 1 / -1; }
   .live :global(.training):has([data-combined=false] :global(.decision):not(:empty)) { padding-bottom: 92px; }
   .live :global(.decision) {
     position: fixed; z-index: 35; bottom: calc(var(--cp-bottomnav-h) + env(safe-area-inset-bottom));

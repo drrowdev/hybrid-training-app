@@ -11,7 +11,7 @@ import tabs from "@/components/program/ProgramBuilder.module.css";
 import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
 import { profileSection, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
-import { InterruptedConsultation, liveSnapshot, type Command, type Live } from "../../../../../coach/src/live";
+import { canRetryWorkout, InterruptedConsultation, liveSnapshot, RetryWorkout, type Command, type Live } from "../../../../../coach/src/live";
 import { fullDate } from "../../../../../coach/src/record";
 import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
@@ -65,6 +65,7 @@ export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderPro
 
 class RefreshUnavailable extends Error {}
 class RecordConflict extends Error {}
+class WorkoutRefused extends Error {}
 
 export function sameRecord(before: Live, next: Live) {
   return before.scope === next.scope && before.version === next.version && before.revision === next.revision;
@@ -87,6 +88,8 @@ async function request(current?: Live, command?: Command) {
   if (!command && response.status >= 500) throw new RefreshUnavailable();
   const body = await response.json();
   if (command && response.status === 409) throw new RecordConflict(body.error);
+  if (command?.kind === "consult" && command.workout && response.status === 422 && body.code === "workout_rejected")
+    throw new WorkoutRefused(body.error);
   if (!response.ok) throw Error(body.error || "Couldn’t read your training record.");
   const snapshot = liveSnapshot.safeParse(body);
   if (!snapshot.success) {
@@ -184,14 +187,17 @@ export function LiveCoach() {
       setError("");
       return next;
     } catch (e) {
+      let retry: RetryWorkout | undefined;
       try {
         const refreshed = await request();
         setRecord(previous => refreshedRecord(previous, refreshed));
-      }
-      catch (readError) {
+        if (e instanceof WorkoutRefused && command.kind === "consult" && command.workout &&
+          canRetryWorkout(record, refreshed, command.workout)) retry = new RetryWorkout(e.message, refreshed);
+      } catch (readError) {
         readFailed(readError);
         if (e instanceof RecordConflict) throw new Error("Your record changed. Check it before trying again.");
       }
+      if (retry) throw retry;
       if (e instanceof RecordConflict) {
         if (command.kind === "decide") throw new Error("Your plan changed. Review the latest schedule before deciding.");
         if (command.kind === "consult" && command.workout) throw new Error("Your training record changed.");

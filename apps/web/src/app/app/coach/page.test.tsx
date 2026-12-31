@@ -8,7 +8,7 @@ import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
 import { liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
-import { workoutTargets, type Live } from "../../../../../coach/src/live";
+import { canRetryWorkout, sameWorkoutContext, workoutTargets, type Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
@@ -382,8 +382,9 @@ describe("Head Coach in the app shell", () => {
       record.version = crypto.randomUUID();
       const sessions = record.state.accepted!.sessions;
       for (const session of sessions) session.id = crypto.randomUUID();
-      const changes = () => section(record, "Training").match(/Change workout/g) ?? [];
+      const changes = () => section(record, "Training").match(/aria-label="Change workout: [^"]+"/g) ?? [];
       expect(changes()).toHaveLength(4);
+      expect(changes()[2]).toContain("Easy run · Thu 11 Feb 2027");
       record.athlete.asOf = "2027-02-09";
       record.state.skips = [{ sessionId: sessions[1]!.id!, reason: "Away" }];
       record.state.links = [{ sessionId: sessions[2]!.id!, refs: ["a".repeat(64)] }];
@@ -403,6 +404,30 @@ describe("Head Coach in the app shell", () => {
       record.athlete.limitations = [];
       record.state.draft.stale = true;
       expect(changes()).toHaveLength(0);
+    });
+
+    it("DC-K4: only a lease rotation allows retry after refusal; an answer may change the conversation, not the plan", () => {
+      const before = fixture();
+      before.version = crypto.randomUUID();
+      const selected = before.state.accepted!.sessions[2]!;
+      selected.id = crypto.randomUUID();
+      const target = workoutTargets(before)[0]!;
+      const after = { ...structuredClone(before), version: crypto.randomUUID() };
+      expect(canRetryWorkout(before, before, target)).toBe(false);
+      expect(canRetryWorkout(before, after, target)).toBe(true);
+      expect(canRetryWorkout(before, after, { ...target, date: "2027-02-18" })).toBe(false);
+      after.state.messages.push({ role: "coach", text: "Which day?" });
+      expect(canRetryWorkout(before, after, target)).toBe(false);
+      expect(sameWorkoutContext(before, after)).toBe(true);
+      const replaced = structuredClone(after);
+      replaced.state.messages[0]!.text = "Edited history";
+      expect(sameWorkoutContext(before, replaced)).toBe(false);
+      for (const patch of [{ scope: "other" }, { revision: "changed" }, { startedWorkouts: [selected.id] },
+        { reviewing: true }, { sync: true }, { canConsult: false }, { athlete: { ...before.athlete, weeklyLimit: 15 } }]) {
+        expect(sameWorkoutContext(before, { ...after, ...patch })).toBe(false);
+      }
+      after.state.accepted!.sessions[2]!.steps[0] = "New instruction";
+      expect(sameWorkoutContext(before, after)).toBe(false);
     });
 
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {

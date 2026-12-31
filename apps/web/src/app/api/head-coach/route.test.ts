@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { changeWorkout, InterruptedConsultation, liveSnapshot, workoutTargets } from "../../../../../coach/src/live";
+import { canRetryWorkout, changeWorkout, InterruptedConsultation, liveSnapshot, workoutTargets } from "../../../../../coach/src/live";
 import { liveRecord } from "@/lib/coach/head-coach-live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { start } from "../../../../../coach/src/training";
@@ -279,8 +279,10 @@ describe("Head Coach access", () => {
     move("S1");
     const refused = await post(body, undefined, "4");
     expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ code: "workout_rejected" });
     expect(mocks.send).toHaveBeenCalledOnce();
     const restored = await read();
+    expect(canRetryWorkout(before, restored, target)).toBe(true);
     expect(restored.state).toEqual(before.state);
     expect(restored.reviewing).toBe(false);
     expect(restored.version).not.toBe(version);

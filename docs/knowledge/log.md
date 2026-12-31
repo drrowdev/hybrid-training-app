@@ -8493,3 +8493,12 @@ proposal refused that reply without a second consultation, preserved
 the earlier plan, and accepted the correctly targeted proposal for review.
 The integrated v4 Progress view used exact catalogue main sets for
 strength targets and linked shared running evidence across goals.
+
+## [2026-12-31] evidence | Continue a workout request after clarification
+
+ADR 0126, DC-K4. An answer stays in discussion. The athlete can then
+edit the original request for the unchanged dated workout. Synthetic
+Chromium at 320, 390 and 1360 px covered duplicate titles, keyboard focus
+return, a confirmed rejection and explicit retry through approval.
+Changed work, changed history and uncertain delivery did not enable
+in-place retry. No draft was written to browser storage.

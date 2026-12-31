@@ -80,11 +80,34 @@ export function workoutTargets(live: Live) {
     const subject = `${title} · ${day} ${fullDate(date)} · ${duration(minutes)}`;
     const prefix = `Change ${title} (${labels[sport]}, ${day} ${fullDate(date)}, ${duration(minutes)}): `;
     if (prefix.length >= 1600) return [];
-    return [{ sessionId: id, date, subject, prefix, available: target.available, ref }];
+    return [{ sessionId: id, session, date, subject, prefix, available: target.available, ref }];
   });
 }
 
 export type WorkoutTarget = ReturnType<typeof workoutTargets>[number];
+
+export function sameWorkoutContext(before: Live, next: Live) {
+  if (before.scope !== next.scope || before.revision !== next.revision || !next.version ||
+    !next.canConsult || next.sync || next.reviewing) return false;
+  const previous = before.state.messages;
+  if (JSON.stringify(previous) !== JSON.stringify(next.state.messages.slice(0, previous.length))) return false;
+  const context = ({ athlete, state, startedWorkouts, nativeSwims, liftTargets, profileDetails }: Live) => JSON.stringify([
+    athlete, startedWorkouts, nativeSwims, liftTargets, profileDetails,
+    { ...state, messages: undefined, answers: undefined, question: undefined },
+  ]);
+  return context(before) === context(next);
+}
+
+/** Only a confirmed refusal can release a claim without changing the conversation. */
+export function canRetryWorkout(before: Live, next: Live, target: z.infer<typeof workoutTarget>) {
+  return before.version !== next.version && sameWorkoutContext(before, next) &&
+    JSON.stringify(before.state) === JSON.stringify(next.state) &&
+    workoutTargets(next).some(w => w.sessionId === target.sessionId && w.date === target.date);
+}
+
+export class RetryWorkout extends Error {
+  constructor(message: string, readonly refreshed: Live) { super(message); }
+}
 
 export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sync") }),
@@ -124,7 +147,7 @@ export function updateProposal(state: Journal, athlete: Evidence): Extract<Comma
 
 /** A changed version alone can be a claim or another device's edit. Require the new exchange. */
 export class InterruptedConsultation extends Error {
-  constructor(private readonly before: Live, readonly intent: Extract<Command, { kind: "consult" }>) {
+  constructor(readonly before: Live, readonly intent: Extract<Command, { kind: "consult" }>) {
     super("Couldn’t confirm delivery. Check the conversation before sending again.");
   }
 
@@ -150,7 +173,7 @@ export class InterruptedConsultation extends Error {
         answer?.text === asked.text && answer.week === asked.week && answer.action === asked.action && answer.answer === sent?.text;
     }
     if (intent.action === "discuss") return true;
-    if (intent.workout && !state.draft && !state.question) return true;
+    if (intent.workout && ((!state.draft && !state.question) || state.question?.action === "discuss")) return true;
     const plan = state.draft ?? state.question;
     return plan?.week === target.week && JSON.stringify(plan.available) === JSON.stringify(target.available);
   }
