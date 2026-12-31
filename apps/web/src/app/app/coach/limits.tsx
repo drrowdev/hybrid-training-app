@@ -8,7 +8,7 @@ import styles from "./profile.module.css";
 
 const modalities = limitSnapshot.shape.limits.element.shape.modality.options;
 const labels = { weeklyLimit: "Weekly limit", allowsDoubles: "Two workouts a day", absences: "Unavailable dates",
-  limits: "Session limits", reserved: "Reserved time" };
+  limits: "Session limits", reserved: "Reserved time", external: "Training planned elsewhere" };
 type Action = LimitRequest["change"]["action"];
 type Edit = { snapshot: LimitSnapshot; action: Action; index?: number | undefined };
 
@@ -29,6 +29,7 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
   const limit = action === "limits" && index !== undefined ? snapshot.limits[index] : undefined;
   const booking = action === "reserved" && index !== undefined ? snapshot.reserved[index] : undefined;
   const absence = action === "absences" && index !== undefined ? snapshot.absences[index] : undefined;
+  const external = action === "external" && index !== undefined ? snapshot.external?.[index] : undefined;
   const [selected, select] = useState<Journal["available"]>(limit?.days ?? [...days]);
   const [from, setFrom] = useState((absence ?? limit)?.from ?? "");
   const [error, setError] = useState("");
@@ -44,6 +45,9 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
       const value = Number(get("hours")) * 60 + Number(get("minutes"));
       if (!value) return setError("Enter a weekly limit greater than zero.");
       save({ action, value });
+    } else if (action === "external") {
+      if (!external) return setError("Reload availability to check this sport.");
+      save({ action, modality: external.modality, value: Number(get("minutes")) });
     } else if (action === "allowsDoubles") {
       save({ action, value: get("answer") ? get("answer") === "yes" : null });
     } else if (action === "absences") {
@@ -65,7 +69,9 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
       {action === "weeklyLimit" ? <>
         <label>Hours<input name="hours" type="number" inputMode="numeric" min="0" step="1" defaultValue={minutes ? Math.floor(minutes / 60) : ""} /></label>
         <label>Minutes<input name="minutes" type="number" inputMode="numeric" min="0" max="59" step="1" defaultValue={minutes ? minutes % 60 : ""} /></label>
-      </> : action === "allowsDoubles" ? <label className={styles.wide}>Allow two workouts on the same day?
+      </> : external ? <label className={styles.wide}>{sportName(external.modality)} · Minutes per week
+        <input type="number" name="minutes" inputMode="numeric" min="1" step="1" required defaultValue={external.minutesPerWeek ?? ""} />
+      </label> : action === "allowsDoubles" ? <label className={styles.wide}>Allow two workouts on the same day?
         <select name="answer" defaultValue={snapshot.allowsDoubles === null ? "" : snapshot.allowsDoubles ? "yes" : "no"}>
           <option value="">Not set</option><option value="yes">Yes</option><option value="no">No</option>
         </select>
@@ -94,6 +100,9 @@ function LimitForm({ edit, cancel, save }: { edit: Edit; cancel: () => void; sav
       {action === "weeklyLimit" && minutes !== null && <button type="button" className={styles.remove} onClick={() => {
         if (confirm("Remove the weekly limit?")) save({ action, value: null });
       }}>Remove limit</button>}
+      {external && external.minutesPerWeek !== null && <button type="button" className={styles.remove} onClick={() => {
+        if (confirm("Clear the weekly time?")) save({ action: "external", modality: external.modality, value: null });
+      }}>Clear time</button>}
     </div>
   </form>;
 }
@@ -145,6 +154,17 @@ export function Limits({ record, refresh, setBusy }: {
       {row("absences")}{snapshot.absences.map((a, i) => row("absences", absenceText(a), i))}
       {row("limits")}{snapshot.limits.map((l, i) => row("limits", limitText(l), i))}
       {row("reserved")}{snapshot.reserved.map((r, i) => row("reserved", [sportName(r.modality), r.what, `${duration(r.minutesPerWeek)} a week`].filter(Boolean).join(" · "), i))}
+      {!!snapshot.external?.length && <>
+        <h4>{labels.external}</h4>
+        {snapshot.external.map(({ modality, minutesPerWeek }, index) =>
+          <div key={modality} className={styles.sectionHeading}>
+            <div><strong>{sportName(modality)}</strong><small>{minutesPerWeek === null ? "Weekly time unknown" : `${duration(minutesPerWeek)} a week`}</small></div>
+            <button aria-label={`${minutesPerWeek === null ? "Add time" : "Edit weekly time"} for ${sportName(modality)}`}
+              onClick={() => setEdit({ action: "external", index, snapshot })}>
+              {minutesPerWeek === null ? "Add time" : "Edit"}
+            </button>
+          </div>)}
+      </>}
     </> : !error && <p role="status">Loading availability…</p>}
     {error && <p role="alert">{error} <button onClick={reload}>Reload availability</button></p>}
   </section>;

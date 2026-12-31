@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveSnapshot } from "../../../../../../coach/src/live";
-import { start } from "../../../../../../coach/src/training";
+import { committedTime, planningBlocker, start } from "../../../../../../coach/src/training";
 import { fakeClient } from "@/lib/coach/fake-client";
 import { goalSnapshot, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { journalStore, selectPlanner } from "@/lib/coach/head-coach-journal";
+import { externalProgramsFromIntake, runScheduleFromIntake } from "@/lib/coach/intake";
 import { limitSnapshot, type LimitRequest } from "@/lib/coach/head-coach-limits";
 import { GET as live, POST as send } from "../route";
 import { GET as limits, POST as saveLimit } from "../limits/route";
@@ -15,6 +16,13 @@ vi.mock("@/lib/supabase/server", () => server);
 const owner = randomUUID();
 const origin = "https://example.test";
 const url = `${origin}/api/head-coach/goals`;
+const limitPath = `${origin}/api/head-coach/limits`;
+const loadLimits = async () => limitSnapshot.parse(await (await limits(new Request(limitPath))).json());
+const postLimit = (version: string, change: unknown) => saveLimit(new Request(limitPath, {
+  method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ version, change }),
+}));
+const readLive = async () => liveSnapshot.parse(await (await live(new Request(`${origin}/api/head-coach`,
+  { headers: { "X-Head-Coach": "2" } }))).json());
 const get = () => GET(new Request(url));
 const post = (input: unknown, from = origin) => POST(new Request(url, {
   method: "POST", headers: { origin: from, "content-type": "application/json" }, body: JSON.stringify(input),
@@ -210,29 +218,22 @@ describe("Head Coach goals", () => {
     const hidden = { provenance: "suggested", modality: "bike", maxMinutes: 150 };
     state.intake = { ...intake, unavailable: [expired], sessionLimits: [hidden], commitments: [other],
       sameDayTraining: { ...reported, allowsTwoADays: true, athleteStatement: "Doubles are fine", extra: "PRIVATE" } };
-    const path = `${origin}/api/head-coach/limits`;
-    const load = async () => limitSnapshot.parse(await (await limits(new Request(path))).json());
-    const post = (version: string, change: unknown) => saveLimit(new Request(path, {
-      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ version, change }),
-    }));
-    const initial = await load();
+    const initial = await loadLimits();
     expect(initial).toMatchObject({ asOf: today, weeklyLimit: null, allowsDoubles: true, limits: [], absences: [], reserved: [] });
     expect(JSON.stringify(initial)).not.toContain("PRIVATE");
     let view = initial;
     const change = async (change: LimitRequest["change"]) => {
-      const result = await post(view.version, change);
+      const result = await postLimit(view.version, change);
       expect(result.status).toBe(200);
       view = limitSnapshot.parse(await result.json());
-      expect(await load()).toEqual(view);
+      expect(await loadLimits()).toEqual(view);
     };
     await change({ action: "weeklyLimit", value: 255 });
-    expect((await post(initial.version, { action: "weeklyLimit", value: 90 })).status).toBe(409);
+    expect((await postLimit(initial.version, { action: "weeklyLimit", value: 90 })).status).toBe(409);
     await change({ action: "allowsDoubles", value: false });
     await change({ action: "absences", value: { from: today, until: "2027-01-13", modality: "run" } });
     await change({ action: "limits", value: { modality: "bike", maxMinutes: 50, days: ["Fri"] } });
     await change({ action: "reserved", value: { modality: "swim", minutesPerWeek: 45, what: "Class" } });
-    const readLive = async () => liveSnapshot.parse(await (await live(new Request(`${origin}/api/head-coach`,
-      { headers: { "X-Head-Coach": "2" } }))).json());
     const current = await readLive();
     expect(current.athlete).toMatchObject({ weeklyLimit: 255, allowsDoubles: false, absences: view.absences,
       limits: view.limits, fixedMinutes: { swim: 45 } });
@@ -246,7 +247,7 @@ describe("Head Coach goals", () => {
       { action: "reserved", value: { modality: "run", minutesPerWeek: 30, what: "Jog" } },
       { action: "reserved", index: 1, value: null }, { action: "limits", value: { modality: "run", maxMinutes: 2 } },
       { action: "allowsDoubles", value: "false" }, { action: "reserved", value: null },
-    ]) expect((await post(view.version, invalid)).status).toBe(422);
+    ]) expect((await postLimit(view.version, invalid)).status).toBe(422);
     expect(await store.read()).toEqual(before);
     await change({ action: "limits", index: 0, value: { modality: "bike", maxMinutes: 120 } });
     await change({ action: "absences", index: 0, value: { from: today, until: today } });
@@ -261,6 +262,77 @@ describe("Head Coach goals", () => {
     expect((await readLive()).athlete).toMatchObject({ weeklyLimit: null, allowsDoubles: null, absences: [], limits: [] });
     expect(state.intake).toMatchObject({ ...intake, unavailable: [expired], sessionLimits: [hidden], commitments: [other],
       sameDayTraining: { extra: "PRIVATE" } });
+  });
+
+  it.each(["run", "bike"] as const)("DC-K4: resolves unknown %s time without delegating, changing the cap or counting a reservation twice", async modality => {
+    const { state, propose, store } = await setup();
+    const pending = (await propose()).definition.state;
+    const legacy = { ...reported, source: "Track club", days: [{ day: "Thu", kind: "long" }] };
+    const current = { ...reported, source: "Cycling club", modality, days: ["Tue", "Sat"], extra: "PRIVATE" };
+    const hidden = { provenance: "suggested", modality, minutesPerWeek: 70 };
+    const schedule = modality === "run" ? { runSchedule: legacy, externalPrograms: [hidden] } : { externalPrograms: [hidden, current] };
+    const commitments = [{ ...reported, modality, held: true, minutesPerWeek: 45 }];
+    const availability = { ...reported, maxWeeklyMinutes: 150 };
+    const facts = { ...intake, ...schedule, commitments, availability, restrictions: { ...reported, none: true } };
+    state.intake = facts;
+    const [before] = externalProgramsFromIntake(facts);
+    const original = await readLive();
+    expect(planningBlocker(original.athlete, original.state)?.untimed?.sport).toBe(modality);
+    const initial = await loadLimits();
+    expect(initial.external).toEqual([{ modality, minutesPerWeek: null }]);
+    const save = (version: string, value: number | null) => postLimit(version, { action: "external", modality, value });
+    for (const value of [0, 1.5, 3001]) expect((await save(initial.version, value)).status).toBe(422);
+    const written = await save(initial.version, 90);
+    expect(written.status).toBe(200);
+    const saved = limitSnapshot.parse(await written.json());
+    expect(saved.external).toEqual([{ modality, minutesPerWeek: 90 }]);
+    expect(saved).toEqual(await loadLimits());
+    expect((await save(initial.version, 30)).status).toBe(409);
+    const stored = state.intake as typeof facts;
+    expect(stored).toMatchObject({ commitments, availability });
+    expect(stored.externalPrograms[0]).toEqual(hidden);
+    expect(externalProgramsFromIntake(stored)).toEqual([{ ...before, minutesPerWeek: 90 }]);
+    if (modality === "run") {
+      expect(stored).toMatchObject({ runSchedule: legacy });
+      expect(runScheduleFromIntake(stored)).toEqual(legacy.days);
+    } else expect(stored.externalPrograms[1]).toEqual({ ...current, minutesPerWeek: 90, reportedOn: today });
+    const latest = await readLive();
+    expect(latest.state).toMatchObject({ pending: pending.pending, draft: { stale: true }, delegated: [], accepted: plan });
+    expect(latest.athlete.weeklyLimit).toBe(150);
+    expect(committedTime(latest.athlete, latest.state)).toMatchObject({ minutes: 90, unknown: false });
+    expect(planningBlocker(latest.athlete, latest.state)).toBeNull();
+    expect((await save(saved.version, 180)).status).toBe(200);
+    const over = await readLive();
+    expect(committedTime(over.athlete, over.state).aboveLimit).toBe(true);
+    expect((await save((await loadLimits()).version, null)).status).toBe(200);
+    const cleared = await readLive();
+    expect(cleared.athlete.external).toEqual(original.athlete.external);
+    expect(committedTime(cleared.athlete, cleared.state).unknown).toBe(true);
+    expect((await store.read())!.definition.state.archive).toEqual(pending.archive);
+  });
+
+  it("DC-K4: rejects a stale handoff, delegated sports, native swims and ambiguous external sources", async () => {
+    const { state, store, selected, tables } = await setup();
+    const program = { ...reported, modality: "bike", days: ["Fri"] };
+    state.intake = { ...intake, externalPrograms: [program] };
+    tables.swim_plans!.push({ user_id: owner, id: "plan", status: "active", started_on: today, ends_on: "2027-03-01" });
+    tables.swim_workouts = [{ user_id: owner, id: randomUUID(), plan_id: "plan", status: "scheduled",
+      scheduled_date: "2027-01-12", definition: { title: "Booked swim" } }];
+    const initial = await loadLimits();
+    expect((await readLive()).athlete.bookings).toMatchObject([{ sport: "swim" }]);
+    expect(initial.external).toEqual([{ modality: "bike", minutesPerWeek: null }]);
+    const delegated = await store.replace(selected.version, { ...selected.definition, state: { ...selected.definition.state, delegated: ["bike"] } });
+    const current = await loadLimits();
+    expect(current.external ?? []).toEqual([]);
+    const save = (version: string, modality: string) => postLimit(version, { action: "external", modality, value: 45 });
+    expect((await save(initial.version, "bike")).status).toBe(409);
+    for (const sport of ["bike", "swim", "run"]) expect((await save(current.version, sport)).status).toBe(422);
+    expect(await store.read()).toEqual(delegated);
+    await store.replace(delegated.version, selected.definition);
+    state.intake = { ...intake, externalPrograms: [program, { ...program, source: "Another club" }] };
+    const before = structuredClone(tables);
+    expect((await save((await loadLimits()).version, "bike")).status).toBe(422);
+    expect(tables).toEqual(before);
   });
 
   it("allows one competing edit and rejects a stale intake version even if the visible record is unchanged", async () => {

@@ -14,6 +14,7 @@ const reserved = z.strictObject({ modality, minutesPerWeek: minutes, what: z.str
 export const limitSnapshot = z.strictObject({
   version, asOf: date, weeklyLimit: minutes.nullable(), allowsDoubles: z.boolean().nullable(),
   absences: z.array(absence), limits: z.array(limit), reserved: z.array(reserved),
+  external: z.array(z.strictObject({ modality, minutesPerWeek: minutes.int().nullable() })).optional(),
 });
 export type LimitSnapshot = z.infer<typeof limitSnapshot>;
 
@@ -23,6 +24,7 @@ export const limitRequest = z.strictObject({
   change: z.discriminatedUnion("action", [
     z.strictObject({ action: z.literal("weeklyLimit"), value: minutes.int().nullable() }),
     z.strictObject({ action: z.literal("allowsDoubles"), value: z.boolean().nullable() }),
+    z.strictObject({ action: z.literal("external"), modality, value: minutes.int().nullable() }),
     z.strictObject({ action: z.literal("absences"), index, value: absence.nullable() }),
     z.strictObject({ action: z.literal("limits"), index, value: limit.extend({ maxMinutes: minutes.int() }).nullable() }),
     z.strictObject({ action: z.literal("reserved"), index, value: reserved.extend({
