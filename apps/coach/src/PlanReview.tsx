@@ -164,19 +164,20 @@ export function WeekReview({ changes, summary, week, reason, children }: {
 
 function Comparison({ changes, week }: { changes: Changes; week: string }) {
   const { pairs, unpaired } = changes;
-  const rows: [string, string, string][] = [];
-  const add = (label: string, from: string, to: string) => {
-    if (from !== to) rows.push([label, from, to]);
-  };
+  const grouped = pairs.size > 1 || changes.hasUnpaired;
+  const groups: ReactNode[] = [];
   const dose = (lift?: NonNullable<Session["lifts"]>[number]) => lift ? `${liftDose(lift)} · ${lift.kg} kg` : "—";
   for (const [next, old] of pairs) {
+    const rows: [string, string, string][] = [];
+    const add = (label: string, from: string, to: string) => {
+      if (from !== to) rows.push([label, from, to]);
+    };
     const name = labels[old.sport];
-    const count = rows.length;
     const date = (item: Session) => `${item.day} ${stamp(sessionDate(week, item.day))}`;
     const identified = old.day !== next.day;
-    add(name, date(old), date(next));
-    add(identified ? "Session" : `${next.day} · ${name}`, old.title, next.title);
-    add(identified || old.title !== next.title ? "Duration" : `${next.day} · ${name}`, duration(old.minutes), duration(next.minutes));
+    add(grouped ? "Day" : name, date(old), date(next));
+    add(grouped || identified ? "Session" : `${next.day} · ${name}`, old.title, next.title);
+    add(grouped || identified || old.title !== next.title ? "Duration" : `${next.day} · ${name}`, duration(old.minutes), duration(next.minutes));
     const exercises = new Set([...(old.lifts ?? []), ...(next.lifts ?? [])].map(l => l.exercise));
     for (const exercise of exercises) {
       const from = old.lifts?.find(l => l.exercise === exercise);
@@ -188,7 +189,7 @@ function Comparison({ changes, week }: { changes: Changes; week: string }) {
     if (old.lifts && next.lifts && old.lifts.length === next.lifts.length)
       add("Lift order", old.lifts.map(l => l.exercise).join(" → "), next.lifts.map(l => l.exercise).join(" → "));
     if (prescriptionChange(old, next)) {
-      add(`${next.day} · Purpose`, old.purpose, next.purpose);
+      add(grouped ? "Purpose" : `${next.day} · Purpose`, old.purpose, next.purpose);
       const from = workoutSteps(old);
       const to = workoutSteps(next);
       const step = (s: typeof from[number] | undefined) => s ? [s.range, s.step].filter(Boolean).join(" · ") : "—";
@@ -199,12 +200,17 @@ function Comparison({ changes, week }: { changes: Changes; week: string }) {
           add(`Step ${i + 1}`, from[i]?.range ?? "Untimed", to[i]?.range ?? "Untimed");
       }
     }
-    if (count === rows.length) add(`${old.day} · ${name}`, old.title, "Revised instructions");
+    if (!rows.length) add(`${old.day} · ${name}`, old.title, "Revised instructions");
+    groups.push(<tbody key={groups.length}>
+      {grouped && <tr><th scope="rowgroup" colSpan={4}>{next.day} · {next.title}</th></tr>}
+      {rows.map(([label, from, to], i) => <tr key={i}><th scope="row">{label}</th><td>{from}</td><td>→</td><td>{to}</td></tr>)}
+    </tbody>);
   }
   return <>
-    {rows.length > 0 && <table className="delta" aria-label="Workout changes"><tbody>
-      {rows.map(([label, from, to], i) => <tr key={i}><th scope="row">{label}</th><td>{from}</td><td>→</td><td>{to}</td></tr>)}
-    </tbody></table>}
+    {groups.length > 0 && <table className="delta" aria-label="Workout changes">
+      {grouped && <colgroup><col /><col /><col className="arrow" /><col /></colgroup>}
+      {groups}
+    </table>}
     <ChangedWorkouts items={unpaired.removed} label="Removed" />
     <ChangedWorkouts items={unpaired.added} label="Added" />
   </>;
@@ -335,19 +341,26 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason, review }
     {reason && (showDose || reason !== plan.block && reason !== weeklyReason) && <CoachText text={reason} />}
     {!showDose && weeklyReason && weeklyReason !== plan.block && <CoachText text={plan.block} />}
   </>;
-  const showHistory = before && (added.length || removed.length || !showDose ||
-    before.block !== plan.block || before.reassess !== plan.reassess ||
-    before.sessions.length !== plan.sessions.length || prescribedMinutes(before) !== prescribedMinutes(plan));
-  const history = before && previous && !!showHistory && <details>
-    <summary>{sameWeek ? "Compare workouts" : `Compare with week of ${fullDate(previous.week)}`}</summary>
+  const historyTopics = before && [
+    (before.sessions.length !== plan.sessions.length || prescribedMinutes(before) !== prescribedMinutes(plan)) && "Week totals",
+    before.block !== plan.block && "Previous focus",
+    before.reassess !== plan.reassess && "Previous review point",
+    !pending && JSON.stringify(before.phases) !== JSON.stringify(plan.phases) && "Season changes",
+  ].filter(Boolean);
+  const comparing = added.length > 0 || removed.length > 0;
+  const historyLabel = comparing
+    ? sameWeek ? "Compare workouts" : previous && `Compare with week of ${fullDate(previous.week)}`
+    : historyTopics && historyTopics.length > 1 ? "Previous plan details" : historyTopics?.[0];
+  const labelSections = comparing || (historyTopics?.length ?? 0) > 1;
+  const history = before && previous && historyLabel && <details>
+    <summary>{historyLabel}</summary>
     {prescribedMinutes(before) !== prescribedMinutes(plan) && <p>Coach workouts · {duration(prescribedMinutes(before))} → {duration(prescribedMinutes(plan))}</p>}
     {before.sessions.length !== plan.sessions.length && <p>Coach workouts · {before.sessions.length} → {plan.sessions.length}</p>}
     <ChangedWorkouts items={removed} compare={added} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
     <ChangedWorkouts items={added} compare={removed} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
-    {!removed.length && !added.length && !showDose && <p>Same workout prescriptions</p>}
-    {before.block !== plan.block && <><strong>Previous focus</strong><p>{before.block}</p></>}
+    {before.block !== plan.block && <>{labelSections && <strong>Previous focus</strong>}<p>{before.block}</p></>}
     {!state.pending && <PhaseChanges before={before} after={plan} />}
-    {before.reassess !== plan.reassess && <><strong>Previous review point</strong><p>{before.reassess}</p></>}
+    {before.reassess !== plan.reassess && <>{labelSections && <strong>Previous review point</strong>}<p>{before.reassess}</p></>}
   </details>;
   if (review) return <div className="changes" data-expanded={review.expanded}>
     <button type="button" className="review-toggle" id="prescription-toggle" aria-expanded={review.expanded} aria-controls="prescription-details"

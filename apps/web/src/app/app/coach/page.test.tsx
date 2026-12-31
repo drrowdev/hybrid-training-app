@@ -573,6 +573,11 @@ describe("Head Coach in the app shell", () => {
           review={{ expanded: true, toggle: vi.fn() }} />);
         const combined = renderToStaticMarkup(<WeekReview week={state.week} changes={changes}
           summary={weeklyView(athlete, state, state.week, after)}>Full schedule</WeekReview>);
+        if (!pairCount) expect(weekly).not.toContain("Compare workouts");
+        if (pairCount && changes.hasUnpaired) {
+          for (const html of [weekly, combined])
+            expect(html).toMatch(/<tbody><tr><th scope="rowgroup"[^>]*>Sun · Lifting.*Cues Wed.*Cues Sun.*<\/tbody>/);
+        }
         for (const html of [weekly, combined]) {
           const visible = html.split("<details", 1)[0];
           expect(visible).not.toContain(held.purpose);
@@ -593,6 +598,27 @@ describe("Head Coach in the app shell", () => {
         }
       }
       expect(needsExpandedReview(changedSessions([original[0]], [{ ...original[0], day: "Tue" }]))).toBe(false);
+    });
+
+    it("associates each changed step with its proposed workout in both reviews", () => {
+      const { state, athlete } = fixture();
+      const before = state.accepted!;
+      const plan = structuredClone(before);
+      state.pending = plan;
+      plan.sessions[0].steps[1] = "Shorter repeats";
+      plan.sessions[2].steps[1] = "Longer rests";
+      plan.sessions[2].day = "Fri";
+      const changes = changedSessions(before.sessions, plan.sessions);
+      const weekly = renderToStaticMarkup(<PlanChanges state={state} plan={plan} week={state.week} changes={changes}
+        review={{ expanded: true, toggle: vi.fn() }} />);
+      const combined = renderToStaticMarkup(<WeekReview week={state.week} changes={changes}
+        summary={weeklyView(athlete, state, state.week, plan.sessions)}>Full schedule</WeekReview>);
+      for (const html of [weekly, combined]) {
+        const groups = html.match(/<tbody>.*?<\/tbody>/g);
+        expect(groups).toHaveLength(2);
+        expect(groups?.[0]).toMatch(/scope="rowgroup"[^>]*>Mon · Steady intervals.*Step 2.*Shorter repeats/);
+        expect(groups?.[1]).toMatch(/scope="rowgroup"[^>]*>Fri · Easy run.*Step 2.*Longer rests/);
+      }
     });
 
     it("shows instruction-only interval edits before weekly approval without expanding the workout", () => {

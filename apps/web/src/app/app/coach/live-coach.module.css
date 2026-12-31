@@ -141,9 +141,10 @@
 .live :global(.phase-diff) li > div > span:first-of-type { color: var(--cp-text-soft); }
 .live :global(.delta) { width: 100%; table-layout: fixed; margin-top: 8px; font-size: 14px; text-align: left; }
 .live :global(.delta) :is(th, td) { padding: 7px 6px 7px 0; vertical-align: top; }
+.live :global(.delta) th[scope=rowgroup] { color: var(--cp-accent); padding-block: 12px 6px; border-top: 1px solid var(--cp-border); }
 .live :global(.delta) :is(th, td:last-child) { font-weight: 600; }
 .live :global(.delta) td:nth-child(2) { color: var(--cp-text-soft); }
-.live :global(.delta) td:nth-child(3) { width: 22px; color: var(--cp-accent); }
+.live :global(.delta) td:nth-child(3), .live :global(.delta) :global(.arrow) { width: 22px; color: var(--cp-accent); }
 .live :global(.decision) { display: flex; gap: 10px; margin-top: 14px; }
 .live :global(.decision):empty { display: none; }
 .live :global(.decision) button:global(.cp-btn) { margin: 0; width: auto; min-height: 46px; }
@@ -312,6 +313,7 @@
   .live :global(.progress) > section + section { margin-top: 28px; }
 }
 @media (max-width: 400px) {
+  .live div:global(.changes) :global(.delta) colgroup { display: none; }
   .live div:global(.changes) :global(.delta) tr { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); gap: 2px; }
   .live div:global(.changes) :global(.delta) th { grid-column: 1 / -1; padding-block: 4px 0; }
   .live div:global(.changes) :global(.delta) td { padding-top: 0; }
