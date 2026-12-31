@@ -54,6 +54,19 @@ describe("review, train and adjust", () => {
     }
   });
 
+  it("DC-K4: verifies a structured distance and never infers one from other numbers or the name", async () => {
+    const goal = { type: "target", name: "Spring ride", date: "2027-08-25", kind: "ride", target: null };
+    const ask = async (detail: string, distanceKm: number | null) => (await consult({
+      athlete: example, state: start(example), action: "discuss", mode: "manual", suggestGoal: true,
+      question: `Add Spring ride by 2027-08-25: ${detail}`,
+    }, async () => ({ message: "Review it.", followUp: null, suggestedGoal: { ...goal, distanceKm } }))).suggestedGoal;
+    expect((await ask("73.2 km", 73.2))?.distanceKm).toBe(73.2);
+    expect((await ask("73.2 km", null))?.distanceKm).toBeUndefined();
+    expect((await ask("173.2 km", 73.2))?.distanceKm).toBeUndefined();
+    expect((await ask("73 minutes", 73))?.distanceKm).toBeUndefined();
+    expect((await ask("either 60 km or 70 km", 60))?.distanceKm).toBeUndefined();
+  });
+
   it("DC-K4: suggests the first season or a return after a gap without treating an elapsed week as editable", () => {
     const athlete = { ...example, live: true as const, asOf: "2027-03-03" };
     expect(suggestedActions(athlete, start(athlete))).toEqual(["plan"]);

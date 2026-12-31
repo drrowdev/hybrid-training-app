@@ -1,6 +1,9 @@
 import { z } from "zod/v4";
 import { days, sports } from "../../../../coach/src/training";
 
+export const unknownRestriction = "Restriction status unknown: the athlete has not confirmed having none";
+export const needsConfirmation = (limitations: string[]) => limitations.length === 1 && limitations[0] === unknownRestriction;
+
 const modality = z.enum([...sports, "mobility"]);
 const date = z.iso.date();
 const version = z.string().length(64);
@@ -22,6 +25,7 @@ const index = z.int().nonnegative().optional();
 export const limitRequest = z.strictObject({
   version,
   change: z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("confirmNone") }),
     z.strictObject({ action: z.literal("weeklyLimit"), value: minutes.int().nullable() }),
     z.strictObject({ action: z.literal("allowsDoubles"), value: z.boolean().nullable() }),
     z.strictObject({ action: z.literal("external"), modality, value: minutes.int().nullable() }),

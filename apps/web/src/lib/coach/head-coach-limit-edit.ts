@@ -1,5 +1,5 @@
 import { outside, type Evidence, type Journal } from "../../../../coach/src/training";
-import { limitSnapshot, type LimitRequest } from "./head-coach-limits";
+import { limitSnapshot, needsConfirmation, type LimitRequest } from "./head-coach-limits";
 import { commitmentListFromIntake, EXTERNAL_PROGRAM_MINUTES_MAX } from "./intake";
 import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { applyTell, TellError, type Tell } from "./tell";
@@ -18,6 +18,12 @@ export function readLimits(intake: Row, athlete: Evidence, state: Journal, versi
 
 export function editLimit(intake: Row, change: LimitRequest["change"], athlete: Evidence, state: Journal): Row {
   const today = athlete.asOf;
+  if (change.action === "confirmNone") {
+    if (!needsConfirmation(athlete.limitations) || intake.restrictions != null)
+      throw new TellError("Review your current limitations before making a change.");
+    const { restrictions } = applyTell(intake, { kind: "no-restrictions" }, today);
+    return { ...intake, restrictions };
+  }
   if (change.action === "external") {
     const { modality, value } = change;
     const program = outside(athlete, state).find(p => p.sport === modality);

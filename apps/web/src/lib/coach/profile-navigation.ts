@@ -1,13 +1,13 @@
 export const profileSections = {
-  home: "My profile", goals: "Goals", availability: "Availability", preferences: "Training preferences",
-  health: "Health & limitations", memory: "What Coach remembers", details: "Training details",
+  home: "My profile", goals: "Goals", availability: "Training schedule", preferences: "Preferences & memory",
+  health: "Training details", memory: "Preferences & memory", details: "Training details",
 };
 export type ProfileSection = keyof typeof profileSections;
 export function profileSection(value?: string | null): ProfileSection | undefined {
   return (Object.keys(profileSections) as ProfileSection[]).find(key => key === value);
 }
 
-export type EditorProps = { searchParams: Promise<{ profile?: string; view?: string; add?: string }> };
+export type EditorProps = { searchParams: Promise<{ profile?: string; view?: string; add?: string; event?: string; coach?: string }> };
 
 export async function editorBack({ searchParams }: EditorProps) {
   const { profile, view } = await searchParams;

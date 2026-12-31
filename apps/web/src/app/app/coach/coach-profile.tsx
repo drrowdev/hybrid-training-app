@@ -4,14 +4,14 @@ import { profileSections, type ProfileSection } from "@/lib/coach/profile-naviga
 import { goalSnapshot, type GoalRequest, type GoalRow, type GoalSnapshot } from "@/lib/coach/head-coach-goals";
 import { Availability } from "../../../../../coach/src/App";
 import { byGoalDate, goalDates, goalDetails, sportName } from "../../../../../coach/src/record";
-import { days } from "../../../../../coach/src/training";
+import { days, reminderLines } from "../../../../../coach/src/training";
 import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
-import { CoachRecord, SportDays, type PreferenceEdit } from "./coach-record";
-import { Limits } from "./limits";
+import { CoachRecord, SportDays, usualDays, type PreferenceEdit } from "./coach-record";
+import { Limits, requestLimits } from "./limits";
 import styles from "./profile.module.css";
 
-type Preferences = Extract<Command, { kind: "preferences" }>;
+type Preferences = Extract<Command, { kind: "preferences" | "remember" }>;
 type Edit = { kind: "goals"; row?: EditableGoal; snapshot: GoalSnapshot; suggestion?: Live["suggestedGoal"] }
   | ({ kind: "preferences"; record: Live } & PreferenceEdit);
 
@@ -33,16 +33,17 @@ function Goal({ row, edit, query }: { row: GoalRow; edit: (row: EditableGoal) =>
   return <li className={styles.goal}>
     <div>
       <strong>{fields?.name || goal.title}</strong>
-      <div>{goal.sport !== "general" && `${sportName(goal.sport)} · `}{goalDates(goal)}</div>
-      {fields && <div>{[fields.distanceKm && `${fields.distanceKm} km`, fields.target].filter(Boolean).join(" · ")}</div>}
+      {source !== "note" && <div>{goal.sport !== "general" && `${sportName(goal.sport)} · `}{goalDates(goal)}</div>}
+      {fields && <div>{[fields.distanceKm && (fields.kind === "swim" ? `${Number((fields.distanceKm * 1000).toPrecision(12))} m` : `${fields.distanceKm} km`), fields.target].filter(Boolean).join(" · ")}</div>}
       {goalDetails(goal).map(line => <div key={line}>{line}</div>)}
-      {course && <div>{course.distance} · {course.swimMetres} m swim, {course.rideKm} km ride, {course.runKm} km run ({course.from})</div>}
-      {source === "both" && <div>Saved in Coach and Events · Read only here</div>}
-      {source === "note" && <div>From a note · Read only</div>}
-      {source === "ambiguous" && <div>Multiple matches · Read only</div>}
+      {course && <div>{course.distance} · {course.swimMetres} m swim, {course.rideKm} km ride, {course.runKm} km run
+        {course.from === "the standard lengths of this distance" && " (standard distances)"}</div>}
+      {source === "note" && <div>Goal from a training note</div>}
+      {source === "ambiguous" && <div>Check for duplicate dates or missing details.</div>}
     </div>
     {source === "coach" ? <button aria-label={`Edit ${fields?.name || goal.title}`} onClick={() => edit(row)}>Edit</button>
-      : (source === "settings" || source === "both") && <Link href={`/app/settings/events${query}`} prefetch={false}>Events</Link>}
+      : source !== "note" && <Link href={`/app/settings/events${query}${source !== "ambiguous" && goal.date ? `&event=${goal.date}` : ""}`} prefetch={false}>
+        {source === "ambiguous" ? "Check events" : "Edit in Events"}</Link>}
   </li>;
 }
 
@@ -53,22 +54,29 @@ function PreferencesEditor({ edit, save, busy }: {
 }) {
   const { state, athlete } = edit.record;
   const regular = state.regularDays ?? state.available;
-  const [available, setAvailable] = useState(regular);
+  const selected = usualDays(state);
+  const [available, setAvailable] = useState(edit.section === "schedule" ? selected : regular);
   const [delegated, setDelegated] = useState(state.delegated);
   const index = edit.section === "instruction" ? edit.index : undefined;
   const original = index === undefined ? "" : state.reminders[index]!;
-  const [text, setText] = useState(original);
+  const message = edit.section === "instruction" ? edit.message : undefined;
+  const prefill = message === undefined ? original : reminderLines(state)[message]!;
+  const [text, setText] = useState(prefill);
   const expires = state.reminderExpiry?.find(entry => entry.line === original)?.until ?? "";
   const [until, setUntil] = useState(expires);
   const value = text.trim();
   const duplicate = edit.section === "instruction" && value !== original && state.reminders.includes(value);
   const changed = edit.section === "instruction" ? !!value && (value !== original || expires !== until)
-    : !sameMembers(available, regular) || !sameMembers(delegated, state.delegated);
+    : edit.section === "schedule" ? !sameMembers(available, selected) : !sameMembers(delegated, state.delegated);
   function submit(reminders: string[]) {
+    if (message !== undefined && value === prefill)
+      return save({ kind: "remember", keep: true, index: message, ...(until && { until }) });
     const reminderExpiry = (state.reminderExpiry ?? []).filter(entry => entry.line !== original);
     if (until && reminders.length >= state.reminders.length && reminders.includes(value)) reminderExpiry.push({ line: value, until });
     save({ kind: "preferences", available: sameMembers(available, regular) ? regular : days.filter(d => available.includes(d)),
       reminders, ...(edit.section === "instruction" && { reminderExpiry }),
+      ...(message !== undefined && { fromMessage: message }),
+      ...(edit.section === "schedule" && { confirmDays: true }),
       delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)) });
   }
   return <form onSubmit={e => {
@@ -79,7 +87,7 @@ function PreferencesEditor({ edit, save, busy }: {
   }}>
     {edit.section === "schedule" ? <>
       <Availability available={available} change={setAvailable} disabled={busy} />
-      {!available.length && <p role="alert">Choose at least one training day.</p>}
+      {!available.length && !!selected.length && <p role="alert">Choose at least one training day.</p>}
     </> : edit.section === "planner" ? athlete.external.map(program => {
         const { sport } = program;
         const coach = delegated.includes(sport);
@@ -98,21 +106,28 @@ function PreferencesEditor({ edit, save, busy }: {
       {duplicate && <p role="alert">This instruction is already saved.</p>}
       <label>Until (optional)<input type="date" min={athlete.asOf} value={until} disabled={busy} onChange={e => setUntil(e.target.value)} /></label>
     </>}
-    <button className="cp-btn primary" disabled={busy || !changed || duplicate || !available.length}>Save changes</button>
+    <div className={styles.actions}>
+    <button className="cp-btn primary" disabled={busy || !changed || duplicate || !available.length}>{edit.section === "instruction" && index === undefined ? "Save instruction" : "Save changes"}</button>
     {index !== undefined && <button className={styles.remove} type="button" disabled={busy || !available.length}
       onClick={() => submit(state.reminders.filter((_, i) => i !== index))}>Forget instruction</button>}
+    </div>
   </form>;
 }
 
-export function CoachProfile({ record, commit, refresh, section, origin, show, suggestion }: {
+export function CoachProfile({ record, commit, refresh, section, origin, show, suggestion, rememberIndex, openPlan }: {
   record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<void>;
   section: ProfileSection; origin: { href: string; label: string }; show: (section?: ProfileSection) => void;
   suggestion?: Live["suggestedGoal"];
+  rememberIndex?: number; openPlan?: () => void;
 }) {
   const query = `${origin.href.slice(origin.href.indexOf("?"))}&profile=${section}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const [edit, setEdit] = useState<Edit>();
+  const [edit, setEdit] = useState<Edit | undefined>(() =>
+    section === "memory" && rememberIndex !== undefined && record.state.messages[rememberIndex]?.role === "athlete"
+      ? { kind: "preferences", record, section: "instruction", message: rememberIndex } : undefined);
+  const [saved, setSaved] = useState(false);
+  const [direct] = useState(() => typeof window !== "undefined" && window.history.state?.coachBack === origin.href);
   const pendingGoal = useRef(suggestion);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -147,13 +162,13 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
     if (!edit) opener.current = null;
   }, [edit]);
   function open(next: Edit) {
+    setSaved(false);
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEdit(next);
   }
   async function back() {
     if (busy) return;
-    if (edit?.kind === "goals" && edit.suggestion && !stale) return show();
-    if (!edit) return show(section === "home" ? undefined : "home");
+    if (!edit) return show(section === "home" || direct ? undefined : "home");
     if (stale) {
       setBusy(true);
       setSnapshot(undefined);
@@ -162,6 +177,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       setBusy(false);
       setStale(false);
     }
+    if (edit.kind === "goals" ? edit.suggestion : edit.section === "instruction" && edit.message !== undefined) return show();
     setEdit(undefined);
     setError("");
   }
@@ -181,6 +197,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       setSnapshot(result.snapshot);
       await refresh();
       setEdit(undefined);
+      setSaved(true);
     } catch {
       setError("Couldn’t confirm the change. Check your goals before trying again.");
       setStale(true);
@@ -188,33 +205,54 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
   }
   async function savePreferences(value: Preferences) {
     if (busy || edit?.kind !== "preferences") return;
-    if (edit.record.version !== record.version || edit.record.revision !== record.revision) {
+    if (edit.record.scope !== record.scope || edit.record.version !== record.version || edit.record.revision !== record.revision) {
       setError("Your record changed. Cancel and reopen the editor.");
       setStale(true);
       return;
     }
-    const forget = value.reminders.length < record.state.reminders.length;
+    const forget = value.kind === "preferences" && value.reminders.length < record.state.reminders.length;
     if (forget && !confirm("Forget this instruction?")) return;
     setBusy(true);
     setError("");
     try {
       await commit(value);
+      if (edit.section === "instruction" && edit.message !== undefined) return show();
       setEdit(undefined);
+      setSaved(true);
       if (edit.section === "instruction" && section !== "memory") show("memory");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t save changes.");
     } finally { setBusy(false); }
   }
+  async function confirmNone() {
+    if (busy || !confirm("Confirm that you have no pain or limitations affecting training?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { version } = await requestLimits();
+      await requestLimits({ version, change: { action: "confirmNone" } });
+      await refresh();
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError) ? e.message : "Couldn’t confirm the change. Reload your profile.");
+      await refresh();
+    } finally { setBusy(false); }
+  }
+  const overview = <CoachRecord record={record} section={section} show={show} query={query} confirmNone={confirmNone}
+    edit={target => open({ kind: "preferences", record, ...target })} />;
   const title = !edit ? profileSections[section] : edit.kind === "goals" ? edit.row ? "Edit goal" : "Add goal"
     : edit.section === "instruction" ? edit.index === undefined ? "Add instruction" : "Edit instruction"
     : edit.section === "planner" ? "Who plans my workouts" : "Usual training days";
   return <section className={styles.profile} aria-labelledby="profile-heading"
     onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) void back(); }}>
     <div className={styles.top}>
-      <button disabled={busy} onClick={back}><span aria-hidden="true">‹</span> {edit ? "Cancel" : section === "home" ? origin.label : "My profile"}</button>
+      <button disabled={busy} onClick={back}><span aria-hidden="true">‹</span> {edit ? "Cancel" : section === "home" || direct ? origin.label : "My profile"}</button>
       <h1 id="profile-heading" tabIndex={-1} ref={heading}>{title}</h1>
     </div>
     <div hidden={!!edit} inert={busy}>
+      {saved && openPlan && (record.state.pending || record.state.accepted) && <div className={styles.notice}>
+        <span role="status">Changes saved</span><button onClick={openPlan}>Review my plan</button>
+      </div>}
       {section === "goals" && <>
       <div className={styles.sectionHeading}>
         <Link href={`/app/settings/events${query}`} prefetch={false}>Manage events</Link>
@@ -228,8 +266,8 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
         : snapshot.goals.length ? <ul>{snapshot.goals.toSorted((a, b) => byGoalDate(a.goal, b.goal)).map((row, i) => <Goal query={query} key={row.source === "coach" ? row.id : i} row={row}
           edit={row => open({ kind: "goals", snapshot, row })} />)}</ul> : <p>No goals yet.</p>}
       </>}
-      <CoachRecord record={record} section={section} show={show} query={query} edit={target => open({ kind: "preferences", record, ...target })} />
-      {section === "availability" && <Limits refresh={refresh} record={record} setBusy={setBusy} />}
+      {section === "availability" ? <Limits refresh={refresh} record={record} setBusy={setBusy} setSaved={setSaved}
+        editPlanner={() => open({ kind: "preferences", record, section: "planner" })}>{overview}</Limits> : overview}
     </div>
     {edit?.kind === "goals" && <GoalEditor row={edit.row} suggestion={edit.suggestion} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale}
       query={query} instruction={() => open({ kind: "preferences", record, section: "instruction" })} />}

@@ -38,11 +38,15 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
   const [strength, setStrength] = useState(false);
   const [course, setCourse] = useState(base?.triDistance);
   const [priority, setPriority] = useState(base?.priority);
-  const [inputs, setInputs] = useState<Partial<Record<keyof GoalFields | "poolMetres", string>>>({});
+  const [inputs, setInputs] = useState<Partial<Record<keyof GoalFields, string>>>({});
+  const [distances, setDistances] = useState<Partial<Record<EventKind, string>>>({});
   const event = type === "event";
   const tri = kind === "triathlon";
   const distance = kind === "swim" || kind === "ride" || kind === "run" || (!!base?.distanceKm && base.kind === kind);
   const swim = kind === "swim";
+  const originalDistance = kind === base?.kind ? base?.distanceKm : undefined;
+  const distanceText = kind && distances[kind] !== undefined ? distances[kind] : originalDistance === undefined ? ""
+    : String(swim ? Number((originalDistance * 1000).toPrecision(12)) : originalDistance);
 
   function read() {
     const value = (name: keyof GoalFields) => inputs[name] ?? String(base?.[name] ?? "");
@@ -55,8 +59,8 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
       from: event ? undefined : value("from") || undefined,
       priority: !event && priority === "C" ? undefined : priority,
       target: target === base?.target ? target : target.trim() || undefined,
-      distanceKm: !distance ? undefined : swim ? inputs.poolMetres === undefined ? base?.distanceKm
-        : inputs.poolMetres ? Number(inputs.poolMetres) / 1000 : undefined : number("distanceKm"),
+      distanceKm: !distance || !distanceText ? undefined : distances[kind] === undefined ? originalDistance
+        : Number(distanceText) / (swim ? 1000 : 1),
       expectedHours: event || base?.expectedHours ? number("expectedHours") : undefined,
       triDistance: tri ? course : undefined,
       swimM: tri ? number("swimM") : undefined, bikeKm: tri ? number("bikeKm") : undefined,
@@ -67,7 +71,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
   const change = read();
   return <form onChange={e => {
     const field = e.target;
-    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
+    if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
       setInputs({ ...inputs, [field.name]: field.value });
   }} onSubmit={e => {
     e.preventDefault();
@@ -83,8 +87,8 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
         {EVENT_KINDS.map(k => <option key={k} value={k}>{sports[k]}</option>)}
       </select></label>
       {strength && <div className={`${styles.wide} ${styles.links}`}>
-        <Link href={`/app/settings/events${query}&add=strength`} prefetch={false}>Add a dated strength event</Link>
-        <button type="button" onClick={instruction}>Save an ongoing strength preference</button>
+        <Link href={`/app/settings/events${query}&add=strength`} prefetch={false}>Add a strength event</Link>
+        <button type="button" onClick={instruction}>Add a strength preference</button>
       </div>}
       <label hidden={strength}>Goal type<select value={type} onChange={e => setType(e.target.value as GoalFields["type"])}>
         {Object.entries(types).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
@@ -101,10 +105,8 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
         <option value="">Not set</option><option value="A">{priorityLabels.A}</option><option value="B">{priorityLabels.B}</option>
         {event && <option value="C">{priorityLabels.C}</option>}
       </select></label>
-      <label hidden={!distance || swim}>Distance (km, optional)<input name="distanceKm" type="number" min="0" step="any" inputMode="decimal"
-        disabled={!distance || swim} defaultValue={base?.distanceKm} /></label>
-      <label hidden={!swim}>Distance (m, optional)<input name="poolMetres" type="number" min="1" step="any" inputMode="decimal"
-        disabled={!swim} defaultValue={base?.distanceKm && base.distanceKm * 1000} /></label>
+      {distance && kind && <label>Distance ({swim ? "m" : "km"}, optional)<input type="number" min={swim ? 1 : 0.001} step="any" inputMode="decimal"
+        value={distanceText} onChange={e => setDistances({ ...distances, [kind]: e.target.value })} /></label>}
       <label hidden={!tri}>Course<select required={row?.fields.kind !== "triathlon" || !!row.fields.triDistance} disabled={!tri} value={course ?? ""} onChange={e => setCourse(TRI_DISTANCES.find(d => d === e.target.value))}>
         <option value="">Choose a course</option>
         {TRI_DISTANCES.map(d => <option key={d} value={d}>{TRI_LABEL[d]}</option>)}
@@ -114,7 +116,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, query, instruct
           <input name={key} type="number" inputMode="decimal" step="any" disabled={!tri} required={course === "custom"}
             {...TRI_RANGE[key]} defaultValue={base?.[key]} />
         </label>)}
-      <label hidden={!event && !base?.expectedHours}>Expected hours (optional)<input name="expectedHours" type="number"
+      <label hidden={!event && !base?.expectedHours}>Expected time (hours, optional)<input name="expectedHours" type="number"
         disabled={!event && !base?.expectedHours} step="any" min="0" inputMode="decimal" defaultValue={base?.expectedHours} /></label>
       <label className={styles.wide}>Performance target (optional)<textarea rows={2} name="target" defaultValue={base?.target} /></label>
       </fieldset>

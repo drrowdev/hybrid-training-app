@@ -12,13 +12,9 @@ export function CoachSettings({ shared, spentUsd, capUsd, choice, standalone = f
 }): ReactElement {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  // Shown at once, and dropped when the server's answer arrives with the page.
-  const [next, setNext] = useState<boolean | null>(null);
 
   const save = (value: boolean | Planner) => {
-    if (typeof value !== "boolean" && !confirm(`Switch your training planner to ${value === "head" ? "Head Coach" : "S×C"}?`)) return;
     setError(null);
-    if (typeof value === "boolean") setNext(value);
     start(async () => {
       try {
         const result = typeof value === "boolean" ? await setCoachSharing(value) : await setPlanner(value, choice?.selection ?? null);
@@ -26,10 +22,9 @@ export function CoachSettings({ shared, spentUsd, capUsd, choice, standalone = f
       } catch {
         setError("Couldn't save. Try again.");
       }
-      setNext(null);
     });
   };
 
-  return <CoachSettingsCard standalone={standalone} shared={next ?? shared} pending={pending} error={error} spentUsd={spentUsd} capUsd={capUsd}
+  return <CoachSettingsCard standalone={standalone} shared={shared} pending={pending} error={error} spentUsd={spentUsd} capUsd={capUsd}
     onToggle={save} choice={choice && { planner: choice.planner, select: save }} />;
 }

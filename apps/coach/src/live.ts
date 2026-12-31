@@ -4,6 +4,14 @@ import { actions, currentDiscussion, discussionOptions, evidence, isNextDraft, j
 
 export const liveSnapshot = z.strictObject({
   scope: z.string().length(64), revision: z.string().length(64),
+  profileDetails: z.strictObject({
+    equipment: z.array(z.string()), swimming: z.array(z.string()), background: z.array(z.string()),
+    preferences: z.array(z.string()), limitations: z.array(z.string()),
+    limitationStatus: z.enum(["none", "unknown", "active"]),
+  }).optional(),
+  nativeSwims: z.array(evidence.shape.bookings.element.extend({
+    status: z.enum(["scheduled", "started", "completed", "skipped"]), ref: z.string().length(64).optional(),
+  })).optional(),
   athlete: evidence.extend({ live: z.literal(true) }),
   state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(), canConsult: z.boolean(),
   suggestedAction: suggestedAction.optional(),
@@ -12,7 +20,7 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live, version2 = false): Live {
+export function browserSnapshot(current: Live, version2 = false, version3 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
@@ -28,6 +36,15 @@ export function browserSnapshot(current: Live, version2 = false): Live {
     }
   }
   const snapshot = { ...current, state, athlete: { ...current.athlete, history } };
+  if (!version3) {
+    delete snapshot.profileDetails;
+    delete snapshot.nativeSwims;
+    delete state.daysConfirmed;
+    if (snapshot.suggestedGoal?.distanceKm) {
+      snapshot.suggestedGoal = { ...snapshot.suggestedGoal };
+      delete snapshot.suggestedGoal.distanceKm;
+    }
+  }
   if (!version2) delete snapshot.suggestedGoal;
   return snapshot;
 }
@@ -41,7 +58,9 @@ export const command = z.discriminatedUnion("kind", [
     ...discussionOptions }),
   z.strictObject({ kind: z.literal("decide"), accept: z.boolean() }),
   z.strictObject({ kind: z.literal("remember"), index: z.number().int().nonnegative(), keep: z.boolean(), until: z.iso.date().optional() }),
-  z.strictObject({ kind: z.literal("preferences"), ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
+  z.strictObject({ kind: z.literal("preferences"), confirmDays: z.literal(true).optional(),
+    fromMessage: z.number().int().nonnegative().optional(),
+    ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),

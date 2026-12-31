@@ -71,7 +71,7 @@ export async function headCoachProfile(own: SupabaseClient, admin: () => Supabas
   try {
     const next = await store.replace(claim.version, {
       ...original, state: refreshRecord(original.state, false),
-      basis: original.basis === before.record.basis ? after.record.basis : original.basis,
+      basis: original.basis === before.record.basis || original.basis === before.record.legacyBasis ? after.record.basis : original.basis,
     });
     return after.read(next, updatedAt);
   } catch (cause) {

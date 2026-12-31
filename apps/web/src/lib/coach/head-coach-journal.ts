@@ -139,7 +139,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   }));
   const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
   let state = matched ? expireReminders(matched, record.athlete.asOf) : start(record.athlete);
-  const sync = !current || current.basis !== record.basis || !!elapsed || !!unstarted || state !== current.state ||
+  const sync = !current || (current.basis !== record.basis && current.basis !== record.legacyBasis) || !!elapsed || !!unstarted || state !== current.state ||
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
   if (current && sync) state = refreshRecord(state, !!current.training && current.training !== record.training);
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
@@ -193,7 +193,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       if (!available.length || delegated.some(s => !athlete.external.some(p => p.sport === s))) throw new JournalConflict();
       if (reminderExpiry && (new Set(reminderExpiry.map(e => e.line)).size !== reminderExpiry.length ||
         reminderExpiry.some(e => !reminders.includes(e.line) || e.until < athlete.asOf))) throw new JournalConflict();
-      return commit(changePreferences(state, { available, delegated, reminders, reminderExpiry }));
+      if (command.fromMessage !== undefined && state.messages[command.fromMessage]?.role !== "athlete") throw new JournalConflict();
+      // The reviewed text replaces the message in recall, even after that instruction is forgotten.
+      const source = command.fromMessage === undefined ? state : rememberMessage(state, command.fromMessage, false);
+      const next = changePreferences(source, { available, delegated, reminders, reminderExpiry });
+      return commit(command.confirmDays ? { ...next, daysConfirmed: true } : next);
     }
     case "match": {
       const detached = (content.detached ?? []).filter(id => id !== command.sessionId);

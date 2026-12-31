@@ -43,7 +43,7 @@ export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
   goals: z.array(z.object({
-    title: text, date: date.nullable(), sport: text,
+    title: text, date: date.nullable(), sport: text, distanceKm: z.number().positive().optional(),
     statedPriority: priority.optional(), statedExpectedMinutes: duration.optional(),
     eventRecord: z.strictObject({
       priority: priority.optional(), targetDistanceKm: z.number().positive().optional(), targetTime: text.optional(),
@@ -160,7 +160,7 @@ export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: resu
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   approvedGoals: evidence.shape.goals.optional(),
-  available: availability, regularDays: availability.optional(), reminders: z.array(text),
+  available: availability, regularDays: availability.optional(), daysConfirmed: z.literal(true).optional(), reminders: z.array(text),
   reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
   draft: z.strictObject({ week: date, available: availability, reason: text,
     stale: z.literal(true).optional(), daysChanged: z.literal(true).optional() }).optional(),
@@ -499,7 +499,13 @@ export function changedGoals(athlete: Evidence, state: Journal, week = state.wee
   if (!state.approvedGoals) return;
   const from = athlete.asOf > week ? athlete.asOf : week;
   const previous = relevantGoals(state.approvedGoals, from);
-  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => JSON.stringify(g)).sort();
+  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => {
+    // Before structured distances, the same stated value was already part of the title.
+    if (g.distanceKm && g.title.endsWith(` — ${g.distanceKm} km`) &&
+        previous.some(old => old.distanceKm === undefined && old.title === g.title && old.date === g.date && old.sport === g.sport))
+      delete g.distanceKm;
+    return JSON.stringify(g);
+  }).sort();
   const before = key(previous);
   const now = key(relevantGoals(athlete.goals, from));
   return before.length !== now.length || before.some((g, i) => g !== now[i]) ? previous : undefined;

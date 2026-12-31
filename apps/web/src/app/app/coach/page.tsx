@@ -54,7 +54,8 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   if (!coach) notFound();
   if (await headSelected(user.id)) {
     if (user.id !== ownerIdFromEnv(process.env)) notFound();
-    if (!coach.shared || process.env.HEAD_COACH_ENABLED !== "1") redirect("/app/settings");
+    if (process.env.HEAD_COACH_ENABLED !== "1") redirect("/app/settings");
+    if (!coach.shared) redirect("/app/settings?coach=sharing");
     return <LiveCoach />;
   }
 

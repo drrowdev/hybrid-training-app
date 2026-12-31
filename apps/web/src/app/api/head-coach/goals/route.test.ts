@@ -125,10 +125,51 @@ describe("Head Coach goals", () => {
     const patch = { type: "event", kind: "ride", priority: null, from: null, target: null, distanceKm: 64 };
     const changed = await read(post({ version: added.version, change: { action: "edit", id, patch } }));
     expect(coach(changed, 1).fields).toEqual({ type: "event", name: fields.name, date: fields.date, kind: "ride", distanceKm: 64 });
-    expect(changed.goals[1]?.goal).toEqual({ sport: "bike", title: "Gravel ride — 64 km", date: fields.date });
+    expect(changed.goals[1]?.goal).toEqual({ sport: "bike", title: "Gravel ride — 64 km", date: fields.date, distanceKm: 64 });
     const removed = await read(post({ version: changed.version, change: { action: "remove", id } }));
     expect(removed.goals).toHaveLength(1);
     expect(state.intake).toEqual({ ...intake, goals: { ...intake.goals, events: [hidden, ride] } });
+  });
+
+  it("retains only a stated goal distance through the editor, journal and later removal", async () => {
+    await setup([]);
+    const fields = { ...create.fields, name: "Open water 5 km", target: "1500 m without stopping", distanceKm: 1.5 };
+    const result = await read(post({ version: (await read()).version, change: { action: "create", fields } }));
+    expect((await readLive()).athlete.goals[0]).toMatchObject({ sport: "swim", targetOnly: true, distanceKm: 1.5 });
+    await read(post({ version: result.version, change: { action: "edit", id: coach(result, 0).id, patch: { distanceKm: null } } }));
+    expect((await readLive()).athlete.goals[0]).not.toHaveProperty("distanceKm");
+  });
+
+  it("DC-D5, DC-V3: only the versioned unknown status can be confirmed and the report uses the athlete’s day", async () => {
+    const { state, tables } = await setup();
+    const request = { action: "confirmNone" };
+    const { version } = await loadLimits();
+    const getV3 = async () => liveSnapshot.parse(await (await live(new Request(`${origin}/api/head-coach`,
+      { headers: { "X-Head-Coach": "3" } }))).json());
+    expect((await getV3()).profileDetails?.limitationStatus).toBe("unknown");
+    expect(await readLive()).not.toHaveProperty("profileDetails");
+    const before = structuredClone(tables);
+    expect((await postLimit("0".repeat(64), request)).status).toBe(409);
+    expect(tables).toEqual(before);
+    expect((await postLimit(version, request)).status).toBe(200);
+    expect(state.intake).toEqual({ ...intake, restrictions: { provenance: "reported", reportedOn: today, none: true } });
+    const after = await getV3();
+    expect(after.profileDetails?.limitationStatus).toBe("none");
+    expect(after.athlete.limitations).toEqual([]);
+    expect((await postLimit((await loadLimits()).version, request)).status).toBe(422);
+  });
+
+  it.each(["injury", "avoid", "reported", "unreadable"])("DC-D5, DC-V3: refuses a no-limitations write over %s", async kind => {
+    const { state, tables } = await setup();
+    const { version } = await loadLimits();
+    if (kind === "injury") tables.limitations!.push({ user_id: owner, region: "knee", severity: "mild" });
+    else if (kind === "avoid") state.intake = { ...intake, avoid: [{ ...reported, label: "Jumping" }] };
+    else if (kind === "reported") state.intake = { ...intake, restrictions: { ...reported, none: false } };
+    else state.intake = { ...intake, limitations: "unreadable" };
+    const before = structuredClone(tables);
+    expect((await postLimit(version, { action: "confirmNone" })).status).toBe(409);
+    expect((await postLimit((await loadLimits()).version, { action: "confirmNone" })).status).toBe(422);
+    expect(tables).toEqual(before);
   });
 
   it("keeps Settings, mixed, ambiguous and reported text goals visible but read-only", async () => {

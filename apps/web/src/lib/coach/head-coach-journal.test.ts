@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import { browserSnapshot, InterruptedConsultation, liveSnapshot, updateProposal, type Command } from "../../../../coach/src/live";
-import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
+import { changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
@@ -26,6 +26,44 @@ function fixture() {
   const submit = (command: Command) => ({ version: row.version, revision: record.revision, command });
   return { store, submit, state };
 }
+
+describe("profile continuity", () => {
+  it("DC-K4: adding the structured equivalent of a stated distance preserves the approved season and pending draft", async () => {
+    const { store } = fixture();
+    const saved = (await store.read())!;
+    const goals = example.goals.map((goal, i) => i ? goal : { ...goal, title: "Hills — 12 km" });
+    saved.definition.state.approvedGoals = goals;
+    saved.definition.basis = liveRecord({ ...example, goals }, "fixture").basis;
+    const withDistance = (distanceKm: number) => liveRecord({ ...example, goals: goals.map((goal, i) =>
+      i ? goal : { ...goal, distanceKm, title: `Hills — ${distanceKm} km` }) }, "fixture");
+    const current = snapshot(withDistance(12), saved, Date.now());
+    expect(current.sync).toBe(false);
+    expect(current.state.draft?.stale).toBeUndefined();
+    expect(changedGoals(current.athlete, current.state)).toBeUndefined();
+    const changed = snapshot(withDistance(18), saved, Date.now());
+    expect(changed.sync).toBe(true);
+    expect(changed.state.draft?.stale).toBe(true);
+    expect(changedGoals(changed.athlete, changed.state)).toBeDefined();
+  });
+
+  it("DC-K4: an edited chat memory withdraws the original and leaves days unstated until explicitly set", async () => {
+    const { store, state, submit } = fixture();
+    state.messages = [{ role: "athlete", text: "Keep Sundays free" }];
+    const model = vi.fn();
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now());
+    const prefs = { kind: "preferences" as const, available: state.available, delegated: [], reminders: ["Keep Sunday mornings free"] };
+    const saved = await send({ ...prefs, fromMessage: 0, reminderExpiry: [{ line: prefs.reminders[0]!, until: example.asOf }] });
+    expect(saved.state.messages[0]?.withdrawn).toBe(true);
+    expect(saved.state.reminders).toEqual(prefs.reminders);
+    expect(saved.state.daysConfirmed).toBeUndefined();
+    const forgot = await send({ ...prefs, reminders: [], confirmDays: true });
+    expect(forgot.state.messages[0]?.withdrawn).toBe(true);
+    expect(forgot.state.reminderExpiry).toEqual([]);
+    expect(browserSnapshot(forgot, true).state).not.toHaveProperty("daysConfirmed");
+    expect(browserSnapshot(forgot, true, true).state.daysConfirmed).toBe(true);
+    expect(model).not.toHaveBeenCalled();
+  });
+});
 
 describe("prospective evaluation", () => {
   const off = liveRecord({ ...example, asOf: "2027-02-10", history: [] }, "fixture");

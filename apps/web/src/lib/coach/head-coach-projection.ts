@@ -1,5 +1,10 @@
 import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
 import { historyWeeks, maxSource, type Evidence } from "../../../../coach/src/training";
+import type { Live } from "../../../../coach/src/live";
+import { CARDIO_LABEL, MACHINE_LABEL, parseEquipment } from "../settings/equipment-schema";
+import { PRESET_LABEL, resolveEquipment, type LegacyProfile } from "../settings/equipment-presets";
+import { asTrainingExperience, EXPERIENCE_LABEL } from "../settings/training-experience";
+import { needsConfirmation, unknownRestriction } from "./head-coach-limits";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { performanceSchema } from "../events/schema";
 import { swimProfileOfRow } from "../settings/swim-profile";
@@ -9,7 +14,7 @@ import { activityIdOf } from "./effort-ask";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
 import { eventBrief, eventName, eventsWithSources, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
-import { describeFocus, focusFromIntake } from "./focus";
+import { describeFocus, focusFromIntake, SPORT, STANCE_LABEL } from "./focus";
 import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
@@ -130,6 +135,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
     const ongoing = isOngoingGoal(event);
     return {
       title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
+      ...(event.distanceKm !== undefined && { distanceKm: event.distanceKm }),
       date: ongoing ? null : event.date, sport: sportOf(event.kind),
       ...(statedPriority && { statedPriority }),
       ...(event.minutesBasis === "stated" && event.minutes && Number.isFinite(event.minutes) && { statedExpectedMinutes: event.minutes }),
@@ -183,6 +189,11 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   if (typeof sameDay.allowsTwoADays === "boolean") out.push(sameDay.allowsTwoADays ? "Two sessions a day are fine" : "No two sessions a day");
   if (text(sameDay.athleteStatement)) out.push(text(sameDay.athleteStatement));
+  return unique([...out, ...swimPreferences(intake, profile, asOf)].map(scrub));
+}
+
+function swimPreferences(intake: Row, profile: Row, asOf: string, display = false) {
+  const out: string[] = [];
   const swim = swimProfileOfRow(profile);
   const pool = effectivePool([statedPoolFromProfile(swim), statedPoolFromIntake(intake)], asOf);
   if (pool) out.push(`Pool length: ${pool.poolM} m`);
@@ -195,7 +206,7 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
     const date = isRow(reported) && reported.provenance === "reported" ? text(reported.reportedOn) : "";
     if (!value || on > asOf || (date > on && date <= asOf)) return;
     saved.add(key);
-    out.push(`${label}: ${value} (${on})`);
+    out.push(`${label}: ${value}${display ? "" : ` (${on})`}`);
   }
   if (swim?.comfortableMetres) include("continuousDistance", swim.comfortableMetres.on, "Comfortable continuous swim", `${swim.comfortableMetres.value} m`);
   if (swim?.experience) include("experience", swim.experience.on, "Swim experience", levelWords(swim.experience.value));
@@ -205,7 +216,13 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
     if (key === "pool" || key === "longestSessionGoalMetres" || !isRow(value) || value.provenance !== "reported") continue;
     if (saved.has(key) || text(value.reportedOn) > asOf) continue;
     const said = Array.isArray(value.value) ? value.value.join(", ") : String(value.value ?? "");
-    if (said) out.push(`Swimming ${key}: ${said}`);
+    if (!said) continue;
+    if (!display) out.push(`Swimming ${key}: ${said}`);
+    else {
+      const labels: Record<string, string> = { continuousDistance: "Continuous swim", typicalDistance: "Usual workout",
+        experience: "Experience", equipment: "Equipment", strokes: "Strokes" };
+      if (Object.hasOwn(labels, key)) out.push(`${labels[key]}: ${said.replaceAll("_", " ")}`);
+    }
   }
   return unique(out.map(scrub));
 }
@@ -256,8 +273,56 @@ function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, captur
     out.push(`Cannot do: ${text(entry.label) || "unnamed movement"}${describeWindow(entry)}${covered.length ? ` (${covered.join(", ")})` : ""}`);
   }
 
-  if (!out.length && !confirmedNone) out.push("Restriction status unknown: the athlete has not confirmed having none");
+  if (!out.length && !confirmedNone) out.push(unknownRestriction);
   return unique(out.map(scrub));
+}
+
+function equipmentDetails(profile: LegacyProfile) {
+  if (!profile.equipment) {
+    const legacy = resolveEquipment(profile);
+    if (legacy.preset !== "custom") return [];
+    return [profile.barbell_kg && `Barbell: ${legacy.bars.barbellKg} kg`,
+      legacy.bars.trapBarKg && `Trap bar: ${legacy.bars.trapBarKg} kg`,
+      legacy.plates.length && `Plates: ${legacy.plates.join(", ")} kg`].filter((s): s is string => !!s);
+  }
+  let kit;
+  try { kit = parseEquipment(profile.equipment); }
+  catch { return ["Check your equipment settings."]; }
+  const { bars, plates, dumbbells, kettlebells, machines, cardio, accessories } = kit;
+  const rawBars = isRow(profile.equipment) && isRow(profile.equipment.bars) ? profile.equipment.bars : {};
+  return [PRESET_LABEL[kit.preset], rawBars.barbellKg != null && bars.barbellKg && `Barbell: ${bars.barbellKg} kg`,
+    bars.trapBarKg && `Trap bar: ${bars.trapBarKg} kg`, bars.safetyBarKg && `Safety bar: ${bars.safetyBarKg} kg`,
+    plates.length && `Plates: ${plates.join(", ")} kg`, dumbbells && `Dumbbells: ${dumbbells.minKg}–${dumbbells.maxKg} kg`,
+    kettlebells.length && `Kettlebells: ${kettlebells.join(", ")} kg`, machines.map(k => MACHINE_LABEL[k]).join(", "),
+    cardio.map(k => CARDIO_LABEL[k]).join(", "),
+    [accessories.pullUpBar && "Pull-up bar", accessories.dipBelt && "Dip belt", accessories.rings && "Rings",
+      accessories.bands && "Bands", accessories.sled && "Sled", accessories.wallBall && "Wall ball",
+      accessories.ankleWeights && "Ankle weights", accessories.weightedVest.length && "Weighted vest",
+      accessories.sandbag.length && "Sandbag"].filter(Boolean).join(", "),
+  ].filter((s): s is string => !!s);
+}
+
+/** Display-only facts stay out of the planner, its approval fingerprint and historical exports. */
+export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvidence): NonNullable<Live["profileDetails"]> {
+  const { asOf, limitations } = athlete;
+  const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" && text(intake.athlete.reportedOn) <= asOf
+    ? intake.athlete : {};
+  const unknown = needsConfirmation(limitations);
+  const experience = asTrainingExperience(profile.training_experience);
+  return {
+    equipment: equipmentDetails(profile),
+    swimming: swimPreferences(intake, profile, asOf, true),
+    background: unique([experience && EXPERIENCE_LABEL[experience], text(profile.ai_notes), text(background.trainingBackground),
+      positive(background.trainingYears) ? `${background.trainingYears} years of training` : ""].map(scrub)),
+    preferences: unique([...notesFromIntake(intake).map(note => note.text),
+      ...focusFromIntake(intake).filter(f => !f.until || f.until >= asOf).map(f =>
+        `${STANCE_LABEL[f.stance]} ${SPORT[f.modality]}${f.until ? ` until ${f.until}` : ""}`)].map(scrub)),
+    limitationStatus: !limitations.length ? "none" : unknown && intake.restrictions == null ? "unknown" : "active",
+    limitations: unknown ? intake.restrictions == null ? [] : ["Check the restriction you reported."] :
+      limitations.map(line => line.replace(/^(Active|Reported) limitation: /, "").replace(/^Athlete reported a restriction/, "You reported a restriction")
+        .replace("has a note that is not included; review it", "review your note in Limitations")
+        .replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
+  };
 }
 
 /** The export the coach's readers take, without the watch activities the athlete put in Trash. */

@@ -591,7 +591,13 @@ describe("head coach live record", () => {
       experience: { value: "trained", on: "2027-02-01" },
       notes: "PRIVATE HISTORY",
     };
-    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const captureResult = await read(rows).record;
+    const { athlete } = liveRecord(captureResult.athlete, USER);
+    const display = captureResult.profileDetails.swimming.join("\n");
+    expect(display).toContain("50 m");
+    expect(display).toContain("425 m");
+    expect(display).toContain("1400 m per visit");
+    expect(display).not.toMatch(/old estimate|paddles|experienced|PRIVATE HISTORY|Pool length: 25 m|typicalDistance/i);
     const brief = context(athlete, start(athlete)).preferences.join("\n");
     expect(brief).toMatch(/425 m.*2027-01-05/);
     expect(brief).toMatch(/50 m/);
@@ -605,6 +611,21 @@ describe("head coach live record", () => {
     const before = (await read(rows).record).athlete.preferences.join("\n");
     expect(before).toContain("old estimate");
     expect(before).not.toContain("550 m");
+  });
+
+  it("keeps profile-only kit and experience out of the approval basis and avoids assumed kit", async () => {
+    const rows = record();
+    const initial = await read(rows).record;
+    expect(initial.profileDetails.equipment).toEqual([]);
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.athlete = reported({ trainingBackground: "Long-distance cycling", reportedOn: "2026-12-31" });
+    Object.assign(rows.profiles![0]!, { equipment: { preset: "custom", bars: { trapBarKg: 24 }, cardio: ["rower"] },
+      training_experience: "intermediate_2y_5y" });
+    const updated = await read(rows).record;
+    expect(updated.profileDetails.equipment.join(" ")).toMatch(/24 kg.*rower/i);
+    expect(updated.profileDetails.equipment.join(" ")).not.toContain("20 kg");
+    expect(updated.profileDetails.background).toEqual(["Intermediate", "Long-distance cycling"]);
+    expect(liveRecord(updated.athlete, USER).basis).toEqual(liveRecord(initial.athlete, USER).basis);
   });
 
   it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {

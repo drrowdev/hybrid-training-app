@@ -105,11 +105,13 @@ export default async function SettingsPage(props: EditorProps) {
   const canChoose = owner && (planner === "head" || (process.env.HEAD_COACH_ENABLED === "1" && !!headCoachConfig(process.env)));
   const coachSpentUsd = coach ? await coachStore(supabase, user.id).spentInMonth(today).catch(() => null) : null;
   const back = await editorBack(props);
-  const standalone = back.href !== "/app/settings";
+  const recovery = (await props.searchParams).coach === "sharing";
+  const standalone = recovery || back.href !== "/app/settings";
   const settings = coach && <CoachSettings standalone={standalone} shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)}
     choice={canChoose ? { planner, selection: journal?.definition.selection ?? null } : null} />;
   if (settings && standalone) return <div className="space-y-6" style={{ maxWidth: 680 }}>
-    <PageHeader title="Coach settings" back={back} />
+    <PageHeader title="Coach settings" back={!coach.shared && planner === "head" ? { href: "/app/settings", label: "Settings" }
+      : recovery || planner !== "head" ? { href: "/app/coach", label: "Coach" } : back} />
     {settings}
   </div>;
 

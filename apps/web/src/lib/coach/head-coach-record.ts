@@ -2,7 +2,7 @@ import { trainingRef } from "./head-coach-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { EvidenceError, projectWithOrigins } from "./head-coach-projection";
+import { EvidenceError, profileDetails, projectWithOrigins } from "./head-coach-projection";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 
 type Row = Record<string, unknown>;
@@ -71,7 +71,7 @@ async function readSplits(own: SupabaseClient, userId: string) {
 export async function readHeadCoachRecord(
   own: SupabaseClient, userId: string, intake: Record<string, unknown>, now: Date, mode?: "historical",
 ) {
-  const profile = await own.from("profiles").select("display_name, timezone, ai_notes, swim_profile").eq("id", userId).maybeSingle();
+  const profile = await own.from("profiles").select("display_name, timezone, ai_notes, swim_profile, equipment, barbell_kg, trap_bar_kg, plate_inventory_kg, training_experience").eq("id", userId).maybeSingle();
   if (profile.error || !profile.data) throw new EvidenceError("read_profiles");
   const { display_name: name, timezone, ai_notes, swim_profile } = profile.data as Row;
   const capturedAt = now.toISOString();
@@ -194,6 +194,8 @@ export async function readHeadCoachRecord(
   const projectGoals = (input: Row) => projectWithOrigins(capturedAt, input, tables,
     key => trainingRef(userId, key));
   const project = (input: Row) => projectGoals(input).athlete;
-  return { ...projectGoals(intake), identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
+  const current = projectGoals(intake);
+  return { ...current, profileDetails: profileDetails(intake, profile.data, current.athlete),
+    identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
     source: { capturedAt, tables, project, projectGoals } };
 }

@@ -8,7 +8,7 @@ import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore } from "@/lib/coach/reply-store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
-import { browserSnapshot, liveRequest } from "../../../../../coach/src/live";
+import { browserSnapshot, liveRequest, type Live } from "../../../../../coach/src/live";
 import { PlanningBlocked } from "../../../../../coach/src/training";
 
 export const maxDuration = 300;
@@ -41,10 +41,15 @@ async function handle(request: Request, write: boolean) {
     if (command?.kind === "trial" || command?.kind === "forecast" ||
       (command?.kind === "consult" && command.mode === "automatic" && !command.requestedReview)) throw new CoachingDisabled();
     if (input && input.version !== saved?.version) throw new JournalConflict();
-    const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
+    const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
+    const { athlete, identity } = capture;
     const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
-    const version2 = request.headers.get("X-Head-Coach") === "2";
-    if (!input) return json(browserSnapshot(snapshot(record, saved, Date.now()), version2));
+    const version3 = request.headers.get("X-Head-Coach") === "3";
+    const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
+    const view = (live: Live) => json({ ...browserSnapshot(live, version2, version3),
+      ...(version3 && { profileDetails: capture.profileDetails,
+        nativeSwims: "nativeSwims" in capture ? capture.nativeSwims : undefined }) });
+    if (!input) return view(snapshot(record, saved, Date.now()));
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
@@ -56,7 +61,7 @@ async function handle(request: Request, write: boolean) {
       if ("stale" in result) throw new JournalConflict();
       return result.reply;
     }, deadline);
-    return json(browserSnapshot(next, version2));
+    return view(next);
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);

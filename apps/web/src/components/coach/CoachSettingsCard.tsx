@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type CSSProperties, type ReactElement } from "react";
+import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { formatSpend, spendPct } from "./coach-view";
 import styles from "./CoachSettingsCard.module.css";
 import type { Planner } from "@/lib/coach/head-coach-journal";
@@ -19,24 +19,37 @@ export function CoachSettingsCard({ shared, pending = false, error = null, spent
   onToggle: (next: boolean) => void;
 }): ReactElement {
   const label = useId();
+  const [proposed, setProposed] = useState<Planner>();
+  const names = { head: "Head Coach", sxc: "S×C" };
   const pct = spentUsd === null ? null : spendPct(spentUsd, capUsd);
   return (
     <section className={`cp-card ${styles.card}`} aria-label="Coach" data-testid="coach-settings">
       {!standalone && <h2 className={styles.title}>Coach</h2>}
-      {choice && <label className={`${styles.row} ${styles.choice}`}>Training planner
-        <select value={choice.planner} disabled={pending}
-          onChange={e => choice.select(e.target.value === "head" ? "head" : "sxc")}>
-          <option value="sxc">S×C</option>
-          <option value="head">Head Coach</option>
-        </select>
-      </label>}
+      {choice && <div className={styles.choice}>
+        <div className={styles.row}>
+          <strong>Training planner</strong>
+          <div className={styles.options} role="group" aria-label="Training planner">
+            {(["sxc", "head"] as const).map(key => <button type="button" key={key}
+              aria-pressed={choice.planner === key} disabled={pending}
+              onClick={() => setProposed(key === choice.planner ? undefined : key)}>{names[key]}</button>)}
+          </div>
+        </div>
+        {proposed && proposed !== choice.planner && <div className={styles.confirm}>
+          <p>Switch to {names[proposed]}? Your {names[choice.planner]} plan will be hidden.</p>
+          <div>
+            <button type="button" disabled={pending} onClick={() => setProposed(undefined)}>Cancel</button>
+            <button type="button" className="cp-btn primary" disabled={pending}
+              onClick={() => { choice.select(proposed); setProposed(undefined); }}>Switch to {names[proposed]}</button>
+          </div>
+        </div>}
+      </div>}
       <div className={styles.row}>
-        <span id={label}>Share training data with the coach</span>
+        <strong id={label}>Share training data</strong>
         <button type="button" role="switch" aria-checked={shared} aria-labelledby={label} className={styles.switch} disabled={pending} onClick={() => onToggle(!shared)} />
       </div>
-      <details className={styles.privacy}><summary>Data sharing</summary>
-        Coach sends your training history, goals and messages to Azure for coaching.
-      </details>
+      <p className={styles.privacy}>When sharing is on, Coach sends your training history, goals, limitations and messages to Azure for coaching.</p>
+      {choice?.planner === "head" && !shared && <p className={styles.off}>Turn on sharing to open Head Coach.</p>}
+      {pending && <p role="status">Saving…</p>}
       {error && <p className={styles.error} role="alert" data-testid="coach-settings-error">{error}</p>}
       <div className={styles.spend}>
         <div className={styles.spendTop}><span>Spent this month</span><b>{spentUsd === null ? "Unavailable" : formatSpend(spentUsd, capUsd)}</b></div>
