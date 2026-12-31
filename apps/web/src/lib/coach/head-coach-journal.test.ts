@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import { InterruptedConsultation, liveSnapshot, type Command } from "../../../../coach/src/live";
+import { browserSnapshot, InterruptedConsultation, liveSnapshot, updateProposal, type Command } from "../../../../coach/src/live";
 import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
@@ -142,6 +143,113 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: preserves the draft on an unsuccessful update, then checks and approves only the explicit replacement", async () => {
+    const { store, submit, state } = fixture();
+    const original = structuredClone(state);
+    const line = "Keep Monday free.";
+    const model = vi.fn();
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now() + 10000);
+    const saved = await send({ kind: "preferences", available: ["Tue", "Thu", "Sat"], delegated: [], reminders: [line] });
+    const update = updateProposal(saved.state, saved.athlete);
+    expect(saved.state.pending).toEqual(original.pending);
+    expect(saved.state.draft?.stale).toBe(true);
+    expect(update.available).toEqual(["Tue", "Thu", "Sat"]);
+    const accept = { kind: "decide", accept: true } as const;
+    await expect(send(accept)).rejects.toThrow(JournalConflict);
+    expect(model).not.toHaveBeenCalled();
+    model.mockRejectedValueOnce(Error("Offline")).mockResolvedValueOnce({ message: "Still on Monday", proposal: original.pending });
+    for (const reason of ["Offline", "Mon"]) {
+      await expect(send(update)).rejects.toThrow(reason);
+      const reopened = snapshot(record, await store.read(), Date.now());
+      expect(reopened.reviewing).toBe(false);
+      expect(reopened.state).toEqual(saved.state);
+      await expect(send(accept)).rejects.toThrow(JournalConflict);
+    }
+    model.mockImplementationOnce(async (state, intent) => consult({ athlete: record.athlete, state, ...intent }, async (_, data) => {
+      expect(JSON.parse(data)).toMatchObject({ proposalOutOfDate: true, standingInstructions: [line],
+        availableDays: update.available, approvedPhases: original.accepted!.phases, goals: example.goals,
+        proposedNotAccepted: original.pending });
+      return { seasonReview: { comparison: "Similar effort", path: "Keep the block", decision: "retain" },
+        message: { why: "Your available days changed.", tradeoff: "Pair the run with strength.", basedOn: [] },
+        followUp: null, proposal: { moves: [{ ref: "S1", day: "Tue" }], reassess: "Compare the combined effort." } };
+    }));
+    const updated = await send(update);
+    expect(updated.state.draft?.stale).toBeUndefined();
+    expect(updated.state.accepted).toEqual(original.accepted);
+    expect(updated.state.pending?.sessions.map(s => s.day)).toEqual(["Tue", "Tue", "Thu", "Sat"]);
+    expect(updated.state.decisions).toMatchObject([{ outcome: "superseded", proposal: original.pending }]);
+    const approved = await send(accept);
+    expect(approved.state.accepted).toEqual(updated.state.pending);
+    expect(approved.state.pending).toBeNull();
+    expect(model).toHaveBeenCalledTimes(3);
+  });
+
+  it("DC-K4: an instruction expires after its last local day, including recall of the message and reply", async () => {
+    const { store, state, submit } = fixture();
+    const line = "Use the hotel gym.";
+    state.messages = [{ role: "athlete", text: line }, { role: "coach", text: `Noted: ${line}` }];
+    const model = vi.fn();
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now());
+    const until = example.asOf;
+    const pinned = await send({ kind: "remember", index: 0, keep: true, until });
+    expect(context(pinned.athlete, pinned.state).standingInstructions).toEqual([line]);
+    expect(JSON.stringify(context(pinned.athlete, pinned.state, "", undefined, true))).not.toContain(line);
+    const legacy = await send({ kind: "preferences", available: state.available, delegated: [], reminders: [line, "Prefer mornings"] });
+    expect(legacy.state.reminderExpiry).toEqual([{ line, until }]);
+    const later = liveRecord({ ...example, asOf: state.week }, "fixture", true);
+    const expired = snapshot(later, await store.read(), Date.now());
+    expect(expired.sync).toBe(true);
+    expect(expired.state.reminders).toEqual(["Prefer mornings"]);
+    expect(expired.state.messages[0]?.text).toEqual(line);
+    expect(JSON.stringify(context(later.athlete, expired.state, line))).not.toContain(line);
+    const synced = await handleJournal(store, later, { version: expired.version, revision: later.revision,
+      command: { kind: "sync" } }, model, Date.now());
+    expect(synced.sync).toBe(false);
+    expect(synced.state.pending).toEqual(state.pending);
+    expect(synced.state.draft?.stale).toBe(true);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  it("DC-K4: expiry alone invalidates a fresh draft; an explicit removal of the expiry keeps it current", async () => {
+    const { store, state, submit } = fixture();
+    const line = "Train outdoors";
+    const expiry = { line, until: example.asOf };
+    const preferences = { kind: "preferences" as const, available: state.available, delegated: [], reminders: [line] };
+    const model = vi.fn(async () => ({ message: "Run outdoors", proposal: state.accepted }));
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now() + 10000);
+    for (const invalid of [[{ ...expiry, line: "Other" }], [expiry, expiry], [{ line, until: "2027-02-06" }]])
+      await expect(send({ ...preferences, reminderExpiry: invalid })).rejects.toThrow(JournalConflict);
+    const timed = await send({ ...preferences, reminderExpiry: [expiry] });
+    expect(browserSnapshot(timed).state).not.toHaveProperty("reminderExpiry");
+    expect(browserSnapshot(timed, true).state.reminderExpiry).toEqual([expiry]);
+    const later = liveRecord({ ...example, asOf: state.week }, "fixture", true);
+    for (const expired of [true, false]) {
+      const saved = expired ? timed : await send({ ...preferences, reminderExpiry: [] });
+      const updated = await send(updateProposal(saved.state, saved.athlete));
+      expect(updated.state.draft?.stale).toBeUndefined();
+      const after = snapshot(later, await store.read(), Date.now());
+      expect(after.state.pending).toEqual(updated.state.pending);
+      expect(after.sync).toBe(expired);
+      expect(!!after.state.draft?.stale).toBe(expired);
+      expect(after.state.reminders).toEqual(expired ? [] : [line]);
+    }
+  });
+
+  it("DC-D5, DC-K4: rechecks invalid legacy work with a matching revision and still permits declining it", async () => {
+    const { state, store, submit } = fixture();
+    state.pending = structuredClone(state.pending);
+    state.pending!.sessions[0]!.minutes++;
+    const model = vi.fn();
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now());
+    const before = await store.read();
+    await expect(send({ kind: "decide", accept: true })).rejects.toThrow(JournalConflict);
+    expect(await store.read()).toEqual(before);
+    const declined = await send({ kind: "decide", accept: false });
+    expect(declined.state.decisions).toMatchObject([{ outcome: "declined", proposal: state.pending }]);
+    expect(declined.state.accepted).toEqual(state.accepted);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("matches an interrupted answer to the open question and saved exchange, even when no proposal follows", async () => {
     const { state, store, submit } = fixture();
     state.question = { text: "Which course?", action: "discuss", week: state.week };
@@ -226,8 +334,9 @@ describe("server-owned Head Coach commands", () => {
     await send(before.version, skip);
     const saved = await view();
     expect(saved.state.skips).toEqual([{ sessionId, reason: skip.reason }]);
-    expect(saved.state.pending).toBeNull();
-    expect(saved.state.decisions.at(-1)?.outcome).toBe("superseded");
+    expect(saved.state.pending).toEqual(before.state.pending);
+    expect(saved.state.draft?.stale).toBe(true);
+    expect(saved.state.decisions).toEqual([]);
     expect(saved.state.accepted).toEqual(before.state.accepted);
     expect(saved.state.results).toEqual([]);
     expect(saved.state.reviewDue).toBe(true);
@@ -287,7 +396,9 @@ describe("server-owned Head Coach commands", () => {
     const changed = liveRecord({ ...example, weeklyLimit: 100 }, "fixture");
     await expect(handleJournal(store, changed, approve, model, Date.now())).rejects.toThrow(JournalConflict);
     const fresh = snapshot(changed, await store.read(), Date.now());
-    expect(fresh.state.pending).toBeNull();
+    expect(fresh.state.pending).toEqual(state.pending);
+    expect(fresh.state.draft?.stale).toBe(true);
+    await expect(handleJournal(store, changed, { ...approve, revision: fresh.revision }, model, Date.now())).rejects.toThrow(JournalConflict);
     expect(fresh.state.accepted).toEqual(state.accepted);
     expect(model).not.toHaveBeenCalled();
   });
@@ -314,15 +425,17 @@ describe("server-owned Head Coach commands", () => {
     expect(model).toHaveBeenCalledOnce();
   });
 
-  it("keeps a still-current proposal across midnight but expires it once its first session has passed", async () => {
+  it("keeps a proposal across midnight but flags it once its first session has passed", async () => {
     const { store } = fixture();
     const row = await store.read();
     const on = (asOf: string) => snapshot(liveRecord({ ...example, asOf }, "fixture"), row, Date.now());
     expect(on("2027-02-08").state.pending).not.toBeNull();
-    expect(on("2027-02-09").state.pending).toBeNull();
+    expect(on("2027-02-08").state.draft?.stale).toBeUndefined();
+    expect(on("2027-02-09").state.pending).toEqual(row?.definition.state.pending);
+    expect(on("2027-02-09").state.draft?.stale).toBe(true);
   });
 
-  it("DC-K4: retires an expired empty draft and moves an unstarted journal to the current local week", async () => {
+  it("DC-K4: retains an expired empty draft when moving an unstarted journal to the current local week", async () => {
     const { store, state } = fixture();
     state.accepted = null;
     state.pending!.sessions = [];
@@ -330,8 +443,10 @@ describe("server-owned Head Coach commands", () => {
     const next = snapshot(later, await store.read(), Date.now());
     expect(next.sync).toBe(true);
     expect(next.state.week).toBe("2027-03-01");
-    expect(next.state.pending).toBeNull();
-    expect(next.state.decisions).toMatchObject([{ week: state.week, outcome: "superseded" }]);
+    expect(next.state.pending).toEqual(state.pending);
+    expect(next.state.draft).toMatchObject({ week: state.week, stale: true });
+    expect(next.state.decisions).toEqual([]);
+    expect(updateProposal(next.state, later.athlete).action).toEqual("plan");
     expect(next.state.archive).toEqual([]);
     expect(next.state.reviewDue).toBeUndefined();
   });

@@ -31,8 +31,8 @@ vi.mock("@/lib/coach/head-coach-journal", async importOriginal => ({
 }));
 
 const GET = () => getRoute(new Request("https://example.test/api/head-coach"));
-const post = (body: unknown, origin = "https://example.test") => POST(new Request("https://example.test/api/head-coach", {
-  method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
+const post = (body: unknown, origin = "https://example.test", v2 = false) => POST(new Request("https://example.test/api/head-coach", {
+  method: "POST", headers: { origin, "content-type": "application/json", ...(v2 && { "X-Head-Coach": "2" }) }, body: JSON.stringify(body),
 }));
 
 describe("Head Coach access", () => {
@@ -182,7 +182,7 @@ describe("Head Coach access", () => {
     const tradeoff = "Pair strength with the run to keep the other sessions apart.";
     const why = "Your usual gym day is unavailable.";
     transport({ seasonReview: { comparison: "Same work.", path: "Keep the block.", decision: "retain" },
-      message: { tradeoff, why, basedOn: [] }, followUp: null, proposal: { moves: [{ ref: "S2", day: "Mon" }] } });
+      message: { tradeoff, why, basedOn: [] }, followUp: null, proposal: { moves: [{ ref: "S2", day: "Mon" }], reassess: "Check the paired workouts." } });
     const after = liveSnapshot.parse(await (await post(confirm)).json());
     expect(after.state.messages.map(m => m.role)).toEqual(["athlete", "coach", "coach"]);
     expect(after.state.messages.at(-1)?.text.startsWith(`${tradeoff} ${why}`)).toBe(true);
@@ -203,6 +203,42 @@ describe("Head Coach access", () => {
         externallyProgrammed: [], delegatedToCoach: ["run"], fixedBookings: [swim] });
       expect(brief.last).toContainEqual(example.history[1]);
     }
+  });
+
+  it("DC-K4: returns a new goal only on the opted-in v2 discussion, never on readback or as a saved goal", async () => {
+    vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
+    vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");
+    vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
+    vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
+    mocks.replace.mockImplementation(async (_, definition) => {
+      const row = { version: crypto.randomUUID(), definition };
+      mocks.journal.mockResolvedValue(row);
+      return row;
+    });
+    const goal = { name: "Lake swim", date: "2027-09-18", type: "target", kind: "swim", target: "1500 m continuously" };
+    for (const [v2, optIn] of [[false, true], [true, false], [true, true]] as const) {
+      const { state, version, revision } = await (await GET()).json();
+      const command = { kind: "consult", mode: "manual", action: "discuss", available: state.available,
+        suggestActions: true, ...(optIn && { suggestGoal: true }), question: "Add Lake swim as a target by 2027-09-18: 1500 m continuously" };
+      const offered = v2 && optIn;
+      const reply = { message: "Review your goal.", suggestedAction: null, followUp: null, ...(offered && { suggestedGoal: goal }) };
+      mocks.send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+        status: "completed", usage: { input_tokens: 1000, output_tokens: 100 },
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(reply) }] }],
+      }) });
+      const view = liveSnapshot.parse(await (await post({ version, revision, command }, undefined, v2)).json());
+      const wire = JSON.parse(mocks.send.mock.calls.at(-1)![0].body);
+      const schema = wire.text.format.schema;
+      expect(schema.required.includes("suggestedGoal")).toBe(offered);
+      expect(view.suggestedGoal).toEqual(offered ? goal : undefined);
+      expect(view.state.pending).toBeNull();
+      expect(view.athlete.goals).toEqual(example.goals);
+      expect(view.state).not.toHaveProperty("suggestedGoal");
+      const again = await getRoute(new Request("https://example.test/api/head-coach", { headers: { "X-Head-Coach": "2" } }));
+      expect(await again.json()).not.toHaveProperty("suggestedGoal");
+    }
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(mocks.keepCost).toHaveBeenCalledTimes(3);
   });
 
   it("rejects consultations before claiming a journal when coaching is off, even for an older client", async () => {

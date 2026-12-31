@@ -29,6 +29,16 @@ function mentions(words: Set<string>, sport: Sport) {
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
+export function demand(goal: Evidence["goals"][number], sport: string) {
+  const course = goal.course;
+  if (course && goal.sport === "triathlon" && goalSports(goal).includes(sport)) {
+    const metres = sport === "swim" ? course.swimMetres : 1000 * (sport === "run" ? course.runKm : course.rideKm);
+    return { metres, basis: course.from };
+  }
+  const target = goal.eventRecord?.targetDistanceKm;
+  return target && goal.sport === sport ? { metres: target * 1000, basis: "event target" } : null;
+}
+
 export function sportPractice(recent: Evidence["history"], sport: string) {
   const practice = recent.filter(s => s.sport === sport);
   const farthest = practice.filter(s => s.metres).sort((a, b) => (b.metres ?? 0) - (a.metres ?? 0))[0];

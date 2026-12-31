@@ -13,10 +13,11 @@ import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { EquipmentEditor } from "@/components/settings/EquipmentEditor";
 import { resolveEquipment } from "@/lib/settings/equipment-presets";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function EquipmentSettingsPage() {
+export default async function EquipmentSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -45,7 +46,7 @@ export default async function EquipmentSettingsPage() {
       }}
     >
       <PageHeader
-        back={{ href: "/app/settings", label: "Settings" }}
+        back={await editorBack(props)}
         title="Equipment"
       />
 

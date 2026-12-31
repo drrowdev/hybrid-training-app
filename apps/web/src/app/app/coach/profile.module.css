@@ -1,33 +1,23 @@
-body:has(.profile[open]) { overflow: hidden; }
-dialog.profile {
-  --gutter: clamp(16px, 4vw, 28px);
-  width: min(640px, 96vw);
-  max-height: min(90dvh, 100dvh - var(--keyboard, 0px) - 16px);
-  overscroll-behavior: contain;
-  scroll-padding-top: 76px;
-  padding: 0 var(--gutter) var(--gutter);
+.profile {
+  max-width: 680px;
+  padding-bottom: var(--keyboard, 0px);
   font-size: 15px;
   line-height: 1.55;
 }
-.profile [hidden] { display: none; }
-.profile .top, .profile .sectionHeading, .profile .actions, .profile .links {
+.profile [hidden], .profile form [hidden] { display: none; }
+.profile .sectionHeading, .profile .actions, .profile .links {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-.profile .top {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin-inline: calc(-1 * var(--gutter));
-  padding: 8px var(--gutter);
-  border-bottom: 1px solid var(--cp-border-strong);
-  background: var(--cp-surface);
-}
-.top h2:focus { outline: none; }
-.top button, .goal > button { margin-right: -8px; }
-.profile .sectionHeading { padding-top: 16px; }
+.profile .top h1 { font: 600 30px/1.15 var(--cp-font-display); letter-spacing: .01em; margin: 12px 0 16px; }
+.top h1:focus { outline: none; }
+.top button { margin-left: -12px; }
+.top button span { font-size: 20px; vertical-align: -1px; margin-right: 6px; }
+.goal > button { margin-right: -8px; }
+.profile .sectionHeading { padding-block: 10px; }
+.sectionHeading + .sectionHeading { border-top: 1px solid var(--cp-border); }
 .sectionHeading h3 { margin: 0; }
 .profile .sectionHeading button, .profile .actions button { width: auto; min-height: 44px; margin-top: 0; }
 .profile ul, .profile dl { padding: 0; margin: 0; list-style: none; }
@@ -42,40 +32,26 @@ dialog.profile {
 }
 .profile .goal + .goal { border-top: 1px solid var(--cp-border); }
 .goal strong { display: block; color: var(--cp-text); font-size: 16px; margin-bottom: 4px; }
-.profile a { color: var(--cp-accent-hover); text-decoration: underline; text-decoration-color: var(--cp-accent); }
-.profile .record { border-top: 1px solid var(--cp-border-strong); margin-bottom: 16px; }
+.profile a { display: inline-flex; align-items: center; min-height: 44px; color: var(--cp-accent); font-weight: 500; }
+.profile .menu :is(button, a) {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; text-align: left; width: 100%;
+  padding: 14px 4px 14px 0; border-radius: 0; border-bottom: 1px solid var(--cp-border); color: var(--cp-text);
+  font-size: 16px; font-weight: 600; text-decoration: none;
+}
+.menu :is(button, a):hover { color: var(--cp-accent); background: var(--cp-surface-soft); }
+.menu span { min-width: 0; }
+.menu svg { flex: none; color: var(--cp-text-soft); }
+.menu small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.profile .record + .record { border-top: 1px solid var(--cp-border); }
 .record h3 { margin: 0; }
 .record h4 { font-weight: 600; margin-top: 16px; }
 .record > p { margin: 4px 0 16px; font-size: 14px; }
-.record > details { border-top: 1px solid var(--cp-border-strong); }
-.record > details[open] { padding-bottom: 12px; }
-.record > details > summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-block: 16px;
-  list-style: none;
-}
-.record > details > summary::-webkit-details-marker { display: none; }
-.record summary span { color: var(--cp-text-soft); font-weight: 400; }
-.record > details > summary::after {
-  content: "";
-  width: 8px;
-  height: 8px;
-  flex: none;
-  margin: 0 6px 4px auto;
-  border: solid var(--cp-accent);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-.record > details[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px; }
 .record dl > div { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .record dd { text-align: right; margin-left: auto; font-weight: 600; }
 .record li, .record dl > div { padding-block: 10px; white-space: pre-line; }
 .record li + li, .record dl > div + div { border-top: 1px solid var(--cp-border); }
 .record small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; }
-.record li summary { padding: 0; }
-.record button { margin-right: -8px; }
+.record .sectionHeading button { margin-right: -8px; }
 .record button, .top button { flex: none; }
 .profile .planner { padding: 0; border: 0; margin: 24px 0 0; min-width: 0; }
 .planner legend { font-weight: 600; font-size: 16px; }
@@ -95,8 +71,8 @@ dialog.profile {
   align-items: end;
 }
 .wide { grid-column: 1 / -1; }
-.fields label { font-size: 14px; min-width: 0; }
-.profile .fields :is(input, select, textarea) {
+.profile form label { display: block; margin: 12px 0; font-size: 14px; min-width: 0; }
+.profile form :is(input:not([type="radio"]), select, textarea) {
   display: block;
   margin-top: 6px;
   background: var(--cp-bg-elevated);
@@ -111,15 +87,15 @@ dialog.profile {
   padding: 8px;
 }
 .profile .actions { flex-wrap: wrap; margin-top: 24px; }
+.limitForm .actions { margin-top: 10px; }
+.profile :global(.availability) { margin-block: 12px; flex-wrap: wrap; gap: 6px; }
+.profile :global(.availability) button { min-width: 44px; flex: 1; }
 .profile .remove, .profile [role="alert"] { color: var(--cp-danger); }
 .instruction { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 @media (max-width: 520px) {
   .profile .fields { column-gap: 10px; }
   .fields label { font-size: 13px; }
   .profile .fields :is(input, select, textarea) { padding-inline: 6px; }
-  .profile .top { padding-block: 4px; }
-  .profile .sectionHeading { padding-top: 12px; }
-  dialog.profile { max-width: 100%; }
 }
 @media (max-width: 385px) {
   .profile .fields { grid-template-columns: minmax(0, 1fr); }

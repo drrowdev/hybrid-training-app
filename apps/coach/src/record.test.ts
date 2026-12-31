@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, byGoalDate, goalDates, goalDetails, limitText, workoutInstructions } from "./record";
-import { walkthrough } from "./sample";
+import { absenceText, byGoalDate, goalDates, goalDetails, limitText, priorityLabels, seasonTimeline, workoutInstructions } from "./record";
+import { example, walkthrough } from "./sample";
+import { progressComparison } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
 
 const goal = { title: "Goal", sport: "run", date: null };
@@ -24,16 +25,53 @@ describe("training record wording", () => {
   it("shows conflicting priorities separately, with no inferred priority or duration", () => {
     expect(goalDetails(goal)).toEqual([]);
     const same = goalDetails({ ...goal, statedPriority: "B", eventRecord: { priority: "B" } });
-    expect(same.join(" ").match(/\bB\b/g)).toHaveLength(1);
+    expect(same).toEqual([priorityLabels.B]);
     const conflict = goalDetails({ ...goal, statedPriority: "A", statedExpectedMinutes: 390,
       eventRecord: { priority: "B", targetDistanceKm: 155, avgPowerW: 165 } });
-    expect(conflict[0]).toMatch(/A.*Coach.*B.*Events/);
+    expect(conflict[0]).toContain(`${priorityLabels.A} in Coach · ${priorityLabels.B} in Events`);
     expect(conflict[0]).toContain("6 h 30 min");
     expect(conflict[1]).toMatch(/155 km.*165 W/);
     const ride = { ...goal, title: "Harbour loop — 155 km" };
     expect(goalDetails({ ...ride, eventRecord: { targetDistanceKm: 155 } })).toEqual([]);
     expect(goalDetails({ ...ride, eventRecord: { targetDistanceKm: 55 } }).join(" ")).toContain("55 km");
     expect(goalDetails({ ...goal, eventRecord: { paceSecPerKm: 304 } }).join(" ")).toContain("5:04/km");
+  });
+
+  it("counts the first phase from its approval and places the goal at its actual date", () => {
+    const state = walkthrough();
+    const plan = state.accepted!;
+    state.archive.push({ week: state.week, plan, results: [] });
+    state.week = "2027-02-22";
+    const timeline = seasonTimeline(plan, state, { ...example, asOf: "2027-02-24" });
+    expect(timeline[0]).toMatchObject({ from: "2027-02-08", featured: true, position: "Week 3 of 4", goals: [] });
+    expect(timeline[1]).toMatchObject({ from: "2027-03-08", featured: false, goals: [example.goals[0]] });
+  });
+
+  it("compares equal distance and effort, not estimates, mismatched climbs or inferred effort", () => {
+    const run = { sport: "run", date: "2027-02-01", minutes: 27, metres: 5000, effort: 5, watch: { ascentM: 40 } };
+    const next = { ...run, date: "2027-02-07", minutes: 26 };
+    expect(progressComparison([run, next], goal, "run")?.basis).toEqual([
+      "1 Feb 2027 · 27:00 · Effort 5/10 · 40 m ascent", "7 Feb 2027 · 26:00 · Effort 5/10 · 40 m ascent",
+    ]);
+    for (const change of [{ metres: 4900 }, { effort: 4 }, { effort: undefined, unverifiedLogRpe: 5 },
+      { watch: { ascentM: 90 } }, { mayBeSetSpan: true as const }])
+      expect(progressComparison([run, { ...next, ...change }], goal, "run")).toBeUndefined();
+  });
+
+  it("uses only moving time at the same pool length, including triathlon practice", () => {
+    const swim = { sport: "swim", date: "2027-02-01", minutes: 35, metres: 1200, effort: 6, watch: { movingSeconds: 1700, poolLengthM: 25 } };
+    const next = { ...swim, date: "2027-02-08", watch: { movingSeconds: 1620, poolLengthM: 25 } };
+    const tri = { ...goal, sport: "triathlon" };
+    expect(progressComparison([swim, next], tri, "swim")?.basis[1]).toContain("27:00");
+    expect(progressComparison([swim, { ...next, watch: { ...next.watch, poolLengthM: 50 } }], tri, "swim")).toBeUndefined();
+  });
+
+  it("counts only repeated sets of the same lift, reps and load", () => {
+    const set = { exercise: "Push press", kg: 42, reps: 5 };
+    const work = { sport: "strength", date: "2027-02-01", minutes: null, sets: [set, { ...set, reps: 4 }] };
+    const next = { ...work, date: "2027-02-06", sets: [set, set] };
+    expect(progressComparison([work, next], goal, "strength")?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
+    expect(progressComparison([work, { ...next, sets: [{ ...set, exercise: "Press" }] }], goal, "strength")).toBeUndefined();
   });
 
   it("keeps a fitness block end apart from an event date, with years", () => {

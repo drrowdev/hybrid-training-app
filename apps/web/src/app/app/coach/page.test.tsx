@@ -11,10 +11,11 @@ import { liftProgress, type Journal } from "../../../../../coach/src/training";
 import type { Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
-import { goalChange, type EditableGoal } from "./goal-editor";
+import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
-import { CoachHeader, LiveCoach } from "./live-coach";
+import { coachPage, CoachHeader, LiveCoach } from "./live-coach";
+import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
 
 const mock = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ describe("Head Coach in the app shell", () => {
   it.each([
     ["training", true, "/app/coach?view=training"],
     ["results", true, "/app/coach?view=results"],
+    ["chat", true, "/app/coach?view=chat"],
     ["results&before=other", true, "/app/coach"],
     ["training", false, "/app/coach"],
   ] as const)("redirects old view %s (selected: %s) only to a known section", async (view, selected, path) => {
@@ -73,18 +75,28 @@ describe("Head Coach in the app shell", () => {
     await expect(HeadCoachPage({ searchParams: Promise.resolve({ view }) })).rejects.toThrow(Error(`redirect ${path}`));
   });
 
-  it.each([["Coach", "/app/coach"], ["Training", "/app/coach?view=training"], ["Today", "/app/coach?view=results"]] as const)(
+  it("opens the plan by default without taking over explicit conversation or progress links", () => {
+    const state = walkthrough();
+    expect(coachPage(null, state)).toBe("Training");
+    const proposal = { ...state, pending: state.accepted, accepted: null };
+    expect(coachPage(null, proposal)).toBe("Training");
+    expect(coachPage("chat", proposal)).toBe("Coach");
+    expect(coachPage("results", proposal)).toBe("Today");
+    expect(coachPage(null, { ...state, accepted: null })).toBe("Coach");
+  });
+
+  it.each([["Coach", "/app/coach?view=chat"], ["Training", "/app/coach?view=training"], ["Today", "/app/coach?view=results"]] as const)(
     "keeps %s inside one page with only section navigation", (page, href) => {
       const html = renderToStaticMarkup(<App live={{
         athlete: { ...example, live: true }, state: walkthrough(), scope: "test", revision: "test", version: null,
         sync: false, reviewing: false, canConsult: true, disconnected: false,
-        commit: vi.fn(), navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, page, renderProfile: vi.fn(),
+        commit: vi.fn(), navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, page, openProfile: vi.fn(),
       }} />);
       expect(html).not.toContain("<main");
       expect(html.match(/<nav\b/g)).toHaveLength(1);
       expect(html.match(/<h1\b/g)).toHaveLength(1);
       expect(html.match(/<a [^>]*aria-current="page"[^>]*>/g)).toEqual([expect.stringContaining(`href="${href}"`)]);
-      expect(html.match(/aria-haspopup="dialog"/g)).toHaveLength(1);
+      expect(html).not.toContain('aria-haspopup="dialog"');
       if (page === "Training") {
         expect(html).toContain("<span>01</span>Warm up with light practice sets");
         expect(html).toContain("<span>0:00–10:00</span>Warm up");
@@ -92,9 +104,17 @@ describe("Head Coach in the app shell", () => {
     },
   );
 
-  it("returns from a Coach workout to Progress even when the workout has gone", async () => {
-    const page = await WorkoutPage({ params: Promise.resolve({ id: "gone" }), searchParams: Promise.resolve({ from: "coach" }) });
-    expect(renderToStaticMarkup(page)).toContain('href="/app/coach?view=results"');
+  it.each([["coach", "results"], ["training", "training"]])("returns to %s even when the workout has gone", async (from, view) => {
+    const page = await WorkoutPage({ params: Promise.resolve({ id: "gone" }), searchParams: Promise.resolve({ from }) });
+    expect(renderToStaticMarkup(page)).toContain(`href="/app/coach?view=${view}"`);
+  });
+
+  it("limits shared editor returns to known profile and Coach sections", async () => {
+    expect((await editorBack({ searchParams: Promise.resolve({}) })).href).toBe("/app/settings");
+    const back = (profile: string, view: string) => editorBack({ searchParams: Promise.resolve({ profile, view }) });
+    expect((await back("details", "chat")).href).toBe("/app/coach?view=chat&profile=details");
+    expect((await back("details", "training&other")).href).toBe("/app/settings");
+    expect((await back("not-a-section", "results")).href).toBe("/app/settings");
   });
 
   describe("Coach reading and profile", () => {
@@ -158,20 +178,78 @@ describe("Head Coach in the app shell", () => {
     }
     function section(record: Live, page: "Today" | "Training" | "Coach") {
       return renderToStaticMarkup(<App live={{ ...record, page, disconnected: false, commit: vi.fn(),
-        navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, renderProfile: vi.fn() }} />);
+        navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, openProfile: vi.fn() }} />);
     }
+
+    it("DC-K4: a chat suggestion opens an editable create form, never an update or an automatic save", () => {
+      const record = fixture();
+      record.state.messages.push({ role: "coach", text: "Review the target.", action: "discuss" });
+      const goal = { type: "target", name: "Pier swim", date: "2027-08-12", kind: "swim", target: "One mile" } as const;
+      record.suggestedGoal = goal;
+      expect(section(record, "Coach")).toMatch(/Pier swim.*Review goal/);
+      const save = vi.fn();
+      const html = renderToStaticMarkup(<GoalEditor suggestion={goal} today={example.asOf} busy={false}
+        query="?view=chat&profile=goals" instruction={vi.fn()} save={save} />);
+      expect(html).toContain('value="Pier swim"');
+      expect(html).toContain('value="2027-08-12"');
+      expect(html).toContain("One mile");
+      expect(html).not.toContain("Remove goal");
+      expect(save).not.toHaveBeenCalled();
+      expect(goalChange({ ...goal, name: "Edited" })).toEqual({ action: "create", fields: { ...goal, name: "Edited" } });
+    });
+
+    it("DC-D5: links a planning blocker to the relevant profile section and keeps discussion open", () => {
+      const record = fixture();
+      record.state.accepted = null;
+      record.state.delegated = [];
+      record.athlete.external[0].minutes = null;
+      const availability = section(record, "Coach");
+      expect(availability).toContain(">Availability</button>");
+      expect(availability).toContain('aria-label="Message"');
+      record.athlete.limitations = ["Restricted movement"];
+      const health = section(record, "Training");
+      expect(health).toContain("Health &amp; limitations");
+      expect(health).not.toContain(">Availability</button>");
+    });
 
     it("keeps instructions and reservations separate from notes, workouts and delegated sports", () => {
       const record = fixture();
-      const html = renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={record} />);
+      const profile = (section: ProfileSection) => renderToStaticMarkup(<CoachRecord section={section} show={vi.fn()}
+        query={`?view=chat&profile=${section}`} edit={vi.fn()} record={record} />);
+      const html = profile("home") + profile("preferences") + profile("memory") + profile("details");
       expect(html).toContain("10 h");
-      expect(html).toContain("1 h 30 min");
       expect(html).toMatch(/Run workouts.*Thu/);
       expect(html).toContain("Keep Friday free");
-      expect(html).toContain('href="/app/settings/training-maxes"');
+      expect(html).toContain('href="/app/settings/training-maxes?view=chat&amp;profile=details"');
+      expect(html).not.toContain("1 h 30 min");
       expect(html).not.toMatch(/1 h 58 min|85 kg|withdrawn note|Use trails|Pool swim|Planned elsewhere/);
       record.state.delegated = [];
-      expect(renderToStaticMarkup(<CoachRecord edit={vi.fn()} record={record} />)).toContain("1 h 58 min");
+      expect(profile("preferences")).toContain("1 h 58 min");
+    });
+
+    it("keeps a stale proposal reviewable and declinable, but not approvable", () => {
+      const record = fixture();
+      record.state.pending = record.state.accepted;
+      record.state.accepted = null;
+      record.state.draft = { week: record.state.week, available: ["Thu"], reason: "A revised season." };
+      const first = section(record, "Training");
+      expect(first).toMatch(/Season and first week.*Run consistently.*Build riding endurance.*Accept plan/);
+      record.state.draft.stale = true;
+      const stale = section(record, "Training");
+      expect(stale).not.toMatch(/>Accept /);
+      expect(stale).toContain("Decline");
+      expect(stale).toContain("Ask for update");
+      expect(stale).toContain(record.state.pending!.sessions[0].title);
+      record.canConsult = false;
+      expect(section(record, "Training")).not.toContain("Ask for update");
+    });
+
+    it("passes the originating Coach tab into an available workout", () => {
+      const record = fixture();
+      record.athlete.asOf = record.state.week;
+      record.state.accepted!.sessions[0].id = mock.owner;
+      expect(section(record, "Training")).toContain(`/workout/${mock.owner}?from=training`);
+      expect(section(record, "Today")).toContain(`/workout/${mock.owner}?from=coach`);
     });
 
     it("DC-K4: shows a dated native swim once even before approval, without adding outside running minutes", () => {
@@ -209,18 +287,46 @@ describe("Head Coach in the app shell", () => {
       record.athlete.history = [{ date: past.week, sport: "run", minutes: 32, refs: ["source"] },
         { date: past.week, sport: "bike", minutes: 120 }];
       const html = section(record, "Today");
-      expect(html).toContain("1 of 4 confirmed");
+      expect(html).toContain("1 of 4 planned workouts completed");
       expect(html).toContain("32 min logged");
       expect(html).toContain("1 skipped");
-      expect(html).toContain("2 unconfirmed");
+      expect(html).toContain("2 not logged");
+      expect(html).toContain("1 unmatched workout");
       expect(html).toContain("Felt easy");
       expect(html).toContain(`id="workout-${mock.owner}"`);
       expect(html).not.toContain("152 min logged");
       record.athlete.history[1].refs = ["source"];
       const stale = section(record, "Today");
-      expect(stale).toContain("0 of 4 confirmed");
+      expect(stale).toContain("0 of 4 planned workouts completed");
       expect(stale).not.toContain("32 min logged");
       expect(stale).toMatch(/Match needs review.*Felt easy/);
+    });
+
+    it("shows a shared comparison once and keeps the goal-specific pace gap with its goal", () => {
+      const record = fixture();
+      record.athlete.goals = [
+        { title: "Coastal", sport: "triathlon", date: "2027-05-02" },
+        { title: "Hills", sport: "run", date: "2027-05-09", eventRecord: { targetDistanceKm: 5, paceSecPerKm: 300 } },
+      ];
+      record.athlete.history = [
+        { sport: "run", date: "2027-01-20", minutes: 27, metres: 5000, effort: 5 },
+        { sport: "run", date: "2027-02-05", minutes: 26, metres: 5000, effort: 5 },
+      ];
+      const html = section(record, "Today");
+      expect(html.match(/27:00/g)).toHaveLength(1);
+      expect(html).toMatch(/Hills.*href="#goal-0".*5:12\/km.*12 s\/km/);
+    });
+
+    it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
+      const record = fixture();
+      const next = structuredClone(record.state.accepted!);
+      Object.assign(next.sessions[2], { day: "Fri", minutes: 20 });
+      record.state.pending = next;
+      record.state.draft = { week: record.state.week, reason: "Keep the ride easy.", available: ["Fri"] };
+      record.state.messages.push({ role: "coach", week: record.state.week, action: "adjust", text: record.state.draft.reason });
+      const html = section(record, "Coach");
+      expect(html).toMatch(/Keep the ride easy.*Thu → Fri.*Easy run.*20 min.*Review changes.*class="composer/);
+      expect(html.slice(html.indexOf('class="composer'))).not.toMatch(/Request changes|Available days/);
     });
 
     it("shows dated practice per triathlon leg without counting a scheduled swim or guessing durations", () => {
@@ -239,7 +345,9 @@ describe("Head Coach in the app shell", () => {
       const goal = html.slice(html.indexOf("Coastal triathlon"), html.indexOf("</article>"));
       expect(goal).toMatch(/Swim.*No workout logged.*Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
       expect(goal).not.toMatch(/Effort 9|600 m|1 km|Skipped/);
-      expect(html).toMatch(/<details><summary>[^<]*<\/summary><table>/);
+      expect(html).not.toContain("<table>");
+      record.athlete.goals = [];
+      expect(section(record, "Today")).toMatch(/<details open=""><summary>[^<]*<\/summary><table>/);
     });
 
     it("compares the proposal with its approval, not a declined alternative or the previous log", () => {

@@ -88,7 +88,8 @@ describe("confirmed training", () => {
     expect(change.accepted).toEqual(state.accepted);
     expect(total(today, change, change.pending!).minutes).toBe(0);
     const restored = reportSkip(today, change, first, null);
-    expect(restored.pending).toBeNull();
+    expect(restored.pending).toEqual(change.pending);
+    expect(() => decide(restored, true, today)).toThrow();
     expect(total(today, restored, restored.accepted!).minutes).toBe(195);
   });
 
@@ -106,6 +107,28 @@ describe("confirmed training", () => {
     expect(ctx.previousWeek?.recordedMinutes).toBe(29);
     expect(ctx.previousWeek?.sessions[2]?.plannedMinutes).toBe(30);
     expect(matchChoices(edited, matchWorkout(edited, confirmed, second, null), state.week, one)).toHaveLength(1);
+  });
+
+  it("DC-K4: preserves the next week at each match, note and unlink, updating only after an explicit request", () => {
+    const { state } = setup();
+    const propose = (current: Journal) => reload(respond(record, current, "Next week",
+      { message: "Train as planned", proposal: state.accepted }, "next"));
+    const draft = propose(state);
+    const matched = matchWorkout(record, draft, first, "log-ref");
+    const noted = noteWorkout(record, propose(matched), first, "Cut it short.");
+    const unlinked = matchWorkout(record, propose(noted), first, null);
+    for (const changed of [matched, noted, unlinked]) {
+      expect(changed.pending).toEqual(draft.pending);
+      expect(changed.draft).toEqual({ ...draft.draft, stale: true });
+      expect(changed.accepted).toEqual(state.accepted);
+      expect(changed.archive).toEqual([]);
+      expect(() => decide(changed, true, record)).toThrow();
+    }
+    const detail = context(record, planningState(noted, "adjust", undefined, record)).previousWeek!;
+    expect(detail.sessions[0]).toMatchObject({ status: "linked", feedback: "Cut it short.", actualMinutes: 26 });
+    const approved = decide(propose(noted), true, record);
+    expect(approved.archive).toEqual([{ week: state.week, plan: state.accepted, results: [] }]);
+    expect(approved.links).toEqual(noted.links);
   });
 
   it("reopens uncertainty if a fused source splits, changes sport or disappears", () => {
@@ -563,7 +586,8 @@ describe("evidence-backed revisions", () => {
     expect(proposed.pending?.revision?.weeks).toEqual(["2027-02-08", "2027-02-15"]);
     expect(proposed.accepted).toEqual(both.accepted);
     const corrected = reportSkip(athlete, proposed, ride.id, null);
-    expect(corrected.pending).toBeNull();
+    expect(corrected.pending).toEqual(proposed.pending);
+    expect(() => decide(corrected, true, athlete)).toThrow();
     await expect(review(corrected)).rejects.toThrow();
   });
 
@@ -828,14 +852,15 @@ describe("season continuity", () => {
     expect(respond(example, draft, "No", answer, "adjust", undefined, "answer").pending).toEqual(draft.pending);
   });
 
-  it("DC-K4: a sync retires the proposal but not travel days attached to its open question", async () => {
+  it("DC-K4: a sync keeps the stale proposal and the travel days attached to its open question", async () => {
     const state = walkthrough();
     state.available = ["Mon", "Wed", "Fri", "Sat"];
     const proposed = respond(example, state, "Travel", { ...clarify, proposal: {
       ...state.accepted!, sessions: [state.accepted!.sessions[0]!],
     } }, "next", ["Mon", "Wed"]);
     const synced = reload(refreshRecord(proposed, true));
-    expect(synced.pending).toBeNull();
+    expect(synced.pending).toEqual(proposed.pending);
+    expect(synced.draft?.stale).toBe(true);
     expect(answerWeek(synced).available).toEqual(["Mon", "Wed"]);
     const request = { athlete: example, state: synced, action: answerAction(synced), mode: "answer" as const,
       question: "Yes", available: state.available };
@@ -1658,7 +1683,8 @@ describe("durable recall", () => {
       const initial = walkthrough();
       const draft = respond(example, initial, "Plan", { message: "Draft", proposal: initial.accepted });
       const changed = refreshRecord(draft, true);
-      expect(changed.pending).toBeNull();
+      expect(changed.pending).toEqual(draft.pending);
+      expect(changed.draft?.stale).toBe(true);
       expect(changed.reviewDue).toBe(true);
       expect(changed.results).toEqual([]);
       expect(context(athlete, changed).remainingMinutes).toBe(337);

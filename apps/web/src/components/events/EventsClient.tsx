@@ -23,10 +23,11 @@ export type EventsClientProps = {
   todayYmd: string;
   upcoming: EventRowView[];
   past: EventRowView[];
+  addStrength?: boolean;
 };
 
-export function EventsClient({ todayYmd, upcoming, past }: EventsClientProps): ReactElement {
-  const [adding, setAdding] = useState(false);
+export function EventsClient({ todayYmd, upcoming, past, addStrength = false }: EventsClientProps): ReactElement {
+  const [adding, setAdding] = useState(addStrength);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const upcomingRef = useRef<HTMLUListElement>(null);
 
@@ -117,7 +118,7 @@ export function EventsClient({ todayYmd, upcoming, past }: EventsClientProps): R
         </details>
       )}
 
-      <EventFormModal open={adding} onClose={() => setAdding(false)} />
+      {adding && <EventFormModal open defaultModality={addStrength ? "strength" : "run"} onClose={() => setAdding(false)} />}
     </>
   );
 }

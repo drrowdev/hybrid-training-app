@@ -18,6 +18,7 @@ import { getUserTimezone } from "@/lib/planner/queries";
 import { todayYmd } from "@/lib/dates";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
 import { EventsClient } from "@/components/events/EventsClient";
 import type { EventRowView } from "@/components/events/types";
 import type {
@@ -53,7 +54,7 @@ function normalise(r: RawRow): EventRowView {
 
 export const dynamic = "force-dynamic";
 
-export default async function EventsSettingsPage() {
+export default async function EventsSettingsPage(props: EditorProps) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -84,7 +85,7 @@ export default async function EventsSettingsPage() {
       style={{ display: "grid", gap: 20, maxWidth: 880, margin: "0 auto" }}
     >
       <PageHeader
-        back={{ href: "/app/settings", label: "Settings" }}
+        back={await editorBack(props)}
         title="Events"
         subtitle="A and B events prompt taper suggestions in the final 14 days."
       />
@@ -97,7 +98,7 @@ export default async function EventsSettingsPage() {
         />
       ) : null}
 
-      <EventsClient todayYmd={today} upcoming={upcoming} past={past} />
+      <EventsClient todayYmd={today} upcoming={upcoming} past={past} addStrength={(await props.searchParams).add === "strength"} />
     </main>
   );
 }

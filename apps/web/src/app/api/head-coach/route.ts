@@ -43,18 +43,20 @@ async function handle(request: Request, write: boolean) {
     if (input && input.version !== saved?.version) throw new JournalConflict();
     const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
-    if (!input) return json(browserSnapshot(snapshot(record, saved, Date.now())));
+    const version2 = request.headers.get("X-Head-Coach") === "2";
+    if (!input) return json(browserSnapshot(snapshot(record, saved, Date.now()), version2));
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
-        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions, fromDiscussion: intent.fromDiscussion });
+        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions,
+        suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
       return result.reply;
     }, deadline);
-    return json(browserSnapshot(next));
+    return json(browserSnapshot(next, version2));
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);

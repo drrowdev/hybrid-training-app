@@ -1,8 +1,9 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { suggestedGoal } from "./goal-suggestion";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
-import { lift, liftDone, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
+import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
 const text = z.string().trim().min(1);
@@ -131,9 +132,11 @@ export const followUp = text.max(360).nullable();
 export const performanceSource = z.strictObject({ date, sport: session.shape.sport });
 export const suggestedAction = z.enum(["plan", "adjust", "next"]);
 export type SuggestedAction = z.infer<typeof suggestedAction>;
-export const discussionOptions = { suggestActions: z.literal(true).optional(), fromDiscussion: z.literal(true).optional() };
+export const discussionOptions = {
+  suggestActions: z.literal(true).optional(), suggestGoal: z.literal(true).optional(), fromDiscussion: z.literal(true).optional(),
+};
 export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
-  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional() });
+  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional(), suggestedGoal: suggestedGoal.optional() });
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
@@ -158,7 +161,9 @@ export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   approvedGoals: evidence.shape.goals.optional(),
   available: availability, regularDays: availability.optional(), reminders: z.array(text),
-  draft: z.strictObject({ week: date, available: availability, reason: text }).optional(),
+  reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
+  draft: z.strictObject({ week: date, available: availability, reason: text,
+    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional() }).optional(),
   delegated: z.array(text),
   results: z.array(result),
   messages: z.array(message),
@@ -315,8 +320,9 @@ export function matchWorkout(athlete: Evidence, state: Journal, sessionId: strin
 }
 
 export function refreshRecord(state: Journal, newResults: boolean): Journal {
-  const next = closeDraft(state, "superseded");
-  return newResults ? { ...next, reviewDue: true } : next;
+  if (!state.pending || state.draft?.stale) return newResults ? { ...state, reviewDue: true } : state;
+  const draft = state.draft ?? { week: state.week, available: state.available, reason: "Earlier proposal" };
+  return { ...state, draft: { ...draft, stale: true }, ...(newResults && { reviewDue: true }) };
 }
 
 export function pastDay(athlete: Evidence, week: string, day: Session["day"]) {
@@ -646,13 +652,15 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
 }
 
 export function canKeepWeek(athlete: Evidence, state: Journal) {
+  if (state.pending && state.draft?.stale) return false;
   const existing = state.draft?.week === state.week ? state.pending : state.accepted;
   return !!existing && (existing !== state.accepted || !changedGoals(athlete, state)) &&
     !seasonConflict(athlete, state, existing.phases) && !remainingConflict(athlete, state, existing);
 }
 
 export class PlanningBlocked extends Error {
-  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined }) {
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined },
+    readonly section: "availability" | "health" = "availability") {
     super(message);
   }
 }
@@ -663,7 +671,7 @@ export function committedTime(athlete: Evidence, state: Journal) {
 
 /** DC-D5, DC-K4: check the target week before requesting work that could never fit. */
 export function planningBlocker(athlete: Evidence, target: Journal) {
-  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.");
+  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.", undefined, "health");
   if (athlete.weeklyLimit === null) return null;
   const time = committedTime(athlete, target);
   if (time.untimed) return new PlanningBlocked("Add the missing training time to check your weekly limit.", time.untimed);
@@ -765,16 +773,19 @@ export function planningState(state: Journal, action: Action, available?: Journa
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const week = target ? nextWeek(state, athlete) : state.week;
+  const draft = state.draft?.week === week ? state.draft : undefined;
+  const draftDays = draft?.daysChanged ? regularDays : draft?.available;
   const askedDays = mode === "answer" && state.question?.week === week
-    ? state.draft?.week === week ? state.draft.available : state.question.available
+    ? draftDays ?? state.question.available
     : undefined;
-  const chosen = askedDays ?? available ?? (revise ? state.draft?.available : undefined) ?? (target ? regularDays : state.available);
-  if (!target) return { ...state, available: chosen, regularDays, pending: revise ? state.pending : null };
+  const chosen = askedDays ?? available ?? (revise ? draftDays : undefined) ?? (target ? regularDays : state.available);
+  const pending = revise && (!state.draft || draft) ? state.pending : null;
+  if (!target) return { ...state, available: chosen, regularDays, pending };
   if (!state.accepted) throw Error("Accept a plan before starting another week.");
   return {
     ...state, week, available: chosen, regularDays,
     archive: [...state.archive, { week: state.week, plan: state.accepted, results: state.results }],
-    accepted: null, results: [], pending: revise ? state.pending : null,
+    accepted: null, results: [], pending,
   };
 }
 
@@ -805,9 +816,9 @@ export function currentDiscussion(athlete: Evidence, state: Journal, intent: {
 function closeDraft(state: Journal, outcome: Journal["decisions"][number]["outcome"]): Journal {
   if (!state.pending) return state;
   const { draft, pending, ...rest } = state;
-  // A sync may retire the proposal while its question is still open.
+  // Declining a proposal need not close a question about that week.
   if (draft && rest.question?.week === draft.week && rest.question.action !== "discuss")
-    rest.question = { ...rest.question, available: draft.available };
+    rest.question = { ...rest.question, available: draft.daysChanged ? state.regularDays : draft.available };
   return { ...rest, pending: null, decisions: [...state.decisions, {
     week: draft?.week ?? state.week, proposal: pending, reason: draft?.reason, outcome,
   }] };
@@ -840,6 +851,7 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
   const { action, week, performance } = state.question;
   if (action === "discuss") return "discuss";
   if (performance) {
+    if (state.draft?.stale) return "discuss";
     const source = state.pending ?? state.accepted;
     if (!source || week !== (state.pending ? state.draft?.week : state.week) ||
       (athlete?.live && week < weekOf(athlete.asOf))) return "discuss";
@@ -899,11 +911,52 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   return { ...next, messages };
 }
 
+function samePrescription(saved: Plan, checked: Plan) {
+  if (saved.sessions.length !== checked.sessions.length || !!saved.loading !== !!checked.loading) return false;
+  for (const [i, original] of saved.sessions.entries()) {
+    const current = checked.sessions[i]!;
+    if (original.id !== current.id || original.stepMinutes?.length !== current.stepMinutes?.length ||
+      !sameSession(original, current)) return false;
+    // Loading is assembled before sessions are sorted. Its first lift sets a fallback,
+    // but only the position resolved for each prescribed exercise affects this plan.
+    if (!saved.loading || !checked.loading) continue;
+    for (const { exercise } of original.lifts ?? []) {
+      const before = positionFor(saved.loading, exercise);
+      const after = positionFor(checked.loading, exercise);
+      if (before.week !== after.week || before.recovery !== after.recovery) return false;
+    }
+  }
+  return true;
+}
+
+/** Recheck the saved prescription, not just the client version. checkProposal adds
+ * fixed work back and computes loads; neither may silently change on approval. */
+export function proposalIsCurrent(state: Journal, athlete: Evidence) {
+  const pending = state.pending;
+  if (!pending || state.draft?.stale || !plan.safeParse(pending).success || expireReminders(state, athlete.asOf) !== state) return false;
+  const week = state.draft?.week ?? state.week;
+  if (week !== state.week && (!state.accepted || !isNextDraft(state, athlete))) return false;
+  if (athlete.live && week < weekOf(athlete.asOf)) return false;
+  const target = planningState(state, "adjust", state.draft?.available, athlete);
+  if (target.week !== week || seasonConflict(athlete, target, pending.phases)) return false;
+  const sessions = editableSessions(athlete, target).map(row => row.session);
+  const maxes = loadableMaxes(athlete.maxes);
+  if (sessions.some(s => s.lifts?.some(l => !maxes.some(m => m.exercise === l.exercise)))) return false;
+  try {
+    const checked = checkProposal(athlete, target, { ...pending, sessions });
+    return samePrescription(pending, checked);
+  } catch (error) {
+    if (error instanceof PlanningBlocked || error instanceof ProposalError) return false;
+    throw error;
+  }
+}
+
 export function decide(state: Journal, accept: boolean, athlete?: Evidence): Journal {
   if (!state.pending) throw Error("This proposal is no longer open.");
   const week = state.draft?.week ?? state.week;
-  if ((week !== state.week && !isNextDraft(state, athlete)) || (athlete?.live && week < weekOf(athlete.asOf)))
-    throw Error("This proposal belongs to a different week.");
+  if (accept && (state.draft?.stale || (week !== state.week && !isNextDraft(state, athlete)) ||
+    (athlete && !proposalIsCurrent(state, athlete))))
+    throw Error("Update this proposal before accepting it.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
   const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
   return { ...next, accepted: accept ? state.pending : state.accepted,
@@ -917,7 +970,7 @@ export function recordResult(state: Journal, entry: Result): Journal {
     throw Error("This workout has already been logged or the plan changed.");
   if (actual.minutes === 0 && (actual.sets.length || actual.effort !== null))
     throw Error("Skipped workouts cannot include sets or effort.");
-  return { ...closeDraft(state, "superseded"), results: [...state.results, actual], reviewDue: true };
+  return { ...refreshRecord(state, true), results: [...state.results, actual] };
 }
 
 const answerLine = (week: string, prompt: string, reply: string) =>
@@ -975,12 +1028,22 @@ export function recalledAnswers(state: Journal, keys: string[]) {
   return { answers, hidden };
 }
 
-export function changePreferences(state: Journal, updates: Pick<Journal, "available" | "reminders" | "delegated">): Journal {
+/** Expiry uses the same withdrawal path as forgetting, including answers and quoted replies. */
+export function expireReminders(state: Journal, on: string): Journal {
+  const expired = state.reminderExpiry?.filter(entry => entry.until < on).map(entry => entry.line);
+  if (!expired?.length) return state;
+  return changePreferences(state, { available: state.regularDays ?? state.available, delegated: state.delegated,
+    reminders: state.reminders.filter(line => !expired.includes(line)) });
+}
+
+export function changePreferences(state: Journal, updates: Pick<Journal, "available" | "reminders" | "delegated" | "reminderExpiry">): Journal {
   const retired = state.reminders.filter(line => !updates.reminders.includes(line));
   const regular = state.regularDays ?? state.available;
   const daysChanged = days.some(day => regular.includes(day) !== updates.available.includes(day));
-  const next = closeDraft(state, "superseded");
-  return { ...next, ...updates, regularDays: updates.available,
+  const reminderExpiry = updates.reminderExpiry ?? state.reminderExpiry?.filter(entry => updates.reminders.includes(entry.line));
+  const next = refreshRecord(state, false);
+  return { ...next, ...updates, reminderExpiry, regularDays: updates.available,
+    ...(daysChanged && next.draft && { draft: { ...next.draft, daysChanged: true } }),
     ...(daysChanged && next.question && next.question.action !== "discuss" && {
       question: { ...next.question, available: updates.available },
     }),
@@ -988,14 +1051,16 @@ export function changePreferences(state: Journal, updates: Pick<Journal, "availa
     ...withdraw(state, retired) };
 }
 
-export function rememberMessage(state: Journal, index: number, keep: boolean): Journal {
+export function rememberMessage(state: Journal, index: number, keep: boolean, until?: string): Journal {
   const item = state.messages[index];
   if (!item || item.role !== "athlete") throw Error("Choose a message you wrote.");
   const keys = reminderLines(state);
   const line = keys[index]!;
   const reminders = state.reminders.filter(r => r !== line && (r !== item.text || keys.includes(r)));
-  const next = closeDraft(state, "superseded");
-  if (!keep) return { ...next, reminders, ...withdraw(state, [line], keys) };
-  return { ...next, reminders: [...reminders, line],
+  const next = refreshRecord(state, false);
+  const reminderExpiry = state.reminderExpiry?.filter(entry => reminders.includes(entry.line));
+  if (!keep) return { ...next, reminders, reminderExpiry, ...withdraw(state, [line], keys) };
+  const expiry = until ?? state.reminderExpiry?.find(entry => entry.line === line)?.until;
+  return { ...next, reminders: [...reminders, line], reminderExpiry: expiry ? [...(reminderExpiry ?? []), { line, until: expiry }] : reminderExpiry,
     messages: state.messages.map((m, i) => i === index ? { ...m, withdrawn: false } : m) };
 }
