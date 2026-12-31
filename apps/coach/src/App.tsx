@@ -864,7 +864,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}
-      {live ? page === "Today" && <Progress athlete={athlete} state={state} swims={live.nativeSwims} actions={workoutActions} review={review || (current && <button className="cp-btn" onClick={() => navigate("Training")}>View plan</button>)}
+      {live ? page === "Today" && <Progress athlete={athlete} state={state} swims={live.nativeSwims} liftTargets={live.liftTargets} actions={workoutActions} review={review || (current && <button className="cp-btn" onClick={() => navigate("Training")}>View plan</button>)}
         ask={canConsult && !busy ? () => ask("discuss", "How does my recent training compare with my goals? What should I change, and why?") : undefined} />
         : <Activity mode={page === "Today" ? "visible" : "hidden"}><div className="spread">
         <section>

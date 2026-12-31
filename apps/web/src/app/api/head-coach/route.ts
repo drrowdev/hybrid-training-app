@@ -50,7 +50,7 @@ async function handle(request: Request, write: boolean) {
     const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
-      nativeSwims: capture.nativeSwims }, version2, version3));
+      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4));
     if (!input) return view(snapshot(record, saved, Date.now()));
     if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {

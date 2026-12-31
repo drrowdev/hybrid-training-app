@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
+import { Progress } from "../../../../coach/src/Progress";
 import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
 import { historicalFingerprint } from "./comparison-inputs";
 import { liveRecord } from "./head-coach-live";
@@ -474,6 +477,36 @@ describe("head coach live record", () => {
       eventRecord: { priority: "A", targetDistanceKm: 155, targetTime: "06:30:00", avgPowerW: 165 } });
     expect(brief.goals[1]).toMatchObject({ eventRecord: { priority: "C", targetTotalKg: 325, targetLiftsKg: { squat: 120, bench: 80 } } });
     expect(JSON.stringify(brief)).not.toMatch(/PRIVATE|\"targetDistanceKm\":99/);
+  });
+
+  it("DC-K4: shows individual native lift targets from exact main sets, independent of the display name", async () => {
+    const rows = tables();
+    rows.priority_events = [owned({ id: "meet", name: "Club meet", event_date: "2027-03-10", modality: "strength",
+      target_performance: { lifts: { squat: 115, bench: 70, deadlift: 135 } } })];
+    rows.movements = [
+      { id: "squat", slug: "back-squat-high-bar", display_name: "High bar · custom label" },
+      { id: "pull", slug: "conventional-deadlift", display_name: "Conventional Deadlift" },
+      { id: "incline", slug: "bench-press-incline", display_name: "Bench" },
+      { id: "flat", slug: "bench-press-flat", display_name: "Flat bench" },
+    ];
+    const set = (id: string, movement_id: string, weight_kg: number, set_kind = "main") =>
+      ({ id, session_id: "done", movement_id, reps: 5, weight_kg, set_kind });
+    rows.set_logs = [set("a", "squat", 95), set("b", "squat", 95, "accessory"), set("c", "incline", 61),
+      set("d", "pull", 110), set("e", "flat", 43, "warmup"), { ...set("f", "flat", 54), skipped: true }];
+    const { athlete: source, liftTargets } = await read(rows).record;
+    const { athlete, revision } = liveRecord(source, USER);
+    expect(liftTargets).toEqual([{ workout: 0, set: 0, lift: "squat" }, { workout: 0, set: 3, lift: "deadlift" }]);
+    const state = start(athlete);
+    const html = renderToStaticMarkup(createElement(Progress, { athlete, state, liftTargets, actions: () => null, review: null, ask: undefined }));
+    const meet = html.slice(html.indexOf("Club meet"), html.indexOf("</article>", html.indexOf("Club meet")));
+    expect(meet).toMatch(/Squat.*115 kg.*5 reps.*95 kg.*Bench.*70 kg.*No matching set.*Deadlift.*135 kg.*5 reps.*110 kg/);
+    expect(meet.match(/95 kg/g)).toHaveLength(1);
+    expect(meet).not.toMatch(/61 kg|43 kg|54 kg|1 h|back-squat|conventional-deadlift/);
+    expect(JSON.stringify(context(athlete, state))).not.toMatch(/liftTargets|back-squat-high-bar|conventional-deadlift/);
+    rows.movements[0]!.slug = "front-squat";
+    const variant = await read(rows).record;
+    expect(variant.liftTargets.map(t => t.lift)).toEqual(["deadlift"]);
+    expect(liveRecord(variant.athlete, USER).revision).toBe(revision);
   });
 
   it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {

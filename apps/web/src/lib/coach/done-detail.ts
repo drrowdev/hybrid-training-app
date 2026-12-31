@@ -28,7 +28,8 @@ export function loggedSetMetres(set: Row, blocks: readonly Row[]) {
 }
 
 /** The working sets a session holds, by movement in the order they were done, with consecutive sets that were the same counted together. Warm-up and skipped sets are left out, as in what they last did of a movement. */
-function exercisesOf(raw: Row, sessionId: string, forReview = false): DoneExercise[] {
+export function exercisesOf(raw: Row, sessionId: string, forReview = false,
+  onSet?: (slug: string, kind: unknown) => void): DoneExercise[] {
   const bySlug = new Map<string, DoneSet[]>();
   const blocks = rowsOf(raw.cardio_logs).filter((block) => block.session_id === sessionId);
   for (const set of rowsOf(raw["set_logs"])) {
@@ -49,6 +50,7 @@ function exercisesOf(raw: Row, sessionId: string, forReview = false): DoneExerci
     }
     if (read.reps === undefined && read.seconds === undefined && read.metres === undefined &&
       !(read.kg !== undefined && isLoadedStationSlug(slug) && (num(set, "distance_m") ?? 0) > 0)) continue;
+    onSet?.(slug, set.set_kind);
     const mine = bySlug.get(slug) ?? bySlug.set(slug, []).get(slug)!;
     const last = mine.at(-1);
     if (last && same(last, read)) last.n = (last.n ?? 1) + 1;
