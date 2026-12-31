@@ -45,7 +45,8 @@ export function progressComparison(history: Workout[], goal: Goal, sport: string
   const work = history.filter(w => w.sport === sport);
   if (sport === "strength") return liftComparison(work);
   const target = demand(goal, sport)?.metres;
-  const latest = target ? work.findLast(w => w.metres === target) ?? work.at(-1) : work.at(-1);
+  const latest = target ? work.findLast(w => w.metres === target && timing(w)) ?? work.findLast(w => timing(w))
+    : work.findLast(w => timing(w));
   if (!latest?.metres) return;
   const now = timing(latest);
   if (!now) return;
@@ -60,7 +61,7 @@ export function progressComparison(history: Workout[], goal: Goal, sport: string
   const before = timing(prior)!;
   const diff = Math.abs(now.seconds - before.seconds);
   const amount = [diff >= 60 && duration(Math.floor(diff / 60)), diff % 60 && `${diff % 60} s`].filter(Boolean).join(" ");
-  const change = !diff ? "was unchanged" : `was ${amount} ${now.seconds < before.seconds ? "shorter" : "longer"}`;
+  const change = !diff ? "took the same time" : `took ${amount} ${now.seconds < before.seconds ? "less" : "more"}`;
   const pace = goal.eventRecord?.paceSecPerKm;
   const recordedPace = Math.round(now.seconds * 1000 / latest.metres);
   const detail = (row: Workout, seconds: number) => [
@@ -69,7 +70,7 @@ export function progressComparison(history: Workout[], goal: Goal, sport: string
     row.watch?.averageWatts && `${row.watch.averageWatts} W`, now.pool && `${now.pool} m pool`,
   ].filter(Boolean).join(" · ");
   return {
-    finding: `Your ${now.basis} over ${distance(latest.metres)} ${change} at the same reported effort.`,
+    finding: `${distance(latest.metres, sport)} ${change} at the same reported effort (${latest.effort}/10)${now.pool ? ", comparing moving time" : ""}.`,
     basis: [detail(prior, before.seconds), detail(latest, now.seconds)],
     implication: pace && target === latest.metres && sport === "run"
       ? `That’s ${clock(recordedPace)}/km, ${pace === recordedPace ? "on target" : `${Math.abs(pace - recordedPace)} s/km ${recordedPace > pace ? "slower" : "faster"} than your target`}.`

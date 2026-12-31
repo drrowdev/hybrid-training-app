@@ -1,6 +1,7 @@
 import { preferredMaxSuggestions, readAuthoredTestRule, selectTodayPrompt, suggestedAccountOneRm } from "@hta/domain";
 import { TodayDashboard, type TodayWorkout } from "@/components/today/TodayDashboard";
 import { coachCalendar, loadTodaySwims, loadTodaySessionSummaries, loadTodayWeek, plannedTodayWorkout, plannedWeekSession } from "@/lib/today/workouts";
+import { visiblePrescription } from "../../../../coach/src/record";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 import {
   archetypeDisplayName,
@@ -482,8 +483,8 @@ export default async function TodayPage() {
     loadWeekWatch(supabase, userId, { today: todayIso, timeZone: timezone }).catch(() => []),
   ]);
   const limitationResponse = limitationData?.response;
-  const headWorkouts = calendar.workouts.filter(w => w.sessionId || w.headCoach?.sport !== "swim" ||
-    !swims.workouts.some(swim => swim.date === w.date))
+  const pool = new Set(swims.workouts.map(swim => swim.date));
+  const headWorkouts = calendar.workouts.filter(w => visiblePrescription(w.headCoach?.sport, w.date, !!w.sessionId, pool))
     .map(w => ({ ...w, href: w.done ? w.href : `${w.href}?from=today` }));
   const headToday = headWorkouts.filter(w => w.date === todayIso || w.state === "in_progress");
   const limitationAffected = new Set(limitationResponse

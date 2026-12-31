@@ -46,9 +46,8 @@ async function handle(request: Request, write: boolean) {
     const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
     const version3 = request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
-    const view = (live: Live) => json({ ...browserSnapshot(live, version2, version3),
-      ...(version3 && { profileDetails: capture.profileDetails,
-        nativeSwims: "nativeSwims" in capture ? capture.nativeSwims : undefined }) });
+    const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
+      nativeSwims: capture.nativeSwims }, version2, version3));
     if (!input) return view(snapshot(record, saved, Date.now()));
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({

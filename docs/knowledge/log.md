@@ -8418,3 +8418,19 @@ in the same reply. Only the reviewed form saves it. Planning blockers
 link to the relevant profile section, including time planned elsewhere.
 Synthetic browser checks at 320, 390 and 1360 px covered cancellation,
 draft retention, an edited save and both blocker destinations.
+
+## [2026-12-31] decision | Count native swims once and review changes on the schedule
+
+ADR 0126, DC-D5, DC-K4. The v3 Coach view separates display history
+from planning evidence. Only a source-linked swim counts as completed.
+With a 32-minute pool log, a separate 20-minute swim, a 30-minute run
+and another 40-minute booking, the week totals 122 minutes and Progress
+shows one of three completed. A season revision shows old and new dates
+before acceptance. Profile edits lead back to the plan, and a chat
+instruction is editable before saving.
+
+Synthetic Chromium checks at 320, 390 and 1360 px covered approvals,
+conflicts, stale proposals, restrictions, drafts, focus refresh, goals,
+availability, swimming and strength. At 390 × 844 the first three days
+ended at 486, 612 and 713 px, above the action bar at 721 px, with
+eight scheduled workouts and a separate swim. No live or paid calls.

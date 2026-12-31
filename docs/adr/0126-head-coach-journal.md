@@ -1106,3 +1106,33 @@ usage stops new sends; let in-flight calls settle under the earlier of
 the route deadline and authorization expiry. A null `upperMicros` means
 retain the reservation, not zero spend. A completed decision may be a
 question rather than a proposal; completion is not quality evidence.
+
+## 2026-12-31: one week across review, chat and Progress
+
+My plan opens on the schedule. A proposed week shows its differences
+against the approval in force. A season replacement must be opened in
+the season view, where old and new phases and dates precede acceptance.
+An outdated proposal can be inspected or declined, never accepted.
+Discussion, requesting an update and accepting it remain separate actions.
+
+`weeklyView` joins the week's approved or proposed workouts, native
+bookings and logs for display. One source-linked result counts once;
+an extra recording contributes time, not another completion. A date
+can reserve a pool slot but cannot prove the athlete swam. The week
+uses logged time plus remaining work and the same reservation calculation
+as the planner. The active calendar never projects a proposal.
+
+The v3 response adds display-only native swim history and profile details
+outside the athlete evidence. The original issued budget is not elapsed
+time. The session reference must resolve to one visible swim in history;
+the result itself stays in the normal training fingerprint. Neither the
+display metadata nor opening a tab changes a plan. The existing booking
+reader, historical cutoff and approval checks still apply.
+
+The goal editor stores stated distances separately from titles. Progress
+and recall use the structured distance for the relevant sport, preserving
+event targets and individual course legs. Previous approvals with the
+same distance in the title remain valid. Goal offers are transient and
+bound to the originating record. Remember opens an editable instruction;
+only saving applies it, with an optional inclusive expiry. Edited text
+retires the original statement from recall without removing chat history.

@@ -461,7 +461,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   };
 }
 
-function weeklyTime(accounted: Map<string, number>, external: Evidence["external"], fixedMinutes: Evidence["fixedMinutes"]) {
+export function weeklyTime(accounted: Map<string, number>, external: Evidence["external"], fixedMinutes: Evidence["fixedMinutes"]) {
   let scheduled = 0;
   const reserved: { sport: string; minutes: number; outside: boolean }[] = [];
   const fixed = new Map(Object.entries(fixedMinutes ?? {}));

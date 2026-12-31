@@ -3,9 +3,35 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { EvidenceError, profileDetails, projectWithOrigins } from "./head-coach-projection";
+import { z } from "zod/v4";
+import type { NativeSwim } from "../../../../coach/src/record";
+import type { Evidence } from "../../../../coach/src/training";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 
 type Row = Record<string, unknown>;
+
+/** Display-only history. Use the issued budget, not today's estimated pace.
+ * Only the completed source may consume a log, never just a matching day. */
+function nativeSwimsOf(rows: Row[], sessions: Row[], active: string[], athlete: Pick<Evidence, "history" | "asOf">, owner: string): NativeSwim[] {
+  const logs = new Map(sessions.map(s => [s.id, s]));
+  const sources = new Map<string, Evidence["history"][number] | null>();
+  for (const work of athlete.history) for (const ref of work.refs ?? [])
+    sources.set(ref, sources.has(ref) ? null : work);
+  return rows.flatMap((row): NativeSwim[] => {
+    const { status, scheduled_date: date, id } = row;
+    if (typeof date !== "string" || typeof id !== "string" || !z.uuid().safeParse(id).success ||
+      (status !== "completed" && status !== "skipped" && status !== "scheduled" && status !== "started")) return [];
+    if ((status === "scheduled" || status === "started") && (date >= athlete.asOf || !active.includes(String(row.plan_id)))) return [];
+    const session = logs.get(row.session_id);
+    if (status === "started" && (!session || session.deleted_at || session.completed_at)) return [];
+    const ref = status === "completed" && row.session_id ? trainingRef(owner, `log:${row.session_id}`) : undefined;
+    const result = ref && sources.get(ref);
+    if (status === "completed" && (!result || result.sport !== "swim" || !session?.completed_at || session.deleted_at)) return [];
+    const minutes = z.int().positive().safeParse(row.budget);
+    return [{ id, date: result ? result.date : date, status, ...(ref && { ref }), sport: "swim", title: "Pool swim",
+      minutes: minutes.success ? minutes.data : null }];
+  });
+}
 
 /** The most rows the database answers with at once, and it does not say when there are more. */
 const PAGE_SIZE = 1000;
@@ -119,7 +145,7 @@ export async function readHeadCoachRecord(
   const done = sessions.filter((row) => row.deleted_at == null &&
     Date.parse(String(row.completed_at)) <= now.getTime() && Date.parse(String(row.performed_at)) <= now.getTime()).map((row) => String(row.id));
   const activePlans = plans.filter((plan) => plan.status === "active").map((plan) => String(plan.id));
-  const [allSets, allCardio, linked, swims] = await Promise.all([
+  const [allSets, allCardio, linked, swims, swimHistory] = await Promise.all([
     readFor("set_logs", done, (some, from, to) => own.from("set_logs")
       .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, rpe, prescription_item_index, ${MOVEMENT}${created}`)
       .in("session_id", some).order("created_at").order("set_index").order("id").range(from, to)),
@@ -133,6 +159,7 @@ export async function readHeadCoachRecord(
       .select("id, plan_id, session_id, revision, status, scheduled_date, definition" + created)
       .eq("user_id", userId).in("plan_id", some).in("status", historical ? ["scheduled", "started", "completed"] : ["scheduled", "started"]).gte("scheduled_date", today)
       .order("scheduled_date").order("id").range(from, to)),
+    historical || !plans.length ? [] : all("swim_workouts", "id, plan_id, session_id, status, scheduled_date, budget:definition->issued->budget->minutes", ["scheduled_date", "id"]),
   ]);
 
   const sets = existing(allSets);
@@ -195,7 +222,8 @@ export async function readHeadCoachRecord(
     key => trainingRef(userId, key));
   const project = (input: Row) => projectGoals(input).athlete;
   const current = projectGoals(intake);
-  return { ...current, profileDetails: profileDetails(intake, profile.data, current.athlete),
+  const nativeSwims = nativeSwimsOf(swimHistory, sessions, activePlans, current.athlete, userId);
+  return { ...current, nativeSwims, profileDetails: profileDetails(intake, profile.data, current.athlete),
     identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
     source: { capturedAt, tables, project, projectGoals } };
 }

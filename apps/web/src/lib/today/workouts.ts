@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { COACH_PROGRAM_ID, formatSwimDistance, swimCourseWorkoutTitle, trainingWorkoutDates, type TrainingCommitment } from "@hta/domain";
 import { selectedJournal } from "@/lib/coach/planner-gate";
 import { headWorkouts } from "@/lib/coach/head-coach-workouts";
+import { visiblePrescription } from "../../../../coach/src/record";
 import { mondayOfYmd } from "@/lib/dates";
 import { getSwimNavigation } from "@/lib/swim/navigation";
 import { listSwimPlans, listSwimWorkouts } from "@/lib/swim/storage";
@@ -54,7 +55,7 @@ export function projectSchedule(entries: TrainingCommitment[], hidden: ReadonlyS
   return [
     ...entries.filter(e => e.source === "session" ? !ids.has(e.id) :
       e.source !== "primary" || !e.programId || !hidden.has(e.programId) || e.state === "completed" || e.state === "started"),
-    ...workouts.filter(w => w.sessionId || w.headCoach?.sport !== "swim" || !pool.has(w.date)).map((w): TrainingCommitment => ({
+    ...workouts.filter(w => visiblePrescription(w.headCoach?.sport, w.date, !!w.sessionId, pool)).map((w): TrainingCommitment => ({
       id: w.id, date: w.date, title: w.title, programId: null, source: "session",
       state: w.done ? "completed" : w.sessionId ? "started" : "scheduled",
     })),

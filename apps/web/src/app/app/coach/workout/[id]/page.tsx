@@ -7,6 +7,7 @@ import { headWorkouts } from "@/lib/coach/head-coach-workouts";
 import { workoutErrors } from "@/lib/coach/head-coach-prescription";
 import { startWorkout } from "@/lib/coach/start-workout";
 import { todayYmd } from "@/lib/dates";
+import { duration } from "../../../../../../../coach/src/record";
 
 export default async function WorkoutPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; from?: string }>;
@@ -28,7 +29,7 @@ export default async function WorkoutPage({ params, searchParams }: {
     {workout?.headCoach ? <article className="cp-card">
       <div><h1>{workout.title}</h1>
         <time dateTime={workout.date}>{new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(workout.date))}</time>
-        {" · "}{workout.minutes} min</div>
+        {" · "}{duration(workout.headCoach.minutes)}</div>
       <HeadWorkout item={workout.headCoach} />
       {message && <p role="alert">{message}</p>}
       {workout.done ? <a className="cp-btn primary" href={`${workout.href}?from=${back}`}>View result</a> :

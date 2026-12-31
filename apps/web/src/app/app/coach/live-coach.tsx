@@ -26,9 +26,10 @@ export function coachPage(view: string | null, state?: Live["state"]): Page {
     ?? (state?.pending || state?.accepted ? "Training" : "Coach");
 }
 
-function navigate(next: Page, profile?: ProfileSection, reviewGoal = false) {
+function navigate(next: Page, profile?: ProfileSection, reviewGoal = false, rememberIndex?: number) {
   const target = sections.find(section => section.page === next)!;
-  const url = target.href + (profile ? `&profile=${profile}` : "") + (reviewGoal ? "&review=goal" : "");
+  const url = target.href + (profile ? `&profile=${profile}` : "") + (reviewGoal ? "&review=goal" : "") +
+    (rememberIndex === undefined ? "" : `&remember=${rememberIndex}`);
   // Next synchronizes useSearchParams with native history without remounting the journal.
   if (location.pathname !== "/app/coach" || location.pathname + location.search === url) return;
   if (history.state?.coachBack === url) history.back();
@@ -61,18 +62,35 @@ export function CoachHeader({ page, navigate, busy, openRecord }: CoachHeaderPro
   </>;
 }
 
+class RefreshUnavailable extends Error {}
+
+export function sameRecord(before: Live, next: Live) {
+  return before.scope === next.scope && before.version === next.version && before.revision === next.revision;
+}
+
+export function refreshedRecord(before: Live | undefined, next: Live): Live {
+  if (!before?.suggestedGoal || next.suggestedGoal || !sameRecord(before, next) || next.sync || next.reviewing) return next;
+  return { ...next, suggestedGoal: before.suggestedGoal };
+}
+
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
     cache: "no-store",
-    headers: { "X-Head-Coach": "2", ...(command && { "content-type": "application/json" }) },
+    headers: { "X-Head-Coach": "3", ...(command && { "content-type": "application/json" }) },
     ...(current && command && {
       method: "POST",
       body: JSON.stringify({ version: current.version, revision: current.revision, command }),
     }),
   });
+  if (!command && response.status >= 500) throw new RefreshUnavailable();
   const body = await response.json();
   if (!response.ok) throw Error(body.error || "Couldn’t read your training record.");
-  return liveSnapshot.parse(body);
+  const snapshot = liveSnapshot.safeParse(body);
+  if (!snapshot.success) {
+    if (command) throw new SyntaxError("Couldn’t confirm the change. Check your training record.");
+    throw new RefreshUnavailable();
+  }
+  return snapshot.data;
 }
 
 export function LiveCoach() {
@@ -80,6 +98,9 @@ export function LiveCoach() {
   const query = useSearchParams();
   const profile = profileSection(query.get("profile"));
   const [record, setRecord] = useState<Live>();
+  const [remember, setRemember] = useState<{ index: number; source: Live }>();
+  const rememberIndex = profile === "memory" && remember && String(remember.index) === query.get("remember") &&
+    record && sameRecord(remember.source, record) && !record.sync && !record.reviewing ? remember.index : undefined;
   const page = coachPage(query.get("view"), record?.state);
   const origin = sections.find(section => section.page === page)!;
   const [error, setError] = useState("");
@@ -87,7 +108,7 @@ export function LiveCoach() {
   const pending = useRef(false);
   const reading = useRef<Promise<void> | null>(null);
   function readFailed(error: unknown) {
-    if (error instanceof TypeError) {
+    if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RefreshUnavailable) {
       setDisconnected(true);
       setError("Couldn’t refresh your training record.");
     } else {
@@ -108,7 +129,7 @@ export function LiveCoach() {
           if (next.sync && !next.reviewing) throw error;
         }
       }
-      setRecord(next);
+      setRecord(previous => refreshedRecord(previous, next));
       setDisconnected(false);
       setError("");
     } catch (e) {
@@ -139,7 +160,7 @@ export function LiveCoach() {
     };
   }, [refresh, loading]);
   useEffect(() => {
-    if (disconnected || !record?.reviewing) return;
+    if (disconnected || !(record?.reviewing || record?.sync)) return;
     const timer = setTimeout(refresh, 5000);
     return () => clearTimeout(timer);
   }, [record, refresh, disconnected]);
@@ -152,7 +173,10 @@ export function LiveCoach() {
       setError("");
       return next;
     } catch (e) {
-      try { setRecord(await request()); }
+      try {
+        const refreshed = await request();
+        setRecord(previous => refreshedRecord(previous, refreshed));
+      }
       catch (readError) { readFailed(readError); }
       if (command.kind === "consult" && command.mode !== "automatic" && (e instanceof TypeError || e instanceof SyntaxError))
         throw new InterruptedConsultation(record, command);
@@ -164,7 +188,12 @@ export function LiveCoach() {
     {record && !disconnected && error && <p role="alert">{error}</p>}
     {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader, SportIcon,
       openProfile: (section, reviewGoal) => navigate(page, section ?? "home", reviewGoal),
-      profile: profile && <CoachProfile key={profile} record={record} commit={commit} refresh={refreshProfile}
+      remember: index => {
+        setRemember({ index, source: record });
+        navigate(page, "memory", false, index);
+      },
+      profile: profile && <CoachProfile key={`${profile}:${query.get("remember") ?? ""}`} record={record} commit={commit} refresh={refreshProfile}
+        rememberIndex={rememberIndex} openPlan={() => navigate("Training")}
         suggestion={profile === "goals" && query.get("review") === "goal" ? record.suggestedGoal : undefined}
         section={profile} origin={origin} show={section => navigate(page, section)} />,
     }} />}

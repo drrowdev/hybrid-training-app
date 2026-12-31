@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, byGoalDate, goalDates, goalDetails, limitText, priorityLabels, seasonTimeline, workoutInstructions } from "./record";
+import { absenceText, byGoalDate, goalDates, goalDetails, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
+import { demand } from "./recall";
 import { example, walkthrough } from "./sample";
 import { progressComparison } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
@@ -7,6 +8,49 @@ import { prescribeLifts } from "./strength";
 const goal = { title: "Goal", sport: "run", date: null };
 
 describe("training record wording", () => {
+  it("DC-K4: counts native sessions once and never uses the day to infer completion", () => {
+    const state = walkthrough();
+    const date = "2027-02-09";
+    const pool = { date, title: "Pool swim", sport: "swim", minutes: 40 };
+    const completed = { ...pool, status: "completed" as const, ref: "pool", id: "tue" };
+    const extra = { date, sport: "swim", minutes: 20, refs: ["extra"] };
+    const athlete = { ...example, live: true as const, asOf: "2027-02-10", bookings: [{ ...pool, date: "2027-02-12", id: "fri" }],
+      history: [extra, { date, sport: "swim", minutes: 32, refs: ["watch", "pool"] }] };
+    const run = state.accepted!.sessions[2]!;
+    const week = weeklyView(athlete, state, state.week, [run], [completed]);
+    expect(week.entries.map(e => e.actual?.minutes)).toEqual([32, undefined, undefined]);
+    expect(week).toMatchObject({ completed: 1, extra: [extra], minutes: 122, estimated: true });
+    const missing = weeklyView({ ...athlete, history: [extra] }, state, state.week, [run], [completed]);
+    expect(missing).toMatchObject({ completed: 0, extra: [extra], minutes: 90 });
+    const other = { ...run, sport: "swim" as const, day: "Tue" as const, id: "second" };
+    state.links = [{ sessionId: "second", refs: ["extra"] }];
+    const linked = weeklyView(athlete, state, state.week, [run, other], [completed]);
+    expect(linked).toMatchObject({ completed: 2, extra: [], minutes: 122 });
+    state.links = [{ sessionId: "second", refs: ["watch"] }];
+    expect(weeklyView(athlete, state, state.week, [run, other], [completed])).toMatchObject({
+      completed: 1, extra: [extra], minutes: 122, entries: [{ item: other }, { item: run }, { booking: athlete.bookings[0] }],
+    });
+  });
+
+  it("keeps distinct doubles, untimed bookings and stated reservations in the same view", () => {
+    const state = walkthrough();
+    const pool = { date: state.week, sport: "swim", title: "Pool", minutes: null };
+    const athlete = { ...example, live: true as const, asOf: state.week,
+      history: [{ date: state.week, sport: "run", minutes: 10 }], fixedMinutes: { run: 60 },
+      bookings: [pool, { ...pool, minutes: 35 }] };
+    const run = state.accepted!.sessions[0]!;
+    const week = weeklyView(athlete, state, state.week, [run, { ...run, sport: "swim" }]);
+    expect(week.entries.map(e => e.minutes)).toEqual([null, 35, 40]);
+    expect(week).toMatchObject({ completed: 0, extra: athlete.history, minutes: 95, unknown: true, reserved: [{ minutes: 10 }] });
+  });
+
+  it("uses stated distances only for the relevant sport and retains event precedence", () => {
+    const swim = { ...goal, sport: "swim", distanceKm: 1.5 };
+    expect(demand(swim, "swim")?.metres).toBe(1500);
+    expect(demand(swim, "bike")).toBeNull();
+    expect(demand({ ...swim, eventRecord: { targetDistanceKm: 2 } }, "swim")?.metres).toBe(2000);
+  });
+
   it("DC-K4: copies ordered steps and prescribed doses, not the record, identifiers or prior sets", () => {
     const session = walkthrough().accepted!.sessions[1]!;
     const item = { ...session, id: "private-id", notes: "private-note", steps: ["Warm up", "Lift", "Rest", "Lift"],

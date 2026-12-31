@@ -14,7 +14,8 @@ import { CoachRecord } from "./coach-record";
 import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
-import { coachPage, CoachHeader, LiveCoach } from "./live-coach";
+import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
+import { PhaseChanges } from "../../../../../coach/src/PlanReview";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
 
@@ -198,18 +199,26 @@ describe("Head Coach in the app shell", () => {
       expect(goalChange({ ...goal, name: "Edited" })).toEqual({ action: "create", fields: { ...goal, name: "Edited" } });
     });
 
+    it("DC-K4: retains a goal offer on focus only for the same idle record", () => {
+      const next = fixture();
+      const offered = { ...next, suggestedGoal: { type: "target", name: "Lake", kind: "swim", date: "2027-06-01" } as const };
+      expect(refreshedRecord(offered, next).suggestedGoal).toEqual(offered.suggestedGoal);
+      for (const changed of [{ scope: "other" }, { version: "edited" }, { revision: "different" }, { sync: true }, { reviewing: true }])
+        expect(refreshedRecord(offered, { ...next, ...changed }).suggestedGoal).toBeUndefined();
+    });
+
     it("DC-D5: links a planning blocker to the relevant profile section and keeps discussion open", () => {
       const record = fixture();
       record.state.accepted = null;
       record.state.delegated = [];
       record.athlete.external[0].minutes = null;
       const availability = section(record, "Coach");
-      expect(availability).toContain(">Availability</button>");
+      expect(availability).toContain(">Training schedule</button>");
       expect(availability).toContain('aria-label="Message"');
       record.athlete.limitations = ["Restricted movement"];
       const health = section(record, "Training");
-      expect(health).toContain("Health &amp; limitations");
-      expect(health).not.toContain(">Availability</button>");
+      expect(health).toContain("Review active limitations");
+      expect(health).not.toContain(">Training schedule</button>");
     });
 
     it("keeps instructions and reservations separate from notes, workouts and delegated sports", () => {
@@ -233,7 +242,8 @@ describe("Head Coach in the app shell", () => {
       record.state.accepted = null;
       record.state.draft = { week: record.state.week, available: ["Thu"], reason: "A revised season." };
       const first = section(record, "Training");
-      expect(first).toMatch(/Season and first week.*Run consistently.*Build riding endurance.*Accept plan/);
+      expect(first).toMatch(/Proposed season.*Run consistently.*Review season/);
+      expect(first).not.toContain(">Accept plan");
       record.state.draft.stale = true;
       const stale = section(record, "Training");
       expect(stale).not.toMatch(/>Accept /);
@@ -275,6 +285,27 @@ describe("Head Coach in the app shell", () => {
       expect(section(record, "Training").match(/Pool swim/g)).toHaveLength(1);
     });
 
+    it("DC-K4: the same weekly projection counts an issued swim and a separate log in all three views", () => {
+      const record = fixture();
+      const { athlete, state } = record;
+      const date = "2027-02-09";
+      athlete.asOf = "2027-02-10";
+      athlete.external = [];
+      delete athlete.fixedMinutes;
+      athlete.history = [{ sport: "swim", date, minutes: 32, metres: 1300, refs: ["pool"] },
+        { sport: "swim", date, minutes: 20, metres: 800, refs: ["extra"] }];
+      athlete.bookings = [{ sport: "swim", date: "2027-02-12", minutes: 40, title: "Friday swim" }];
+      record.nativeSwims = [{ sport: "swim", date, title: "Tuesday swim", minutes: 40, id: mock.owner, status: "completed", ref: "pool" }];
+      state.accepted!.sessions = state.accepted!.sessions.filter(s => s.day === "Thu");
+      state.pending = structuredClone(state.accepted!);
+      for (const page of ["Coach", "Training", "Today"] as const) expect(section(record, page)).toContain("~2 h 2 min");
+      const progress = section(record, "Today");
+      expect(progress).toMatch(/1 of 3 planned workouts completed.*800 m.*Tuesday swim.*32 min logged/);
+      expect(progress).toContain("1300 m");
+      expect(progress).toContain(`href="/app/swim/${mock.owner}?from=progress"`);
+      expect(section(record, "Coach")).toContain("3 planned + 1 other logged");
+    });
+
     it("uses only confirmed results for approved workouts, including an earlier approval and a stale match", () => {
       const record = fixture();
       const plan = record.state.accepted!;
@@ -291,15 +322,16 @@ describe("Head Coach in the app shell", () => {
       expect(html).toContain("32 min logged");
       expect(html).toContain("1 skipped");
       expect(html).toContain("2 not logged");
-      expect(html).toContain("1 unmatched workout");
+      expect(html).toMatch(/class="other-logs".*· 1<\/summary>.*Ride.*2 h/);
       expect(html).toContain("Felt easy");
       expect(html).toContain(`id="workout-${mock.owner}"`);
       expect(html).not.toContain("152 min logged");
       record.athlete.history[1].refs = ["source"];
       const stale = section(record, "Today");
       expect(stale).toContain("0 of 4 planned workouts completed");
-      expect(stale).not.toContain("32 min logged");
-      expect(stale).toMatch(/Match needs review.*Felt easy/);
+      expect(stale).not.toContain("<b>32 min logged</b>");
+      expect(stale).toContain("2 h 32 min logged");
+      expect(stale).toMatch(/Check the linked workout.*Felt easy/);
     });
 
     it("shows a shared comparison once and keeps the goal-specific pace gap with its goal", () => {
@@ -314,7 +346,7 @@ describe("Head Coach in the app shell", () => {
       ];
       const html = section(record, "Today");
       expect(html.match(/27:00/g)).toHaveLength(1);
-      expect(html).toMatch(/Hills.*href="#goal-0".*5:12\/km.*12 s\/km/);
+      expect(html).toMatch(/Hills.*5:12\/km.*12 s\/km.*27:00.*Coastal/);
     });
 
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
@@ -325,7 +357,7 @@ describe("Head Coach in the app shell", () => {
       record.state.draft = { week: record.state.week, reason: "Keep the ride easy.", available: ["Fri"] };
       record.state.messages.push({ role: "coach", week: record.state.week, action: "adjust", text: record.state.draft.reason });
       const html = section(record, "Coach");
-      expect(html).toMatch(/Keep the ride easy.*Thu → Fri.*Easy run.*20 min.*Review changes.*class="composer/);
+      expect(html).toMatch(/Keep the ride easy.*Thu → Fri.*30 → 20 min.*Easy run.*Review changes.*class="composer/);
       expect(html.slice(html.indexOf('class="composer'))).not.toMatch(/Request changes|Available days/);
     });
 
@@ -342,12 +374,25 @@ describe("Head Coach in the app shell", () => {
         { sport: "swim", date: "2027-02-09", minutes: 30, metres: 1000 },
       ];
       const html = section(record, "Today");
-      const goal = html.slice(html.indexOf("Coastal triathlon"), html.indexOf("</article>"));
-      expect(goal).toMatch(/Swim.*No workout logged.*Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
-      expect(goal).not.toMatch(/Effort 9|600 m|1 km|Skipped/);
+      const goal = html.slice(html.indexOf("goal-trends"), html.indexOf("</section>"));
+      expect(goal).toMatch(/Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
+      expect(goal).not.toMatch(/Swim|Effort 9|600 m|1 km|Skipped/);
       expect(html).not.toContain("<table>");
       record.athlete.goals = [];
       expect(section(record, "Today")).toMatch(/<details open=""><summary>[^<]*<\/summary><table>/);
+    });
+
+    it("exposes old and proposed phase dates before accepting a season revision", () => {
+      const record = fixture();
+      const before = record.state.accepted!;
+      const after = structuredClone(before);
+      after.phases[0].through = "2027-02-28";
+      after.phases[1].focus = "Build speed";
+      record.state.pending = after;
+      expect(section(record, "Training")).toMatch(/Proposed season.*Review season/);
+      const diff = renderToStaticMarkup(<PhaseChanges before={before} after={after} />);
+      expect(diff).toMatch(/7 Mar 2027.*→.*28 Feb 2027.*Prepare for the 10 km.*→.*Build speed/);
+      expect(diff).not.toContain(before.phases[2].focus);
     });
 
     it("compares the proposal with its approval, not a declined alternative or the previous log", () => {

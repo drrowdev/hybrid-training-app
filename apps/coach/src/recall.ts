@@ -35,8 +35,10 @@ export function demand(goal: Evidence["goals"][number], sport: string) {
     const metres = sport === "swim" ? course.swimMetres : 1000 * (sport === "run" ? course.runKm : course.rideKm);
     return { metres, basis: course.from };
   }
+  if (goal.sport !== sport) return null;
   const target = goal.eventRecord?.targetDistanceKm;
-  return target && goal.sport === sport ? { metres: target * 1000, basis: "event target" } : null;
+  if (target) return { metres: target * 1000, basis: "event target" };
+  return goal.distanceKm ? { metres: goal.distanceKm * 1000, basis: "stated distance" } : null;
 }
 
 export function sportPractice(recent: Evidence["history"], sport: string) {

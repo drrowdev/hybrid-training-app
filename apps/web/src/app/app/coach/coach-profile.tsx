@@ -128,7 +128,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       ? { kind: "preferences", record, section: "instruction", message: rememberIndex } : undefined);
   const [saved, setSaved] = useState(false);
   const [direct] = useState(() => typeof window !== "undefined" && window.history.state?.coachBack === origin.href);
-  const pendingGoal = useRef(suggestion);
+  const pendingGoal = useRef(suggestion && { suggestion, version: record.version, revision: record.revision });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<GoalSnapshot>();
@@ -142,8 +142,9 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       if (!current) return;
       setLoadError(result.error ?? "");
       setSnapshot(result.snapshot);
-      if (result.snapshot && pendingGoal.current) {
-        setEdit({ kind: "goals", snapshot: result.snapshot, suggestion: pendingGoal.current });
+      if (result.snapshot && pendingGoal.current && pendingGoal.current.version === record.version &&
+        pendingGoal.current.revision === record.revision && suggestion) {
+        setEdit({ kind: "goals", snapshot: result.snapshot, suggestion: pendingGoal.current.suggestion });
         pendingGoal.current = undefined;
       }
     }).catch(() => {
@@ -152,7 +153,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
       setLoadError("Couldn’t load your goals.");
     });
     return () => { current = false; };
-  }, [attempt, record.version, record.revision, section]);
+  }, [attempt, record.version, record.revision, section, suggestion]);
   useLayoutEffect(() => {
     if (!edit && opener.current?.isConnected) opener.current.focus();
     else {
@@ -184,6 +185,11 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
   async function saveGoal(change: GoalChange) {
     if (busy || edit?.kind !== "goals") return;
     const { version } = edit.snapshot;
+    if (record.reviewing || record.sync || version !== snapshot?.version || (edit.suggestion && !suggestion)) {
+      setError("Your record changed. Cancel and reopen the editor.");
+      setStale(true);
+      return;
+    }
     if (change.action === "remove" && !confirm(`Remove “${edit.row?.fields.name}”?`)) return;
     setBusy(true);
     setError("");

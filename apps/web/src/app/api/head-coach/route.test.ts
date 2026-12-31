@@ -107,6 +107,21 @@ describe("Head Coach access", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
   });
 
+  it("DC-K4: serves native history to v3 only, without changing the training revision", async () => {
+    const nativeSwims = [{ id: crypto.randomUUID(), sport: "swim", date: example.asOf,
+      status: "completed", ref: "a".repeat(64), minutes: 40, title: "Pool swim" }];
+    const before = await (await GET()).json();
+    mocks.read.mockResolvedValue({ athlete: example, identity: [], nativeSwims });
+    for (const version of ["2", "3"]) {
+      const response = await getRoute(new Request("https://example.test/api/head-coach", { headers: { "X-Head-Coach": version } }));
+      const view = liveSnapshot.parse(await response.json());
+      expect(view.revision).toBe(before.revision);
+      expect(view.nativeSwims).toEqual(version === "3" ? nativeSwims : undefined);
+      expect(view.athlete.bookings).toEqual([]);
+    }
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("keeps an open tab's interval format on reads and writes but reviews the full recording", async () => {
     vi.stubEnv("HEAD_COACH_AZURE_ENABLED", "1");
     vi.stubEnv("COACH_MONTHLY_CAP_USD", "2");

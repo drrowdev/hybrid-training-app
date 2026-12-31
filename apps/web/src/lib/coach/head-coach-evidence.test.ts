@@ -688,6 +688,31 @@ describe("head coach live record", () => {
     expect((await current()).brief.fixedBookings).toEqual([]);
   });
 
+  it("DC-K4: only the native source identifies the completed swim, outside the planning fingerprint", async () => {
+    const rows = record();
+    const date = "2027-01-05";
+    for (const [id, minutes] of [["pool", 32], ["extra", 20]] as const) {
+      rows.sessions!.push(owned({ id, performed_at: `${date}T${minutes === 32 ? "07" : "17"}:00:00Z`,
+        completed_at: `${date}T18:00:00Z`, duration_min: minutes }));
+      rows.cardio_logs!.push({ id, session_id: id, block_index: 0, modality: "swim", duration_sec: minutes * 60 });
+    }
+    const original = await read(rows).record;
+    const issued = { ...rows.swim_workouts![0], id: "00000000-0000-4000-8000-000000000022",
+      scheduled_date: date, session_id: "pool", status: "completed" };
+    rows.swim_workouts!.push(issued);
+    const withSource = await read(rows).record;
+    const { athlete, nativeSwims } = withSource;
+    expect(nativeSwims).toMatchObject([{ id: issued.id, date, status: "completed", ref: athlete.history.find(w => w.minutes === 32)?.refs?.[0] }]);
+    expect(nativeSwims[0]?.ref).toBeTruthy();
+    expect(athlete.bookings).toHaveLength(1);
+    expect(liveRecord(athlete, USER).basis).toBe(liveRecord(original.athlete, USER).basis);
+    expect(JSON.stringify(context(liveRecord(athlete, USER).athlete, start(athlete)))).not.toContain(issued.id);
+    rows.sessions!.find(s => s.id === "pool")!.deleted_at = NOW.toISOString();
+    const deleted = await read(rows).record;
+    expect(deleted.nativeSwims).toEqual([]);
+    expect(liveRecord(deleted.athlete, USER).training).not.toBe(liveRecord(athlete, USER).training);
+  });
+
   it("is the same evidence as a capture of the same records, with the name apart", async () => {
     const rows = record();
     const stored = { ...rows, sessions: [...rows.sessions!, { id: "theirs", user_id: OTHER, performed_at: "2027-01-02T10:00:00Z", completed_at: "2027-01-02T11:00:00Z", duration_min: 90 }],
