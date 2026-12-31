@@ -138,6 +138,22 @@ describe("what a new proposal accounts for", () => {
     consult({ ...request, athlete, state }, async () => output);
   const response = (...sessions: Session[]) => ({ ...answer(sessions), followUp: null });
 
+  it("DC-K4: pending moves cannot retain a conflicting season, move fixed work or use a booked slot", async () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
+    const state = respond(example, request.state, "First week", { message: "Draft", proposal: withSessions(run, ride) });
+    const change = { ...request, athlete, state, action: "adjust" as const };
+    const move = (ref: string) => ({ message: response(ride).message, proposal: { moves: [{ ref, day: "Thu" }] }, followUp: null });
+    await expect(consult(change, async () => move("S1"))).rejects.toThrow();
+    const booked = { date: "2027-02-11", sport: "bike", minutes: 30, title: "Club ride" };
+    await expect(consult({ ...change, athlete: { ...athlete, bookings: [booked] } }, async () => move("S2")))
+      .rejects.toMatchObject({ code: "unavailable" });
+    // The actual ride fits, but the draft's example week would exceed this limit.
+    const conflict = { ...change, athlete: { ...athlete, weeklyLimit: 100 } };
+    const provider = vi.fn(async (_prompt: string, _raw: string, _schema: Record<string, unknown>) => move("S2"));
+    await expect(consult(conflict, provider)).rejects.toThrow();
+    expect(JSON.stringify(provider.mock.calls[0]![2])).not.toContain('"moves"');
+  });
+
   it("DC-K4: an optional performance question neither blocks approval nor authorizes changes to unrelated work", async () => {
     const followUp = { date: "2027-02-04", sport: "run", text: "Was the last effort meant to be easy?" };
     const work = { ...response(ride), followUp };
@@ -161,6 +177,7 @@ describe("what a new proposal accounts for", () => {
         expect(brief.editable).toMatchObject([{ ref: "S1", sport: "bike" }]);
         return revise;
       });
+      await expect(consult(input, async () => ({ ...revise, proposal: { moves: [{ ref: "S1", day: "Tue" }] } }))).rejects.toThrow();
       const resolved = journal.parse(respond(example, state, input.question, revised, action, undefined, "answer"));
       expect(resolved.question).toBeUndefined();
       expect(resolved.accepted).toEqual(state.accepted);

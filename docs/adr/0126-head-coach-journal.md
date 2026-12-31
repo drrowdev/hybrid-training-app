@@ -461,9 +461,13 @@ week, retains the question and continues the replay.
 Give editable workouts references local to the version being reviewed.
 Use the pending week when present, otherwise the approval. Omit fixed,
 elapsed, skipped and completed work. A date-only response contains just
-references and destination days. The application copies those sessions,
-including their load, and compares them again after validation. A broader
-edit must name every replaced or removed reference and explain the change.
+references and destination days. Even the first pending draft can be
+moved if its own season still fits. Retain its proposed phases without
+marking them approved or requiring a `seasonReview` of a nonexistent
+approval. A performance answer cannot use moves. The application copies
+those sessions, including their load, and compares them again after
+validation. A broader edit must name every replaced or removed reference
+and explain the change.
 Only replacements and additions go in the model's week. Copy everything
 else from the source. Show changes from the actual before and after
 workouts, not a model claim. The complete merged week must fit the same

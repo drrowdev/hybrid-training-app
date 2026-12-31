@@ -205,7 +205,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
   };
   const schema = carry.length ? z.strictObject({ revision: plan.shape.revision.unwrap().nullable(), milestones: milestones.nullable(), ...fields })
     : z.strictObject({ milestones, ...fields });
-  const format = edits && carry.length && !subject ? z.union([schema, edits.moves]) : schema;
+  const format = edits?.moves ? z.union([schema, edits.moves]) : schema;
   const { explain, accounted } = coverage(athlete, state, available);
   const committed = sports.filter(s => accounted.has(s) || Object.hasOwn(athlete.fixedMinutes ?? {}, s));
   function build(value: z.output<typeof format>) {

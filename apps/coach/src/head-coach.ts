@@ -191,7 +191,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const exercises = liftChoices(athlete, shareName);
   const brief = context(athlete, state, recallQuery, exercises, producing);
   const figures = producing ? recordedFigures(brief.last) : {};
-  const edits = action === "adjust" ? editScope(athlete, state) : undefined;
+  const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
+  const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved)) : undefined;
   const options = input.suggestActions ? suggestedActions(athlete, state) : [];
   const actionWeeks = Object.fromEntries(options.map(key => [key, planningState(state, key, undefined, athlete).week]));
   const data = JSON.stringify({ ...brief, ...(producing && { figures }), ...(edits && { editable: edits.editable }),
@@ -215,7 +216,6 @@ export async function consult(input: Request, model: Model, interaction: "intera
     const { suggestedAction, ...answer } = format.parse(output);
     return { ...answer, proposal: null, ...(suggestedAction && !answer.followUp && { suggestedAction }) };
   }
-  const conflict = carry.length || previousGoals ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const { format, build, components } = proposalFormat(athlete, state, conflict ? [] : carry, exercises, edits, subject);
   function response<T extends z.ZodRawShape>(shape: T) {
     return carry.length && !conflict ? z.strictObject({ seasonReview, ...shape }) : z.strictObject(shape);
@@ -255,7 +255,8 @@ Check lastExposure at its actual reps before calling evidence missing. A differe
 Give restSeconds between sets and allow time for the work. estimatedSecondsPerSet is a guess. Select a technique cue or a numeric RPE ceiling (0–10) based on comparable sets and feedback. Without comparable evidence say so and use a technique check, not assumed capacity.` : "";
   const investigate = interaction === "interactive" && (reviewing || canClarify)
     ? `${INVESTIGATE} Compare intended and reported effort, especially when work still feels unusually hard after easing off. Never prescribe a workout in place of asking.\n` : "";
-  const editTask = edits ? `For a date-only edit use moves when offered: ref from editable and new day only. For a broader revision put only removed or replaced refs in changes.refs, explain why in changes.reason. In week and intent include only replacements and additions. All unlisted workouts are kept exactly; never repeat them.` : "";
+  const moveTask = edits?.moves ? "For a date-only edit, instead of generating milestones or workouts, return only moves in proposal: ref from editable and new day. This keeps the source season and all other work. " : "";
+  const editTask = edits ? `${moveTask}For a broader revision put only removed or replaced refs in changes.refs, explain why in changes.reason. In week and intent include only replacements and additions. All unlisted workouts are kept exactly; never repeat them.` : "";
   const questionTask = canAskAlongside
     ? "Only when no proposed workout depends on the answer, you may pair unrelated work with a performance-only followUp object: date and sport of one recorded workout in last, and text asking about that effort. Leave that sport out of new work. Use a standalone string question and no proposal for any prerequisite. Never repeat an answered investigation."
     : subject ? `The answer concerns ${subject}. Keep the current plan or change only that sport. Leave the rest of the week and season intact.` : "";

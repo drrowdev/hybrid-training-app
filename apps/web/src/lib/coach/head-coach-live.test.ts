@@ -210,6 +210,44 @@ describe("live Head Coach provider boundary", () => {
       answers: [{ text: followUp, answer }] });
   });
 
+  it.each([true, false])("DC-K4: offers date-only edits to the first draft without approving or regenerating its season (from discussion: %s)", async fromDiscussion => {
+    const { deps, body, send, keepCost } = fixture();
+    const original = body.state.accepted!;
+    const first = respond(deps.record.athlete, { ...body.state, accepted: null }, "Draft my season.",
+      { message: "First draft.", proposal: original }, "plan");
+    const question = fromDiscussion ? "Put the shorter run on Tuesday instead." : "Swap the ride and the strength workout.";
+    const state = fromDiscussion ? respond(deps.record.athlete, first, question,
+      { message: "That would free up the afternoon.", proposal: null, suggestedAction: "adjust" }) : first;
+    const moves = fromDiscussion ? [{ ref: "S3", day: "Tue" }] : [{ ref: "S4", day: "Tue" }, { ref: "S2", day: "Sat" }];
+    send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+      status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
+        proposal: { moves }, message: explanation, followUp: null,
+      }) }] }],
+    }) });
+    const { reply } = await liveConsult(deps, { ...body, state, action: "adjust", question, available: first.draft!.available,
+      ...(fromDiscussion && { fromDiscussion }) });
+    expect(send).toHaveBeenCalledOnce();
+    expect(keepCost).toHaveBeenCalledOnce();
+    const wire = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief).toMatchObject({ question, accepted: null, proposedNotAccepted: original });
+    expect(brief).not.toHaveProperty("approvedPhases");
+    const { schema, strict } = wire.text.format;
+    expect(strict).toBe(true);
+    expect(schema.properties).not.toHaveProperty("seasonReview");
+    expect(schema.properties.proposal.anyOf).toContainEqual(expect.objectContaining({
+      required: ["moves"], additionalProperties: false,
+    }));
+    const [long, strength, short, ride] = original.sessions;
+    const next = respond(deps.record.athlete, state, question, reply!, "adjust", first.draft!.available, "manual", fromDiscussion);
+    expect(next.accepted).toBeNull();
+    expect(next.pending).toEqual({ ...original, sessions: fromDiscussion
+      ? [long, strength, { ...short, day: "Tue" }, ride]
+      : [long, { ...ride, day: "Tue" }, short, { ...strength, day: "Sat" }] });
+    expect(next.decisions).toMatchObject([{ outcome: "superseded", proposal: original }]);
+  });
+
   it("does not start a full rewrite with only seconds left, but accounts for the initial response", async () => {
     const { deps, body, send, keepCost } = fixture();
     await expect(liveConsult({ ...deps, deadline: Date.now() + 10_000 }, { ...body, action: "adjust" }))
