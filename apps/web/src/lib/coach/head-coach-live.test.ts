@@ -54,6 +54,7 @@ describe("live Head Coach provider boundary", () => {
       { action: "adjust", state: { ...state, approvedGoals: [] } },
       { action: "plan", state: { ...initial, available: [] } },
       { action: "discuss", state: initial, suggestActions: true },
+      { action: "discuss", state: initial, suggestActions: true, suggestGoal: true },
     ];
     send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
     for (const [i, test] of cases.entries()) {

@@ -53,8 +53,10 @@ across both sources and free-text goals are read-only here.
 
 The edit version binds the journal, pending proposal, evidence, Settings
 events and exact intake timestamp. `/api/head-coach/limits` uses the same
-protocol for weekly time, doubles, dated absences, session limits and
-reservations. A journal lease excludes competing decisions and planner
+protocol for weekly time, doubles, dated absences, session limits,
+reservations and weekly minutes for sports planned elsewhere. Planning
+blockers lead to Availability or Health & limitations without starting
+a consultation. A journal lease excludes competing decisions and planner
 switches while an intake-only conditional update uses the 0178 timestamp
 protocol. A lost update releases the lease with the original proposal.
 A successful edit marks an open proposal stale without changing approved training
@@ -144,6 +146,17 @@ routing request. An interrupted send is reconciled against the saved
 exchange, not replayed. A lost response can lose the optional shortcut.
 Withdrawing the original line excludes both replies and the saved
 rationale from conversation recall.
+
+An interactive `X-Head-Coach: 2` discussion can also send `suggestGoal:
+true`. The same response can offer one new dated event, target or block
+instead of a planning action. The model interprets intent. Use only a
+name and optional target quoted in the athlete's message and a full
+calendar date present there (ISO or named English month and year).
+An unresolved question, conflicting actions or an occupied goal date
+precludes a suggestion. The optional `suggestedGoal` is not in the
+journal, URL or readback. Review opens the normal editable form with a
+fresh goal version. Only Add goal writes; cancellation returns to chat.
+Unsupported goals keep their existing editors.
 
 New proposals lead with the decision and trade-off, then the checked
 basis. Existing evidence phrases, saved replies and prescription checks

@@ -26,9 +26,9 @@ export function coachPage(view: string | null, state?: Live["state"]): Page {
     ?? (state?.pending || state?.accepted ? "Training" : "Coach");
 }
 
-function navigate(next: Page, profile?: ProfileSection) {
+function navigate(next: Page, profile?: ProfileSection, reviewGoal = false) {
   const target = sections.find(section => section.page === next)!;
-  const url = target.href + (profile ? `&profile=${profile}` : "");
+  const url = target.href + (profile ? `&profile=${profile}` : "") + (reviewGoal ? "&review=goal" : "");
   // Next synchronizes useSearchParams with native history without remounting the journal.
   if (location.pathname !== "/app/coach" || location.pathname + location.search === url) return;
   if (history.state?.coachBack === url) history.back();
@@ -163,8 +163,9 @@ export function LiveCoach() {
     {(!record || disconnected) && <PageHeader title="Head Coach" />}
     {record && !disconnected && error && <p role="alert">{error}</p>}
     {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader, SportIcon,
-      openProfile: section => navigate(page, section ?? "home"),
+      openProfile: (section, reviewGoal) => navigate(page, section ?? "home", reviewGoal),
       profile: profile && <CoachProfile key={profile} record={record} commit={commit} refresh={refreshProfile}
+        suggestion={profile === "goals" && query.get("review") === "goal" ? record.suggestedGoal : undefined}
         section={profile} origin={origin} show={section => navigate(page, section)} />,
     }} />}
     {disconnected ? <div><p role="alert">{error}</p><button className="cp-btn" onClick={refresh}>Refresh record</button></div> : !record && <div>

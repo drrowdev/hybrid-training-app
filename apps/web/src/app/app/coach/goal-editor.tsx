@@ -27,11 +27,12 @@ export function goalChange(fields: GoalFields, original?: EditableGoal): GoalCha
   return changed.length ? { action: "edit", id: original.id, patch: Object.fromEntries(changed) } : undefined;
 }
 
-export function GoalEditor({ row, today, save, busy, query, instruction }: {
+export function GoalEditor({ row, suggestion, today, save, busy, query, instruction }: {
   row?: EditableGoal; today: string; save: (value: GoalChange) => void; busy: boolean;
+  suggestion?: GoalFields;
   query: string; instruction: () => void;
 }) {
-  const base = row?.fields;
+  const base = row?.fields ?? suggestion;
   const [type, setType] = useState(base?.type ?? "event");
   const [kind, setKind] = useState(base?.kind);
   const [strength, setStrength] = useState(false);
@@ -104,7 +105,7 @@ export function GoalEditor({ row, today, save, busy, query, instruction }: {
         disabled={!distance || swim} defaultValue={base?.distanceKm} /></label>
       <label hidden={!swim}>Distance (m, optional)<input name="poolMetres" type="number" min="1" step="any" inputMode="decimal"
         disabled={!swim} defaultValue={base?.distanceKm && base.distanceKm * 1000} /></label>
-      <label hidden={!tri}>Course<select required={base?.kind !== "triathlon" || !!base.triDistance} disabled={!tri} value={course ?? ""} onChange={e => setCourse(TRI_DISTANCES.find(d => d === e.target.value))}>
+      <label hidden={!tri}>Course<select required={row?.fields.kind !== "triathlon" || !!row.fields.triDistance} disabled={!tri} value={course ?? ""} onChange={e => setCourse(TRI_DISTANCES.find(d => d === e.target.value))}>
         <option value="">Choose a course</option>
         {TRI_DISTANCES.map(d => <option key={d} value={d}>{TRI_LABEL[d]}</option>)}
       </select></label>

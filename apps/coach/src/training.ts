@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
+import { suggestedGoal } from "./goal-suggestion";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
@@ -131,9 +132,11 @@ export const followUp = text.max(360).nullable();
 export const performanceSource = z.strictObject({ date, sport: session.shape.sport });
 export const suggestedAction = z.enum(["plan", "adjust", "next"]);
 export type SuggestedAction = z.infer<typeof suggestedAction>;
-export const discussionOptions = { suggestActions: z.literal(true).optional(), fromDiscussion: z.literal(true).optional() };
+export const discussionOptions = {
+  suggestActions: z.literal(true).optional(), suggestGoal: z.literal(true).optional(), fromDiscussion: z.literal(true).optional(),
+};
 export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
-  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional() });
+  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional(), suggestedGoal: suggestedGoal.optional() });
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
@@ -656,7 +659,8 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
 }
 
 export class PlanningBlocked extends Error {
-  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined }) {
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined },
+    readonly section: "availability" | "health" = "availability") {
     super(message);
   }
 }
@@ -667,7 +671,7 @@ export function committedTime(athlete: Evidence, state: Journal) {
 
 /** DC-D5, DC-K4: check the target week before requesting work that could never fit. */
 export function planningBlocker(athlete: Evidence, target: Journal) {
-  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.");
+  if (athlete.limitations.length) return new PlanningBlocked("Review the limitations in your training record before planning.", undefined, "health");
   if (athlete.weeklyLimit === null) return null;
   const time = committedTime(athlete, target);
   if (time.untimed) return new PlanningBlocked("Add the missing training time to check your weekly limit.", time.untimed);

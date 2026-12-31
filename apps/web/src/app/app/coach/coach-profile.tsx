@@ -12,7 +12,7 @@ import { Limits } from "./limits";
 import styles from "./profile.module.css";
 
 type Preferences = Extract<Command, { kind: "preferences" }>;
-type Edit = { kind: "goals"; row?: EditableGoal; snapshot: GoalSnapshot }
+type Edit = { kind: "goals"; row?: EditableGoal; snapshot: GoalSnapshot; suggestion?: Live["suggestedGoal"] }
   | ({ kind: "preferences"; record: Live } & PreferenceEdit);
 
 async function goals(request?: GoalRequest) {
@@ -104,14 +104,16 @@ function PreferencesEditor({ edit, save, busy }: {
   </form>;
 }
 
-export function CoachProfile({ record, commit, refresh, section, origin, show }: {
+export function CoachProfile({ record, commit, refresh, section, origin, show, suggestion }: {
   record: Live; commit: (command: Preferences) => Promise<Live>; refresh: () => Promise<void>;
   section: ProfileSection; origin: { href: string; label: string }; show: (section?: ProfileSection) => void;
+  suggestion?: Live["suggestedGoal"];
 }) {
   const query = `${origin.href.slice(origin.href.indexOf("?"))}&profile=${section}`;
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [edit, setEdit] = useState<Edit>();
+  const pendingGoal = useRef(suggestion);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [snapshot, setSnapshot] = useState<GoalSnapshot>();
@@ -125,6 +127,10 @@ export function CoachProfile({ record, commit, refresh, section, origin, show }:
       if (!current) return;
       setLoadError(result.error ?? "");
       setSnapshot(result.snapshot);
+      if (result.snapshot && pendingGoal.current) {
+        setEdit({ kind: "goals", snapshot: result.snapshot, suggestion: pendingGoal.current });
+        pendingGoal.current = undefined;
+      }
     }).catch(() => {
       if (!current) return;
       setSnapshot(undefined);
@@ -146,6 +152,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show }:
   }
   async function back() {
     if (busy) return;
+    if (edit?.kind === "goals" && edit.suggestion && !stale) return show();
     if (!edit) return show(section === "home" ? undefined : "home");
     if (stale) {
       setBusy(true);
@@ -224,7 +231,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show }:
       <CoachRecord record={record} section={section} show={show} query={query} edit={target => open({ kind: "preferences", record, ...target })} />
       {section === "availability" && <Limits refresh={refresh} record={record} setBusy={setBusy} />}
     </div>
-    {edit?.kind === "goals" && <GoalEditor row={edit.row} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale}
+    {edit?.kind === "goals" && <GoalEditor row={edit.row} suggestion={edit.suggestion} today={edit.snapshot.asOf} save={saveGoal} busy={busy || stale}
       query={query} instruction={() => open({ kind: "preferences", record, section: "instruction" })} />}
     {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy || stale} />}
     {busy && <p role="status">{stale ? "Refreshing…" : "Saving…"}</p>}

@@ -5,6 +5,7 @@ import { liveRequest, type Live } from "../../../../coach/src/live";
 import { changePreferences, currentDiscussion, decide, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
+import { goalRequest } from "./head-coach-goals";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
 
 type RecordData = ReturnType<typeof liveRecord>;
@@ -227,7 +228,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         kind: "consult", action: "plan", mode: "manual", available: state.available,
         question: trialQuestion,
       } : command;
-      if ((intent.suggestActions && (intent.action !== "discuss" || intent.mode !== "manual")) ||
+      if (((intent.suggestActions || intent.suggestGoal) && (intent.action !== "discuss" || intent.mode !== "manual")) ||
         (intent.fromDiscussion && (current.sync || !currentDiscussion(athlete, state, intent)))) throw new JournalConflict();
       if (intent.action !== "discuss") {
         const target = planningState(state, intent.action, intent.available, athlete, intent.mode);
@@ -238,11 +239,15 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       const claim = await store.replace(version, { ...content, leaseUntil: deadline });
       let next: Journal;
       let suggestion: Reply["suggestedAction"];
+      let goal: Reply["suggestedGoal"];
       try {
         const answer = await consult(state, intent, trial);
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion);
         if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
           suggestion = answer.suggestedAction;
+        if (intent.suggestGoal && !next.question && !suggestion && answer.suggestedGoal &&
+          goalRequest.shape.change.safeParse({ action: "create", fields: answer.suggestedGoal }).success)
+          goal = answer.suggestedGoal;
         if (answer.proposal && next.pending) {
           const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
             item, id: item.id, week: state.draft?.week ?? state.week,
@@ -258,6 +263,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         throw error;
       }
       const saved = await commit(next, claim.version);
+      if (goal) return { ...saved, suggestedGoal: goal };
       return suggestion ? { ...saved, suggestedAction: suggestion } : saved;
     }
   }

@@ -11,7 +11,7 @@ import { liftProgress, type Journal } from "../../../../../coach/src/training";
 import type { Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
-import { goalChange, type EditableGoal } from "./goal-editor";
+import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach } from "./live-coach";
@@ -180,6 +180,37 @@ describe("Head Coach in the app shell", () => {
       return renderToStaticMarkup(<App live={{ ...record, page, disconnected: false, commit: vi.fn(),
         navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, openProfile: vi.fn() }} />);
     }
+
+    it("DC-K4: a chat suggestion opens an editable create form, never an update or an automatic save", () => {
+      const record = fixture();
+      record.state.messages.push({ role: "coach", text: "Review the target.", action: "discuss" });
+      const goal = { type: "target", name: "Pier swim", date: "2027-08-12", kind: "swim", target: "One mile" } as const;
+      record.suggestedGoal = goal;
+      expect(section(record, "Coach")).toMatch(/Pier swim.*Review goal/);
+      const save = vi.fn();
+      const html = renderToStaticMarkup(<GoalEditor suggestion={goal} today={example.asOf} busy={false}
+        query="?view=chat&profile=goals" instruction={vi.fn()} save={save} />);
+      expect(html).toContain('value="Pier swim"');
+      expect(html).toContain('value="2027-08-12"');
+      expect(html).toContain("One mile");
+      expect(html).not.toContain("Remove goal");
+      expect(save).not.toHaveBeenCalled();
+      expect(goalChange({ ...goal, name: "Edited" })).toEqual({ action: "create", fields: { ...goal, name: "Edited" } });
+    });
+
+    it("DC-D5: links a planning blocker to the relevant profile section and keeps discussion open", () => {
+      const record = fixture();
+      record.state.accepted = null;
+      record.state.delegated = [];
+      record.athlete.external[0].minutes = null;
+      const availability = section(record, "Coach");
+      expect(availability).toContain(">Availability</button>");
+      expect(availability).toContain('aria-label="Message"');
+      record.athlete.limitations = ["Restricted movement"];
+      const health = section(record, "Training");
+      expect(health).toContain("Health &amp; limitations");
+      expect(health).not.toContain(">Availability</button>");
+    });
 
     it("keeps instructions and reservations separate from notes, workouts and delegated sports", () => {
       const record = fixture();

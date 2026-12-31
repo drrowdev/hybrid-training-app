@@ -25,6 +25,35 @@ const answer = (sessions: Session[], available: readonly string[] = days) => ({
 });
 
 describe("review, train and adjust", () => {
+  it("DC-K4: a goal review needs an explicit date and quoted details, not an inferred deadline or target", async () => {
+    const goal = { type: "event", name: "Harbour run", date: "2027-08-25", kind: "run", target: "under 50 minutes" };
+    const ask = (question: string, fields = goal) => consult({
+      athlete: example, state: start(example), action: "discuss", mode: "manual", question, suggestGoal: true,
+    }, async () => ({ message: "Review the details.", followUp: null, suggestedGoal: fields }));
+    const explicit = "Add the Harbour run on 25 August 2027, under 50 minutes.";
+    expect((await ask(explicit)).suggestedGoal).toEqual(goal);
+    expect((await ask("Add the Harbour run on 25 August, under 50 minutes.")).suggestedGoal).toBeUndefined();
+    expect((await ask(explicit, { ...goal, date: "2027-08-26" })).suggestedGoal).toBeUndefined();
+    expect((await ask(explicit, { ...goal, target: "under 45 minutes" })).suggestedGoal).toBeUndefined();
+    expect((await ask(explicit, { ...goal, name: "Another race" })).suggestedGoal).toBeUndefined();
+  });
+
+  it("keeps hypothetical advice and ambiguous questions in chat without triggering a second request", async () => {
+    const question = "What if I added the coast ride on 2027-07-05?";
+    const goal = { type: "event", kind: "ride", name: "coast ride", date: "2027-07-05", target: null };
+    for (const response of [
+      { message: "It would shorten the build.", suggestedGoal: null, followUp: null, suggestedAction: null },
+      { message: "I need one detail.", suggestedGoal: goal, followUp: "Which distance?", suggestedAction: null },
+      { message: "Review it.", suggestedGoal: goal, followUp: null, suggestedAction: "plan" },
+    ]) {
+      const model = vi.fn(async () => response);
+      const result = await consult({ athlete: example, state: start(example), action: "discuss", mode: "manual",
+        question, suggestActions: true, suggestGoal: true }, model);
+      expect(model).toHaveBeenCalledOnce();
+      expect(result).toEqual({ message: response.message, followUp: response.followUp, proposal: null });
+    }
+  });
+
   it("DC-K4: suggests the first season or a return after a gap without treating an elapsed week as editable", () => {
     const athlete = { ...example, live: true as const, asOf: "2027-03-03" };
     expect(suggestedActions(athlete, start(athlete))).toEqual(["plan"]);

@@ -50,7 +50,8 @@ async function handle(request: Request, write: boolean) {
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
-        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions, fromDiscussion: intent.fromDiscussion });
+        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions,
+        suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
       return result.reply;

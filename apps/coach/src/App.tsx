@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
+  linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   relevantGoals, reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, suggestedActions, thisWeeksApproval, total, weekOf, workoutLink,
   type Journal, type Result, type ReviewMode, type Session, type SuggestedAction } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview } from "./recall";
@@ -30,7 +30,7 @@ type Connection = Live & {
   navigate: (page: Page) => void;
   Header: ComponentType<CoachHeaderProps>;
   SportIcon?: ComponentType<{ sport: string }>;
-  openProfile: (section?: "goals" | "availability") => void;
+  openProfile: (section?: "goals" | "availability" | "health", reviewGoal?: boolean) => void;
   profile?: ReactNode;
 };
 const demo = (): Saved => ({ athlete: example, state: walkthrough(), sample: true });
@@ -333,7 +333,21 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     {!!b.plannedMain?.length && <small>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</small>}
   </div>;
   const external = outside(athlete, state);
-  const needsTime = athlete.weeklyLimit !== null && total(athlete, state, { sessions: [] }).unknown;
+  const update = proposalStale ? updateProposal(state, athlete) : undefined;
+  const blocker = planningBlocker(athlete, update ? planningState(state, update.action, update.available, athlete) : preview);
+  const chatAction = activeAnswer?.open && state.question ? answerAction(state, athlete) : action;
+  const chatBlocker = chatAction === "discuss" ? !plan || proposalStale ? blocker : null
+    : chatAction === "next" && !current ? null
+    : planningBlocker(athlete, planningState(state, chatAction, activeAnswer?.open ? undefined : selectedDays,
+      athlete, activeAnswer?.open ? "answer" : "manual"));
+  function blockerNotice(issue: NonNullable<typeof blocker>) {
+    return <div className="follow-up" role="status">
+      <span>{issue.untimed ? `${sportName(issue.untimed.sport)} · ${issue.untimed.date ? fullDate(issue.untimed.date) : "Planned elsewhere"}. ${issue.message}` : issue.message}</span>
+      <button disabled={busy} onClick={() => live ? live.openProfile(issue.section) : setProfile(true)}>
+        {issue.section === "health" ? "Health & limitations" : "Availability"}
+      </button>
+    </div>;
+  }
   const due = canConsult && !busy && !workout && reviewReady(state, athlete);
   const blocked = due && reviewBlocker(state, athlete);
   const activeApproval = thisWeeksApproval(state, athlete);
@@ -433,11 +447,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     if (live) requestAnimationFrame(() => input.current?.focus());
   }
   async function refreshProposal() {
-    if (!live || busy || !canConsult || !proposalStale) return;
+    if (!live || busy || !canConsult || !update) return;
     setBusy(true);
     setError("");
     try {
-      await live.commit(updateProposal(state, athlete));
+      await live.commit(update);
     } catch (e) {
       if (e instanceof InterruptedConsultation) setInterrupted(e);
       else setError(e instanceof Error ? e.message : "Couldn’t update the proposal.");
@@ -457,7 +471,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const selected = mode === "manual" && !confirmation ? available : planningState(active, target, undefined, record.athlete).available;
       const intent = { available: selected, question: line, action: target, mode,
         ...(confirmation && { fromDiscussion: true as const }),
-        ...(mode === "manual" && target === "discuss" && { suggestActions: true as const }) };
+        ...(mode === "manual" && target === "discuss" && { suggestActions: true as const, ...(live && { suggestGoal: true as const }) }) };
       if (live) {
         const next = await live.commit({ kind: "consult", ...intent, ...(automatic && { requestedReview: true as const }) });
         suggest(next.suggestedAction && { action: next.suggestedAction, binding: binding(next) });
@@ -496,7 +510,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const intro = <section className="workout cp-card">
     <Title>{canConsult ? "Plan your first week" : "Training goals"}</Title>
     <Goals goals={athlete.goals} />
-    {needsTime ? <button className="cp-btn primary" onClick={() => live ? live.openProfile("availability") : setProfile(true)}>Review training time</button>
+    {blocker ? blockerNotice(blocker)
       : canConsult && <button className="cp-btn primary" onClick={() => ask("plan", requestPlan)}>Plan with Coach</button>}
   </section>;
   const review = draft && <button className="cp-btn review" onClick={() => navigate("Training")}>{firstSeason ? "Review season" : "Review changes"}</button>;
@@ -627,14 +641,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   const Content = live ? "div" : "main";
   const requestChanges = canConsult && (!resuming || draft) && <button className={live ? "cp-btn" : undefined}
-    disabled={busy} onClick={() => ask(proposalStale ? updateProposal(state, athlete).action : "adjust", "")}>Request changes</button>;
+    disabled={busy} onClick={() => ask(update?.action ?? "adjust", "")}>Request changes</button>;
   const decision = draft && <div className="decision">
-    {proposalStale ? canConsult && <button className="cp-btn primary" disabled={busy} onClick={() => {
+    {update ? canConsult && !blocker && <button className="cp-btn primary" disabled={busy} onClick={() => {
       if (live) void refreshProposal();
-      else {
-        const command = updateProposal(state, athlete);
-        ask(command.action, command.question);
-      }
+      else ask(update.action, update.question);
     }}>Ask for update</button>
       : <button className="cp-btn primary" disabled={busy} onClick={async () => {
         if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
@@ -673,10 +684,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {page !== "Coach" && alert}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
       {warning && <p role="status">{warning}</p>}
-      {due && (!live || page === "Today") && (blocked ? <p role="status">{blocked.untimed
-        ? `${sportName(blocked.untimed.sport)} · ${blocked.untimed.date ? fullDate(blocked.untimed.date) : "Planned elsewhere"}. ${blocked.message}`
-        : blocked.message}</p>
-        : <button onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>)}
+      {blocked && (page === "Today" || page === "Training" && plan) && blockerNotice(blocked)}
+      {due && !blocked && (!live || page === "Today") &&
+        <button onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
       </div>}
@@ -732,8 +742,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               <div className="setup">
                 <button className="cp-btn" onClick={() => live.openProfile("goals")}>
                   {athlete.goals.length ? "Edit goals" : "Add a goal"}</button>
-                <button className="cp-btn" onClick={() => live.openProfile("availability")}>Set availability</button>
-                <button className="cp-btn primary" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>
+                {!blocker && <>
+                  <button className="cp-btn" onClick={() => live.openProfile("availability")}>Set availability</button>
+                  <button className="cp-btn primary" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>
+                </>}
               </div>
             </>}
             {!!athlete.history.length && <button className="cp-btn suggestion" onClick={() => ask("discuss", "What stands out in my recent training?")}>Review my training</button>}
@@ -741,6 +753,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {state.messages.map((m, i) => <div key={i} className="turn"
             ref={m.role === "coach" && i === state.messages.length - 1 ? latestReply : undefined}>
             {m.role === "coach" ? <CoachText text={m.text} /> : <p data-role={m.role}>{m.text}</p>}
+            {live?.suggestedGoal && i === state.messages.length - 1 && m.role === "coach" && !m.withdrawn &&
+              <div className="proposal-link">
+                <strong>{live.suggestedGoal.name}</strong><span>{fullDate(live.suggestedGoal.date)}</span>
+                <button className="cp-btn review" disabled={busy} onClick={() => live.openProfile("goals", true)}>Review goal</button>
+              </div>}
             {live && draft && i === proposalMessage && <ProposalSummary state={state} plan={draft} week={preview.week}>{review}</ProposalSummary>}
             {m.role === "athlete" && <div className="recall">
               {m.week && m.week !== messageWeek && <span>Week of {stamp(m.week)}</span>}
@@ -752,6 +769,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             </div>}
           </div>)}
           {live && draft && proposalMessage === -1 && <ProposalSummary state={state} plan={draft} week={preview.week}>{review}</ProposalSummary>}
+          {live && chatBlocker && blockerNotice(chatBlocker)}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
           {canConsult && state.question && !activeAnswer?.open && <div className="follow-up"><strong>{state.question.text}</strong>
             <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
@@ -759,15 +777,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             onClick={() => void send("manual", data, suggestion.action)}>{actionNames[suggestion.action]}</button>}
           <div ref={conversationEnd} />
         </div>
-        {canConsult && !activeAnswer?.open && action === "discuss" && !context && !question && !suggestion && (!draft || !live) &&
+        {canConsult && !activeAnswer?.open && action === "discuss" && !context && !question && !suggestion && !live?.suggestedGoal && (!draft || !live) &&
           <div className="shortcuts">
-            {!plan && (!live || state.messages.length > 0) && <button type="button" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>}
+            {!plan && !blocker && (!live || state.messages.length > 0) && <button type="button" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>}
             {plan && !proposalStale && (!resuming || draft) && <button type="button" disabled={busy} onClick={() => ask("adjust", "")}>Request changes</button>}
             {current && !draft && <button type="button" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
           </div>}
         {canConsult && (activeAnswer?.open && state.question ? <form className="composer cp-card" onSubmit={e => { e.preventDefault(); void send("answer"); }}>
           <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswerDraft({ ...activeAnswer, text: e.target.value })} /></label>
-          <button className="cp-btn primary" disabled={busy || !answer.trim()}>Send answer</button>
+          <button className="cp-btn primary" disabled={busy || !answer.trim() || !!live && chatAction !== "discuss" && !!chatBlocker}>Send answer</button>
           <button type="button" disabled={busy} onClick={deferAnswer}>Later</button>
         </form> : <form className="composer cp-card" onSubmit={e => { e.preventDefault(); void send(); }}>
           {context && <div className="shortcuts"><button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to my draft</button></div>}
@@ -778,7 +796,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to chat</button></div>
             <Availability available={available} change={setAvailable} disabled={busy} elapsed={days.filter(d => pastDay(athlete, messageWeek, d))} /></>}
           <textarea ref={input} aria-label="Message" rows={live ? 2 : 3} placeholder={action === "adjust" ? "What would you like to change?" : "Message Coach"} disabled={busy} maxLength={1600} value={question} onChange={e => setQuestion(e.target.value)} />
-          <button className="cp-btn primary" disabled={busy || !question.trim()}>{live && action !== "discuss" ? actionNames[action] : "Send"}</button>
+          <button className="cp-btn primary" disabled={busy || !question.trim() || !!live && action !== "discuss" && !!chatBlocker}>{live && action !== "discuss" ? actionNames[action] : "Send"}</button>
         </form>)}
       </section>}
       {page === "Training" && (plan ? <div className="spread training">
@@ -802,6 +820,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <div className={draft ? "cp-card proposal" : "plan-history"}>
               {draft && <div className="line"><h3>{scope}</h3>{decline}</div>}
               {proposalStale && <p role="status">Your record changed. This proposal needs an update.</p>}
+              {proposalStale && blocker && blockerNotice(blocker)}
               {firstSeason && <ol className="season-overview">{timeline.map(({ phase, from }) => <li key={phase.through}>
                 <strong>{phase.focus}</strong><span>{from ? dateRange(from, phase.through) : `Through ${fullDate(phase.through)}`}</span>
               </li>)}</ol>}

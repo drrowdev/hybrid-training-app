@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { suggestedGoal } from "./goal-suggestion";
 import { actions, currentDiscussion, discussionOptions, evidence, isNextDraft, journal, nextWeek, planningState, result, skippedWorkout, suggestedAction, type Evidence, type Journal } from "./training";
 
 export const liveSnapshot = z.strictObject({
@@ -6,6 +7,7 @@ export const liveSnapshot = z.strictObject({
   athlete: evidence.extend({ live: z.literal(true) }),
   state: journal, version: z.uuid().nullable(), sync: z.boolean(), reviewing: z.boolean(), canConsult: z.boolean(),
   suggestedAction: suggestedAction.optional(),
+  suggestedGoal: suggestedGoal.optional(),
 });
 export type Live = z.infer<typeof liveSnapshot>;
 
@@ -25,7 +27,9 @@ export function browserSnapshot(current: Live, version2 = false): Live {
       state.pending = null;
     }
   }
-  return { ...current, state, athlete: { ...current.athlete, history } };
+  const snapshot = { ...current, state, athlete: { ...current.athlete, history } };
+  if (!version2) delete snapshot.suggestedGoal;
+  return snapshot;
 }
 
 export const command = z.discriminatedUnion("kind", [

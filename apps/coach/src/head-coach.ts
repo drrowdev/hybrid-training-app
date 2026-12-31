@@ -4,6 +4,7 @@ import { strengthChoices } from "./lift-decision";
 import { recordedFigures } from "./proposal-evidence";
 import { checkRetained, editScope } from "./proposal-edit";
 import { explanation, proposalFormat, proposalMessage } from "./proposal-format";
+import { goalOffer, statedGoal } from "./goal-suggestion";
 import { componentRepair, editIssues, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory } from "./recall";
 import { loadableMaxes } from "./strength";
@@ -173,7 +174,7 @@ function countedSets(sets: NonNullable<Evidence["history"][number]["sets"]>) {
 export async function consult(input: Request, model: Model, interaction: "interactive" | "one-shot" = "interactive",
   shareName?: (name: string) => string, onRejection?: (issue: Rejection) => void): Promise<Reply> {
   const { athlete, question, action } = input;
-  if ((input.suggestActions && (input.mode !== "manual" || action !== "discuss")) ||
+  if (((input.suggestActions || input.suggestGoal) && (input.mode !== "manual" || action !== "discuss")) ||
     (input.fromDiscussion && !currentDiscussion(athlete, input.state, input))) throw Error("That request is no longer current.");
   const automatic = input.mode === "automatic";
   if (automatic && (!reviewReady(input.state, athlete) || action !== reviewAction(input.state, athlete))) throw Error("This review is no longer current.");
@@ -215,11 +216,23 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const fields = input.mode ? discussion.extend({ followUp }) : discussion;
   if (!producing) {
     const prompt = `${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`;
-    if (!options.length) return { ...fields.parse(await model(prompt, data, contract(fields, model))), proposal: null };
-    const format = fields.extend({ suggestedAction: z.enum(options).nullable() });
-    const output = await model(`${prompt}\n${suggest}`, data, contract(format, model));
-    const { suggestedAction, ...answer } = format.parse(output);
-    return { ...answer, proposal: null, ...(suggestedAction && !answer.followUp && { suggestedAction }) };
+    const offerGoal = input.suggestGoal && !state.question && interaction === "interactive";
+    if (!options.length && !offerGoal) return { ...fields.parse(await model(prompt, data, contract(fields, model))), proposal: null };
+    const actions = fields.extend({ suggestedAction: z.enum(options).nullable() });
+    const goalField = { suggestedGoal: goalOffer.nullable().optional() };
+    const format = !offerGoal ? actions : options.length ? actions.extend(goalField) : fields.extend(goalField);
+    const goals = `Suggest a new goal for review only when the athlete explicitly asks to add one supported goal in this message. Quote name and any performance target exactly from the message (otherwise null target). Use its explicit full date including year as YYYY-MM-DD. Distinguish competition, fitness deadline and block end. Never infer a sport, date or goal. For hypotheticals, reports, changes to existing goals, unsupported goals or uncertainty return null. Ask for a missing fact rather than guessing. Never claim it was saved. Offer only one action; no suggestion with a question.`;
+    const output = await model([prompt, options.length && suggest, offerGoal && goals].filter(Boolean).join("\n"), data, contract(format, model));
+    const answer = format.parse(output);
+    const suggestedGoal = "suggestedGoal" in answer ? answer.suggestedGoal : null;
+    const suggestedAction = "suggestedAction" in answer ? answer.suggestedAction : null;
+    const reply = { message: answer.message, followUp: answer.followUp, proposal: null };
+    if (answer.followUp || (suggestedAction && suggestedGoal)) return reply;
+    if (suggestedGoal) {
+      const goal = statedGoal(suggestedGoal, question, athlete.asOf);
+      if (goal && !athlete.goals.some(g => (g.date ?? g.blockThrough) === goal.date)) return { ...reply, suggestedGoal: goal };
+    }
+    return suggestedAction ? { ...reply, suggestedAction } : reply;
   }
   const { format, build, components } = proposalFormat(athlete, state, conflict ? [] : carry, exercises, edits, subject);
   function response<T extends z.ZodRawShape>(shape: T) {
