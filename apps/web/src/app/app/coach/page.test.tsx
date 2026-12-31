@@ -373,7 +373,8 @@ describe("Head Coach in the app shell", () => {
       ];
       const html = section(record, "Today");
       expect(html.match(/27:00/g)).toHaveLength(1);
-      expect(html).toMatch(/Coastal · 2 May 2027.*Hills · 9 May 2027.*5:12\/km.*12 s\/km.*<details>.*27:00/);
+      expect(html).toMatch(/Coastal.*Event 2 May 2027.*<dt>Swim.*<dt>Ride.*id="practice-0-run".*<dt>Run.*<details>.*27:00.*<\/article>/);
+      expect(html).toMatch(/Hills.*Event 9 May 2027.*href="#practice-0-run".*5:12\/km.*12 s\/km/);
     });
 
     it("DC-K4: offers a change only for editable work in the displayed week, including a next-week proposal", () => {
@@ -430,8 +431,8 @@ describe("Head Coach in the app shell", () => {
       ];
       const html = section(record, "Today");
       const goal = html.slice(html.indexOf("goal-trends"), html.indexOf("</section>"));
-      expect(goal).toMatch(/Ride.*1 h 7 min.*7 Feb 2027.*Run.*7.5 km.*Effort 5\/10.*4 Feb 2027/);
-      expect(goal).not.toMatch(/Swim|Effort 9|600 m|1 km|Skipped/);
+      expect(goal).toMatch(/<dt>Swim.*<dt>Ride.*1 h 7 min.*7 Feb 2027.*<dt>Run.*6\.8 km.*Effort 7\/10.*5 Feb 2027/);
+      expect(goal).not.toMatch(/Effort 9|600 m|1000 m|1 km|7\.5 km|Skipped/);
       expect(html).not.toContain("<table>");
       record.athlete.goals = [];
       expect(section(record, "Today")).toMatch(/<details open=""><summary>[^<]*<\/summary><table>/);
