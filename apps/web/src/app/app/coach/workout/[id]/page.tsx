@@ -24,12 +24,13 @@ export default async function WorkoutPage({ params, searchParams }: {
   const { id } = await params;
   const { error, from } = await searchParams;
   const message = Object.entries(workoutErrors).find(([code]) => code === error)?.[1];
-  const workout = (await headWorkouts(own, user.id, today)).find(w => w.id === id);
+  // One read, so the page and its Change link describe the same plan.
+  const saved = await journalStore(own, () => own, user.id).read();
+  const workout = (await headWorkouts(own, user.id, today, saved)).find(w => w.id === id);
   const back = from === "coach" || from === "training" || from === "today" ? from : "plan";
   const coach = (action: string) => `/app/coach?view=training&workout=${id}&action=${action}`;
   const options = !!workout?.headCoach && !workout.done && !workout.sessionId;
-  const journal = options ? await journalStore(own, () => own, user.id).read() : null;
-  const changeable = !!journal && changeableWorkout(journal.definition.state, id, today);
+  const changeable = options && !!saved && changeableWorkout(saved.definition.state, id, today);
   return <div className={styles.preview}>
     <BackLink href={back === "training" ? "/app/coach?view=training" : back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
       label={back === "training" ? "My plan" : back === "coach" ? "Progress" : back === "today" ? "Today" : "Plan"} />

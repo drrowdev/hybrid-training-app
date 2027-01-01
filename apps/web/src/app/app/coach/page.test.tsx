@@ -40,6 +40,7 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/coach/coach-server", () => ({ coachSummary: async () => mock.available ? { shared: mock.shared } : null }));
 vi.mock("@/lib/coach/planner-gate", () => ({ headSelected: async () => mock.selected }));
 vi.mock("@/lib/coach/head-coach-workouts", () => ({ headWorkouts: async () => [] }));
+vi.mock("@/lib/coach/head-coach-journal", () => ({ journalStore: () => ({ read: async () => null }) }));
 
 const open = () => CoachRoute({ searchParams: Promise.resolve({}) });
 beforeEach(() => {

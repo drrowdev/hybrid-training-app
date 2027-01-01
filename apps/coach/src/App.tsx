@@ -588,12 +588,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const thread = conversationEnd.current?.parentElement;
       if (thread && state.messages.length) {
         const reply = latestReply.current;
-        thread.scrollTop = reply && !busy
-          ? thread.scrollTop + reply.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8
-          : thread.scrollHeight;
+        if (!reply || busy) thread.scrollTop = thread.scrollHeight;
+        else {
+          // Read from the start of the reply, unless that leaves its proposal's button out of sight.
+          const box = thread.getBoundingClientRect();
+          const action = thread.querySelector(".proposal-link button.review")?.getBoundingClientRect();
+          thread.scrollTop += Math.max(reply.getBoundingClientRect().top - box.top - 8,
+            action ? action.bottom - box.bottom + 8 : -Infinity);
+        }
       }
     }
-  }, [page, state.messages.length, busy, embedded, readingProfile, focus]);
+  }, [page, state.messages.length, busy, embedded, readingProfile, focus, !!draft]);
   useEffect(() => {
     if (state.question && !busy) followUp.current?.scrollIntoView({ block: "nearest" });
   }, [state.question, busy]);
