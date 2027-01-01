@@ -8592,3 +8592,7 @@ asked about, even when another holds the same words.
 
 In short landscape, My plan puts the section tabs and My profile on one row and
 places View workout above the workout's purpose.
+
+## [2027-01-01] fix | Name the week on a chat suggestion
+
+The chat's Draft changes and Plan buttons show the dates of the week they act on.

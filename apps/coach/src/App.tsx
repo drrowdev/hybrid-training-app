@@ -1232,7 +1232,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {!focus && canConsult && state.question && !activeAnswer?.open && <div className="follow-up"><strong>{state.question.text}</strong>
             <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
           {!focus && canConsult && suggestion && !state.question && <button className="cp-btn suggestion" disabled={busy}
-            onClick={() => void send("manual", data, suggestion.action)}>{actionNames[suggestion.action]}</button>}
+            onClick={() => void send("manual", data, suggestion.action)}>{suggestion.action === "plan" ? actionNames.plan
+              : `${suggestion.action === "next" ? "Plan" : "Draft changes"} · ${dateRange(targetWeek(suggestion.action), sessionDate(targetWeek(suggestion.action), "Sun"))}`}</button>}
           <div ref={conversationEnd} />
         </div>
         {!focus && canConsult && !!unsent.length && <div className="shortcuts"><button disabled={busy} onClick={() => {
