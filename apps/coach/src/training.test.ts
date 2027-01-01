@@ -82,6 +82,7 @@ describe("review, train and adjust", () => {
       expect(await offered(question, "adjust", state, saved("2027-05-16"))).toBeUndefined();
     }
     expect(await offered("Move the run on 3 may.", "adjust")).toBeUndefined();
+    expect(await offered("move the run on may 16.", "adjust")).toBeUndefined();
     for (const question of ["Move the 11 May 20 minute run.", "Move 11 Feb 1999."]) {
       expect(await offered(question, "adjust")).toBeUndefined();
     }

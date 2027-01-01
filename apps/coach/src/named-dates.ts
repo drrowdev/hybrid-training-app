@@ -16,8 +16,6 @@ const monthNumber = (name: string) => String(months.indexOf(name.slice(0, 3).toL
 export function namedDates(words: string): string[] {
   return [...words.matchAll(written)].flatMap(([, isoYear, isoMonth, isoDay, first, firstMonth, firstYear, thenMonth, then, thenYear]) => {
     if (isoYear) return [`${isoYear}-${isoMonth}-${isoDay}`];
-    // "I may 2 ..." is the verb; "2 may" is a date.
-    if (thenMonth === "may") return [];
     return [`${firstYear ?? thenYear ?? ""}-${monthNumber((firstMonth ?? thenMonth)!)}-${(first ?? then)!.padStart(2, "0")}`];
   });
 }
