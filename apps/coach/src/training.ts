@@ -187,6 +187,16 @@ export function weekOf(date: string) {
   return addDaysISO(date, -((weekdayOfISO(date) + 6) % 7));
 }
 
+export const nextCalendarWeek = (today: string) => addDaysISO(weekOf(today), 7);
+
+/** Weeks are named from the athlete's own calendar, never from which week is stored next. */
+export function weekName(week: string, today: string) {
+  if (week === weekOf(today)) return "This week";
+  if (week === nextCalendarWeek(today)) return "Next week";
+  if (week === addDaysISO(weekOf(today), -7)) return "Previous week";
+  return undefined;
+}
+
 /** Accepting the next week moves today's approval into the archive, not out of the schedule. */
 export function thisWeeksApproval(state: Journal, athlete: Evidence) {
   if (!athlete.live || state.week <= athlete.asOf) return;

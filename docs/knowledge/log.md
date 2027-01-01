@@ -8529,3 +8529,11 @@ DC-K4. A proposal no longer hides the approved Today card or its workout, and
 a skip link opens a dated form for the approved workout, whatever the draft
 holds. Start sits above the steps on the workout page. With next week already
 approved, the planning action names the week it plans. Same synthetic viewports.
+
+## [2027-01-01] fix | Name weeks from the athlete's calendar
+
+A first approval on the Sunday before it starts showed two "Next week"
+headings, and approving further ahead hid the nearer week. Week headings now
+come from the athlete's local calendar week, farther weeks are named by date,
+every approved week still to come stays listed, and "Ask about next week"
+always means the next calendar week. Approval and the journal are unchanged.

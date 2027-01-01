@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   relevantGoals, reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, suggestedActions, thisWeeksApproval, total, weekOf, workoutLink,
+  nextCalendarWeek, weekName,
   type Journal, type Result, type ReviewMode, type Session, type SuggestedAction } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -411,12 +412,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : days.find(d => sessionDate(todayWeek, d) === live?.athlete.asOf) ?? "Mon";
   const setDay = (day: Session["day"]) => selectDay({ week: todayWeek, asOf: athlete.asOf, day });
   const messageWeek = action === "next" && !current ? state.week : planningState(state, action, undefined, athlete).week;
-  // Approved early: the approved week is still ahead, so "next" means the one after it.
   const activeApproval = thisWeeksApproval(state, athlete);
+  // Once next week is approved, planning moves on to a later week that is named by its date.
+  const nextDate = nextCalendarWeek(athlete.asOf);
+  const ahead = !!live && !!current && !resuming && state.week >= nextDate;
+  const farther = !!live && !resuming && nextWeek(state) > nextDate;
   const requestNext = resuming ? "Review my training since the last plan and plan the rest of this week."
-    : activeApproval ? `Review my training and plan the week of ${fullDate(nextWeek(state))}. What should change and why?`
+    : farther ? `Review my training and plan the week of ${fullDate(nextWeek(state))}. What should change and why?`
     : "Review how this week went and plan next week. What should change and why?";
-  const nextLabel = resuming ? "Plan this week" : activeApproval ? `Plan week of ${stamp(nextWeek(state))}` : "Plan next week";
+  const nextLabel = resuming ? "Plan this week" : farther ? `Plan week of ${stamp(nextWeek(state))}` : "Plan next week";
   const actionNames = { discuss: "Ask Coach", plan: "Draft season", adjust: "Draft changes", next: nextLabel };
   const conflict = current && seasonConflict(athlete, preview, current.phases, changedGoals(athlete, state, preview.week));
   const previousPlan = current ?? state.archive.at(-1)?.plan;
@@ -424,7 +428,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     !!previousPlan && JSON.stringify(previousPlan.phases.filter(p => p.through >= preview.week)) !== JSON.stringify(draft.phases));
   const combined = showSeason && seasonChange;
   const seasonReason = plan?.revision?.reason ?? state.draft?.reason ?? plan?.block;
-  const scope = firstSeason ? "season and first week" : upcoming && preview.week > athlete.asOf ? "season and next week" : "season and week";
+  const scope = firstSeason ? "season and first week" : preview.week === nextDate ? "season and next week" : "season and week";
   const block = plan && !plan.revision && approvedBlock(athlete, preview, plan);
   const prior = !live && upcoming && preview.archive.at(-1);
   const comparison = prior && weekReview(prior, athlete, state);
@@ -509,7 +513,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const estimate = summary && (summary.estimated || !live && booked(athlete, preview.week).some(b => b.minutes));
   const weeklyTime = live ? scheduleView.time : summary && `${duration(summary.minutes, !!estimate)}${summary.unknown ? " + untimed" : ""}`;
   const home = !!live && !draft && !showSeason;
-  const weekLabel = preview.week === weekOf(athlete.asOf) ? "This week" : preview.week > athlete.asOf ? "Next week" : "Previous week";
+  const weekLabel = weekName(preview.week, athlete.asOf) ?? `Week of ${stamp(preview.week)}`;
   const planNext = canConsult && current && !healthPause && !(resuming && blocked) ? () => ask("next", requestNext) : undefined;
   const todayDate = weekOf(athlete.asOf);
   const todaySessions = todayDate === state.week ? current?.sessions
@@ -562,7 +566,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     live.clearIntent?.();
     // Approved weeks come first: a draft never changes what can be skipped today.
     const approved = [
-      ...(activeApproval?.plan.sessions ?? []).map(item => ({ week: activeApproval!.week, item })),
+      ...state.archive.filter(w => w.week >= weekOf(athlete.asOf))
+        .flatMap(w => w.plan.sessions.map(item => ({ week: w.week, item }))),
       ...(current?.sessions ?? []).map(item => ({ week: state.week, item })),
     ];
     const planned = [...approved, ...(plan?.sessions ?? []).map(item => ({ week: preview.week, item }))]
@@ -969,14 +974,17 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   };
   const additionalWeeks = new Map<string, Session[]>();
   if (live && page === "Training") {
-    if (activeApproval) additionalWeeks.set(activeApproval.week, activeApproval.plan.sessions);
+    // Every approved week still to come stays reachable, however far ahead planning has gone.
+    for (const w of state.archive) if (w.week >= weekOf(athlete.asOf) && w.week !== preview.week) additionalWeeks.set(w.week, w.plan.sessions);
     if (upcoming && current) additionalWeeks.set(state.week, current.sessions);
     for (const b of [...athlete.bookings, ...live.nativeSwims ?? []]) {
       const week = weekOf(b.date);
       if (week >= weekOf(athlete.asOf) && (!plan || week !== preview.week) && !additionalWeeks.has(week)) additionalWeeks.set(week, []);
     }
   }
-  const otherWeeks = [...additionalWeeks].sort(([a], [b]) => a.localeCompare(b)).map(([week, sessions]) =>
+  const sortedWeeks = [...additionalWeeks].sort(([a], [b]) => a.localeCompare(b));
+  const earlier = sortedWeeks.filter(([week]) => week < preview.week).length;
+  const otherWeeks = sortedWeeks.map(([week, sessions]) =>
     <details key={week} className="other-week" open={week === weekOf(athlete.asOf) || !plan && week === state.week}>
       <summary>{sessions.length ? "Approved" : "Scheduled"} · week of {fullDate(week)}</summary>
       {schedule(sessions, true, week, true)}
@@ -1276,11 +1284,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             {!draft && !showSeason && <>
               <div className="plan-actions">{requestChanges}
                 <button type="button" className="text-action" onClick={() => live.openProfile("availability")}>Edit schedule</button>
-                {(resuming || activeApproval) && planNext && <button className={resuming ? "cp-btn primary" : "cp-btn"} disabled={busy} onClick={planNext}>{nextLabel}</button>}
-                {activeApproval && canConsult && <button type="button" className="cp-btn" disabled={busy}
-                  onClick={() => ask("discuss", `What should I know about the week starting ${fullDate(state.week)}?`)}>Ask about next week</button>}
+                {(resuming || ahead) && planNext && <button className={resuming ? "cp-btn primary" : "cp-btn"} disabled={busy} onClick={planNext}>{nextLabel}</button>}
+                {ahead && canConsult && <button type="button" className="cp-btn" disabled={busy}
+                  onClick={() => ask("discuss", `What should I know about the week starting ${fullDate(nextDate)}?`)}>Ask about next week</button>}
               </div>
-              {current && !resuming && !activeApproval && <NextWeek week={nextWeek(state)} busy={busy} planLabel={nextLabel} plan={planNext}
+              {current && !resuming && !ahead && <NextWeek week={nextWeek(state)} busy={busy} planLabel={nextLabel} plan={planNext}
                 ask={canConsult ? () => ask("discuss", `What should next week, starting ${fullDate(nextWeek(state))}, look like?`) : undefined} />}
             </>}
           </aside>}
@@ -1290,7 +1298,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           </div>}
           {!(live && combined) && <div className="workouts">
           {live && showSeason ? season : <>
-          {home && activeApproval && otherWeeks.filter(week => week.key === activeApproval.week)}
+          {home && otherWeeks.slice(0, earlier)}
           {home && <div className="line week-heading"><h2 className="week-title" tabIndex={-1}>{weekLabel}</h2>
             <span>{dateRange(preview.week, sessionDate(preview.week, "Sun"))} · {resuming ? `${duration(scheduleView.logged)} logged` : weeklyTime}</span></div>}
           {live && changes && needsPrescriptionReview(changes) && (!reviewDetails || reviewDetails.expanded) ?
@@ -1331,7 +1339,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {!draft && requestChanges}
           {canConsult && current && !draft && !(resuming && blocked) && <button className="cp-btn primary" disabled={busy} onClick={() => ask("next", requestNext)}>{nextLabel}</button>}
           </>}
-          {home && activeApproval ? otherWeeks.filter(week => week.key !== activeApproval.week) : otherWeeks}
+          {home ? otherWeeks.slice(earlier) : otherWeeks}
           {!live && state.archive.length > 0 && <><h3>Past weeks</h3>{state.archive.slice().reverse().map(w => {
             const review = weekReview(w, athlete, state);
             return <details key={w.week}><summary>{stamp(w.week)} {w.week.slice(0, 4)} · Logged: {loggedTime(review)}</summary>

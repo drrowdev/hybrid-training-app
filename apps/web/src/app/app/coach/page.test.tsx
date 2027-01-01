@@ -18,7 +18,8 @@ import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
 import { changedSessions, needsExpandedReview, PhaseChanges, PlanChanges, RevisedWorkout, Season, WeekReview } from "../../../../../coach/src/PlanReview";
-import { weeklyView } from "../../../../../coach/src/record";
+import { weeklyView, stamp } from "../../../../../coach/src/record";
+import { addDaysISO } from "../../../../../../packages/domain/src/swimming";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
 
@@ -304,6 +305,43 @@ describe("Head Coach in the app shell", () => {
       expect(html).toContain("Plan week of 22 Feb");
       expect(html).toContain("Ask about next week");
       expect(html).not.toContain(">Plan next week<");
+    });
+
+    it("DC-K4: names each week from the athlete's calendar before, beyond and across a rollover", () => {
+      const record = fixture();
+      const { state } = record;
+      const first = state.week;
+      state.accepted!.sessions[0].id = mock.owner;
+      const view = (asOf: string) => {
+        record.athlete.asOf = asOf;
+        const html = section(record, "Training");
+        return {
+          html,
+          next: html.match(/>Next week<\/h2>/g)?.length ?? 0,
+          ask: html.match(/>Ask about next week</g)?.length ?? 0,
+          other: html.match(/class="other-week"/g)?.length ?? 0,
+        };
+      };
+      // First approval, the day before it starts: no archive, and only one week is next.
+      const before = view(addDaysISO(first, -1));
+      expect(before).toMatchObject({ next: 1, ask: 1, other: 0 });
+      expect(before.html).toContain(`Plan week of ${stamp(addDaysISO(first, 7))}`);
+      // Approved two ahead: the nearer weeks stay reachable and the farthest is named by date.
+      state.archive = [{ week: first, plan: state.accepted!, results: [] }];
+      state.accepted = structuredClone(state.accepted!);
+      state.accepted.sessions.forEach(item => { delete item.id; });
+      state.week = addDaysISO(first, 14);
+      state.archive.push({ week: addDaysISO(first, 7), plan: structuredClone(state.accepted), results: [] });
+      const further = view(addDaysISO(first, -1));
+      expect(further).toMatchObject({ next: 0, ask: 1, other: 2 });
+      expect(further.html).toContain(`Week of ${stamp(state.week)}</h2>`);
+      expect(further.html).toContain(`Plan week of ${stamp(addDaysISO(first, 21))}`);
+      expect(further.html).toContain(`/workout/${mock.owner}?from=training`);
+      // The same record once the calendar moves on: this week stays listed beside the one being shown.
+      expect(view(addDaysISO(first, 7))).toMatchObject({ next: 1, ask: 1, other: 1 });
+      const arrived = view(state.week);
+      expect(arrived).toMatchObject({ next: 1, ask: 1, other: 0 });
+      expect(arrived.html).toMatch(/>This week<\/h2>/);
     });
 
     it("passes the originating Coach tab into an available workout", () => {
