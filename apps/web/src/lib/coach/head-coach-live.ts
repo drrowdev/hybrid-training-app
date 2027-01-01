@@ -20,13 +20,19 @@ export const trainingRef = (owner: string, key: string) => createHash("sha256").
 
 export function liveRecord(athlete: unknown, owner: string, canConsult = false) {
   const current = evidence.parse(athlete);
+  const basis = fingerprint({ ...current, asOf: undefined });
+  // Older journals hashed the same distances in the title only. New writes always use the full basis.
+  const legacyBasis = current.goals.some(g => g.distanceKm) ? fingerprint({ ...current, asOf: undefined,
+    goals: current.goals.map(({ distanceKm, ...goal }) =>
+      distanceKm && !goal.title.endsWith(` — ${distanceKm} km`) ? { ...goal, distanceKm } : goal),
+  }) : basis;
   return {
     athlete: { ...current, live: true as const },
     canConsult,
     scope: fingerprint(["head-coach", owner]),
     logRef: (id: string) => trainingRef(owner, `log:${id}`),
     revision: fingerprint(current),
-    basis: fingerprint({ ...current, asOf: undefined }),
+    basis, legacyBasis,
     training: fingerprint(current.history),
   };
 }

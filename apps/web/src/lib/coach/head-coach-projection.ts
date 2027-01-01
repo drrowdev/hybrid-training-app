@@ -1,15 +1,21 @@
 import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
-import { historyWeeks, maxSource, type Evidence } from "../../../../coach/src/training";
+import { historyWeeks, maxSource, type Evidence, type RecordedSet } from "../../../../coach/src/training";
+import { goalLift, type GoalLift, type Live } from "../../../../coach/src/live";
+import { directEngineKeysForSlug } from "../platform/movement-keys";
+import { CARDIO_LABEL, MACHINE_LABEL, parseEquipment } from "../settings/equipment-schema";
+import { PRESET_LABEL, resolveEquipment, type LegacyProfile } from "../settings/equipment-presets";
+import { asTrainingExperience, EXPERIENCE_LABEL } from "../settings/training-experience";
+import { needsConfirmation, unknownRestriction } from "./head-coach-limits";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { performanceSchema } from "../events/schema";
 import { swimProfileOfRow } from "../settings/swim-profile";
 import { matchesRecording, recordings, resultEvidence, resultsOf, type ActivityResult } from "./activity-result";
-import { doneDetailOf, loggedCardioOf, watchCardioOf } from "./done-detail";
+import { exercisesOf, loggedCardioOf, watchCardioOf } from "./done-detail";
 import { activityIdOf } from "./effort-ask";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { marksFromExport, statedEffort } from "./effort-ratings";
 import { eventBrief, eventName, eventsWithSources, isOngoingGoal, maxWeeklyMinutesFromIntake, relevantFrom } from "./events";
-import { describeFocus, focusFromIntake } from "./focus";
+import { describeFocus, focusFromIntake, SPORT, STANCE_LABEL } from "./focus";
 import { classifyActivity, isLeftOut } from "./garmin-modality";
 import { injuryName, type AffectedSide } from "./injuries";
 import {
@@ -130,6 +136,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
     const ongoing = isOngoingGoal(event);
     return {
       title: scrub([eventName(event), event.target, event.distanceKm !== undefined ? `${event.distanceKm} km` : ""].filter(Boolean).join(" — ")),
+      ...(event.distanceKm !== undefined && { distanceKm: event.distanceKm }),
       date: ongoing ? null : event.date, sport: sportOf(event.kind),
       ...(statedPriority && { statedPriority }),
       ...(event.minutesBasis === "stated" && event.minutes && Number.isFinite(event.minutes) && { statedExpectedMinutes: event.minutes }),
@@ -183,6 +190,11 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   if (typeof sameDay.allowsTwoADays === "boolean") out.push(sameDay.allowsTwoADays ? "Two sessions a day are fine" : "No two sessions a day");
   if (text(sameDay.athleteStatement)) out.push(text(sameDay.athleteStatement));
+  return unique([...out, ...swimPreferences(intake, profile, asOf)].map(scrub));
+}
+
+function swimPreferences(intake: Row, profile: Row, asOf: string, display = false) {
+  const out: string[] = [];
   const swim = swimProfileOfRow(profile);
   const pool = effectivePool([statedPoolFromProfile(swim), statedPoolFromIntake(intake)], asOf);
   if (pool) out.push(`Pool length: ${pool.poolM} m`);
@@ -195,7 +207,7 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
     const date = isRow(reported) && reported.provenance === "reported" ? text(reported.reportedOn) : "";
     if (!value || on > asOf || (date > on && date <= asOf)) return;
     saved.add(key);
-    out.push(`${label}: ${value} (${on})`);
+    out.push(`${label}: ${value}${display ? "" : ` (${on})`}`);
   }
   if (swim?.comfortableMetres) include("continuousDistance", swim.comfortableMetres.on, "Comfortable continuous swim", `${swim.comfortableMetres.value} m`);
   if (swim?.experience) include("experience", swim.experience.on, "Swim experience", levelWords(swim.experience.value));
@@ -205,7 +217,13 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
     if (key === "pool" || key === "longestSessionGoalMetres" || !isRow(value) || value.provenance !== "reported") continue;
     if (saved.has(key) || text(value.reportedOn) > asOf) continue;
     const said = Array.isArray(value.value) ? value.value.join(", ") : String(value.value ?? "");
-    if (said) out.push(`Swimming ${key}: ${said}`);
+    if (!said) continue;
+    if (!display) out.push(`Swimming ${key}: ${said}`);
+    else {
+      const labels: Record<string, string> = { continuousDistance: "Continuous swim", typicalDistance: "Usual workout",
+        experience: "Experience", equipment: "Equipment", strokes: "Strokes" };
+      if (Object.hasOwn(labels, key)) out.push(`${labels[key]}: ${said.replaceAll("_", " ")}`);
+    }
   }
   return unique(out.map(scrub));
 }
@@ -256,8 +274,81 @@ function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, captur
     out.push(`Cannot do: ${text(entry.label) || "unnamed movement"}${describeWindow(entry)}${covered.length ? ` (${covered.join(", ")})` : ""}`);
   }
 
-  if (!out.length && !confirmedNone) out.push("Restriction status unknown: the athlete has not confirmed having none");
+  if (!out.length && !confirmedNone) out.push(unknownRestriction);
   return unique(out.map(scrub));
+}
+
+function equipmentDetails(profile: LegacyProfile) {
+  if (!profile.equipment) {
+    const legacy = resolveEquipment(profile);
+    if (legacy.preset !== "custom") return [];
+    return [profile.barbell_kg && `Barbell: ${legacy.bars.barbellKg} kg`,
+      legacy.bars.trapBarKg && `Trap bar: ${legacy.bars.trapBarKg} kg`,
+      legacy.plates.length && `Plates: ${legacy.plates.join(", ")} kg`].filter((s): s is string => !!s);
+  }
+  let kit;
+  try { kit = parseEquipment(profile.equipment); }
+  catch { return ["Check your equipment settings."]; }
+  const { bars, plates, dumbbells, kettlebells, machines, cardio, accessories } = kit;
+  const rawBars = isRow(profile.equipment) && isRow(profile.equipment.bars) ? profile.equipment.bars : {};
+  return [PRESET_LABEL[kit.preset], rawBars.barbellKg != null && bars.barbellKg && `Barbell: ${bars.barbellKg} kg`,
+    bars.trapBarKg && `Trap bar: ${bars.trapBarKg} kg`, bars.safetyBarKg && `Safety bar: ${bars.safetyBarKg} kg`,
+    plates.length && `Plates: ${plates.join(", ")} kg`, dumbbells && `Dumbbells: ${dumbbells.minKg}–${dumbbells.maxKg} kg`,
+    kettlebells.length && `Kettlebells: ${kettlebells.join(", ")} kg`, machines.map(k => MACHINE_LABEL[k]).join(", "),
+    cardio.map(k => CARDIO_LABEL[k]).join(", "),
+    [accessories.pullUpBar && "Pull-up bar", accessories.dipBelt && "Dip belt", accessories.rings && "Rings",
+      accessories.bands && "Bands", accessories.sled && "Sled", accessories.wallBall && "Wall ball",
+      accessories.ankleWeights && "Ankle weights", accessories.weightedVest.length && "Weighted vest",
+      accessories.sandbag.length && "Sandbag"].filter(Boolean).join(", "),
+  ].filter((s): s is string => !!s);
+}
+
+/** Display-only facts stay out of the planner, its approval fingerprint and historical exports. */
+export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvidence): NonNullable<Live["profileDetails"]> {
+  const { asOf, limitations } = athlete;
+  const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" && text(intake.athlete.reportedOn) <= asOf
+    ? intake.athlete : {};
+  const unknown = needsConfirmation(limitations);
+  const experience = asTrainingExperience(profile.training_experience);
+  return {
+    equipment: equipmentDetails(profile),
+    swimming: swimPreferences(intake, profile, asOf, true),
+    background: unique([experience && EXPERIENCE_LABEL[experience], text(profile.ai_notes), text(background.trainingBackground),
+      positive(background.trainingYears) ? `${background.trainingYears} years of training` : ""].map(scrub)),
+    preferences: unique([...notesFromIntake(intake).map(note => note.text),
+      ...focusFromIntake(intake).filter(f => !f.until || f.until >= asOf).map(f =>
+        `${STANCE_LABEL[f.stance]} ${SPORT[f.modality]}${f.until ? ` until ${f.until}` : ""}`)].map(scrub)),
+    limitationStatus: !limitations.length ? "none" : unknown && intake.restrictions == null ? "unknown" : "active",
+    limitations: unknown ? intake.restrictions == null ? [] : ["Check the restriction you reported."] :
+      limitations.map(line => line.replace(/^(Active|Reported) limitation: /, "").replace(/^Athlete reported a restriction/, "You reported a restriction")
+        .replace("has a note that is not included; review it", "review your note in Limitations")
+        .replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
+  };
+}
+
+/**
+ * Finishing a Head Coach cardio workout copies its one block's time and effort onto the session,
+ * and editing the block leaves those copies behind. For such a workout the block is the result.
+ */
+function loggedSessions(tables: EvidenceTables): Row[] {
+  const owned = new Set([...tables.set_logs!.map((row) => row.session_id),
+    ...tables.planned_sessions!.map((row) => row.completed_session_id), ...tables.swim_workouts!.map((row) => row.session_id)]);
+  const blocks = new Map<unknown, Row[]>();
+  for (const log of tables.cardio_logs!) blocks.set(log.session_id, [...blocks.get(log.session_id) ?? [], log]);
+  return tables.sessions!.map((row) => {
+    const meta = isRow(row.prescription) ? row.prescription.meta : undefined;
+    const head = isRow(meta) && isRow(meta.headCoach) && isRow(meta.headCoach.item) ? meta.headCoach.item : undefined;
+    const sport = row.headSport ?? head?.sport;
+    const lifts = row.headLifts ?? head?.lifts;
+    if (!sport || sport === "strength" || (Array.isArray(lifts) && lifts.length) || row.completed_at == null ||
+      row.strava_activity_id != null || owned.has(row.id)) return row;
+    const [block, ...others] = blocks.get(row.id) ?? [];
+    const seconds = positive(block?.duration_sec);
+    if (!block || others.length || !seconds || Number(block.block_index) !== 0 ||
+      block.strava_activity_id != null || block.external_source != null) return row;
+    // A null effort was cleared. A capture without the field says nothing about it.
+    return { ...row, duration_min: Math.max(1, Math.round(seconds / 60)), session_rpe: block.rpe === undefined ? row.session_rpe : block.rpe };
+  });
 }
 
 /** The export the coach's readers take, without the watch activities the athlete put in Trash. */
@@ -270,7 +361,7 @@ export function recordOf(profile: Row, tables: EvidenceTables, capturedAt: strin
   const trashed = new Set(tables.sessions!.filter((row) => row.deleted_at != null).map((row) => row.id));
   return {
     exported_at: capturedAt, profile,
-    sessions: tables.sessions, planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
+    sessions: loggedSessions(tables), planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
     set_logs: tables.set_logs!.map(withMovement), cardio_logs: tables.cardio_logs!.map(withMovement),
     training_maxes: tables.training_maxes!.map(withMovement), limitations: tables.limitations, priority_events: tables.priority_events,
     garmin_activities: tables.garmin_activities!.filter((row) => !trashed.has(watchSessionIdOf(Number(row.garmin_activity_id)))),
@@ -326,7 +417,7 @@ function currentReports(intake: Row, raw: Row, asOf: string) {
 }
 
 function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row, tables: EvidenceTables, asOf: string,
-  reference?: (key: string) => string): HeadCoachEvidence["history"] {
+  reference?: (key: string) => string) {
   const exerciseNames = new Map(tables.movements!.map((row) => [text(row.slug), text(row.display_name)]));
   const rules = watchRulesFromIntake(intake);
   const marks = marksFromExport(raw);
@@ -342,6 +433,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
     if (row.rpe != null && positive(row.weight_kg) && positive(row.reps)) ratedSets.add(row.session_id);
   }
   const out: HeadCoachEvidence["history"] = [];
+  const lifts = new Map<RecordedSet, GoalLift>();
   const reports = new Map(intake.activityResults.map(r => [r.activityId, r]));
   for (const source of fusedSessionsWithSources(raw, rules)) {
     const { day, activity, session } = source;
@@ -350,12 +442,28 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ? classifyActivity(text(activity.sport), text(activity.started_at), rules, timeZone, activity.garmin_activity_id, "hyrox")
       : "hyrox";
     // A lift the watch filed under another sport still has its logged sets.
-    const sets = (session ? doneDetailOf(raw, { ...source, modality: "strength" }, true)?.exercises ?? [] : []).flatMap(exercise =>
-      exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => ({
-        exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug),
-        ...(reps !== undefined && { reps }), ...(kg !== undefined && { kg }), ...(seconds !== undefined && { seconds }),
-        ...(metres !== undefined && { metres }), ...(rpe !== undefined && { rpe }),
-      }))));
+    // Equal doses can be compressed together even when only one is a main set.
+    const main = new Map<string, boolean[]>();
+    const exercises = typeof session?.id === "string" ? exercisesOf(raw, session.id, true, (slug, kind) => {
+      const flags = main.get(slug) ?? [];
+      flags.push(kind === "main");
+      main.set(slug, flags);
+    }) : [];
+    const sets = exercises.flatMap(exercise => {
+      const keys = directEngineKeysForSlug(exercise.slug);
+      const lift = goalLift.options.find(key => keys.includes(key));
+      const flags = main.get(exercise.slug)!;
+      let index = 0;
+      return exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => {
+        const set = {
+          exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug),
+          ...(reps !== undefined && { reps }), ...(kg !== undefined && { kg }), ...(seconds !== undefined && { seconds }),
+          ...(metres !== undefined && { metres }), ...(rpe !== undefined && { rpe }),
+        };
+        if (flags[index++] && lift && reps && kg && !seconds && !metres) lifts.set(set, lift);
+        return set;
+      }));
+    });
     const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
       : undefined;
@@ -384,7 +492,12 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
     });
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date));
+  const history = out.sort((a, b) => a.date.localeCompare(b.date));
+  const liftTargets: Live["liftTargets"] = history.flatMap((row, workout) => row.sets?.flatMap((entry, set) => {
+    const lift = lifts.get(entry);
+    return lift ? [{ workout, set, lift }] : [];
+  }) ?? []);
+  return { history, liftTargets };
 }
 
 function plannedMainOf(workout: SwimWorkout) {
@@ -444,6 +557,7 @@ export function projectWithOrigins(capturedAt: string, intake: Row, tables: Evid
   const current = { ...intake, activityResults: currentReports(intake, raw, asOf) };
   const fixedMinutes = commitmentsFromIntake(intake, { held: true });
   const { origins, ...goals } = goalsOf(intake, tables, asOf, current.activityResults);
+  const { history, liftTargets } = historyOf(current, raw, tables, asOf, reference);
   const athlete: HeadCoachEvidence = {
     asOf,
     ...goals,
@@ -455,7 +569,7 @@ export function projectWithOrigins(capturedAt: string, intake: Row, tables: Evid
     allowsDoubles: typeof sameDay.allowsTwoADays === "boolean" ? sameDay.allowsTwoADays : null,
     preferences: preferencesOf(intake, profile, asOf),
     limitations: limitationsOf(intake, tables, asOf, capturedAt),
-    history: historyOf(current, raw, tables, asOf, reference),
+    history,
     bookings: bookingsOf(current, raw, tables, asOf, !!reference),
     maxes: tables.training_maxes!.flatMap((row) => {
       const kg = positive(row.one_rm_kg);
@@ -469,5 +583,5 @@ export function projectWithOrigins(capturedAt: string, intake: Row, tables: Evid
       }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),
   };
-  return { athlete, origins };
+  return { athlete, origins, liftTargets };
 }

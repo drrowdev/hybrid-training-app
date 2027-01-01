@@ -54,6 +54,70 @@ describe("review, train and adjust", () => {
     }
   });
 
+  it("DC-K4: keeps a reply in chat when it names a date outside the week a draft would change", async () => {
+    const state = walkthrough(); // Approved week 8–14 Feb 2027.
+    const offered = async (question: string, suggestedAction: "adjust" | "next" | "plan", from = state, athlete: Evidence = example) => {
+      const model = vi.fn(async () => ({ message: "I can move that run.", followUp: null, suggestedAction }));
+      const reply = await consult({ athlete, state: from, action: "discuss", mode: "manual", question, suggestActions: true }, model);
+      expect(model).toHaveBeenCalledOnce();
+      expect(reply.message).toBe("I can move that run.");
+      return reply.suggestedAction;
+    };
+    for (const question of ["Move Thursday 18 February to Friday.", "Move Feb 18th to Friday.", "Move 2027-02-18.",
+      "Move 11 Feb 2028.", "Swap the 11 Feb run with 18 Feb."]) {
+      expect(await offered(question, "adjust")).toBeUndefined();
+    }
+    expect(await offered("Move my run on 11 February.", "next")).toBeUndefined();
+    for (const question of ["Move Thursday 11 February to Friday.", "Move February 14, 2027.", "I may 2 times skip the ride.",
+      "Move my ride to Friday.", "Move next Thursday's run."]) {
+      expect(await offered(question, "adjust")).toBe("adjust");
+    }
+    expect(await offered("Move the 18 Feb run.", "next")).toBe("next");
+    expect(await offered("Rebuild the season for 20 June.", "plan")).toBe("plan");
+    const saved = (date: string) => ({ ...example, goals: [{ ...example.goals[0]!, date }] });
+    expect(await offered("For my hill race on 16 May, shorten my run on 11 February.", "adjust", state, saved("2027-05-16"))).toBe("adjust");
+    // A saved goal's date on its own does not make a request about this week.
+    for (const question of ["Move the run on 16 may to Friday.", "Move the run on 16 May to Friday.", "Move the run on 2027-05-16.",
+      "With my race on 16 May, ease this week."]) {
+      expect(await offered(question, "adjust", state, saved("2027-05-16"))).toBeUndefined();
+    }
+    expect(await offered("Move the run on 3 may.", "adjust")).toBeUndefined();
+    expect(await offered("move the run on may 16.", "adjust")).toBeUndefined();
+    for (const question of ["Move the 11 May 20 minute run.", "Move 11 Feb 1999."]) {
+      expect(await offered(question, "adjust")).toBeUndefined();
+    }
+    for (const question of ["Move the 11 Feb 20 minute run.", "On 11 February 1500 m of swimming.", "In May 20 minutes a day is enough."]) {
+      expect(await offered(question, "adjust")).toBe("adjust");
+    }
+    const newYear = { ...state, week: "2026-12-28" };
+    expect(await offered("Move 2 January.", "adjust", newYear)).toBe("adjust");
+    expect(await offered("Move 2 January 2027.", "adjust", newYear)).toBe("adjust");
+    expect(await offered("Move 2 January 2026.", "adjust", newYear)).toBeUndefined();
+    expect(await offered("Move 4 January.", "next", newYear)).toBe("next");
+  });
+
+  it("DC-K4: refuses a draft from a discussion whose date is outside that week before calling the model", async () => {
+    const question = "Move Thursday 18 February to Friday.";
+    const discussion = respond(example, walkthrough(), question, { message: "I can move that run.", proposal: null });
+    const model = vi.fn();
+    await expect(consult({ state: discussion, athlete: example, question, mode: "manual", action: "adjust",
+      fromDiscussion: true, available: discussion.available }, model)).rejects.toThrow("no longer current");
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  it("DC-K4: verifies a structured distance and never infers one from other numbers or the name", async () => {
+    const goal = { type: "target", name: "Spring ride", date: "2027-08-25", kind: "ride", target: null };
+    const ask = async (detail: string, distanceKm: number | null) => (await consult({
+      athlete: example, state: start(example), action: "discuss", mode: "manual", suggestGoal: true,
+      question: `Add Spring ride by 2027-08-25: ${detail}`,
+    }, async () => ({ message: "Review it.", followUp: null, suggestedGoal: { ...goal, distanceKm } }))).suggestedGoal;
+    expect((await ask("73.2 km", 73.2))?.distanceKm).toBe(73.2);
+    expect((await ask("73.2 km", null))?.distanceKm).toBeUndefined();
+    expect((await ask("173.2 km", 73.2))?.distanceKm).toBeUndefined();
+    expect((await ask("73 minutes", 73))?.distanceKm).toBeUndefined();
+    expect((await ask("either 60 km or 70 km", 60))?.distanceKm).toBeUndefined();
+  });
+
   it("DC-K4: suggests the first season or a return after a gap without treating an elapsed week as editable", () => {
     const athlete = { ...example, live: true as const, asOf: "2027-03-03" };
     expect(suggestedActions(athlete, start(athlete))).toEqual(["plan"]);

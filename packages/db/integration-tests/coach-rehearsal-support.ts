@@ -175,7 +175,9 @@ export function asClient(database: postgres.Sql, userId: string | null, options:
           .replace(/\b([a-zA-Z]+):summary->\1\b/g, `summary->'$1' AS "$1"`)
           .replace(/\b([a-zA-Z]+):target_performance->\1\b/g, `target_performance->'$1' AS "$1"`)
           .replace(/\b([a-zA-Z]+):target_performance->lifts->\1\b/g, `target_performance->'lifts'->'$1' AS "$1"`)
-          .replace("quickFormat:prescription->meta->hyroxQuickFormat", `prescription->'meta'->'hyroxQuickFormat' AS "quickFormat"`);
+          .replace("budget:definition->issued->budget->minutes", `definition->'issued'->'budget'->'minutes' AS "budget"`)
+          .replace("quickFormat:prescription->meta->hyroxQuickFormat", `prescription->'meta'->'hyroxQuickFormat' AS "quickFormat"`)
+          .replace(/\bhead(Sport|Lifts):prescription->meta->headCoach->item->(sport|lifts)\b/g, `prescription->'meta'->'headCoach'->'item'->'$2' AS "head$1"`);
         query = `SELECT ${selected} FROM public.${table}${movementJoin ? " base" : ""}${filter}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}${limit}${offset}`;
       }
       const { rows, error } = await run(query, params);

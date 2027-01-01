@@ -78,6 +78,8 @@ export default async function EventsSettingsPage(props: EditorProps) {
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
 
   const hasAny = rows.length > 0;
+  const { add, event } = await props.searchParams;
+  const matching = upcoming.filter(row => row.eventDate === event && !row.completed);
 
   return (
     <main
@@ -98,7 +100,8 @@ export default async function EventsSettingsPage(props: EditorProps) {
         />
       ) : null}
 
-      <EventsClient todayYmd={today} upcoming={upcoming} past={past} addStrength={(await props.searchParams).add === "strength"} />
+      <EventsClient todayYmd={today} upcoming={upcoming} past={past} addStrength={add === "strength"}
+        editEvent={matching.length === 1 ? matching[0] : undefined} />
     </main>
   );
 }

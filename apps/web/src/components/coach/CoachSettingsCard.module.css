@@ -1,6 +1,6 @@
-.card { padding: 14px 16px; }
-.privacy { font-size: 14px; max-width: 65ch; }
-.privacy summary { color: var(--cp-accent); padding-block: 12px; cursor: pointer; }
+.card { padding: 18px 20px; }
+.privacy { font-size: 14px; max-width: 62ch; line-height: 1.55; color: var(--cp-text-soft); margin: 6px 0 0; }
+.off { margin: 12px 0 0; font-weight: 500; font-size: 14px; }
 /* The quick search above it is an inline box on a phone, which keeps the page's own spacing from reaching this card. */
 @media (max-width: 768px) {
   :global(.cp-mobile-only) + .card { margin-top: 24px; }
@@ -16,17 +16,33 @@
   gap: 12px;
   font-size: 14px;
 }
-.choice { margin-bottom: 14px; flex-wrap: wrap; }
-.choice select {
-  font: inherit;
-  color: var(--cp-text);
+.choice { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--cp-border); }
+.choice .row, .confirm > div { flex-wrap: wrap; }
+.options {
+  display: flex;
+  padding: 3px;
   background: var(--cp-surface-soft);
-  border: 1px solid var(--cp-border-strong);
-  border-radius: 8px;
-  min-height: 44px;
-  padding: 0 10px;
+  border-radius: 12px;
 }
-.choice select:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
+.options button, .confirm button {
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+}
+.options button { color: var(--cp-text-soft); flex: 1 0 auto; }
+.options button:hover { color: var(--cp-text); }
+.options button[aria-pressed="true"] { background: var(--cp-bg-elevated); color: var(--cp-accent); box-shadow: inset 0 0 0 1px var(--cp-border-strong); }
+.choice button:disabled { cursor: wait; }
+.confirm { margin-top: 16px; font-size: 14px; }
+.confirm > div { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.card button:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .options { width: 100%; }
+  .card { padding: 16px; }
+}
 .switch {
   position: relative;
   flex: none;
@@ -70,29 +86,31 @@
 }
 .error {
   margin: 10px 0 0;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--cp-warning);
 }
 .spend {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
   border-top: 1px solid var(--cp-border);
 }
 .spendTop {
   display: flex;
   justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--cp-text-muted);
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--cp-text);
 }
 .spendTop b {
-  font: 500 12px var(--cp-font-mono);
-  color: var(--cp-text-soft);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .meter {
   height: 5px;
   margin-top: 7px;
   border-radius: 3px;
-  background: var(--cp-surface-soft);
+  background: var(--cp-border-strong);
   overflow: hidden;
 }
 .meter i {

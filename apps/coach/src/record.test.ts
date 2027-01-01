@@ -1,12 +1,59 @@
 import { describe, expect, it } from "vitest";
-import { absenceText, byGoalDate, goalDates, goalDetails, limitText, priorityLabels, seasonTimeline, workoutInstructions } from "./record";
+import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
+import { demand } from "./recall";
 import { example, walkthrough } from "./sample";
-import { progressComparison } from "./progress-comparison";
+import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
 
 const goal = { title: "Goal", sport: "run", date: null };
 
 describe("training record wording", () => {
+  it("DC-K4: counts native sessions once and never uses the day to infer completion", () => {
+    const state = walkthrough();
+    const date = "2027-02-09";
+    const pool = { date, title: "Pool swim", sport: "swim", minutes: 40 };
+    const completed = { ...pool, status: "completed" as const, ref: "pool", id: "tue" };
+    const extra = { date, sport: "swim", minutes: 20, refs: ["extra"] };
+    const athlete = { ...example, live: true as const, asOf: "2027-02-10", bookings: [{ ...pool, date: "2027-02-12", id: "fri" }],
+      history: [extra, { date, sport: "swim", minutes: 32, refs: ["watch", "pool"] }] };
+    const run = state.accepted!.sessions[2]!;
+    const week = weeklyView(athlete, state, state.week, [run], [completed]);
+    expect(week.entries.map(e => e.actual?.minutes)).toEqual([32, undefined, undefined]);
+    expect(week).toMatchObject({ completed: 1, extra: [extra], minutes: 122, estimated: true });
+    const missing = weeklyView({ ...athlete, history: [extra] }, state, state.week, [run], [completed]);
+    expect(missing).toMatchObject({ completed: 0, extra: [extra], minutes: 90 });
+    const other = { ...run, sport: "swim" as const, day: "Tue" as const, id: "second" };
+    state.links = [{ sessionId: "second", refs: ["extra"] }];
+    const linked = weeklyView(athlete, state, state.week, [run, other], [completed]);
+    expect(linked).toMatchObject({ completed: 2, extra: [], minutes: 122 });
+    state.links = [{ sessionId: "second", refs: ["watch"] }];
+    expect(weeklyView(athlete, state, state.week, [run, other], [completed])).toMatchObject({
+      completed: 1, extra: [extra], minutes: 122, entries: [{ item: other }, { item: run }, { booking: athlete.bookings[0] }],
+    });
+  });
+
+  it("keeps distinct doubles, untimed bookings and stated reservations in the same view", () => {
+    const state = walkthrough();
+    const pool = { date: state.week, sport: "swim", title: "Pool", minutes: null };
+    const athlete = { ...example, live: true as const, asOf: state.week,
+      history: [{ date: state.week, sport: "run", minutes: 10 }], fixedMinutes: { run: 60 },
+      bookings: [pool, { ...pool, minutes: 35 }] };
+    const run = state.accepted!.sessions[0]!;
+    const week = weeklyView(athlete, state, state.week, [run, { ...run, sport: "swim" }]);
+    expect(week.entries.map(e => e.minutes)).toEqual([null, 35, 40]);
+    expect(week).toMatchObject({ completed: 0, extra: athlete.history, minutes: 95, unknown: true, reserved: [{ minutes: 10 }] });
+  });
+
+  it("uses stated distances only for the relevant sport and retains event precedence", () => {
+    const swim = { ...goal, sport: "swim", distanceKm: 1.5 };
+    expect(demand(swim, "swim")?.metres).toBe(1500);
+    expect(demand(swim, "bike")).toBeNull();
+    expect(demand({ ...swim, eventRecord: { targetDistanceKm: 2 } }, "swim")?.metres).toBe(2000);
+    expect(goalTitle({ ...swim, title: "Lake — 1.5 km" })).toBe("Lake — 1500 m");
+    expect(goalTitle({ ...swim, title: "Lake — 2 km" })).toBe("Lake — 2 km");
+    expect(goalDetails({ ...swim, eventRecord: { targetDistanceKm: 2 } })).toEqual(["Target: 2000 m"]);
+  });
+
   it("DC-K4: copies ordered steps and prescribed doses, not the record, identifiers or prior sets", () => {
     const session = walkthrough().accepted!.sessions[1]!;
     const item = { ...session, id: "private-id", notes: "private-note", steps: ["Warm up", "Lift", "Rest", "Lift"],
@@ -67,11 +114,55 @@ describe("training record wording", () => {
   });
 
   it("counts only repeated sets of the same lift, reps and load", () => {
-    const set = { exercise: "Push press", kg: 42, reps: 5 };
+    const goal = { sport: "strength", title: "Meet", date: null, eventRecord: { targetLiftsKg: { squat: 100, deadlift: 85 } } };
+    const set = { exercise: "Conventional Deadlift", kg: 42, reps: 5 };
     const work = { sport: "strength", date: "2027-02-01", minutes: null, sets: [set, { ...set, reps: 4 }] };
-    const next = { ...work, date: "2027-02-06", sets: [set, set] };
-    expect(progressComparison([work, next], goal, "strength")?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
-    expect(progressComparison([work, { ...next, sets: [{ ...set, exercise: "Press" }] }], goal, "strength")).toBeUndefined();
+    const next = { ...work, date: "2027-02-06", sets: [{ ...set }, { ...set }, { ...set, kg: 45 }, { ...set, exercise: "Squat" }] };
+    const history = [example.history[0]!, work, next];
+    const index = liftIndex(history, [{ workout: 1, set: 0, lift: "deadlift" }, { workout: 1, set: 1, lift: "deadlift" },
+      { workout: 2, set: 0, lift: "deadlift" }, { workout: 2, set: 1, lift: "deadlift" }, { workout: 2, set: 2, lift: "deadlift" }]);
+    const practice = history.slice(1);
+    const [squat, deadlift] = targetLifts(goal).map(({ lift }) => liftPractice(practice, index, lift));
+    expect(squat?.row).toBeUndefined();
+    expect(deadlift?.comparison?.basis).toEqual(["1 Feb 2027 · 1 × 5 at 42 kg", "6 Feb 2027 · 2 × 5 at 42 kg"]);
+    expect(liftPractice(practice, new Map(), "deadlift").row).toBeUndefined();
+    expect(goalPractice(history, { ...goal, eventRecord: { targetTotalKg: 300 } }, "strength").row).toBeUndefined();
+  });
+
+  it("uses recent practice at the actual target instead of comparing an unrelated distance or estimated time", () => {
+    const workout = { sport: "run", date: "2027-02-01", minutes: 27, metres: 5000, effort: 5 };
+    const latest = { ...workout, date: "2027-02-07", minutes: 45, metres: 8000 };
+    const history = [workout, { ...workout, date: "2027-02-02" }, latest];
+    expect(goalPractice(history, goal, "run").row).toBe(latest);
+    expect(goalPractice(history, { ...goal, distanceKm: 5 }, "run").comparison).toBeDefined();
+    const estimated = { ...workout, date: "2027-02-06", mayBeSetSpan: true as const };
+    const exact = goalPractice([...history.slice(0, 2), estimated, latest], { ...goal, distanceKm: 5 }, "run");
+    expect(exact.row).toBe(estimated);
+    expect(exact.comparison).toBeUndefined();
+  });
+
+  it("keeps the most recent open-water swim instead of presenting an old pair of pool swims as the latest result", () => {
+    const tri = { ...goal, sport: "triathlon" };
+    const pool = { sport: "swim", date: "2027-02-01", minutes: 28, metres: 1400, effort: 6, watch: { movingSeconds: 1500, poolLengthM: 25 } };
+    const lake = { ...pool, date: "2027-02-07", watch: { movingSeconds: 1600, openWater: true as const } };
+    const latest = goalPractice([pool, { ...pool, date: "2027-02-03" }, lake], tri, "swim");
+    expect(latest.row).toBe(lake);
+    expect(latest.comparison).toBeUndefined();
+  });
+
+  it("DC-K4: keeps only the applicable approved phase checkpoint, never a proposal or prior phase", () => {
+    const state = walkthrough();
+    const athlete = { ...example, asOf: state.week, live: true as const };
+    state.approvedGoals = athlete.goals;
+    const active = state.accepted!.phases[0]!;
+    state.pending = structuredClone(state.accepted);
+    state.pending!.phases[0]!.outlook!.checkpoint = "Proposed only";
+    expect(currentReview(athlete, state)).toEqual({ checkpoint: active.outlook!.checkpoint, reassess: state.accepted!.reassess });
+    expect(currentReview({ ...athlete, asOf: "2027-02-15" }, state)).toBeUndefined();
+    expect(currentReview({ ...athlete, limitations: ["Knee"] }, state)).toBeUndefined();
+    expect(currentReview({ ...athlete, goals: [goal] }, state)).toBeUndefined();
+    active.outlook!.sports = [{ ...active.outlook!.sports[0]!, sport: "swim" }];
+    expect(currentReview(athlete, state)?.checkpoint).toBeUndefined();
   });
 
   it("keeps a fitness block end apart from an event date, with years", () => {

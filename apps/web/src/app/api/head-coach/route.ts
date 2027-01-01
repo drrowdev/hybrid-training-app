@@ -8,7 +8,8 @@ import { ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { CoachProviderError } from "@/lib/coach/provider";
 import { replyStore } from "@/lib/coach/reply-store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
-import { browserSnapshot, liveRequest } from "../../../../../coach/src/live";
+import { browserSnapshot, liveRequest, type Live } from "../../../../../coach/src/live";
+import { WorkoutChangeRejected } from "../../../../../coach/src/proposal-edit";
 import { PlanningBlocked } from "../../../../../coach/src/training";
 
 export const maxDuration = 300;
@@ -41,25 +42,36 @@ async function handle(request: Request, write: boolean) {
     if (command?.kind === "trial" || command?.kind === "forecast" ||
       (command?.kind === "consult" && command.mode === "automatic" && !command.requestedReview)) throw new CoachingDisabled();
     if (input && input.version !== saved?.version) throw new JournalConflict();
-    const { athlete, identity } = await readHeadCoachRecord(own, user.id, state.intake, new Date());
-    const record = liveRecord(athlete, user.id, !!headCoachConfig(process.env));
-    const version2 = request.headers.get("X-Head-Coach") === "2";
-    if (!input) return json(browserSnapshot(snapshot(record, saved, Date.now()), version2));
+    const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
+    const { athlete, identity } = capture;
+    const version4 = request.headers.get("X-Head-Coach") === "4";
+    const ids = (rows: typeof capture.source.tables.sessions) => rows.flatMap(s => typeof s.id === "string" ? [s.id] : []);
+    // Open logs guard every request's commands, whatever the tab's version; only version 4 tabs are sent them.
+    const record = { ...liveRecord(athlete, user.id, !!headCoachConfig(process.env)),
+      activeWorkouts: ids(capture.source.tables.sessions.filter(s => s.completed_at == null && s.deleted_at == null)),
+      ...(version4 && { startedWorkouts: ids(capture.source.tables.sessions) }) };
+    const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
+    const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
+    const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
+      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4));
+    if (!input) return view(snapshot(record, saved, Date.now()));
+    if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
         record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
-        available: intent.available, mode: intent.mode, suggestActions: intent.suggestActions,
+        available: intent.available, mode: intent.mode, requestedWorkout: intent.requestedWorkout, suggestActions: intent.suggestActions,
         suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
       return result.reply;
     }, deadline);
-    return json(browserSnapshot(next, version2));
+    return view(next);
   } catch (error) {
     if (error instanceof JournalConflict) return json({ error: "Training changed. Refresh before trying again." }, 409);
     if (error instanceof CoachingDisabled) return json({ error: "Coaching is off." }, 503);
+    if (error instanceof WorkoutChangeRejected) return json({ error: error.message, code: "workout_rejected" }, 422);
     if (error instanceof PlanningBlocked) return json({ error: error.message }, 422);
     if (error instanceof ZodError || error instanceof SyntaxError) return json({ error: "The record or response was incomplete. Try again." }, 422);
     if (error instanceof CoachProviderError && error.code === "over_budget")

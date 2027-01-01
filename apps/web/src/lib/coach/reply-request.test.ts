@@ -1441,24 +1441,31 @@ describe("requested assessments without changing goals", () => {
   });
 
   it("keeps a detailed review without creating a proposal and resumes only on a linked answer", async () => {
-    const { deps, replies, ask, tables } = await setup();
-    const question = "What happened near the end of the race?";
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("ask", [], { question }));
-    expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
-    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(question);
-    ask.mockResolvedValueOnce(answer(reading([])));
-    await tellRequest(deps, { text: "What day is my next swim?" });
-    expect(ask).toHaveBeenCalledTimes(3);
-    const report = JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training.pastConversation.openReports[0];
-    const quote = "I waited for my teammate.";
-    const reasoning = "The final split reflects shared pacing rather than evidence of a solo limitation. ".repeat(10).trim();
-    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], updates: [{ ref: report.ref, status: "clarified", quote }] })))
-      .mockResolvedValueOnce(review("keep", [], { reasoning, recommendation: "Keep the current progression." }));
-    await tellRequest(deps, { text: quote });
-    expect(ask).toHaveBeenCalledTimes(5);
-    expect(ask.mock.calls[4]![1].prepared.body).toContain(quote);
-    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(reasoning);
-    expect(tables.coach_proposals).toHaveLength(0);
+    // The fake database stamps rows from 2026-12-01 and open reports are read from the last 30 days.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 2));
+      const { deps, replies, ask, tables } = await setup();
+      const question = "What happened near the end of the race?";
+      ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("ask", [], { question }));
+      expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
+      expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(question);
+      ask.mockResolvedValueOnce(answer(reading([])));
+      await tellRequest(deps, { text: "What day is my next swim?" });
+      expect(ask).toHaveBeenCalledTimes(3);
+      const report = JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training.pastConversation.openReports[0];
+      const quote = "I waited for my teammate.";
+      const reasoning = "The final split reflects shared pacing rather than evidence of a solo limitation. ".repeat(10).trim();
+      ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], updates: [{ ref: report.ref, status: "clarified", quote }] })))
+        .mockResolvedValueOnce(review("keep", [], { reasoning, recommendation: "Keep the current progression." }));
+      await tellRequest(deps, { text: quote });
+      expect(ask).toHaveBeenCalledTimes(5);
+      expect(ask.mock.calls[4]![1].prepared.body).toContain(quote);
+      expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(reasoning);
+      expect(tables.coach_proposals).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("held out: a workout review cannot change the season or charge the plan tier", async () => {

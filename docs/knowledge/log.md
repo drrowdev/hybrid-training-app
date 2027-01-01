@@ -8418,3 +8418,209 @@ in the same reply. Only the reviewed form saves it. Planning blockers
 link to the relevant profile section, including time planned elsewhere.
 Synthetic browser checks at 320, 390 and 1360 px covered cancellation,
 draft retention, an edited save and both blocker destinations.
+
+## [2026-12-31] decision | Count native swims once and review changes on the schedule
+
+ADR 0126, DC-D5, DC-K4. The v3 Coach view separates display history
+from planning evidence. Only a source-linked swim counts as completed.
+With a 32-minute pool log, a separate 20-minute swim, a 30-minute run
+and another 40-minute booking, the week totals 122 minutes and Progress
+shows one of three completed. A season revision shows old and new dates
+before acceptance. Profile edits lead back to the plan, and a chat
+instruction is editable before saving.
+
+Synthetic Chromium checks at 320, 390 and 1360 px covered approvals,
+conflicts, stale proposals, restrictions, drafts, focus refresh, goals,
+availability, swimming and strength. At 390 × 844 the first three days
+ended at 486, 612 and 713 px, above the action bar at 721 px, with
+eight scheduled workouts and a separate swim. No live or paid calls.
+
+## [2026-12-31] decision | Separate season decisions from workout changes
+
+ADR 0126, DC-D5, DC-K4. Season review shows its reason and changes to
+example weeks directly. Remember requires an explicit duration choice.
+The SQL rehearsal now reads the issued swim budget separately from
+recorded time. The synthetic 390 × 844 proposal showed four complete
+days above the action bar; reserving another 34 px for a bottom inset
+left three (third day ends at 653 px, bar begins at 687 px).
+
+## [2026-12-31] decision | One approval for the season and its week
+
+ADR 0126, DC-K4. The approval follows both scopes, including from chat.
+Synthetic Chromium at 320, 390 and 1360 px covered first and next weeks,
+a moved run and an unchanged week. Each review made no write before
+acceptance and one decision afterward. Profile and schedule recovery
+retained drafts, and a reordered list did not accept the old index.
+
+## [2026-12-31] evidence | Show the work before the decision
+
+ADR 0126, DC-K4. Synthetic Chromium at 320, 390 and 1360 px covered
+distinct week and season reasons, new phases, an unchanged-duration
+lift adjustment, revised interval cues, decision links and unavailable
+updates. Reopening a reordered limit showed its saved value rather
+than the previous draft. No new approval or consultation was added.
+
+## [2026-12-31] evidence | Keep prescription changes visible when a workout moves
+
+ADR 0126, DC-K4. Weekly and combined reviews compare the actual work
+independently of date and total time. Synthetic Chromium at 320, 390
+and 1360 px covered a shorter moved run with a different effort, a
+changed timed interval, and a moved lift with a different load and cue.
+Collapsing the comparison removed acceptance until it was reopened.
+
+## [2026-12-31] evidence | Review every added and removed workout
+
+ADR 0126, DC-K4. Two same-title runs on different days now show their
+full removed and added prescriptions without guessing which moved.
+Synthetic Chromium at 320, 390 and 1360 px covered weekly and combined
+approval, mixed changes, an added lift and a removed lift. Each case
+made one decision after review and no write before it.
+
+## [2026-12-31] evidence | Shorter season review and dated workout requests
+
+ADR 0126, DC-K4. On the same busy first plan at 390 × 844, the combined
+decision ended at document y=1,310 instead of 2,055. Jumping to it
+scrolled 618 px instead of 1,319. Four full days fit above the controls
+in the weekly change. Synthetic Chromium at 320, 390 and 1360 px covered
+returning to the expanded workout, same-title runs, separate chat drafts,
+refresh, conflict, and lost responses before and after a saved exchange.
+The mocked provider received the selected editable reference, not a log ID.
+
+An independent rehearsal then reproduced a reply moving the other
+same-title run. Both the reply format and the final week now enforce
+the selection. Mocked HTTP cases for an approved week and a first
+proposal refused that reply without a second consultation, preserved
+the earlier plan, and accepted the correctly targeted proposal for review.
+The integrated v4 Progress view used exact catalogue main sets for
+strength targets and linked shared running evidence across goals.
+
+## [2026-12-31] evidence | Continue a workout request after clarification
+
+ADR 0126, DC-K4. An answer stays in discussion. The athlete can then
+edit the original request for the unchanged dated workout. Synthetic
+Chromium at 320, 390 and 1360 px covered duplicate titles, keyboard focus
+return, a confirmed rejection and explicit retry through approval.
+Changed work, changed history and uncertain delivery did not enable
+in-place retry. No draft was written to browser storage.
+
+## [2026-12-31] evidence | Review the clarified request and the revised workout
+
+ADR 0126, DC-K4. In the same-title run fixture the athlete could send
+the complete request and answer together without retyping. The review
+showed the selected Saturday run changing from 25 to 15 minutes while
+keeping all four additions and removals against the approved week.
+At 320, 390 and 1360 px the synthetic browser also exercised overlength
+answers, a refresh before submission (zero POSTs) and loss of both the
+submission response and refresh (no automatic retry).
+
+## [2027-01-01] change | Connect the Coach around My plan, Ask Coach and Progress
+
+DC-K4. My plan holds the Today card, this week, next week and the season.
+Proposals name each changed workout with its date and the week's total
+before review. A workout page link opens the dated workout in the Coach
+and sends or skips nothing without a tap. A repeated, otherwise identical
+approved week no longer waits for a second approval. Synthetic browser
+journeys at 320, 360x640, 390, 667x375, 844x390 and 1360 px; no signed-in
+run against a real record.
+
+## [2027-01-01] fix | Keep the approved day usable beside a proposal
+
+DC-K4. A proposal no longer hides the approved Today card or its workout, and
+a skip link opens a dated form for the approved workout, whatever the draft
+holds. Start sits above the steps on the workout page. With next week already
+approved, the planning action names the week it plans. Same synthetic viewports.
+
+## [2027-01-01] fix | Name weeks from the athlete's calendar
+
+A first approval on the Sunday before it starts showed two "Next week"
+headings, and approving further ahead hid the nearer week. Week headings now
+come from the athlete's local calendar week, farther weeks are named by date,
+every approved week still to come stays listed, and "Ask about next week"
+always means the next calendar week. Approval and the journal are unchanged.
+
+## [2027-01-01] fix | Keep the open workout through approval and skip
+
+DC-K4. A same-week proposal that removes, moves or changes a workout with an
+open log could be approved, dropping the log from the week, and the workout
+could be skipped. The server now reads open logs for every request and refuses
+that approval, and a skip or another match for that workout. The proposal can
+still be declined, other changes and an early approval of another week still
+go through, and the page says why and links to the workout.
+
+## [2027-01-01] fix | State an identical season change once
+
+When every phase of a season proposal changes in the same way, and no phase is
+added, removed or redated, the review states the difference once with the phase
+count and end date. Any difference between phases lists each one. A removed
+workout shows its date, title and duration, with its instructions one tap away;
+added workouts stay open.
+
+## [2027-01-01] fix | Ask before dropping unsaved profile edits
+
+In the Coach profile, Escape, Back, Cancel and moving to another editor ask
+before discarding a changed goal, instruction, limit or training schedule.
+Unchanged or reverted forms close directly, and saving does not ask.
+
+## [2027-01-01] fix | Keep a planning request with the week it was written for
+
+An unsent planning or week-change request no longer follows the planning action
+to another week after a refresh, approval or restored draft. Its text is kept as
+a chat message marked with the week it was written for, and the planning box
+names the week it will act on. Sending it starts the message with that week and
+asks for no planning or goal suggestion.
+
+## [2027-01-01] fix | Keep each workout question with its workout
+
+An edited question from Discuss workout is kept for that workout while the
+Coach stays open. Opening another workout or returning to the ordinary draft no
+longer replaces it. Sending or clearing it affects only that workout.
+
+## [2027-01-01] fix | Review a changed goal from My plan; say a move once
+
+When goals have changed and a review is due, My plan shows Review training with
+the notice instead of Request changes, and no longer moves the side panel above
+Today. A move made in the editor is written with its dates, and the chat leaves
+that line out while the matching proposal card sits under the message.
+
+## [2027-01-01] fix | A sent workout question names its workout
+
+Once the prompt is replaced, the question is sent with the workout's title and
+date. A reply confirmed after a lost response clears only the workout that was
+asked about, even when another holds the same words.
+
+## [2027-01-01] fix | Reach today's workout on a phone held sideways
+
+In short landscape, My plan puts the section tabs and My profile on one row and
+places View workout above the workout's purpose.
+
+## [2027-01-01] fix | Name the week on a chat suggestion
+
+The chat's Draft changes and Plan buttons show the dates of the week they act on.
+
+## [2027-01-01] fix | Review a schedule conflict from My plan
+
+An approved week that no longer fits the schedule offers Review training beside the dated conflict, sharing one notice with a goal conflict.
+
+## [2027-01-01] fix | No week draft for a date outside it
+
+A chat request naming a calendar date outside the week a draft would change gets the reply without Draft changes or Plan, and that draft is refused before any model call. A saved goal's date is allowed only beside a date inside the week. Season plans are unaffected (DC-K4).
+
+## [2027-01-01] fix | Resume a started workout from Progress
+
+The cardio logger's link reads View in Coach, and a workout with an open log offers Resume workout in place of View workout. Skipping a started workout stays refused (DC-K4).
+
+## [2027-01-01] fix | Coach reads an edited cardio result
+
+For a finished Head Coach cardio workout with one block, the Coach takes the time and effort from that block. The session's copies were written when it was logged and kept the old values after an edit.
+
+## [2027-01-01] fix | Today shows the logged time
+
+A logged workout on My plan's Today card shows the time in the log, marked untimed or estimated as This week does. A skipped one shows no planned size.
+
+## [2027-01-01] fix | An interrupted accept or decline is read back
+
+When the reply to Accept changes or Decline is lost, one read of the record decides what to show. If it holds that decision for that week and proposal, the saved record is shown. Otherwise the athlete is told the change could not be confirmed. Nothing is sent again (DC-K4).
+
+## [2027-01-01] fix | A workout change stays usable above the keyboard
+
+On narrow or short screens, the focused workout change fills the visible area while the keyboard is open, keeping the workout, Back to plan, the input and Request change in view. Checked in WebKit with a simulated keyboard, not on a phone.

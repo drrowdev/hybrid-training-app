@@ -1,5 +1,6 @@
 .profile {
   max-width: 680px;
+  min-width: 0;
   padding-bottom: var(--keyboard, 0px);
   font-size: 15px;
   line-height: 1.55;
@@ -12,6 +13,36 @@
   gap: 12px;
 }
 .profile .top h1 { font: 600 30px/1.15 var(--cp-font-display); letter-spacing: .01em; margin: 12px 0 16px; }
+.profile .record h2 { margin: 26px 0 6px; }
+.profile .record > h2:first-child, .profile .record .sectionHeading h2, .profile .notice h2 { margin: 0; }
+.record .sectionHeading:has(h2):not(:first-child) { margin-top: 18px; border-top: 1px solid var(--cp-border); }
+.profile .notice, .profile .attention {
+  padding: 14px 16px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 12px;
+  background: var(--cp-surface-soft);
+  margin: 0 0 16px;
+}
+.profile .attention {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  color: var(--cp-accent);
+}
+.profile .attention svg { flex: none; }
+.profile .attention:hover { background: var(--cp-accent-soft); }
+.profile .notice:has(> button) { display: flex; justify-content: space-between; gap: 4px 12px; align-items: center; flex-wrap: wrap; }
+.profile .notice button { padding-inline: 0; }
+.profile :is(.notice, .record, .goal, .links) button:not(:global(.cp-btn), :disabled, .remove, [aria-pressed]) {
+  color: var(--cp-accent);
+}
+.profile :is(.notice, .record, .goal, .links) :is(a, button) { font-weight: 500; }
+.notice p { margin: 8px 0 0; }
+.notice .links { margin-top: 8px; }
+.profile .notice button:hover { text-decoration: underline; }
 .top h1:focus { outline: none; }
 .top button { margin-left: -12px; }
 .top button span { font-size: 20px; vertical-align: -1px; margin-right: 6px; }
@@ -41,25 +72,29 @@
 .menu :is(button, a):hover { color: var(--cp-accent); background: var(--cp-surface-soft); }
 .menu span { min-width: 0; }
 .menu svg { flex: none; color: var(--cp-text-soft); }
-.menu small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.menu small { display: block; color: var(--cp-text-soft); font-size: 14px; font-weight: 400; margin-top: 3px; }
+.profile .menu a { margin-top: 18px; border-block: 1px solid var(--cp-border); }
 .profile .record + .record { border-top: 1px solid var(--cp-border); }
-.record h3 { margin: 0; }
-.record h4 { font-weight: 600; margin-top: 16px; }
+.profile .record > ul:not(:has(.instruction)) li { border-top: 0; padding-block: 4px; }
+.record h3 { margin: 12px 0 0; }
 .record > p { margin: 4px 0 16px; font-size: 14px; }
 .record dl > div { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .record dd { text-align: right; margin-left: auto; font-weight: 600; }
 .record li, .record dl > div { padding-block: 10px; white-space: pre-line; }
 .record li + li, .record dl > div + div { border-top: 1px solid var(--cp-border); }
-.record small { display: block; color: var(--cp-text-soft); font-size: 13px; font-weight: 400; }
-.record .sectionHeading button { margin-right: -8px; }
+.record small { display: block; color: var(--cp-text-soft); font-size: 14px; font-weight: 400; }
+.record .sectionHeading button:not(:global(.cp-btn)), .instruction button { margin-right: -8px; }
+.record .sectionHeading { flex-wrap: wrap; gap: 4px 12px; }
+.record .sectionHeading > div { flex: 1; min-width: 0; }
 .record button, .top button { flex: none; }
 .profile .planner { padding: 0; border: 0; margin: 24px 0 0; min-width: 0; }
 .planner legend { font-weight: 600; font-size: 16px; }
 .planner > div { display: flex; flex-wrap: wrap; gap: 0 24px; }
-.profile .planner label { display: flex; align-items: center; gap: 8px; font-weight: 400; min-height: 44px; cursor: pointer; margin: 0; }
-.profile .planner input { width: 20px; height: 20px; padding: 0; margin: 0; }
+.profile form .planner label { display: flex; align-items: center; gap: 8px; font-weight: 400; min-height: 44px; cursor: pointer; margin: 0; }
+.profile .planner input { width: 20px; height: 20px; padding: 0; margin: 0; accent-color: var(--cp-accent); }
 .planner small { color: var(--cp-text-soft); font-size: 14px; }
 .profile .links { justify-content: start; gap: 0 20px; flex-wrap: wrap; font-size: 14px; }
+.profile .links button { padding-inline: 0; }
 .profile .fields {
   border: 0;
   margin: 0;
@@ -88,16 +123,20 @@
 }
 .profile .actions { flex-wrap: wrap; margin-top: 24px; }
 .limitForm .actions { margin-top: 10px; }
-.profile :global(.availability) { margin-block: 12px; flex-wrap: wrap; gap: 6px; }
-.profile :global(.availability) button { min-width: 44px; flex: 1; }
-.profile .remove, .profile [role="alert"] { color: var(--cp-danger); }
+.profile :global(.availability) { margin-block: 12px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.profile :global(.availability) button { padding-inline: 0; min-height: 44px; }
+.profile .remove:enabled, .profile [role="alert"] { color: var(--cp-danger); }
+.profile .remove:disabled { color: var(--cp-text-soft); background: transparent; opacity: .65; }
 .instruction { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 @media (max-width: 520px) {
-  .profile .fields { column-gap: 10px; }
-  .fields label { font-size: 13px; }
+  .profile .fields { column-gap: 12px; }
+  .profile .fields label { margin-block: 8px; }
   .profile .fields :is(input, select, textarea) { padding-inline: 6px; }
+  .profile .sectionHeading { flex-wrap: wrap; }
+  .profile .top h1 { font-size: 27px; }
 }
-@media (max-width: 385px) {
+@media (max-width: 420px) {
+  .profile :global(.availability) { grid-template-columns: repeat(4, 1fr); }
   .profile .fields { grid-template-columns: minmax(0, 1fr); }
   .profile .actions button { width: 100%; }
 }

@@ -13,36 +13,7 @@ import { TrainingNotesEditor } from "@/components/settings/TrainingNotesEditor";
 import { updateTrainingNotes } from "@/lib/profile/actions";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { editorBack, type EditorProps } from "@/lib/coach/profile-navigation";
-
-type TrainingExperience =
-  | "beginner_lt_6m"
-  | "novice_6m_2y"
-  | "intermediate_2y_5y"
-  | "advanced_5y_10y"
-  | "highly_advanced_10y_plus";
-
-const TRAINING_EXPERIENCE_VALUES: ReadonlySet<TrainingExperience> = new Set([
-  "beginner_lt_6m",
-  "novice_6m_2y",
-  "intermediate_2y_5y",
-  "advanced_5y_10y",
-  "highly_advanced_10y_plus",
-]);
-
-const EXPERIENCE_LABEL: Record<TrainingExperience, string> = {
-  beginner_lt_6m: "Beginner",
-  novice_6m_2y: "Novice",
-  intermediate_2y_5y: "Intermediate",
-  advanced_5y_10y: "Advanced",
-  highly_advanced_10y_plus: "Highly advanced",
-};
-
-function asTrainingExperience(v: unknown): TrainingExperience | "" {
-  return typeof v === "string" &&
-    TRAINING_EXPERIENCE_VALUES.has(v as TrainingExperience)
-    ? (v as TrainingExperience)
-    : "";
-}
+import { asTrainingExperience, EXPERIENCE_LABEL } from "@/lib/settings/training-experience";
 
 /**
  * Training profile — the athlete properties every program calibrates against.

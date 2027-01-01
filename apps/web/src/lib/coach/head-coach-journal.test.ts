@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
-import { browserSnapshot, InterruptedConsultation, liveSnapshot, updateProposal, type Command } from "../../../../coach/src/live";
-import { PlanningBlocked, reviewReady } from "../../../../coach/src/training";
+import { browserSnapshot, changeWorkout, InterruptedConsultation, liveSnapshot, updateProposal, workoutTargets, type Command } from "../../../../coach/src/live";
+import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
+import { answerAction, changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
@@ -26,6 +27,100 @@ function fixture() {
   const submit = (command: Command) => ({ version: row.version, revision: record.revision, command });
   return { store, submit, state };
 }
+
+describe("profile continuity", () => {
+  it("DC-K4: adding the structured equivalent of a stated distance preserves the approved season and pending draft", async () => {
+    const { store } = fixture();
+    const saved = (await store.read())!;
+    const goals = example.goals.map((goal, i) => i ? goal : { ...goal, title: "Hills — 12 km" });
+    saved.definition.state.approvedGoals = goals;
+    saved.definition.basis = liveRecord({ ...example, goals }, "fixture").basis;
+    const withDistance = (distanceKm: number) => liveRecord({ ...example, goals: goals.map((goal, i) =>
+      i ? goal : { ...goal, distanceKm, title: `Hills — ${distanceKm} km` }) }, "fixture");
+    const current = snapshot(withDistance(12), saved, Date.now());
+    expect(current.sync).toBe(false);
+    expect(current.state.draft?.stale).toBeUndefined();
+    expect(changedGoals(current.athlete, current.state)).toBeUndefined();
+    const changed = snapshot(withDistance(18), saved, Date.now());
+    expect(changed.sync).toBe(true);
+    expect(changed.state.draft?.stale).toBe(true);
+    expect(changedGoals(changed.athlete, changed.state)).toBeDefined();
+  });
+
+  it("DC-K4: an edited chat memory withdraws the original and leaves days unstated until explicitly set", async () => {
+    const { store, state, submit } = fixture();
+    state.messages = [{ role: "athlete", text: "Keep Sundays free" }];
+    const model = vi.fn();
+    const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now());
+    const prefs = { kind: "preferences" as const, available: state.available, delegated: [], reminders: ["Keep Sunday mornings free"] };
+    const saved = await send({ ...prefs, fromMessage: 0, reminderExpiry: [{ line: prefs.reminders[0]!, until: example.asOf }] });
+    expect(saved.state.messages[0]?.withdrawn).toBe(true);
+    expect(saved.state.reminders).toEqual(prefs.reminders);
+    expect(saved.state.daysConfirmed).toBeUndefined();
+    const forgot = await send({ ...prefs, reminders: [], confirmDays: true });
+    expect(forgot.state.messages[0]?.withdrawn).toBe(true);
+    expect(forgot.state.reminderExpiry).toEqual([]);
+    expect(browserSnapshot(forgot, true).state).not.toHaveProperty("daysConfirmed");
+    expect(browserSnapshot(forgot, true, true).state.daysConfirmed).toBe(true);
+    expect(model).not.toHaveBeenCalled();
+  });
+});
+
+describe("an open workout log", () => {
+  function today() {
+    const { store, state } = fixture();
+    for (const item of state.accepted!.sessions) item.id = randomUUID();
+    const open = state.accepted!.sessions[0]!;
+    const other = state.accepted!.sessions[1]!;
+    const live = { ...record, activeWorkouts: [open.id!] };
+    const model = vi.fn();
+    const send = async (command: Command) => handleJournal(store, live,
+      { version: (await store.read())!.version, revision: live.revision, command }, model, Date.now());
+    const propose = async (edit: (sessions: typeof state.accepted & object) => void, week = state.week) => {
+      const saved = (await store.read())!;
+      const pending = structuredClone(saved.definition.state.accepted!);
+      edit(pending);
+      await store.replace(saved.version, { ...saved.definition, state: { ...saved.definition.state, pending,
+        draft: { week, available: state.available, reason: "Change" } } });
+    };
+    return { store, state, open, other, live, send, propose };
+  }
+
+  it.each([
+    ["removes", (sessions: { id?: string }[], id: string) => { sessions.splice(sessions.findIndex(s => s.id === id), 1); }],
+    ["moves", (sessions: { id?: string; day?: string }[], id: string) => { sessions.find(s => s.id === id)!.day = "Sun"; }],
+    ["rewrites", (sessions: { id?: string; minutes?: number }[], id: string) => { sessions.find(s => s.id === id)!.minutes = 20; }],
+  ])("DC-K4: a proposal that %s the workout being logged can be declined, not accepted", async (_, edit) => {
+    const { open, send, propose, state } = today();
+    await propose(plan => edit(plan.sessions, open.id!));
+    await expect(send({ kind: "decide", accept: true })).rejects.toThrow(JournalConflict);
+    const declined = await send({ kind: "decide", accept: false });
+    expect(declined.state.pending).toBeNull();
+    expect(declined.state.accepted).toEqual(state.accepted);
+  });
+
+  it("DC-K4: accepts changes to other workouts, and an early approval of another week", async () => {
+    const same = today();
+    await same.propose(plan => { plan.sessions.find(s => s.id === same.other.id)!.minutes = 20; });
+    expect((await same.send({ kind: "decide", accept: true })).state.accepted?.sessions.find(s => s.id === same.open.id))
+      .toEqual(same.open);
+
+    const next = today();
+    await next.propose(plan => { plan.sessions = plan.sessions.filter(s => s.id !== next.open.id); }, "2027-02-15");
+    const accepted = await next.send({ kind: "decide", accept: true });
+    expect(accepted.state.week).toBe("2027-02-15");
+    expect(accepted.state.archive.at(-1)?.plan.sessions).toContainEqual(next.open);
+  });
+
+  it("DC-K4: neither a skip nor another log takes the place of the open one", async () => {
+    const { open, send, live, store } = today();
+    await expect(send({ kind: "skip", sessionId: open.id!, reason: "Tired" })).rejects.toThrow(JournalConflict);
+    await expect(send({ kind: "match", sessionId: open.id!, ref: "a".repeat(64) })).rejects.toThrow(JournalConflict);
+    const shown = snapshot(live, await store.read(), Date.now());
+    expect(shown.activeWorkouts).toEqual([open.id]);
+    expect(browserSnapshot(shown, true, true, false)).not.toHaveProperty("activeWorkouts");
+  });
+});
 
 describe("prospective evaluation", () => {
   const off = liveRecord({ ...example, asOf: "2027-02-10", history: [] }, "fixture");
@@ -143,6 +238,22 @@ describe("prospective evaluation", () => {
 });
 
 describe("server-owned Head Coach commands", () => {
+  it("DC-K4: a focused request keeps the original draft if another workout changes; clarification remains a discussion", async () => {
+    const { state, store, submit } = fixture();
+    for (const s of state.pending!.sessions) s.id = randomUUID();
+    const before = snapshot(record, await store.read(), Date.now());
+    const intent = changeWorkout(workoutTargets(before)[2]!, "Shorten this one.");
+    const changed = structuredClone(state.pending!);
+    changed.sessions[0]!.purpose = "Run hard.";
+    changed.sessions[2]!.purpose = "Keep it easy.";
+    await expect(handleJournal(store, record, submit(intent), async () =>
+      ({ message: "A new week.", proposal: changed }), Date.now() + 10000)).rejects.toBeInstanceOf(WorkoutChangeRejected);
+    expect((await store.read())!.definition.state).toEqual(before.state);
+    const after = await handleJournal(store, record, submit(intent), async () =>
+      ({ message: "Check the time.", proposal: null, followUp: "How long do you have?" }), Date.now() + 10000);
+    expect(after.state.pending).toEqual(before.state.pending);
+    expect(answerAction(after.state, after.athlete)).toBe("discuss");
+  });
   it("DC-K4: preserves the draft on an unsuccessful update, then checks and approves only the explicit replacement", async () => {
     const { store, submit, state } = fixture();
     const original = structuredClone(state);
@@ -215,7 +326,9 @@ describe("server-owned Head Coach commands", () => {
     const line = "Train outdoors";
     const expiry = { line, until: example.asOf };
     const preferences = { kind: "preferences" as const, available: state.available, delegated: [], reminders: [line] };
-    const model = vi.fn(async () => ({ message: "Run outdoors", proposal: state.accepted }));
+    const proposal = structuredClone(state.accepted!);
+    proposal.phases[0]!.focus = "Outdoor running";
+    const model = vi.fn(async () => ({ message: "Run outdoors", proposal }));
     const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now() + 10000);
     for (const invalid of [[{ ...expiry, line: "Other" }], [expiry, expiry], [{ line, until: "2027-02-06" }]])
       await expect(send({ ...preferences, reminderExpiry: invalid })).rejects.toThrow(JournalConflict);
@@ -248,6 +361,36 @@ describe("server-owned Head Coach commands", () => {
     expect(declined.state.decisions).toMatchObject([{ outcome: "declined", proposal: state.pending }]);
     expect(declined.state.accepted).toEqual(state.accepted);
     expect(model).not.toHaveBeenCalled();
+  });
+
+  it("DC-K4: a reprint of the approved week needs no second approval, while a changed one does", async () => {
+    const { store, submit, state } = fixture();
+    for (const s of state.accepted!.sessions) s.id = randomUUID();
+    const reprint = structuredClone(state.accepted!);
+    reprint.sessions.forEach(s => delete s.id);
+    const changed = structuredClone(reprint);
+    changed.phases[0]!.focus = "Steady running";
+    const model = vi.fn();
+    const ask = (proposal: typeof reprint) => {
+      model.mockResolvedValueOnce({ message: "Keep the week.", proposal });
+      const intent = { kind: "consult", mode: "manual", action: "adjust", question: "Check the week.", available: state.available } as const;
+      return handleJournal(store, record, submit(intent), model, Date.now() + 10000);
+    };
+    const different = await ask(changed);
+    expect(different.state.pending?.phases[0]?.focus).toBe("Steady running");
+    const before = (await store.read())!;
+    const lost = new InterruptedConsultation(snapshot(record, before, Date.now()),
+      { kind: "consult", mode: "manual", action: "adjust", question: "Check the week.", available: state.available });
+    const same = await ask(reprint);
+    expect(same.state.pending).toBeNull();
+    expect(same.state.draft).toBeUndefined();
+    expect(same.state.accepted).toEqual(before.definition.state.accepted);
+    // Only the draft that really was replaced is recorded; nothing is marked as approved.
+    expect(same.state.decisions.map(d => d.outcome)).toEqual(["superseded", "superseded"]);
+    expect(lost.answeredBy(same)).toBe(true);
+    const again = await ask(reprint);
+    expect(again.state.pending).toBeNull();
+    expect(again.state.decisions).toEqual(same.state.decisions);
   });
 
   it("matches an interrupted answer to the open question and saved exchange, even when no proposal follows", async () => {

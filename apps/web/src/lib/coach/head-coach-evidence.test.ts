@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
+import { Progress } from "../../../../coach/src/Progress";
 import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
 import { historicalFingerprint } from "./comparison-inputs";
 import { liveRecord } from "./head-coach-live";
@@ -343,6 +346,46 @@ describe("head coach live record", () => {
     expect(historicalFingerprint(source, intake)).not.toBe(digest);
   });
 
+  /** A finished Head Coach ride logged as 32 min at effort 7, whose block was then edited. */
+  function editedRide(block: Row = {}, session: Row = {}, extra: Row[] = [], item: Row = { sport: "bike" }) {
+    const rows = record();
+    rows.sessions!.push(owned({ id: "ride", performed_at: "2027-01-02T15:00:00Z", completed_at: "2027-01-02T15:32:00Z",
+      duration_min: 32, session_rpe: 7, prescription: { meta: { headCoach: { date: "2027-01-02", item } } }, ...session }));
+    rows.cardio_logs!.push({ id: "ride-block", session_id: "ride", block_index: 0, modality: "bike", duration_sec: 1680, distance_km: 10.5, rpe: 5, ...block },
+      ...extra);
+    return rows;
+  }
+  const ride = (history: { date: string }[]) => history.find((row) => row.date === "2027-01-02");
+
+  it("reads an edited Head Coach cardio workout from its block, live and from a capture", async () => {
+    const rows = editedRide();
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 28, effort: 5 });
+    expect(ride(readEvidence(capture(rows)).history)).toMatchObject({ minutes: 28, effort: 5 });
+    const cleared = ride((await read(editedRide({ rpe: null })).record).athlete.history);
+    expect(cleared).toMatchObject({ minutes: 28 });
+    expect(cleared).not.toHaveProperty("effort");
+    expect(ride(readEvidence(capture(editedRide({ rpe: null }))).history)).not.toHaveProperty("effort");
+    const older = editedRide();
+    delete older.cardio_logs!.at(-1)!.rpe;
+    expect(ride(readEvidence(capture(older)).history)).toMatchObject({ minutes: 28, effort: 7 });
+  });
+
+  it("takes a linked watch's time and the edited effort", async () => {
+    const rows = editedRide();
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 20, sport: "cycling", started_at: "2027-01-02T15:00:00Z", duration_s: 2100 }));
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 35, effort: 5 });
+    expect(ride(readEvidence(capture(rows)).history)).toMatchObject({ minutes: 35, effort: 5 });
+  });
+
+  it.each([
+    ["not started from Head Coach", editedRide({}, { prescription: {} })],
+    ["with lifting", editedRide({}, {}, [], { sport: "hyrox", lifts: [{ movement: "back-squat" }] })],
+    ["with a second block", editedRide({}, {}, [{ id: "second", session_id: "ride", block_index: 1, modality: "bike", duration_sec: 240 }])],
+    ["with an imported block", editedRide({ external_source: "watch-file" })],
+  ])("keeps the session's own time and effort for a workout %s", async (_, rows) => {
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 32, effort: 7 });
+  });
+
   it("offers completed mixed station work for a HYROX match without counting a plain run or an unfinished circuit", async () => {
     const rows = record();
     const add = (day: number, format: string, modality: string, done = true) => {
@@ -476,6 +519,36 @@ describe("head coach live record", () => {
     expect(JSON.stringify(brief)).not.toMatch(/PRIVATE|\"targetDistanceKm\":99/);
   });
 
+  it("DC-K4: shows individual native lift targets from exact main sets, independent of the display name", async () => {
+    const rows = tables();
+    rows.priority_events = [owned({ id: "meet", name: "Club meet", event_date: "2027-03-10", modality: "strength",
+      target_performance: { lifts: { squat: 115, bench: 70, deadlift: 135 } } })];
+    rows.movements = [
+      { id: "squat", slug: "back-squat-high-bar", display_name: "High bar · custom label" },
+      { id: "pull", slug: "conventional-deadlift", display_name: "Conventional Deadlift" },
+      { id: "incline", slug: "bench-press-incline", display_name: "Bench" },
+      { id: "flat", slug: "bench-press-flat", display_name: "Flat bench" },
+    ];
+    const set = (id: string, movement_id: string, weight_kg: number, set_kind = "main") =>
+      ({ id, session_id: "done", movement_id, reps: 5, weight_kg, set_kind });
+    rows.set_logs = [set("a", "squat", 95), set("b", "squat", 95, "accessory"), set("c", "incline", 61),
+      set("d", "pull", 110), set("e", "flat", 43, "warmup"), { ...set("f", "flat", 54), skipped: true }];
+    const { athlete: source, liftTargets } = await read(rows).record;
+    const { athlete, revision } = liveRecord(source, USER);
+    expect(liftTargets).toEqual([{ workout: 0, set: 0, lift: "squat" }, { workout: 0, set: 3, lift: "deadlift" }]);
+    const state = start(athlete);
+    const html = renderToStaticMarkup(createElement(Progress, { athlete, state, liftTargets, actions: () => null, review: null, ask: undefined }));
+    const meet = html.slice(html.indexOf("Club meet"), html.indexOf("</article>", html.indexOf("Club meet")));
+    expect(meet).toMatch(/Squat.*115 kg.*5 reps.*95 kg.*Bench.*70 kg.*No matching set.*Deadlift.*135 kg.*5 reps.*110 kg/);
+    expect(meet.match(/95 kg/g)).toHaveLength(1);
+    expect(meet).not.toMatch(/61 kg|43 kg|54 kg|1 h|back-squat|conventional-deadlift/);
+    expect(JSON.stringify(context(athlete, state))).not.toMatch(/liftTargets|back-squat-high-bar|conventional-deadlift/);
+    rows.movements[0]!.slug = "front-squat";
+    const variant = await read(rows).record;
+    expect(variant.liftTargets.map(t => t.lift)).toEqual(["deadlift"]);
+    expect(liveRecord(variant.athlete, USER).revision).toBe(revision);
+  });
+
   it("keeps a fitness block's dates and course in the model brief without turning its end into a race", async () => {
     const rows = record();
     const intake = rows.coach_state![0]!.intake as Row;
@@ -591,7 +664,13 @@ describe("head coach live record", () => {
       experience: { value: "trained", on: "2027-02-01" },
       notes: "PRIVATE HISTORY",
     };
-    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const captureResult = await read(rows).record;
+    const { athlete } = liveRecord(captureResult.athlete, USER);
+    const display = captureResult.profileDetails.swimming.join("\n");
+    expect(display).toContain("50 m");
+    expect(display).toContain("425 m");
+    expect(display).toContain("1400 m per visit");
+    expect(display).not.toMatch(/old estimate|paddles|experienced|PRIVATE HISTORY|Pool length: 25 m|typicalDistance/i);
     const brief = context(athlete, start(athlete)).preferences.join("\n");
     expect(brief).toMatch(/425 m.*2027-01-05/);
     expect(brief).toMatch(/50 m/);
@@ -605,6 +684,21 @@ describe("head coach live record", () => {
     const before = (await read(rows).record).athlete.preferences.join("\n");
     expect(before).toContain("old estimate");
     expect(before).not.toContain("550 m");
+  });
+
+  it("keeps profile-only kit and experience out of the approval basis and avoids assumed kit", async () => {
+    const rows = record();
+    const initial = await read(rows).record;
+    expect(initial.profileDetails.equipment).toEqual([]);
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.athlete = reported({ trainingBackground: "Long-distance cycling", reportedOn: "2026-12-31" });
+    Object.assign(rows.profiles![0]!, { equipment: { preset: "custom", bars: { trapBarKg: 24 }, cardio: ["rower"] },
+      training_experience: "intermediate_2y_5y" });
+    const updated = await read(rows).record;
+    expect(updated.profileDetails.equipment.join(" ")).toMatch(/24 kg.*rower/i);
+    expect(updated.profileDetails.equipment.join(" ")).not.toContain("20 kg");
+    expect(updated.profileDetails.background).toEqual(["Intermediate", "Long-distance cycling"]);
+    expect(liveRecord(updated.athlete, USER).basis).toEqual(liveRecord(initial.athlete, USER).basis);
   });
 
   it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {
@@ -665,6 +759,33 @@ describe("head coach live record", () => {
     swim.status = "completed";
     session.completed_at = "2027-01-10T11:55:00Z";
     expect((await current()).brief.fixedBookings).toEqual([]);
+  });
+
+  it("DC-K4: only the native source identifies the completed swim, outside the planning fingerprint", async () => {
+    const rows = record();
+    const date = "2027-01-05";
+    for (const [id, minutes] of [["pool", 32], ["extra", 20]] as const) {
+      rows.sessions!.push(owned({ id, performed_at: `${date}T${minutes === 32 ? "07" : "17"}:00:00Z`,
+        completed_at: `${date}T18:00:00Z`, duration_min: minutes }));
+      rows.cardio_logs!.push({ id, session_id: id, block_index: 0, modality: "swimming", duration_sec: minutes * 60 });
+    }
+    const original = await read(rows).record;
+    const issued = { ...rows.swim_workouts![0], id: "00000000-0000-4000-8000-000000000022",
+      scheduled_date: date, session_id: "pool", status: "completed", definition: {
+        original: { budget: { minutes: 55 } }, issued: { budget: { minutes: 40 } },
+      } };
+    rows.swim_workouts!.push(issued);
+    const withSource = await read(rows).record;
+    const { athlete, nativeSwims } = withSource;
+    expect(nativeSwims).toMatchObject([{ id: issued.id, date, status: "completed", minutes: 40, ref: athlete.history.find(w => w.minutes === 32)?.refs?.[0] }]);
+    expect(nativeSwims[0]?.ref).toBeTruthy();
+    expect(athlete.bookings).toHaveLength(1);
+    expect(liveRecord(athlete, USER).basis).toBe(liveRecord(original.athlete, USER).basis);
+    expect(JSON.stringify(context(liveRecord(athlete, USER).athlete, start(athlete)))).not.toContain(issued.id);
+    rows.sessions!.find(s => s.id === "pool")!.deleted_at = NOW.toISOString();
+    const deleted = await read(rows).record;
+    expect(deleted.nativeSwims).toEqual([]);
+    expect(liveRecord(deleted.athlete, USER).training).not.toBe(liveRecord(athlete, USER).training);
   });
 
   it("is the same evidence as a capture of the same records, with the name apart", async () => {
@@ -786,7 +907,8 @@ describe("head coach live record", () => {
     expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
     expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->)/);
     for (const { columns } of asked.filter(q => q.table === "sessions")) {
-      expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat"]);
+      expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat",
+        "headSport:prescription->meta->headCoach->item->sport", "headLifts:prescription->meta->headCoach->item->lifts"]);
     }
     const eventReads = asked.filter(q => q.table === "priority_events");
     expect(eventReads.length).toBeGreaterThan(0);

@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { suggestedGoal } from "./goal-suggestion";
+import { namedDates } from "./named-dates";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
@@ -43,7 +44,7 @@ export const evidence = z.strictObject({
   asOf: date,
   live: z.literal(true).optional(),
   goals: z.array(z.object({
-    title: text, date: date.nullable(), sport: text,
+    title: text, date: date.nullable(), sport: text, distanceKm: z.number().positive().optional(),
     statedPriority: priority.optional(), statedExpectedMinutes: duration.optional(),
     eventRecord: z.strictObject({
       priority: priority.optional(), targetDistanceKm: z.number().positive().optional(), targetTime: text.optional(),
@@ -160,7 +161,7 @@ export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: resu
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   approvedGoals: evidence.shape.goals.optional(),
-  available: availability, regularDays: availability.optional(), reminders: z.array(text),
+  available: availability, regularDays: availability.optional(), daysConfirmed: z.literal(true).optional(), reminders: z.array(text),
   reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
   draft: z.strictObject({ week: date, available: availability, reason: text,
     stale: z.literal(true).optional(), daysChanged: z.literal(true).optional() }).optional(),
@@ -185,6 +186,16 @@ export const order = (a: Session, b: Session) => days.indexOf(a.day) - days.inde
 
 export function weekOf(date: string) {
   return addDaysISO(date, -((weekdayOfISO(date) + 6) % 7));
+}
+
+export const nextCalendarWeek = (today: string) => addDaysISO(weekOf(today), 7);
+
+/** Weeks are named from the athlete's own calendar, never from which week is stored next. */
+export function weekName(week: string, today: string) {
+  if (week === weekOf(today)) return "This week";
+  if (week === nextCalendarWeek(today)) return "Next week";
+  if (week === addDaysISO(weekOf(today), -7)) return "Previous week";
+  return undefined;
 }
 
 /** Accepting the next week moves today's approval into the archive, not out of the schedule. */
@@ -461,7 +472,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   };
 }
 
-function weeklyTime(accounted: Map<string, number>, external: Evidence["external"], fixedMinutes: Evidence["fixedMinutes"]) {
+export function weeklyTime(accounted: Map<string, number>, external: Evidence["external"], fixedMinutes: Evidence["fixedMinutes"]) {
   let scheduled = 0;
   const reserved: { sport: string; minutes: number; outside: boolean }[] = [];
   const fixed = new Map(Object.entries(fixedMinutes ?? {}));
@@ -499,7 +510,13 @@ export function changedGoals(athlete: Evidence, state: Journal, week = state.wee
   if (!state.approvedGoals) return;
   const from = athlete.asOf > week ? athlete.asOf : week;
   const previous = relevantGoals(state.approvedGoals, from);
-  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => JSON.stringify(g)).sort();
+  const key = (goals: Evidence["goals"]) => evidence.shape.goals.parse(goals).map(g => {
+    // Before structured distances, the same stated value was already part of the title.
+    if (g.distanceKm && g.title.endsWith(` — ${g.distanceKm} km`) &&
+        previous.some(old => old.distanceKm === undefined && old.title === g.title && old.date === g.date && old.sport === g.sport))
+      delete g.distanceKm;
+    return JSON.stringify(g);
+  }).sort();
   const before = key(previous);
   const now = key(relevantGoals(athlete.goals, from));
   return before.length !== now.length || before.some((g, i) => g !== now[i]) ? previous : undefined;
@@ -622,23 +639,26 @@ export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: 
   return { week: choice === "repeat" ? progress.previousStep ?? progress.week : progress.week, recovery: choice === "lighter" };
 }
 
+const dayMonth = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+
 function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
   const occupied = new Set<string>();
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
+    const on = `${s.day} ${dayMonth(when)}`;
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return new ProposalError("unavailable", `${labels[s.sport]} on ${s.day} conflicts with your schedule.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${s.day}.`);
+      return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
+    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${on}.`);
     occupied.add(when);
     const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
     if (cap !== null && s.minutes > cap)
-      return new ProposalError("session_limit", `${labels[s.sport]} on ${s.day} exceeds your ${cap}-minute limit.`);
+      return new ProposalError("session_limit", `${labels[s.sport]} on ${on} exceeds your ${cap}-minute limit.`);
   }
   return null;
 }
 
-function overLimit(time: ReturnType<typeof total>, athlete: Evidence) {
-  return `The week totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+function overLimit(time: ReturnType<typeof total>, athlete: Evidence, week?: string) {
+  return `The week ${week ? `of ${dayMonth(week)} ` : ""}totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
 }
 
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
@@ -647,7 +667,7 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
-    return overLimit(scheduled, athlete);
+    return overLimit(scheduled, athlete, state.week);
   return scheduleConflict(athlete, state, remaining)?.message ?? null;
 }
 
@@ -765,6 +785,15 @@ export function isNextDraft(state: Journal, athlete?: Evidence) {
   return !!state.pending && state.draft?.week === nextWeek(state, athlete);
 }
 
+/** Whether a saved journal alone still allows asking to change this workout.
+ * Logged and booked work is checked against the athlete's record when asked. */
+export function changeableWorkout(state: Journal, sessionId: string, today: string) {
+  if (isNextDraft(state)) return false;
+  const item = (state.pending ?? state.accepted)?.sessions.find(s => s.id === sessionId);
+  return !!item && sessionDate(state.week, item.day) >= today && state.available.includes(item.day) &&
+    !skipped(state, item) && !workoutLink(state, item) && !completed(state, item);
+}
+
 /** Preview a new week without replacing the approved one. Commit this same transition only on acceptance. */
 export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence, mode?: ReviewMode): Journal {
   if (action === "discuss") return state;
@@ -802,11 +831,24 @@ export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAc
   });
 }
 
+/** A week's draft isn't offered for words that name a date outside it. A season plan reaches further. */
+export function datesFit(athlete: Evidence, state: Journal, action: SuggestedAction, words: string) {
+  if (action === "plan") return true;
+  const week = planningState(state, action, undefined, athlete).week;
+  const weekDates = Array.from({ length: 7 }, (_, i) => addDaysISO(week, i));
+  const goalDates = athlete.goals.map(g => g.date ?? g.blockThrough ?? "");
+  const named = namedDates(words);
+  const inWeek = (date: string) => weekDates.some(day => day.endsWith(date));
+  // A saved goal's date is context only beside a day in the week; alone it says nothing about this week.
+  return !named.length || named.some(inWeek) && named.every(date => inWeek(date) || goalDates.some(goal => goal.endsWith(date)));
+}
+
 export function currentDiscussion(athlete: Evidence, state: Journal, intent: {
   action: Action; mode?: ReviewMode | undefined; question: string; available?: Journal["available"] | undefined;
 }) {
   const sent = state.messages.at(-2), reply = state.messages.at(-1);
   if (intent.mode !== "manual" || intent.action === "discuss" || !suggestedActions(athlete, state).includes(intent.action) ||
+    !datesFit(athlete, state, intent.action, intent.question) ||
     sent?.role !== "athlete" || sent.action !== "discuss" || sent.withdrawn || sent.text !== intent.question.trim() ||
     reply?.role !== "coach" || reply.action !== "discuss" || reply.withdrawn ||
     sent.week !== state.week || reply.week !== state.week) return false;
@@ -872,6 +914,28 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
   if (week === nextWeek(state, athlete)) return "next";
   if (state.accepted) return "adjust";
   return action === "plan" ? "plan" : "discuss";
+}
+
+const canonical = (value: unknown) => JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+
+/** True when the draft a reply left behind only reprints the approved week, so there is nothing to approve.
+ * Workout IDs and the order of keys are not part of what was approved. */
+export function repeatsApproval(athlete: Evidence, state: Journal, replied: Journal) {
+  const saved = state.accepted, next = replied.pending, draft = replied.draft;
+  if (!saved || !next || !draft || draft.week !== state.week || changedGoals(athlete, state) ||
+    canonical([...draft.available ?? state.available].sort()) !== canonical([...state.available].sort()) ||
+    canonical([saved.block, saved.reassess, saved.phases]) !== canonical([next.block, next.reassess, next.phases]) ||
+    (next.revision && canonical(next.revision) !== canonical(saved.revision)) ||
+    saved.sessions.length !== next.sessions.length || !!saved.loading !== !!next.loading) return false;
+  const unmatched = [...next.sessions];
+  return saved.sessions.every(original => {
+    const i = unmatched.findIndex(s => sameSession(original, s) && original.stepMinutes?.length === s.stepMinutes?.length);
+    if (i < 0) return false;
+    unmatched.splice(i, 1);
+    return !saved.loading || !next.loading || (original.lifts ?? []).every(({ exercise }) =>
+      canonical(positionFor(saved.loading!, exercise)) === canonical(positionFor(next.loading!, exercise)));
+  });
 }
 
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
@@ -949,6 +1013,15 @@ export function proposalIsCurrent(state: Journal, athlete: Evidence) {
     if (error instanceof PlanningBlocked || error instanceof ProposalError) return false;
     throw error;
   }
+}
+
+/** The approved workout being logged that accepting this draft would remove or rewrite (DC-K4).
+ * A draft for another week leaves this week's approval in the archive. */
+export function displacedByProposal(state: Journal, active: readonly string[]) {
+  const pending = state.pending;
+  if (!pending || (state.draft?.week ?? state.week) !== state.week) return;
+  return state.accepted?.sessions.find(s => s.id && active.includes(s.id) &&
+    !pending.sessions.some(next => next.id === s.id && sameSession(next, s)));
 }
 
 export function decide(state: Journal, accept: boolean, athlete?: Evidence): Journal {

@@ -122,8 +122,9 @@ triathlon leg separate. Avoid a readiness verdict. Without goals the
 four full calendar weeks before the athlete's current week use the same weekly
 grouping as `performance`. Missing, estimated and untimed work stay
 distinct. The training log and Coach's access to history are unchanged.
-The cardio skip link targets its approved workout; opening a link never
-reports a skip or requests a review.
+A started workout can't be marked as skipped. The cardio logger's View in
+Coach link targets its approved workout, which offers Resume workout while
+the log is open; opening a link never reports a skip or requests a review.
 
 ### 2026-12-31: from conversation to a draft
 
@@ -1106,3 +1107,98 @@ usage stops new sends; let in-flight calls settle under the earlier of
 the route deadline and authorization expiry. A null `upperMicros` means
 retain the reservation, not zero spend. A completed decision may be a
 question rather than a proposal; completion is not quality evidence.
+
+## 2026-12-31: one week across review, chat and Progress
+
+My plan opens on the schedule. A proposed week shows its differences
+against the approval in force. A season replacement must be opened in
+the season view, where old and new phases and dates precede acceptance.
+An outdated proposal can be inspected or declined, never accepted.
+Discussion, requesting an update and accepting it remain separate actions.
+
+`weeklyView` joins the week's approved or proposed workouts, native
+bookings and logs for display. One source-linked result counts once;
+an extra recording contributes time, not another completion. A date
+can reserve a pool slot but cannot prove the athlete swam. The week
+uses logged time plus remaining work and the same reservation calculation
+as the planner. The active calendar never projects a proposal.
+
+The v3 response adds display-only native swim history and profile details
+outside the athlete evidence. The original issued budget is not elapsed
+time. The session reference must resolve to one visible swim in history;
+the result itself stays in the normal training fingerprint. Neither the
+display metadata nor opening a tab changes a plan. The existing booking
+reader, historical cutoff and approval checks still apply.
+
+The goal editor stores stated distances separately from titles. Progress
+and recall use the structured distance for the relevant sport, preserving
+event targets and individual course legs. Previous approvals with the
+same distance in the title remain valid. Goal offers are transient and
+bound to the originating record. Remember opens an editable instruction;
+the athlete explicitly chooses ongoing or temporary before saving. A
+temporary instruction requires an inclusive last day. Edited text
+retires the original statement from recall without removing chat history.
+
+Season approval shows the reason for revising the season separately from
+the week's workout changes. A change to an example week shows the changed
+sport, dose or review point even when the phase dates stay the same.
+Progress associates each comparison with its goals and distinguishes the
+approved week from a pending alternative. Active limitations pause planning,
+not discussion; opening the limitations editor does not clear that gate.
+
+Season and week share a single approval. Whether opened from chat or the
+schedule, the final decision follows the season reason, phase differences,
+week dates, totals and workout changes. New weeks open in full. A profile
+reload keeps the draft in the editor and never retries a write. A new
+version can be used only after checking that the original target is still
+the same; for indexed schedule entries that means the entire ordered list.
+If the distance changes without an edit to the performance target, the
+athlete reviews the original wording rather than having it rewritten.
+
+For a combined decision, the week carries its own explanation when it
+differs from the season rationale. First and newly added phases show
+the example sport volumes before the decision. Compare loads, purpose,
+steps and step durations independently of the day and workout length.
+Both reviews use the same comparison. Each change is either a paired
+difference or a full removed or added prescription. Ambiguous workouts
+stay separate. For additions, removals and moves or resizes that also
+change the prescription, the compact week offers review rather than
+acceptance until the comparison is open. Returning from a conflicting
+schedule edit requires choosing an entry again when the ordered source
+list changed.
+
+In the combined review, show a shared example week once only when the
+sport counts, durations and time accounting agree across phases. Keep
+phase-specific rationale, checkpoints and training evidence with their
+phase. Section links move focus without adding entries to tab history.
+The decision stays after both the season and the affected week.
+
+An expanded, editable workout can open a separate change draft in Ask
+Coach. The athlete sends a manual adjustment, not a calendar edit. Before
+claiming the journal, re-resolve its ID and date against the same version,
+training revision, proposal or approved week, availability and eligible
+sessions. A session already opened in the logger is not a target. The v4
+read uses existing session rows for this check, outside the training
+fingerprint. The model receives the selected editable reference rather
+than a log ID. Moves, replacements and removals must name that reference
+alone. The resulting week must change the selected workout and preserve
+the others, including their identities and calculated prescriptions.
+An invalid reply leaves the previous proposal open without a correction
+call. A clarification continues as discussion, not permission to change
+the whole week. After an explicit answer, show the full request and
+answer together in an editable draft only for the unchanged workout and
+plan. Require a separate send, including after a refresh prevented the
+original submission. Keep overlength text for editing. A
+confirmed workout refusal permits an in-place retry only if the refreshed
+journal differs by its lease version alone. A stale or unconfirmed
+request cannot use that path. Drafts live only in component state.
+A valid proposal still needs the full review. When revising a proposal,
+also compare the selected workout to the new one only if the superseded
+plan matches and all other workout IDs and prescriptions are accounted
+for. Do not infer that link from a matching title.
+
+Progress groups dated evidence by goal, linking repeated comparisons to
+one set of workouts. Strength goals use exact catalogue keys from logged
+main sets rather than display names. The v4 view locates those sets in
+the full history before filtering by date. These display coordinates do
+not enter the planning fingerprint or the model brief.

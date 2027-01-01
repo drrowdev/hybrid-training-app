@@ -1033,7 +1033,7 @@ export async function logCardioSession(
   }
   const partIndex = parsed.data.prescriptionItemIndex;
   const head = headOrigin(session.prescription);
-  if (head && !parsed.data.completed) return { error: "Mark this workout as skipped in Coach.", errorCode: "validation" };
+  if (head && !parsed.data.completed) return { error: "A started workout can’t be marked as skipped.", errorCode: "validation" };
   let loadedStationDistanceM: number | null = null;
   if (partIndex !== undefined) {
     let prescription = session.prescription as Prescription | null;

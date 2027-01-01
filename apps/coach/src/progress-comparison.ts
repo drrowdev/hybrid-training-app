@@ -1,31 +1,57 @@
 import { clock } from "./execution";
-import { demand } from "./recall";
+import { goalLift, type GoalLift, type Live } from "./live";
+import { demand, goalSports } from "./recall";
 import { distance, duration, fullDate } from "./record";
-import type { Evidence } from "./training";
+import { changedGoals, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
 
 type Workout = Evidence["history"][number];
 type Goal = Evidence["goals"][number];
-type Comparison = { finding: string; basis: string[]; implication?: string | undefined };
+type Comparison = { finding: string; change: string; basis: string[]; implication?: string | undefined };
+
+export const liftNames: Record<GoalLift, string> = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" };
+
+// Resolve positions against the full snapshot before narrowing or ordering the history.
+export function liftIndex(history: Workout[], targets: Live["liftTargets"]) {
+  const index = new Map<RecordedSet, GoalLift>();
+  for (const { workout, set, lift } of targets ?? []) {
+    const entry = history[workout]?.sets?.[set];
+    if (entry?.kg && entry.reps && !entry.seconds && !entry.metres) index.set(entry, lift);
+  }
+  return index;
+}
+
+export function targetLifts(goal: Goal) {
+  const targets = goal.sport === "strength" && goal.eventRecord?.targetLiftsKg;
+  return targets ? goalLift.options.flatMap(lift => targets[lift] ? [{ lift, kg: targets[lift] }] : []) : [];
+}
 
 function liftComparison(work: Workout[]): Comparison | undefined {
   const latest = work.at(-1);
   if (!latest) return;
   for (const set of latest.sets ?? []) {
-    const { exercise, reps, kg } = set;
+    const { reps, kg } = set;
     if (!reps || !kg || set.seconds || set.metres) continue;
-    const count = (w: Workout) => w.sets?.filter(s => s.exercise === exercise && s.reps === reps &&
-      s.kg === kg && !s.seconds && !s.metres).length ?? 0;
+    const count = (w: Workout) => w.sets?.filter(s => s.reps === reps && s.kg === kg).length ?? 0;
     const prior = work.findLast(w => w.date < latest.date && count(w));
     if (!prior) continue;
     const before = count(prior), now = count(latest);
-    const dose = `${reps} reps at ${kg} kg`;
     return {
-      finding: before === now ? `${exercise}: you repeated ${now === 1 ? dose : `${now} × ${reps} at ${kg} kg`}.`
-        : `${exercise}: you logged ${now} ${now === 1 ? "set" : "sets"} of ${dose}, compared with ${before} before.`,
+      finding: `${now} × ${reps} at ${kg} kg`,
+      change: before === now ? "Same sets, reps and load" : `Previously ${before} ${before === 1 ? "set" : "sets"} at the same reps and load`,
       basis: [prior, latest].map(w => `${fullDate(w.date)} · ${count(w)} × ${reps} at ${kg} kg`),
     };
   }
   return undefined;
+}
+
+export function liftPractice(history: Workout[], index: ReadonlyMap<RecordedSet, GoalLift>, lift: GoalLift) {
+  const matches = history.flatMap(row => {
+    const sets = row.sets?.filter(s => index.get(s) === lift);
+    return sets?.length ? [{ row, sets }] : [];
+  });
+  const last = matches.at(-1);
+  return { row: last?.row, sets: last?.sets, target: undefined,
+    comparison: liftComparison(matches.map(({ row, sets }) => ({ ...row, sets }))) };
 }
 
 function timing(w: Workout) {
@@ -36,17 +62,13 @@ function timing(w: Workout) {
   }
   if (w.sport !== "run" && w.sport !== "bike") return;
   if (w.watch?.recordedSeconds) return { seconds: Math.round(w.watch.recordedSeconds), basis: "recorded time" };
-  if (w.minutes) return { seconds: Math.round(w.minutes * 60), basis: "logged time" };
+  if (!w.watch?.movingSeconds && w.minutes) return { seconds: Math.round(w.minutes * 60), basis: "logged time" };
   return undefined;
 }
 
-/** A comparison describes logged work, not readiness, causation or an inferred test result. */
-export function progressComparison(history: Workout[], goal: Goal, sport: string): Comparison | undefined {
-  const work = history.filter(w => w.sport === sport);
-  if (sport === "strength") return liftComparison(work);
-  const target = demand(goal, sport)?.metres;
-  const latest = target ? work.findLast(w => w.metres === target) ?? work.at(-1) : work.at(-1);
-  if (!latest?.metres) return;
+function timedComparison(work: Workout[], latest: Workout, goal: Goal, target: number | undefined): Comparison | undefined {
+  const sport = latest.sport;
+  if (!latest.metres) return;
   const now = timing(latest);
   if (!now) return;
   const prior = work.findLast(w => {
@@ -60,7 +82,7 @@ export function progressComparison(history: Workout[], goal: Goal, sport: string
   const before = timing(prior)!;
   const diff = Math.abs(now.seconds - before.seconds);
   const amount = [diff >= 60 && duration(Math.floor(diff / 60)), diff % 60 && `${diff % 60} s`].filter(Boolean).join(" ");
-  const change = !diff ? "was unchanged" : `was ${amount} ${now.seconds < before.seconds ? "shorter" : "longer"}`;
+  const change = !diff ? "Same time" : `${amount} ${now.seconds < before.seconds ? "faster" : "slower"}`;
   const pace = goal.eventRecord?.paceSecPerKm;
   const recordedPace = Math.round(now.seconds * 1000 / latest.metres);
   const detail = (row: Workout, seconds: number) => [
@@ -69,10 +91,36 @@ export function progressComparison(history: Workout[], goal: Goal, sport: string
     row.watch?.averageWatts && `${row.watch.averageWatts} W`, now.pool && `${now.pool} m pool`,
   ].filter(Boolean).join(" · ");
   return {
-    finding: `Your ${now.basis} over ${distance(latest.metres)} ${change} at the same reported effort.`,
+    finding: `${distance(latest.metres, sport)} in ${clock(now.seconds)}${now.pool ? " moving time" : ""}`,
+    change: `${change} at the same effort (${latest.effort}/10)`,
     basis: [detail(prior, before.seconds), detail(latest, now.seconds)],
     implication: pace && target === latest.metres && sport === "run"
-      ? `That’s ${clock(recordedPace)}/km, ${pace === recordedPace ? "on target" : `${Math.abs(pace - recordedPace)} s/km ${recordedPace > pace ? "slower" : "faster"} than your target`}.`
+      ? `${clock(recordedPace)}/km · ${pace === recordedPace ? "At target pace" : `${Math.abs(pace - recordedPace)} s/km ${recordedPace > pace ? "slower" : "faster"} than target`}`
       : undefined,
   };
+}
+
+/** Keep a single log at the requested distance even if a different distance has a comparable pair. */
+export function goalPractice(history: Workout[], goal: Goal, sport: string) {
+  if (sport === "strength") return { row: undefined, target: undefined, sets: undefined, comparison: undefined };
+  const work = history.filter(w => w.sport === sport);
+  const required = demand(goal, sport)?.metres;
+  const target = required && Number(required.toPrecision(12));
+  const row = (target && work.findLast(w => w.metres === target)) || work.at(-1);
+  return { row, target, sets: undefined, comparison: row && timedComparison(work, row, goal, target) };
+}
+
+export function progressComparison(history: Workout[], goal: Goal, sport: string) {
+  return goalPractice(history, goal, sport).comparison;
+}
+
+export function currentReview(athlete: Evidence, state: Journal) {
+  const active = state.accepted;
+  if (!active || state.week !== weekOf(athlete.asOf) || state.draft?.stale || athlete.limitations.length ||
+      seasonConflict(athlete, state, active.phases, changedGoals(athlete, state)) || remainingConflict(athlete, state, active)) return;
+  const phase = active.phases.find(p => p.through >= athlete.asOf);
+  if (!phase) return;
+  const sports = new Set(relevantGoals(athlete.goals, athlete.asOf).filter(g => !g.startsOn || g.startsOn <= athlete.asOf).flatMap(goalSports));
+  const checkpoint = phase.outlook?.sports.some(s => sports.has(s.sport)) ? phase.outlook.checkpoint : undefined;
+  return { checkpoint, reassess: active.reassess !== checkpoint ? active.reassess : undefined };
 }

@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 
-export function CopyWorkout({ text, buttonClass, fieldClass }: {
-  text: string; buttonClass?: string; fieldClass?: string;
+export function CopyWorkout({ text, buttonClass, fieldClass, subject }: {
+  text: string; buttonClass?: string; fieldClass?: string; subject?: string;
 }) {
   const [status, setStatus] = useState<"idle" | "copying" | "copied" | "manual">("idle");
   async function copy() {
@@ -16,7 +16,8 @@ export function CopyWorkout({ text, buttonClass, fieldClass }: {
     }
   }
   return <>
-    <button type="button" className={buttonClass} onClick={copy} disabled={status === "copying"} aria-live="polite">
+    <button type="button" className={buttonClass} onClick={copy} disabled={status === "copying"} aria-live="polite"
+      aria-label={subject && status !== "copied" ? `Copy workout: ${subject}` : undefined}>
       {status === "copied" ? "Copied" : "Copy workout"}
     </button>
     {status === "manual" && <label className={fieldClass}>

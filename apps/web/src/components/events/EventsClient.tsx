@@ -24,10 +24,12 @@ export type EventsClientProps = {
   upcoming: EventRowView[];
   past: EventRowView[];
   addStrength?: boolean;
+  editEvent?: EventRowView | undefined;
 };
 
-export function EventsClient({ todayYmd, upcoming, past, addStrength = false }: EventsClientProps): ReactElement {
+export function EventsClient({ todayYmd, upcoming, past, addStrength = false, editEvent }: EventsClientProps): ReactElement {
   const [adding, setAdding] = useState(addStrength);
+  const [editing, setEditing] = useState(!addStrength && !!editEvent);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const upcomingRef = useRef<HTMLUListElement>(null);
 
@@ -119,6 +121,7 @@ export function EventsClient({ todayYmd, upcoming, past, addStrength = false }: 
       )}
 
       {adding && <EventFormModal open defaultModality={addStrength ? "strength" : "run"} onClose={() => setAdding(false)} />}
+      {editing && editEvent && <EventFormModal open initial={editEvent} onClose={() => setEditing(false)} />}
     </>
   );
 }
