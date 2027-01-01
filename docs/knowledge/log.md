@@ -8612,3 +8612,7 @@ The cardio logger's link reads View in Coach, and a workout with an open log off
 ## [2027-01-01] fix | Coach reads an edited cardio result
 
 For a finished Head Coach cardio workout with one block, the Coach takes the time and effort from that block. The session's copies were written when it was logged and kept the old values after an edit.
+
+## [2027-01-01] fix | Today shows the logged time
+
+A logged workout on My plan's Today card shows the time in the log, marked untimed or estimated as This week does. A skipped one shows no planned size.

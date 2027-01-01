@@ -68,12 +68,16 @@ export function TodayCard({ athlete, state, week, view, approved, SportIcon, Lin
         && !booked(athlete, week).some(b => b.date === date && b.sport === item.sport);
       const swim = entry.booking?.sport === "swim" && entry.booking.id && !status;
       const button = i ? "cp-btn" : "cp-btn primary";
+      const { actual } = entry;
+      // A logged or skipped workout never shows its planned dose as done.
+      const size = status === "Skipped" ? false
+        : actual ? actual.minutes === null ? "untimed" : duration(actual.minutes, actual.mayBeSetSpan)
+        : item ? sessionSize(item) : entry.minutes !== null && duration(entry.minutes, true);
       return <article className="cp-card today-card" key={entry.item?.id ?? entry.booking?.id ?? i}
         data-art={entry.sport === "strength" || undefined}>
         {entry.sport === "strength" && <PlateArt />}
         <h3>{SportIcon && <SportIcon sport={entry.sport} />}{entry.title}</h3>
-        <p className="today-size">{[status, item ? sessionSize(item) : entry.minutes !== null && duration(entry.minutes, true)]
-          .filter(Boolean).join(" · ")}</p>
+        <p className="today-size">{[status, size].filter(Boolean).join(" · ")}</p>
         {item?.purpose && !status && <p>{item.purpose}</p>}
         {open ? <Link className={button} aria-label={`View today’s workout: ${item.title}`}
           href={`/app/coach/workout/${item.id}?from=training`}>View workout</Link>

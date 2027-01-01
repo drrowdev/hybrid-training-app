@@ -397,6 +397,43 @@ describe("Head Coach in the app shell", () => {
       expect(section(record, "Coach")).toContain("3 planned + 1 other logged");
     });
 
+    it("shows the logged result, not the planned size, on today's card", () => {
+      const record = fixture();
+      const date = record.state.week;
+      record.athlete.asOf = date;
+      record.athlete.bookings = [];
+      record.athlete.history = [];
+      const session = record.state.accepted!.sessions[0];
+      Object.assign(session, { id: mock.owner, day: "Mon", minutes: 45, sport: "run" });
+      delete session.lifts;
+      record.state.accepted!.sessions = [session];
+      const size = () => section(record, "Training").match(/<p class="today-size">(.*?)<\/p>/)![1];
+      expect(size()).toBe("45 min");
+      record.state.links = [{ sessionId: mock.owner, refs: ["source"] }];
+      const log: Live["athlete"]["history"][number] = { date, sport: "run", minutes: 28, refs: ["source"] };
+      record.athlete.history = [log];
+      expect(size()).toBe("Logged · 28 min");
+      log.mayBeSetSpan = true;
+      expect(size()).toBe("Logged · ~28 min");
+      log.minutes = null;
+      expect(size()).toBe("Logged · untimed");
+      record.state.links = [];
+      record.athlete.history = [];
+      record.state.skips = [{ sessionId: mock.owner, reason: "Travel" }];
+      expect(size()).toBe("Skipped");
+
+      record.state.skips = [];
+      record.state.accepted!.sessions = [];
+      record.athlete.history = [{ date, sport: "swim", minutes: 32, refs: ["pool"] }];
+      record.nativeSwims = [{ sport: "swim", date, title: "Pool swim", minutes: 40, id: mock.owner, status: "completed", ref: "pool" }];
+      expect(size()).toBe("Logged · 32 min");
+      record.nativeSwims[0].status = "skipped";
+      record.athlete.history = [];
+      expect(size()).toBe("Skipped");
+      record.nativeSwims[0].status = "scheduled";
+      expect(size()).toBe("~40 min");
+    });
+
     it("uses only confirmed results for approved workouts, including an earlier approval and a stale match", () => {
       const record = fixture();
       const plan = record.state.accepted!;
