@@ -80,13 +80,12 @@ export function CoachRecord({ record, section, edit, show, query, confirmNone }:
           <span>{profileSections[key]}<small>{summary[key]}</small></span><IconChevron />
         </button>)}
         <Link href={`/app/settings${query}`} prefetch={false}>
-          <span>Coach settings<small>Planner, privacy and spending</small></span><IconChevron />
+          <span>Settings<small>Planner, privacy and spending</small></span><IconChevron />
         </Link>
       </div>
     </>;
   }
   if (section === "availability") return <section className={styles.record}>
-    <h2>Weekly schedule</h2>
     <div className={styles.sectionHeading}>
       <div><strong>Usual training days</strong><small>{schedule}</small></div>
       <button aria-label="Edit training days" onClick={() => edit({ section: "schedule" })}>{usual.length ? "Edit" : "Set days"}</button>

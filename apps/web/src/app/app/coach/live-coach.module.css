@@ -57,6 +57,68 @@
 .live :global(.week-title) span { font-size: 16px; letter-spacing: normal; }
 .live :global(.phase) { font-weight: 500; }
 .live :global(.aim) { color: var(--cp-text-soft); margin-top: 2px; }
+.live :global(.training)[data-home] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); grid-template-rows: auto auto 1fr; }
+.live :global(.training)[data-home] :global(.week) > :global(.phase-heading) { display: none; }
+.live :global(.training)[data-home] :global(.today) { grid-area: 1 / 1; min-width: 0; }
+.live :global(.training)[data-home] :global(.week) > :global(.season-home) { grid-area: 2 / 1; margin-top: 24px; }
+.live :global(.training)[data-home] :global(.week) > :global(.workouts) { grid-area: 1 / 2 / 4 / 3; }
+.live :global(.training)[data-home] :global(.week) > aside { grid-area: 4 / 2; align-self: start; margin-top: 16px; }
+.live :global(.training)[data-home] :global(.week):has(> aside:not(:global(.active-controls))) > aside { grid-area: 1 / 1; margin: 0 0 16px; }
+.live :global(.training)[data-home] :global(.week):has(> aside:not(:global(.active-controls))) > :global(.today) { grid-row: 2; }
+.live :global(.training)[data-home] :global(.week):has(> aside:not(:global(.active-controls))) > :global(.season-home) { grid-row: 3; }
+.live :global(.training)[data-season] { grid-template-columns: minmax(0, 1fr); }
+.live :global(.training)[data-season] :global(.week) > aside { grid-column: 1; grid-row: auto; }
+.live :global(.today) > :global(.line), .live :global(.season-strip) > :global(.line), .live :global(.next-week) > :global(.line),
+.live :global(.week-heading) { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.live :global(.today) h2, .live :global(.season-strip) h2, .live :global(.next-week) h2 { font-size: 18px; }
+.live :global(.today) > :global(.line) span, .live :global(.next-week) > :global(.line) span,
+.live :global(.week-heading) > span { color: var(--cp-text-soft); font-size: 14px; }
+.live :global(.head-coach) :global(.today-card) { margin-top: 8px; display: grid; gap: 8px; border-color: var(--cp-accent); background: var(--cp-accent-soft); }
+.live :global(.today-card) h3 { position: relative; margin: 0; padding-left: 30px; font-size: 20px; }
+.live :global(.today-card) h3 > svg { position: absolute; left: 0; top: 2px; }
+.live :global(.today-card) p { margin: 0; }
+.live :global(.today-size) { color: var(--cp-text-soft); font-size: 14px; }
+.live :global(.today-card) a:global(.cp-btn) { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; justify-self: start; padding-inline: 22px; text-decoration: none; margin: 4px 0 0; }
+.live :global(.season-strip) { display: grid; gap: 10px; }
+.live :global(.season-bar) { position: relative; display: flex; gap: 3px; margin-block: 6px; }
+.live :global(.season-bar) > :is(span, button) {
+  flex-basis: 0; min-width: 0; height: 10px; padding: 0; border: 0; border-radius: 3px; background: var(--cp-border-strong);
+}
+.live :global(.season-bar) > [data-featured=true] { background: var(--cp-accent); }
+.live :global(.season-bar) > :is(span, button) > span { display: none; }
+.live :global(.season-bar) :global(.today-line) { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--cp-text); }
+.live :global(.season-bar) :global(.goal-flag) {
+  position: absolute; top: -6px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg);
+  background: var(--cp-text); border: 1px solid var(--cp-bg);
+}
+.live :global(.season-caption) { display: grid; gap: 2px; font-size: 14px; }
+.live :global(.season-caption) strong { margin: 0; font-weight: 600; }
+.live :global(.season-caption) span { color: var(--cp-text-soft); }
+.live :global(.season-home) :global(.aim) { font-size: 14px; margin-top: 8px; }
+.live :global(.week-heading) :global(.week-title) { margin: 0; }
+.live :global(.week-heading) { margin-bottom: 8px; }
+.live :global(.week) :global(.week-heading) :global(.week-title) { display: block; margin: 0; }
+.live :global(.next-week) { width: 100%; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--cp-border); }
+.live :global(.next-week) :global(.plan-actions) { margin-top: 10px; }
+.live :global(.season-stats) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 8px 0 16px; }
+.live :global(.season-stats) dt { font-size: 13px; color: var(--cp-text-soft); }
+.live :global(.season-stats) dd { margin: 0; color: var(--cp-text-soft); font-size: 14px; }
+.live :global(.season-stats) dt + dd { color: var(--cp-text); font-weight: 600; font-size: 17px; }
+.live :global(.week) :global(.phase-heading) :global(.season-bar) { margin-bottom: 18px; }
+@media (min-width: 769px) {
+  .live :global(.phase-heading) :global(.season-bar) > button { height: 44px; cursor: pointer; }
+  .live :global(.phase-heading) :global(.season-bar) > button > span {
+    display: block; padding-inline: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; text-align: left;
+  }
+  .live :global(.phase-heading) :global(.season-bar) > button { background: var(--cp-surface); border: 1px solid var(--cp-border-strong); color: var(--cp-text); }
+  .live :global(.phase-heading) :global(.season-bar) > button[data-featured=true] { background: var(--cp-accent); border-color: var(--cp-accent); color: var(--cp-accent-fg); }
+}
+@media (max-width: 768px) {
+  .live :global(.phase-heading) :global(.season-bar) { pointer-events: none; }
+  .live :global(.training)[data-home] :global(.week) > :global(.season-home) { order: 2; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--cp-border); }
+  .live :global(.training)[data-home] :global(.week) > aside { margin-top: 12px; }
+  .live :global(.training)[data-home] :global(.week-heading) { margin-top: 24px; }
+}
 .live :global(.week) :global(.focus) { margin: 8px 0 12px; }
 .live :global(.week) :global(.focus) p { margin: 0; }
 .live :global(.focus) + :global(.row) { border-top: 1px solid var(--cp-border); }
@@ -121,6 +183,10 @@
 }
 .live :global(.review-links) a:hover, .live :global(.review-return) a:hover { text-decoration: underline; }
 .live :global(.review-links) a:nth-child(2) { text-align: center; }
+.live :global(.review-links) a[href="#plan-decision"] {
+  justify-content: center; border: 1px solid var(--cp-accent); border-radius: 999px; background: var(--cp-accent-soft);
+  padding-inline: 12px; min-height: 40px; margin-block: 2px; white-space: nowrap;
+}
 .live :global(.review-point) > summary { color: var(--cp-accent); min-height: 44px; font-weight: 500; }
 .live :global(.review-point) p { margin-top: 0; }
 .live :global(.review-phases) { min-width: 0; }
@@ -238,6 +304,7 @@
 .live :global(.chat) :global(.review) { margin: 0; padding: 6px 12px; min-height: 44px; }
 .live :global(.messages) :global(.proposal-link) { display: grid; gap: 4px; width: fit-content; padding: 14px 16px; margin: 12px 0; background: var(--cp-surface); border: 1px solid var(--cp-border-strong); border-radius: 14px; }
 .live :global(.proposal-link) span { font-size: 13px; color: var(--cp-text-soft); }
+.live :global(.proposal-link) ul { margin: 2px 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 14px; }
 .live :global(.proposal-link) button:global(.review) { justify-self: start; margin-top: 8px; background: var(--cp-accent); color: var(--cp-accent-fg); padding-inline: 14px; }
 .live :global(.proposal-link) button:global(.review):hover { background: var(--cp-accent-hover); }
 .live :global(.chat) > :global(.shortcuts) { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -286,14 +353,19 @@
 .live :global(.change-context), .live :global(.change-actions) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.live :global(.change-context) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+/* The workout details scroll on their own so the request and actions stay in view. */
+.live :global(.change-context) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px;
+}
+.live :global(.change-context):has(> details[open]) { min-height: 96px; }
 .live :global(.change-context) details { grid-area: 1 / 1 / 2 / -1; min-width: 0; }
-.live :global(.change-context) summary { margin-right: 108px; padding: 4px 0 6px 6px; overflow-wrap: anywhere; }
+.live :global(.change-context) summary { padding: 4px 108px 6px 6px; overflow-wrap: anywhere; position: sticky; top: 0; background: var(--cp-bg-elevated); }
 .live :global(.change-context) summary::marker { color: var(--cp-accent); }
 .live :global(.change-context) summary strong { display: inline; font-weight: 600; margin: 0; }
 .live :global(.change-context) summary > span { display: block; font-size: 13px; font-weight: 400; color: var(--cp-text-soft); }
 .live :global(.change-context) summary > span > span { white-space: nowrap; }
-.live :global(.change-context) button { grid-area: 1 / 2; min-height: 44px; padding-inline: 6px; z-index: 1; }
+.live :global(.change-context) button { grid-area: 1 / 2; align-self: start; position: sticky; top: 0; min-height: 44px; padding-inline: 6px; z-index: 1; }
 .live :global(.change-context) details > p { margin: 6px; }
 .live :global(.change-context) :global(.steps) li { flex-wrap: wrap; gap: 4px 12px; padding: 10px 6px; }
 .live :global(.change-context) :global(.lifts) strong { margin: 0; }
@@ -304,6 +376,14 @@
 .live :global(.focused-change) > [role=alert] { color: var(--cp-danger); margin: 0 6px; }
 .live :global(.change-actions) button:global(.primary) { margin: 0; width: auto; white-space: normal; min-height: 44px; }
 .live :global(.composer) > :global(.choices) button { font-size: 13px; font-weight: 500; }
+/* A phone held sideways has no room for the page title and a workout change. */
+@media (max-height: 500px) {
+  .live:has(:global(.focused-change)) > header { display: none; }
+  .live:has(:global(.focused-change)) > nav { margin-block: 0; }
+  .live :global(.chat) :global(.focused-change) { min-height: 0; max-height: none; }
+  .live :global(.change-context):has(> details[open]) { min-height: 48px; }
+  .live :global(.focused-change) > textarea { min-height: 48px; }
+}
 .live :global(.progress) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 .live :global(.progress) > section { min-width: 0; }
 .live :global(.progress) h2 { margin-bottom: 12px; }
@@ -338,10 +418,18 @@
   padding-block: 10px; scroll-margin-top: 100px;
 }
 .live :global(.goal-trends) dl > div + div { border-top: 1px solid var(--cp-border); }
+.live :global(.goal-trends) dl[data-targets] > div { grid-template-columns: minmax(72px, 19%) minmax(64px, 18%) minmax(0, 1fr); }
+.live :global(.goal-trends) dl > :global(.goal-columns) {
+  padding-block: 0 4px; border-bottom: 1px solid var(--cp-border); color: var(--cp-text-soft); font-size: 13px;
+}
+.live :global(.goal-trends) dl > :global(.goal-columns) + div { border-top: 0; }
+.live :global(.goal-trends) :global(.goal-target) { color: var(--cp-text-soft); }
+.live :global(.goal-trends) :global(.hidden-label) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .live :global(.goal-trends) dl > div:last-child { padding-bottom: 0; }
 .live :global(.goal-trends) dl > div:target { background: var(--cp-accent-soft); }
 .live :global(.goal-trends) dt { font-weight: 600; }
-.live :global(.goal-trends) dt small { font-weight: 400; }
 .live :global(.goal-trends) dd { margin: 0; }
 .live :global(.goal-trends) article p { margin: 0; }
 .live :global(.goal-trends) article details p { margin-bottom: 6px; color: var(--cp-text-soft); }

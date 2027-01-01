@@ -880,6 +880,28 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
   return action === "plan" ? "plan" : "discuss";
 }
 
+const canonical = (value: unknown) => JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+
+/** True when the draft a reply left behind only reprints the approved week, so there is nothing to approve.
+ * Workout IDs and the order of keys are not part of what was approved. */
+export function repeatsApproval(athlete: Evidence, state: Journal, replied: Journal) {
+  const saved = state.accepted, next = replied.pending, draft = replied.draft;
+  if (!saved || !next || !draft || draft.week !== state.week || changedGoals(athlete, state) ||
+    canonical([...draft.available ?? state.available].sort()) !== canonical([...state.available].sort()) ||
+    canonical([saved.block, saved.reassess, saved.phases]) !== canonical([next.block, next.reassess, next.phases]) ||
+    (next.revision && canonical(next.revision) !== canonical(saved.revision)) ||
+    saved.sessions.length !== next.sessions.length || !!saved.loading !== !!next.loading) return false;
+  const unmatched = [...next.sessions];
+  return saved.sessions.every(original => {
+    const i = unmatched.findIndex(s => sameSession(original, s) && original.stepMinutes?.length === s.stepMinutes?.length);
+    if (i < 0) return false;
+    unmatched.splice(i, 1);
+    return !saved.loading || !next.loading || (original.lifts ?? []).every(({ exercise }) =>
+      canonical(positionFor(saved.loading!, exercise)) === canonical(positionFor(next.loading!, exercise)));
+  });
+}
+
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual",
   fromDiscussion = false): Journal {

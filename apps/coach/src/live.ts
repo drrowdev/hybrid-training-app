@@ -215,6 +215,10 @@ export class InterruptedConsultation extends Error {
     if (intent.action === "discuss") return true;
     if (intent.workout && ((!state.draft && !state.question) || state.question?.action === "discuss")) return true;
     const plan = state.draft ?? state.question;
-    return plan?.week === target.week && JSON.stringify(plan.available) === JSON.stringify(target.available);
+    // A reply that reprinted the approved week leaves no draft behind.
+    if (!plan) return !state.pending && state.week === target.week &&
+      JSON.stringify(target.available) === JSON.stringify(state.available) &&
+      JSON.stringify(state.accepted) === JSON.stringify(before.state.accepted);
+    return plan.week === target.week && JSON.stringify(plan.available) === JSON.stringify(target.available);
   }
 }

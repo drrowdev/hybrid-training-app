@@ -59,26 +59,33 @@ function GoalResults({ goals, practice, index }: {
       key: lift, name: liftNames[lift], target: `${kg} kg goal`, result: liftPractice(practice, index, lift), missing: "No matching set logged",
     })) : goalSports(goal).map(sport => {
       const result = goalPractice(practice, goal, sport);
-      return { key: sport, name: sportName(sport), target: course && result.target && `${distance(result.target, sport)} leg`, result,
+      return { key: sport, name: sportName(sport), target: course && result.target && distance(result.target, sport), result,
         missing: sport !== "strength" ? "No recent log" : goal.eventRecord?.targetTotalKg ? "No total recorded" : "No lift target set" };
     });
+    const targeted = rows.some(row => row.target);
+    const targetName = course ? "Leg" : "Goal";
     const details = lifts.length ? { ...goal, eventRecord: { ...goal.eventRecord, targetLiftsKg: undefined } } : goal;
     return <article key={position}>
       <h3>{title}</h3>
       <small>{goalDates(goal)}{course && ` · ${course.distance}${course.from === "the standard lengths of this distance" ? " (standard distances)" : ""}`}</small>
       {stated && !title.endsWith(` — ${stated}`) && !goal.eventRecord?.targetDistanceKm && <small>Target: {stated}</small>}
       {goalDetails(details).map(line => <small key={line}>{line}</small>)}
-      {goal.sport !== "general" && <dl>{rows.map(({ key, name, target, result, missing }) => {
-        const id = `practice-${position}-${key}`;
-        // A strength session can supply different lifts to different goals.
-        const source = result.row && `${practice.indexOf(result.row)}-${key}`;
-        const shared = source && shown.get(source);
-        if (source && !shared) shown.set(source, id);
-        return <div key={key} id={id} tabIndex={-1}>
-          <dt>{name}{target && <small>{target}</small>}</dt>
-          <dd><Result practice={result} shared={shared} missing={missing} /></dd>
-        </div>;
-      })}</dl>}
+      {goal.sport !== "general" && <dl data-targets={targeted || undefined}>
+        {targeted && <div className="goal-columns" aria-hidden="true"><span /><span>{targetName}</span><span>Logged</span></div>}
+        {rows.map(({ key, name, target, result, missing }) => {
+          const id = `practice-${position}-${key}`;
+          // A strength session can supply different lifts to different goals.
+          const source = result.row && `${practice.indexOf(result.row)}-${key}`;
+          const shared = source && shown.get(source);
+          if (source && !shared) shown.set(source, id);
+          return <div key={key} id={id} tabIndex={-1}>
+            <dt>{name}</dt>
+            {targeted && <dd className="goal-target">{target ? <><span className="hidden-label">{targetName} </span>{target}</>
+              : <><span aria-hidden="true">—</span><span className="hidden-label">No {targetName.toLowerCase()}</span></>}</dd>}
+            <dd><Result practice={result} shared={shared} missing={missing} /></dd>
+          </div>;
+        })}
+      </dl>}
     </article>;
   });
 }

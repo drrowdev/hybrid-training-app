@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { HeadWorkout } from "@/components/coach/HeadWorkout";
 import styles from "@/components/coach/HeadWorkout.module.css";
@@ -23,6 +24,7 @@ export default async function WorkoutPage({ params, searchParams }: {
   const message = Object.entries(workoutErrors).find(([code]) => code === error)?.[1];
   const workout = (await headWorkouts(own, user.id, today)).find(w => w.id === id);
   const back = from === "coach" || from === "training" || from === "today" ? from : "plan";
+  const coach = (action: string) => `/app/coach?view=training&workout=${id}&action=${action}`;
   return <div className={styles.preview}>
     <BackLink href={back === "training" ? "/app/coach?view=training" : back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
       label={back === "training" ? "My plan" : back === "coach" ? "Progress" : back === "today" ? "Today" : "Plan"} />
@@ -36,6 +38,11 @@ export default async function WorkoutPage({ params, searchParams }: {
         (workout.date === today || workout.sessionId) && <form action={startWorkout.bind(null, id, back)}>
           <button className="cp-btn primary">{workout.action}</button>
         </form>}
+      {!workout.done && !workout.sessionId && <nav className={styles.actions} aria-label="Workout options">
+        <Link className="cp-btn" href={coach("ask")}>Ask Coach</Link>
+        <Link className="cp-btn" href={coach("change")}>Change workout</Link>
+        {workout.date <= today && <Link className="cp-btn" href={coach("skip")}>Mark as skipped</Link>}
+      </nav>}
     </article> : <p role="alert">This workout is no longer in your plan.</p>}
   </div>;
 }

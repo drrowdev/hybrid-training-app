@@ -103,6 +103,9 @@ export function LiveCoach() {
   const shell = useCoachKeyboard();
   const query = useSearchParams();
   const profile = profileSection(query.get("profile"));
+  const workoutId = query.get("workout"), workoutAction = query.get("action");
+  const intent = workoutId && (workoutAction === "ask" || workoutAction === "change" || workoutAction === "skip")
+    ? { workout: workoutId, action: workoutAction } as const : undefined;
   const [record, setRecord] = useState<Live>();
   const [remember, setRemember] = useState<{ index: number; source: Live }>();
   const [instruction, setInstruction] = useState<{ scope: string; version: Live["version"]; until?: string }>();
@@ -214,6 +217,8 @@ export function LiveCoach() {
     {(!record || disconnected) && <PageHeader title="Head Coach" />}
     {record && !disconnected && error && <p role="alert">{error}</p>}
     {record && <App key={record.scope} live={{ ...record, commit, CopyWorkout, Link, disconnected, page, navigate, Header: CoachHeader, SportIcon,
+      ...(intent && { intent }),
+      clearIntent: () => history.replaceState(history.state, "", "/app/coach?view=training"),
       openProfile: (section, reviewGoal) => navigate(page, section ?? "home", reviewGoal),
       remember: index => {
         setInstruction(undefined);

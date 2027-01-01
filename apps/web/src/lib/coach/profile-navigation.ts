@@ -1,6 +1,6 @@
 export const profileSections = {
-  home: "My profile", goals: "Goals", availability: "Training schedule", preferences: "Preferences & memory",
-  health: "Training details", memory: "Preferences & memory", details: "Training details",
+  home: "My profile", goals: "Goals", availability: "Schedule", preferences: "Preferences",
+  health: "Training details", memory: "Preferences", details: "Training details",
 };
 export type ProfileSection = keyof typeof profileSections;
 export function profileSection(value?: string | null): ProfileSection | undefined {

@@ -23,3 +23,5 @@
 .preview article { display: grid; gap: 18px; padding: 20px; }
 .preview h1 { margin: 0; font-size: 1.5rem; }
 .preview form, .preview button { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions > a { flex: 1 1 8rem; justify-content: center; text-align: center; }

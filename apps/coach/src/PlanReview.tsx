@@ -178,19 +178,35 @@ function WeekTotals({ summary }: { summary: ReturnType<typeof weeklyView> }) {
   return <span>{summary.entries.length} planned{summary.extra.length > 0 && ` + ${summary.extra.length} other logged`} · {summary.time}</span>;
 }
 
-export function ProposalSummary({ changes, summary, plan, week, children, season, revision }: {
-  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; plan: Plan; week: string; children: ReactNode; season: boolean;
-  revision?: Revision | undefined;
+export function datedChanges(changes: Changes, week: string) {
+  const day = (item: Session) => `${item.day} ${stamp(sessionDate(week, item.day))}`;
+  const { added, removed, pairs } = changes;
+  const paired = new Set(pairs.values());
+  return [
+    ...added.map(next => {
+      const old = pairs.get(next);
+      if (!old) return `Add ${next.title} · ${day(next)}`;
+      return `${next.title} · ${old.day === next.day ? day(next) : `${day(old)} → ${day(next)}`}`;
+    }),
+    ...removed.filter(old => !paired.has(old)).map(old => `Remove ${old.title} · ${day(old)}`),
+  ];
+}
+
+export function ProposalSummary({ changes, summary, before, plan, week, children, season, revision }: {
+  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; before?: ReturnType<typeof weeklyView> | undefined;
+  plan: Plan; week: string; children: ReactNode; season: boolean; revision?: Revision | undefined;
 }) {
-  const next = changes?.added.length === 1 && changes.pairs.has(changes.added[0]!) ? changes.added[0] : undefined;
   const dates = dateRange(week, sessionDate(week, "Sun"));
   const subject = changeSubject(changes);
+  const dated = changes && !revision ? datedChanges(changes, week) : [];
   return <div className="proposal-link">
     <strong>{revision ? revisionSummary(revision) : season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : subject ?? dates}</strong>
     {revision && !season && <span>{dates}</span>}
     {season && <span>{dates}{subject && ` · ${subject}`}</span>}
-    {next && !revision && <span>{next.title}</span>}
-    <WeekTotals summary={summary} />
+    {dated.length > 0 && <ul>{dated.slice(0, 3).map((line, i) => <li key={i}>{line}</li>)}
+      {dated.length > 3 && <li>+{dated.length - 3} more</li>}</ul>}
+    {before && before.time !== summary.time ? <span>{before.time} → {summary.time} this week</span>
+      : <WeekTotals summary={summary} />}
     {children}
   </div>;
 }

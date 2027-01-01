@@ -8512,3 +8512,13 @@ keeping all four additions and removals against the approved week.
 At 320, 390 and 1360 px the synthetic browser also exercised overlength
 answers, a refresh before submission (zero POSTs) and loss of both the
 submission response and refresh (no automatic retry).
+
+## [2027-01-01] change | Connect the Coach around My plan, Ask Coach and Progress
+
+DC-K4. My plan holds the Today card, this week, next week and the season.
+Proposals name each changed workout with its date and the week's total
+before review. A workout page link opens the dated workout in the Coach
+and sends or skips nothing without a tap. A repeated, otherwise identical
+approved week no longer waits for a second approval. Synthetic browser
+journeys at 320, 360x640, 390, 667x375, 844x390 and 1360 px; no signed-in
+run against a real record.

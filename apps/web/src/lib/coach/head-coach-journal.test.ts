@@ -270,7 +270,9 @@ describe("server-owned Head Coach commands", () => {
     const line = "Train outdoors";
     const expiry = { line, until: example.asOf };
     const preferences = { kind: "preferences" as const, available: state.available, delegated: [], reminders: [line] };
-    const model = vi.fn(async () => ({ message: "Run outdoors", proposal: state.accepted }));
+    const proposal = structuredClone(state.accepted!);
+    proposal.phases[0]!.focus = "Outdoor running";
+    const model = vi.fn(async () => ({ message: "Run outdoors", proposal }));
     const send = (command: Command) => handleJournal(store, record, submit(command), model, Date.now() + 10000);
     for (const invalid of [[{ ...expiry, line: "Other" }], [expiry, expiry], [{ line, until: "2027-02-06" }]])
       await expect(send({ ...preferences, reminderExpiry: invalid })).rejects.toThrow(JournalConflict);
@@ -303,6 +305,36 @@ describe("server-owned Head Coach commands", () => {
     expect(declined.state.decisions).toMatchObject([{ outcome: "declined", proposal: state.pending }]);
     expect(declined.state.accepted).toEqual(state.accepted);
     expect(model).not.toHaveBeenCalled();
+  });
+
+  it("DC-K4: a reprint of the approved week needs no second approval, while a changed one does", async () => {
+    const { store, submit, state } = fixture();
+    for (const s of state.accepted!.sessions) s.id = randomUUID();
+    const reprint = structuredClone(state.accepted!);
+    reprint.sessions.forEach(s => delete s.id);
+    const changed = structuredClone(reprint);
+    changed.phases[0]!.focus = "Steady running";
+    const model = vi.fn();
+    const ask = (proposal: typeof reprint) => {
+      model.mockResolvedValueOnce({ message: "Keep the week.", proposal });
+      const intent = { kind: "consult", mode: "manual", action: "adjust", question: "Check the week.", available: state.available } as const;
+      return handleJournal(store, record, submit(intent), model, Date.now() + 10000);
+    };
+    const different = await ask(changed);
+    expect(different.state.pending?.phases[0]?.focus).toBe("Steady running");
+    const before = (await store.read())!;
+    const lost = new InterruptedConsultation(snapshot(record, before, Date.now()),
+      { kind: "consult", mode: "manual", action: "adjust", question: "Check the week.", available: state.available });
+    const same = await ask(reprint);
+    expect(same.state.pending).toBeNull();
+    expect(same.state.draft).toBeUndefined();
+    expect(same.state.accepted).toEqual(before.definition.state.accepted);
+    // Only the draft that really was replaced is recorded; nothing is marked as approved.
+    expect(same.state.decisions.map(d => d.outcome)).toEqual(["superseded", "superseded"]);
+    expect(lost.answeredBy(same)).toBe(true);
+    const again = await ask(reprint);
+    expect(again.state.pending).toBeNull();
+    expect(again.state.decisions).toEqual(same.state.decisions);
   });
 
   it("matches an interrupted answer to the open question and saved exchange, even when no proposal follows", async () => {
