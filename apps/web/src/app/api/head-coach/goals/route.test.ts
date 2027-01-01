@@ -77,6 +77,46 @@ async function setup(events: unknown[] = intake.goals.events) {
 }
 
 describe("Head Coach goals", () => {
+  it("DC-D5, DC-K4: saves and corrects scoped workout minutes through availability while preserving old snapshots", async () => {
+    const db = await setup();
+    const { tables } = db;
+    const id = randomUUID(), parent = randomUUID();
+    tables.training_blocks = [{ user_id: owner, id: parent, program_id: "authored", program_kind: "running",
+      status: "active", deleted_at: null }];
+    tables.planned_sessions = [{ user_id: owner, id, block_id: parent, role: "cardio", completed_session_id: null,
+      skipped_at: null, prescription: { items: [{ movementId: "run", kind: "cardio_external" }] } }];
+    tables.training_schedule = [{ id, source: "primary", programId: parent, date: "2027-01-05", state: "scheduled", title: "PRIVATE" }];
+    tables.prescription_modifications = [];
+    const approved = await db.propose();
+    tables.coach_state![0]!.intake = { ...tables.coach_state![0]!.intake as object,
+      availability: { ...reported, maxWeeklyMinutes: 180 }, restrictions: { ...reported, none: true } };
+    const getWorkouts = async () => {
+      const response = await limits(new Request(limitPath, { headers: { "X-Head-Coach": "3" } }));
+      expect(response.status).toBe(200);
+      return limitSnapshot.parse(await response.json());
+    };
+    expect(await loadLimits()).not.toHaveProperty("workouts");
+    let view = await getWorkouts();
+    const key = view.workouts![0]!.key;
+    expect(view.workouts![0]).toMatchObject({ minutes: null, date: "2027-01-05" });
+    expect(JSON.stringify(view)).not.toContain("PRIVATE");
+    for (const value of [35, 45, null]) {
+      const response = await postLimit(view.version, { action: "bookingTime", key, value });
+      expect(response.status).toBe(200);
+      expect(await response.json()).not.toHaveProperty("workouts");
+      view = await getWorkouts();
+      expect(view.workouts![0]!.minutes).toBe(value);
+    }
+    expect((await db.store.read())!.definition.state.accepted).toEqual(approved.definition.state.accepted);
+    expect((await db.store.read())!.definition.state.draft?.stale).toBe(true);
+    expect((await postLimit(view.version, { action: "bookingTime", key, value: 1441 })).status).toBe(422);
+    tables.training_schedule[0]!.date = "2027-01-06";
+    expect((await postLimit(view.version, { action: "bookingTime", key, value: 30 })).status).toBe(409);
+    view = await getWorkouts();
+    expect(view.workouts![0]!.key).not.toBe(key);
+    expect((await postLimit(view.version, { action: "bookingTime", key, value: 30 })).status).toBe(422);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2027-01-03T22:15:00Z"));

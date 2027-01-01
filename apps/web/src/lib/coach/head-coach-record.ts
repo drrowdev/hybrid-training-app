@@ -2,11 +2,15 @@ import { trainingRef } from "./head-coach-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { EvidenceError, profileDetails, projectWithOrigins } from "./head-coach-projection";
+import { EvidenceError, modelPreferences, planningProfile, profileDetails, projectWithOrigins } from "./head-coach-projection";
 import { z } from "zod/v4";
 import type { NativeSwim } from "../../../../coach/src/record";
-import type { Evidence } from "../../../../coach/src/training";
+import { evidence, type Evidence } from "../../../../coach/src/training";
 import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
+import { COACH_PROGRAM_ID } from "@hta/domain";
+import { loadTrainingSchedule } from "../schedule/storage";
+import { programBookings, withBookingTimes } from "./head-coach-program-bookings";
+import type { ActiveModificationRow } from "../planner/modifications";
 
 type Row = Record<string, unknown>;
 
@@ -218,12 +222,57 @@ export async function readHeadCoachRecord(
     })),
     coach_memory: historical ? observations.filter(row => known(row.recorded_at)) : observations,
   };
-  const projectGoals = (input: Row) => projectWithOrigins(capturedAt, input, tables,
-    key => trainingRef(userId, key));
+  const schedule = historical ? null : await loadTrainingSchedule(own, { shared: true });
+  const pending = schedule?.entries.filter(entry => entry.source === "primary" && entry.programId &&
+    (entry.state === "scheduled" || entry.state === "started") && entry.date >= today) ?? [];
+  const blocks = await readFor("training_blocks", [...new Set(pending.flatMap(entry => entry.programId ? [entry.programId] : []))],
+    (some, from, to) => own.from("training_blocks").select("id, program_id, program_kind, status, deleted_at")
+      .eq("user_id", userId).in("id", some).order("id").range(from, to));
+  const independent = new Set(blocks.filter(block => block.program_id !== COACH_PROGRAM_ID &&
+    block.status === "active" && block.deleted_at == null).map(block => block.id));
+  const entries = pending.filter(entry => independent.has(entry.programId));
+  if (pending.some(entry => !blocks.some(block => block.id === entry.programId))) throw new EvidenceError("read_training_blocks");
+  const [planned, modifications] = await Promise.all([
+    readFor("planned_sessions", entries.map(entry => entry.id), (some, from, to) => own.from("planned_sessions")
+      .select("id, block_id, role, prescription, completed_session_id, skipped_at, slot").eq("user_id", userId)
+      .in("id", some).order("id").range(from, to)),
+    entries.length ? readAll("prescription_modifications", (from, to) => own.from("prescription_modifications")
+      .select("kind, start_date, end_date, ramp_end_date, payload").eq("user_id", userId).eq("status", "applied")
+      .order("id").range(from, to)) : [],
+  ]);
+  const parsedModifications: ActiveModificationRow[] = z.array(z.object({
+    kind: z.string(), start_date: z.iso.date(), end_date: z.iso.date(), ramp_end_date: z.iso.date().nullable(), payload: z.unknown(),
+  })).parse(modifications);
+  const linkedLogs = await readFor("sessions", planned.flatMap(workout =>
+    typeof workout.completed_session_id === "string" ? [workout.completed_session_id] : []),
+  (some, from, to) => own.from("sessions").select("id, completed_at, deleted_at").eq("user_id", userId)
+    .in("id", some).order("id").range(from, to));
+  const activeEntries = entries.filter(entry => {
+    const workout = planned.find(workout => workout.id === entry.id);
+    if (!workout) throw new EvidenceError("read_planned_sessions");
+    if (workout.completed_session_id) {
+      const log = linkedLogs.find(log => log.id === workout.completed_session_id);
+      if (!log) throw new EvidenceError("read_sessions");
+      if (log.completed_at || log.deleted_at) return false;
+      if (entry.state !== "started") throw new EvidenceError("schedule_changed");
+    } else if (entry.state === "started") throw new EvidenceError("schedule_changed");
+    return true;
+  });
+  const independentBookings = programBookings(activeEntries, blocks, planned, parsedModifications, userId, today);
+  const projectGoals = (input: Row) => {
+    const projection = projectWithOrigins(capturedAt, input, tables, key => trainingRef(userId, key));
+    const workouts = historical ? [] : withBookingTimes(independentBookings, input, today);
+    const bookings: Evidence["bookings"] = [...projection.athlete.bookings, ...workouts.map(({ key, slot: _, ...booking }) => ({
+      ...booking, title: "Independent workout", bookingRef: key,
+    }))];
+    return { ...projection, programBookings: workouts, athlete: evidence.parse({ ...projection.athlete, bookings }) };
+  };
   const project = (input: Row) => projectGoals(input).athlete;
   const current = projectGoals(intake);
   const nativeSwims = nativeSwimsOf(swimHistory, sessions, activePlans, current.athlete, userId);
   return { ...current, nativeSwims, profileDetails: profileDetails(intake, profile.data, current.athlete),
+    ...(!historical && { planningProfile: planningProfile(intake, profile.data, current.athlete.asOf),
+      modelPreferences: modelPreferences(intake, profile.data, current.athlete.asOf) }),
     identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
     source: { capturedAt, tables, project, projectGoals } };
 }

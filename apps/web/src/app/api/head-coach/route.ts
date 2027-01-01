@@ -44,7 +44,8 @@ async function handle(request: Request, write: boolean) {
     if (input && input.version !== saved?.version) throw new JournalConflict();
     const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const { athlete, identity } = capture;
-    const version4 = request.headers.get("X-Head-Coach") === "4";
+    const version5 = request.headers.get("X-Head-Coach") === "5";
+    const version4 = version5 || request.headers.get("X-Head-Coach") === "4";
     const ids = (rows: typeof capture.source.tables.sessions) => rows.flatMap(s => typeof s.id === "string" ? [s.id] : []);
     // Open logs guard every request's commands, whatever the tab's version; only version 4 tabs are sent them.
     const record = { ...liveRecord(athlete, user.id, !!headCoachConfig(process.env)),
@@ -53,16 +54,18 @@ async function handle(request: Request, write: boolean) {
     const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
-      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4));
+      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4, version5));
     if (!input) return view(snapshot(record, saved, Date.now()));
     if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
-        record, intake: state.intake, identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
+        record, intake: state.intake, profile: capture.planningProfile, preferences: capture.modelPreferences,
+        reportedCompetitions: capture.reportedCompetitions,
+        identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
         available: intent.available, mode: intent.mode, requestedWorkout: intent.requestedWorkout, suggestActions: intent.suggestActions,
-        suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion });
+        suggestGoal: version2 ? intent.suggestGoal : undefined, fromDiscussion: intent.fromDiscussion, daysEdited: intent.daysEdited });
       if ("disabled" in result) throw new CoachingDisabled();
       if ("stale" in result) throw new JournalConflict();
       return result.reply;

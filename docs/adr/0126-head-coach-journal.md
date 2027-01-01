@@ -1202,3 +1202,100 @@ one set of workouts. Strength goals use exact catalogue keys from logged
 main sets rather than display names. The v4 view locates those sets in
 the full history before filtering by date. These display coordinates do
 not enter the planning fingerprint or the model brief.
+
+## 2027-01-01: sourced planning context
+
+The live provider brief includes explicitly saved equipment and experience,
+and reported training years and background with their date. It passes through
+the existing identity scrubber. Inferred legacy equipment defaults and
+future-dated background are not athlete facts. This live-only context does
+not alter historical captures or the profile-only approval fingerprint.
+
+Regular days carry their confirmation basis. A different week selection, or
+an explicit edit signal from the existing control, is a week override, not
+confirmation of usual availability. The journal retains that signal with a
+draft or prerequisite question; protocol v5 exposes it, while earlier views
+remove the added fields. An unchanged unconfirmed seven-day default stays
+unknown. Changing usual days retires the old question's week-edit signal.
+
+An outside running programme's legacy days do not enter model preferences.
+Dated notes and current structured constraints remain available; newer
+corrections take precedence without language-specific instruction matching.
+A reported competition finish marks an event only with a unique title,
+sport and date linkage in both directions. Punctuation, spacing and case can
+vary, but additional words do not establish identity. Differing names retain
+their separate reported result without asserting event completion. Recorded
+duration stays independent of reported finish time.
+
+Bounded older athlete discussion and accepted decision rationales supplement
+query-based recall for generic questions. They are historical context, not
+standing rules. Withdrawal and expiry use the existing journal paths, and
+withdrawn quoted replies cannot return through decision rationales.
+Synthetic provider-wire, journal and replay tests cover these boundaries.
+Independent programme calendar and duration recovery are a separate increment;
+Linux integration and owner acceptance remain outstanding.
+
+## 2027-01-01: dated independent workouts and time recovery
+
+The signed-in reader uses the shared schedule's authoritative active dates
+for independent primary workouts. Read failures remain errors, not empty
+calendars. It excludes inactive or deleted programmes, Coach shadow rows,
+rest, paused, skipped and completed work, and keeps a started session booked
+only while its linked log remains unfinished. Existing swim bookings and
+actuals are not added a second time. Historical replay does not read the
+current independent calendar.
+
+Use Plan's autoregulated prescription, then its applied date-specific
+modifications, before the shared display-duration estimate. Label the result
+estimated. Any untimed cardio segment leaves the whole commitment unknown,
+not partially priced. Attribute a single unambiguous effective modality from
+the prescribed items, including explicit cardio modality in a hybrid programme;
+mixed or unknown items retain an unknown mixed modality. Programme titles and
+movement names never establish a sport. Existing dated bookings reserve the day and
+participate in the same per-sport reservation floor and weekly time accounting.
+Private programme titles, row identifiers and booking bindings do not reach
+the provider.
+
+DC-D5 and DC-K4 still block planning with unknown reserved time and an
+athlete-stated weekly limit before any provider request. Discussion remains
+available. Through the existing Availability editor the athlete can save,
+correct or clear minutes for one workout. Bind that value to its parent,
+planned row, active date, scheduled slot and effective prescription. Moving, replacing or
+removing the workout invalidates the binding. Store only this scoped reported
+value in existing intake JSON, using the existing profile lease/version check
+and draft invalidation; no schema, auth or RLS change. Limits protocol v3 opts
+into the workout rows; older snapshots retain their strict shape.
+
+The separate reported-competition context keeps at most twelve most recent
+projected results. A title variant does not become proof of event identity.
+Withdrawing a newer decision rationale cannot revive an older rationale for
+the same week.
+
+Synthetic coverage exercises dated taper and autoregulation, unknown-time
+blocking and unrestricted requests, actual serialized provider context,
+rescheduling and replacement, scoped save/correction/clear, stale versions
+and older protocol views. The existing form was exercised in a synthetic
+browser at 390px and 900px with screenshots. These are local development
+checks, not Linux/Postgres acceptance or owner approval.
+
+### Integrated hold-out corrections
+
+A hybrid programme with only explicit running cardio is running work, not a
+second generic reservation. Synthetic run, bike and row variants check the
+reservation floor; same-sport bookings remove that day's new-start option.
+Conflicting or missing modality remains unknown, including a misleading title
+or movement identifier.
+
+Validate a started Head Coach log before checking new-start bookings, retaining
+sharing, limitations, origin, prescription and journal-version checks. An
+independent booking can refuse a new start but cannot strand a valid resume.
+The workout page disables a conflicting new start and reuses the existing
+booking notice; a started log remains reachable.
+
+Availability puts untimed and athlete-stated commitments first and collapses
+estimates. Scheduled AM/PM slots and existing date formatting distinguish
+same-day workouts; same-slot twins receive local ordinal labels, never private
+titles. Editing still targets the opaque binding. Athlete-stated minutes have
+no estimate prefix in booking rows or weekly totals; legacy estimated bookings
+keep theirs. Synthetic browser checks exercise each twin's edit/clear path,
+estimate expansion and the actual weekly view at 390px and 900px.

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import Link from "next/link";
+import type { TodayWorkout } from "@/components/today/TodayDashboard";
 import { CopyWorkout } from "@/components/ui/CopyWorkout";
 import { App } from "../../../../../coach/src/App";
 import { CoachText } from "../../../../../coach/src/CoachText";
@@ -13,7 +14,7 @@ import { canRetryWorkout, clarifiedWorkoutText, liveSnapshot, sameWorkoutContext
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
-import { sameLimitSource } from "./limits";
+import { LimitForm, WorkoutTimes, sameLimitSource } from "./limits";
 import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
@@ -27,6 +28,7 @@ import WorkoutPage from "./workout/[id]/page";
 const mock = vi.hoisted(() => ({
   owner: "00000000-0000-4000-8000-000000000001",
   selected: true, shared: true, available: true,
+  workout: undefined as TodayWorkout | undefined, booking: false,
 }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw Error(`redirect ${path}`); },
@@ -41,12 +43,18 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/coach/coach-server", () => ({ coachSummary: async () => mock.available ? { shared: mock.shared } : null }));
 vi.mock("@/lib/coach/planner-gate", () => ({ headSelected: async () => mock.selected }));
-vi.mock("@/lib/coach/head-coach-workouts", () => ({ headWorkouts: async () => [] }));
+vi.mock("@/lib/coach/head-coach-workouts", () => ({ headWorkouts: async () => mock.workout ? [mock.workout] : [] }));
 vi.mock("@/lib/coach/head-coach-journal", () => ({ journalStore: () => ({ read: async () => null }) }));
+vi.mock("@/lib/coach/coach-store", () => ({ coachStore: () => ({ state: async () => ({ shared: true, intake: {} }) }) }));
+vi.mock("@/lib/coach/head-coach-record", () => ({ readHeadCoachRecord: async () => ({
+  athlete: { bookings: mock.booking ? [{ date: mock.workout?.date, sport: mock.workout?.headCoach?.sport }] : [] },
+}) }));
 
 const open = () => CoachRoute({ searchParams: Promise.resolve({}) });
 beforeEach(() => {
   mock.selected = mock.shared = mock.available = true;
+  mock.workout = undefined;
+  mock.booking = false;
   vi.stubEnv("GARMIN_PERSONAL_USER_ID", mock.owner);
   vi.stubEnv("HEAD_COACH_ENABLED", "1");
 });
@@ -125,6 +133,61 @@ describe("Head Coach in the app shell", () => {
   });
 
   describe("Coach reading and profile", () => {
+    it("DC-K4: the workout page blocks a new booked start but keeps an existing log reachable", async () => {
+      const headCoach = { ...walkthrough().accepted!.sessions[0]!, id: mock.owner };
+      mock.workout = { id: mock.owner, date: new Date().toISOString().slice(0, 10), title: headCoach.title,
+        program: "Head Coach", programId: null, kind: "strength", done: false, href: "", minutes: headCoach.minutes,
+        state: "not_started", action: "Start workout", headCoach };
+      const page = async () => renderToStaticMarkup(await WorkoutPage({ params: Promise.resolve({ id: mock.owner }),
+        searchParams: Promise.resolve({}) }));
+      mock.booking = true;
+      expect(await page()).toMatch(/button[^>]*disabled[^>]*>Start workout/);
+      mock.workout.sessionId = mock.owner;
+      mock.workout.action = "Continue workout";
+      expect(await page()).toMatch(/button[^>]*>Continue workout/);
+      expect(await page()).not.toContain("disabled");
+      mock.workout.sessionId = null;
+      mock.workout.action = "Start workout";
+      mock.booking = false;
+      expect(await page()).not.toContain("disabled");
+    });
+
+    it("DC-K4: prioritizes untimed and stated commitments, names twins and collapses estimates", () => {
+      const snapshot = { version: "a".repeat(64), asOf: "2027-01-01", weeklyLimit: null, allowsDoubles: null,
+        absences: [], reserved: [], limits: [], workouts: [
+          { key: "c".repeat(64), date: "2027-01-06", sport: "bike", minutes: 50, timeBasis: "estimated" as const },
+          { key: "a".repeat(64), date: "2027-01-05", sport: "run", minutes: null, slot: "am" as const },
+          { key: "b".repeat(64), date: "2027-01-05", sport: "run", minutes: 35, slot: "pm" as const, timeBasis: "stated" as const },
+        ] };
+      const html = renderToStaticMarkup(<WorkoutTimes snapshot={snapshot} edit={vi.fn()} />);
+      expect(html).toContain('aria-label="Edit Run · 5 Jan 2027 · Morning"');
+      expect(html).toContain('aria-label="Edit Run · 5 Jan 2027 · Evening"');
+      expect(html.indexOf("Morning")).toBeLessThan(html.indexOf("Evening"));
+      expect(html.indexOf("Evening")).toBeLessThan(html.indexOf("<details>"));
+      expect(html).toContain("Evening · 35 min");
+      expect(html).not.toContain("~35");
+      expect(html).toContain("<summary>Estimated workouts (1)</summary>");
+      expect(html).not.toContain("2027-01-05");
+      expect(html).not.toContain(snapshot.workouts[0]!.key);
+      const fallback = { ...snapshot, workouts: snapshot.workouts.map(({ slot: _, ...w }) => w) };
+      const twins = renderToStaticMarkup(<WorkoutTimes snapshot={fallback} edit={vi.fn()} />);
+      expect(twins).toContain("Run · 5 Jan 2027 · Workout 1");
+      expect(twins).toContain("Run · 5 Jan 2027 · Workout 2");
+    });
+
+    it("DC-K4: bounds the scoped workout-time editor and disables stale submissions", () => {
+      const snapshot = { version: "a".repeat(64), asOf: "2027-01-01", weeklyLimit: null, allowsDoubles: null,
+        absences: [], reserved: [], limits: [], workouts: [{ key: "b".repeat(64), date: "2027-01-05", sport: "run", minutes: 35 }] };
+      const form = (stale: boolean) => renderToStaticMarkup(<LimitForm edit={{ snapshot, action: "workouts", index: 0 }}
+        stale={stale} cancel={vi.fn()} save={vi.fn()} />);
+      const input = form(false).match(/<input[^>]*name="minutes"[^>]*>/)![0];
+      expect(input).toContain('min="1"');
+      expect(input).toContain('max="1440"');
+      expect(input).toContain('value="35"');
+      expect(form(true)).toMatch(/button[^>]*class="cp-btn primary"[^>]*disabled/);
+      expect(form(false)).not.toContain(snapshot.workouts[0]!.key);
+    });
+
     it("DC-K4: separates the recorded workouts and exact rounded loads without losing a warning", () => {
       const figures = recordedFigures([
         { sport: "bike", date: "2027-02-03", minutes: 69, metres: 24356, effort: 6 },
@@ -205,6 +268,21 @@ describe("Head Coach in the app shell", () => {
         navigate: vi.fn(), Link, CopyWorkout, Header: CoachHeader, openProfile: vi.fn() }} />);
     }
 
+    it("DC-K4: stated independent time is not labelled a guess in the weekly total or booking row", () => {
+      const record = fixture();
+      record.athlete.history = [];
+      record.athlete.external = [];
+      record.athlete.fixedMinutes = {};
+      record.athlete.bookings = [{ sport: "run", date: record.state.week, minutes: 35,
+        title: "Independent workout", timeBasis: "stated" }];
+      expect(weeklyView(record.athlete, record.state, record.state.week, [])).toMatchObject({ estimated: false, time: "35 min" });
+      expect(section(record, "Training")).toContain("Independent workout");
+      expect(section(record, "Training")).not.toContain("~35 min");
+      record.athlete.bookings[0]!.timeBasis = "estimated";
+      expect(weeklyView(record.athlete, record.state, record.state.week, [])).toMatchObject({ estimated: true, time: "~35 min" });
+      expect(section(record, "Training")).toContain("~35 min");
+    });
+
     it("DC-K4: a chat suggestion opens an editable create form, never an update or an automatic save", () => {
       const record = fixture();
       record.state.messages.push({ role: "coach", text: "Review the target.", action: "discuss" });
@@ -262,6 +340,7 @@ describe("Head Coach in the app shell", () => {
           await expect(result).resolves.toMatchObject({ version: v2, state: { pending: null } });
           expect(fetch).toHaveBeenCalledTimes(2);
           expect(posts(fetch)).toHaveLength(1);
+          for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get("X-Head-Coach")).toBe("5");
         });
 
       it("does not take another record for the requested decision", async () => {

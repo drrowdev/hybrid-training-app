@@ -14,7 +14,7 @@ export class ProfileSharingRequired extends Error {}
 export class ProfileSaveUnconfirmed extends Error {}
 type Saved = NonNullable<Awaited<ReturnType<JournalStore["read"]>>>;
 
-type ProfileRequest = { section: "goals"; input?: GoalRequest } | { section: "limits"; input?: LimitRequest };
+type ProfileRequest = { section: "goals"; input?: GoalRequest } | { section: "limits"; input?: LimitRequest; bookingTimes?: boolean };
 
 export async function headCoachProfile(own: SupabaseClient, admin: () => SupabaseClient, userId: string,
   now: Date, request: ProfileRequest) {
@@ -34,7 +34,8 @@ export async function headCoachProfile(own: SupabaseClient, admin: () => Supabas
       const { pending, draft } = journal.definition.state;
       const basis = [journal.version, updatedAt, record.revision, pending, draft, settings];
       const version = trainingRef(userId, JSON.stringify(editor ? basis : ["limits", ...basis]));
-      if (!editor) return readLimits(intake, record.athlete, journal.definition.state, version);
+      if (!editor) return readLimits(intake, record.athlete, journal.definition.state, version,
+        request.section === "limits" && request.bookingTimes ? projection.programBookings : undefined);
       return goalSnapshot.parse({ version, asOf: record.athlete.asOf, pending: !!pending, goals: editor.rows });
     };
     return { record, read, editor };
@@ -44,7 +45,7 @@ export async function headCoachProfile(own: SupabaseClient, admin: () => Supabas
   if (!request.input) return seen;
   if (request.input.version !== seen.version) throw new JournalConflict();
   const intake = request.section === "limits"
-    ? editLimit(state.intake, request.input.change, before.record.athlete, saved.definition.state)
+    ? editLimit(state.intake, request.input.change, before.record.athlete, saved.definition.state, current.programBookings)
     : before.editor!.apply(request.input.change);
   const after = view(intake, source.projectGoals(intake));
   if (request.section === "goals") {

@@ -79,7 +79,7 @@ export function refreshedRecord(before: Live | undefined, next: Live): Live {
 async function request(current?: Live, command?: Command) {
   const response = await fetch("/api/head-coach", {
     cache: "no-store",
-    headers: { "X-Head-Coach": "4", ...(command && { "content-type": "application/json" }) },
+    headers: { "X-Head-Coach": "5", ...(command && { "content-type": "application/json" }) },
     ...(current && command && {
       method: "POST",
       body: JSON.stringify({ version: current.version, revision: current.revision, command }),

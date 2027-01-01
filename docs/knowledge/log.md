@@ -8624,3 +8624,50 @@ When the reply to Accept changes or Decline is lost, one read of the record deci
 ## [2027-01-01] fix | A workout change stays usable above the keyboard
 
 On narrow or short screens, the focused workout change fills the visible area while the keyboard is open, keeping the workout, Back to plan, the input and Request change in view. Checked in WebKit with a simulated keyboard, not on a phone.
+
+## [2027-01-01] refine | Head Coach context has a source and a scope
+
+Live-only saved equipment, experience and dated background pass through identity
+scrubbing without changing historical replay or profile-only approval evidence.
+Regular days retain their confirmation basis; explicit week edits survive
+prerequisite follow-ups behind protocol v5. Outside-programme days are not soft
+preferences. Competition finishes need unique title, date and sport support.
+Bounded historical discussion and accepted decisions respect withdrawal and
+expiry (DC-K4). Synthetic local tests cover the provider wire and older-client
+views; Linux integration and independent-programme bookings remain outstanding.
+See ADR 0126.
+
+## [2027-01-01] fix | Different event names are not the same race
+
+The independent Linux rehearsal found a token-subset false positive. Finish
+linkage now permits only normalized punctuation, case and spacing, with unique
+support in both directions. Extra words leave the reported result separate.
+Withdrawing a newer accepted rationale also prevents generic recall from
+restoring the older rationale for that week. Added synthetic regressions.
+
+## [2027-01-01] implementation | Independent workouts in Head Coach availability
+
+ADR 0126, DC-D5, DC-K4. Shared scheduled primary workouts now reserve their
+authoritative active dates using Plan's effective prescription and labelled
+duration estimate. Unknown commitments retain the existing planning guard.
+Availability can save, correct and clear athlete-stated minutes bound to one
+workout/date/prescription through the existing profile version check.
+Reschedules, content changes and removal invalidate that value. Older limits
+views keep their strict shape; private titles and bindings stay off the wire.
+Synthetic provider, reader, API and mobile/desktop form checks are local only.
+Linux/Postgres integrated verification and owner approval remain outstanding.
+
+## [2027-01-01] fix | Independent sport attribution and reachable workout recovery
+
+ADR 0126, DC-D5, DC-K4. An integrated hold-out exposed a single-sport hybrid
+workout charged as generic training. Attribution now uses unambiguous effective
+items; synthetic run, bike and row variants check reservation accounting and
+day occupancy, with mixed/unknown cases retained. A validated started Head Coach
+log resumes despite a new booking; new conflicting starts still refuse, including
+on the workout page, without relaxing limitations or journal checks.
+Availability prioritizes untimed/stated entries, collapses estimates and names
+dated twins by scheduled slot or local ordinal. Slot changes invalidate scoped
+times. Stated booking rows and weekly totals no longer display estimate prefixes.
+Synthetic mobile/desktop captures cover editing, clearing, expansion and the
+weekly view. UI transport tests explicitly require protocol v5.
+Linux/Postgres verification and owner UI approval remain acceptance gates.

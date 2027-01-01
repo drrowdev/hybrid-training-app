@@ -475,7 +475,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const held = booked(athlete, todayWeek);
   const scheduledWorkout = (b: (typeof held)[number]) => <div className="scheduled">
     {live && b.sport === "swim" && b.id ? <a href={`/app/swim/${b.id}?from=coach`}>{live.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}</a> : <strong>{b.title}</strong>}
-    <span>{time(b.minutes, true)}</span>
+    <span>{time(b.minutes, b.timeBasis !== "stated")}</span>
     {!!b.plannedMain?.length && <small>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</small>}
   </div>;
   const external = outside(athlete, state);
@@ -781,6 +781,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active, record.athlete) : confirmation ?? action;
       const selected = mode === "manual" && !confirmation ? available : planningState(active, target, undefined, record.athlete).available;
       const intent = { available: selected, question: text, action: target, mode,
+        ...(mode === "manual" && !confirmation && selectedDays && { daysEdited: true as const }),
         ...(confirmation && { fromDiscussion: true as const }),
         // A suggested action would plan the current week from words written for another one.
         ...(mode === "manual" && target === "discuss" && !kept && { suggestActions: true as const, ...(live && { suggestGoal: true as const }) }) };
@@ -794,7 +795,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         const body = await response.json();
         if (!response.ok) throw Error(body.error || "The Coach couldn’t finish. Try again.");
         const parsed = reply.parse(body);
-        const next = respond(record.athlete, active, text, parsed, target, selected, mode, !!confirmation);
+        const next = respond(record.athlete, active, text, parsed, target, selected, mode, !!confirmation, intent.daysEdited);
         if (!saveLocal(next, { ...record, workout: latest.current.workout })) return;
         suggest(parsed.suggestedAction && { action: parsed.suggestedAction, binding: latest.current.state });
       }
@@ -1018,8 +1019,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           ...native ? native.map(({ booking: b, actual, item, missed }, i) => ({ at: actual?.time, node: b && <details className="session-review" key={b.id ?? i}>
             <summary><strong>{live?.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}
               {(missed || actual) && <small>{missed ? "Skipped" : `Logged${actual?.time ? ` · ${actual.time}` : ""}`}</small>}</strong>
-              <span>{actual ? observedTime(actual) : time(b.minutes, true)}</span></summary>
-            {actual && <p>{time(b.minutes, true)} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
+              <span>{actual ? observedTime(actual) : time(b.minutes, b.timeBasis !== "stated")}</span></summary>
+            {actual && <p>{time(b.minutes, b.timeBasis !== "stated")} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
             {!!b.plannedMain?.length && <p>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</p>}
             {b.sport === "swim" && b.id && <div className="workout-actions line"><a className="cp-btn" href={`/app/swim/${b.id}?from=coach`}>View swim</a></div>}
             {item && approved && match(week, item)}

@@ -2,15 +2,20 @@ import { createHash } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
 import { Progress } from "../../../../coach/src/Progress";
 import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
 import { historicalFingerprint } from "./comparison-inputs";
-import { liveRecord } from "./head-coach-live";
+import { liveConsult, liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
+import type { Send } from "./provider";
 import { watchSessionIdOf } from "./workout-id";
+import { COACH_PROGRAM_ID } from "@hta/domain";
+import { editLimit, readLimits } from "./head-coach-limit-edit";
+import { programBookings } from "./head-coach-program-bookings";
+import { weeklyView } from "../../../../coach/src/record";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -262,7 +267,12 @@ function database(rows: Record<string, Row[]>, failing?: string) {
     };
     return query;
   };
-  return { own: { from } as unknown as SupabaseClient, asked };
+  const rpc = async (name: string) => {
+    asked.push({ table: name, columns: "" });
+    if (name === failing) return { data: null, error: { code: "XX000", message: "PRIVATE FAILURE" } };
+    return { data: { revision: "synthetic", entries: rows.training_schedule ?? [] }, error: null };
+  };
+  return { own: { from, rpc } as unknown as SupabaseClient, asked };
 }
 
 describe("head coach live record", () => {
@@ -292,6 +302,130 @@ describe("head coach live record", () => {
     } };
     return rows;
   }
+
+  it.each(["run", "bike", "row"] as const)("DC-D5, DC-K4: attributes an explicit %s item in a hybrid programme without double charging its reservation", async sport => {
+    const items = [{ movementId: "run-easy-z2", kind: "cardio_z2", durationMin: 45, meta: { modality: sport } }];
+    const entry = { id: "work", programId: "hybrid", source: "primary" as const, state: "scheduled" as const,
+      date: "2027-01-11", title: "PRIVATE Running programme" };
+    const parent = { id: "hybrid", program_id: "authored", program_kind: "hybrid", status: "active", deleted_at: null };
+    const work = { id: "work", block_id: "hybrid", role: "cardio", prescription: { items }, skipped_at: null, completed_session_id: null, slot: "am" };
+    const project = (prescription: object) => programBookings([entry], [parent], [{ ...work, prescription }], [], USER, "2027-01-10")[0]!;
+    const booking = project({ items });
+    expect(booking).toMatchObject({ sport, slot: "am", minutes: 45, timeBasis: "estimated" });
+    const source = await read(record()).record;
+    const athlete = liveRecord({ ...source.athlete, asOf: "2027-01-10", history: [], external: [], bookings: [{
+      sport: booking.sport, date: booking.date, minutes: booking.minutes, timeBasis: booking.timeBasis, title: "Independent workout",
+    }], fixedMinutes: { [sport]: 60 }, allowsDoubles: true }, USER).athlete;
+    const state = start(athlete);
+    expect(weeklyView(athlete, state, state.week, [])).toMatchObject({ minutes: 60,
+      reserved: [{ sport, minutes: 15 }] });
+    if (sport !== "row") expect(optionsForDay(athlete, state, "Mon")).not.toContain(sport);
+    expect(optionsForDay({ ...athlete, allowsDoubles: false }, state, "Mon")).toEqual([]);
+    for (const extra of [{ movementId: "squat", kind: "main" }, { ...items[0], meta: {} },
+      { ...items[0], meta: { modality: sport === "run" ? "bike" : "run" } }]) {
+      expect(project({ items: [...items, extra] }).sport).toBe("training");
+    }
+    expect(project({ items: [{ ...items[0], meta: {} }] }).sport).toBe("training");
+    expect(project({ items }).key).not.toBe(programBookings([entry], [parent], [{ ...work, slot: "pm" }], [], USER, "2027-01-10")[0]!.key);
+  });
+
+  it("DC-D5, DC-K4: counts independently scheduled effective workouts once and binds corrected time to their active date", async () => {
+    const rows = record();
+    rows.limitations = [];
+    rows.swim_workouts = [];
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.commitments = [reported({ modality: "run", minutesPerWeek: 80, held: true })];
+    rows.training_blocks = [
+      owned({ id: "running", program_id: "authored", program_kind: "running", status: "active", deleted_at: null }),
+      owned({ id: "shadow", program_id: COACH_PROGRAM_ID, program_kind: "hybrid", status: "active", deleted_at: null }),
+    ];
+    const timed = { items: [{ movementId: "run", kind: "cardio_z2", durationMin: 40 }] };
+    const untimed = { items: [...timed.items, { movementId: "run", kind: "cardio_external" }] };
+    rows.planned_sessions!.push(
+      owned({ id: "booked", block_id: "running", role: "cardio", prescription: timed, completed_session_id: null, skipped_at: null, slot: "single" }),
+      owned({ id: "unpriced", block_id: "running", role: "cardio", prescription: untimed, completed_session_id: null, skipped_at: null, slot: "single" }),
+      owned({ id: "resume", block_id: "running", role: "cardio", prescription: timed, completed_session_id: "open", skipped_at: null, slot: "single" }));
+    const entry = (id: string, date: string, state = "scheduled", programId = "running") => ({
+      id, date, state, programId, source: "primary", title: "PRIVATE PROGRAM",
+    });
+    rows.training_schedule = [entry("booked", "2027-01-12"), entry("unpriced", "2027-01-13"), entry("resume", "2027-01-10", "started"),
+      entry("ignored", "2027-01-14", "scheduled", "shadow"), entry("rest", "2027-01-14", "rest"),
+      entry("done", "2027-01-10", "completed"), entry("paused", "2027-01-14", "paused"),
+      { ...entry("swim", "2027-01-12"), source: "swim" }];
+    rows.prescription_modifications = [owned({ id: "taper", kind: "taper", status: "applied", start_date: "2027-01-12",
+      end_date: "2027-01-12", ramp_end_date: null, payload: { window: [{ date: "2027-01-12", volumeScale: 0.5, intensityAction: "hold" }] } })];
+    const current = await read(rows).record;
+    expect(current.programBookings.map(w => [w.date, w.minutes, w.timeBasis])).toEqual([
+      ["2027-01-12", 20, "estimated"], ["2027-01-13", null, undefined], ["2027-01-10", 40, "estimated"],
+    ]);
+    const booking = current.programBookings[1]!;
+    const state = start(current.athlete);
+    const live = liveRecord(current.athlete, USER, true);
+    const send = vi.fn<Send>(async () => ({ status: 400, headers: {}, text: "{}" }));
+    const deps = { record: live, intake, identity: current.identity, deadline: Date.now() + 285_000,
+      env: { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "2", COACH_AZURE_API_KEY: "unused-test-only",
+        COACH_AZURE_BASE_URL: "https://hta-coach-eu.openai.azure.com/openai/v1" },
+      store: { spentInMonth: async () => 0 }, replies: { keepCost: async () => {} }, send };
+    const request = { revision: live.revision, state, action: "plan", mode: "manual", question: "Plan the week" };
+    await expect(liveConsult(deps, request)).rejects.toMatchObject({ section: "availability" });
+    expect(send).not.toHaveBeenCalled();
+    await expect(liveConsult(deps, { ...request, action: "discuss" })).rejects.toMatchObject({ code: "http" });
+    const wire = JSON.parse(JSON.parse(send.mock.calls[0]![0].body).input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(wire.fixedBookings).toContainEqual({ date: "2027-01-12", sport: "run", title: "Independent workout",
+      minutes: 20, timeBasis: "estimated", day: "Tue" });
+    expect(wire.committedMinutes).toBeNull();
+    expect(JSON.stringify(wire)).not.toMatch(/PRIVATE PROGRAM|bookingRef|running|unpriced/);
+    const unrestricted = liveRecord({ ...current.athlete, weeklyLimit: null }, USER, true);
+    await expect(liveConsult({ ...deps, record: unrestricted }, { ...request, revision: unrestricted.revision }))
+      .rejects.toMatchObject({ code: "http" });
+    const edited = editLimit(intake, { action: "bookingTime", key: booking.key, value: 35 }, current.athlete, state, current.programBookings);
+    const after = current.source.projectGoals(edited);
+    expect(after.programBookings[1]).toMatchObject({ minutes: 35, timeBasis: "stated" });
+    const corrected = editLimit(edited, { action: "bookingTime", key: booking.key, value: 45 }, after.athlete, state, after.programBookings);
+    expect(current.source.projectGoals(corrected).programBookings[1]).toMatchObject({ minutes: 45, timeBasis: "stated" });
+    const cleared = editLimit(corrected, { action: "bookingTime", key: booking.key, value: null }, after.athlete, state, after.programBookings);
+    expect(current.source.projectGoals(cleared).programBookings[1].minutes).toBeNull();
+    expect(readLimits(edited, after.athlete, state, "0".repeat(64))).not.toHaveProperty("workouts");
+    expect(readLimits(edited, after.athlete, state, "0".repeat(64), after.programBookings).workouts).toHaveLength(3);
+    const brief = context(after.athlete, { ...state, week: "2027-01-11" });
+    expect(brief.committedMinutes).toBe(80); // A reservation is a floor, not another copy of the scheduled work.
+    expect(JSON.stringify(brief)).not.toMatch(/PRIVATE PROGRAM|bookingRef|running|unpriced|booked/);
+    rows.training_schedule[1]!.date = "2027-01-14";
+    rows.coach_state![0]!.intake = corrected;
+    const moved = await read(rows).record;
+    expect(moved.programBookings[1]).toMatchObject({ date: "2027-01-14", minutes: null });
+    expect(() => editLimit(corrected, { action: "bookingTime", key: booking.key, value: 30 },
+      moved.athlete, state, moved.programBookings)).toThrow("workout changed");
+    rows.planned_sessions!.find(w => w.id === "unpriced")!.prescription = timed;
+    const replaced = await read(rows).record;
+    expect(replaced.programBookings[1]).toMatchObject({ minutes: 40, timeBasis: "estimated" });
+    const strength = { items: [{ movementId: "main", kind: "main", sets: 3 },
+      ...Array.from({ length: 8 }, (_, i) => ({ movementId: `assistance-${i}`, kind: "accessory", sets: 3 }))] };
+    rows.training_blocks![0]!.program_kind = "strength";
+    rows.planned_sessions!.find(w => w.id === "unpriced")!.prescription = strength;
+    const rawMinutes = (await read(rows).record).programBookings[1]!.minutes!;
+    rows.planned_sessions!.find(w => w.id === "unpriced")!.prescription = { ...strength, autoregVolumeScale: 0.5 };
+    const scaled = (await read(rows).record).programBookings[1]!;
+    expect(scaled).toMatchObject({ sport: "strength", timeBasis: "estimated" });
+    expect(scaled.minutes).toBeLessThan(rawMinutes);
+    expect(scaled.minutes).toBeGreaterThan(0);
+    rows.training_schedule = rows.training_schedule.filter(w => w.id !== "unpriced");
+    expect((await read(rows).record).programBookings).toHaveLength(2);
+    const linked = rows.sessions!.find(row => row.id === "open")!;
+    linked.completed_at = "2027-01-10T13:00:00Z";
+    linked.strava_activity_id = "imported";
+    expect((await read(rows).record).programBookings).toHaveLength(1);
+    linked.completed_at = null;
+    linked.deleted_at = "2027-01-10T13:00:00Z";
+    expect((await read(rows).record).programBookings).toHaveLength(1);
+  });
+
+  it("DC-D5: schedule read failures are not an empty calendar and historical replay does not read the live calendar", async () => {
+    await expect(read(record(), "training_schedule_read").record).rejects.toThrow("Could not load your training schedule");
+    const rows = record(), { own, asked } = database(rows);
+    await readHeadCoachRecord(own, USER, rows.coach_state![0]!.intake as Row, NOW, "historical");
+    expect(asked.some(call => call.table.startsWith("training_schedule"))).toBe(false);
+  });
 
   it("DC-D5, DC-K4: reconstructs a held swim and only the work known at the cutoff on both inputs", async () => {
     const rows = record();
@@ -598,6 +732,19 @@ describe("head coach live record", () => {
     }
     expect((await brief({ ...result, finish: undefined })).recentEvents?.[0]?.completion).toBe("unknown");
     expect((await brief({ ...result, title: "Another race" })).recentEvents?.[0]?.completion).toBe("unknown");
+    expect((await brief({ ...result, title: "CLUB—RUN" })).recentEvents?.[0]?.completion).toBe("reported finish");
+    const different = await brief({ ...result, title: "Club run 10k" });
+    expect(different.recentEvents?.[0]?.completion).toBe("unknown");
+    expect(different.last.at(-1)?.reportedResult).toMatchObject({ finishSeconds: 1780 });
+    expect((await read(rows).record).reportedCompetitions).toContainEqual({
+      date, sport: "run", title: "Club run 10k", finishSeconds: 1780, basis: "stated",
+    });
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" }),
+      reported({ name: "Club run 10k", date, kind: "run" })] };
+    expect((await brief({ ...result, title: "Club run 10k" })).recentEvents?.map(e => e.completion)).toEqual(["unknown", "reported finish"]);
+    intake.goals = { events: [reported({ name: "Harbour Marathon", date, kind: "run" })] };
+    expect((await brief({ ...result, title: "Harbour Half Marathon" })).recentEvents?.[0]?.completion).toBe("unknown");
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" })] };
     const mixed = await brief({ ...result, modality: "hyrox" });
     expect(mixed.last.at(-1)).toMatchObject({ sport: "hyrox", reportedResult: { finishSeconds: 1780 } });
     expect(mixed.recentEvents?.[0]?.completion).toBe("unknown");
@@ -698,7 +845,54 @@ describe("head coach live record", () => {
     expect(updated.profileDetails.equipment.join(" ")).toMatch(/24 kg.*rower/i);
     expect(updated.profileDetails.equipment.join(" ")).not.toContain("20 kg");
     expect(updated.profileDetails.background).toEqual(["Intermediate", "Long-distance cycling"]);
+    expect(updated.planningProfile).toMatchObject({ equipment: expect.arrayContaining(["Trap bar: 24 kg", "Rower"]),
+      experience: "Intermediate", background: "Long-distance cycling", backgroundReportedOn: "2026-12-31" });
+    expect(initial.planningProfile?.equipment).toEqual([]);
+    const defaults = record();
+    Object.assign(defaults.profiles![0]!, { barbell_kg: "20.00", trap_bar_kg: "25.00", plate_inventory_kg: [] });
+    expect((await read(defaults).record).planningProfile?.equipment).toEqual([]);
+    expect(updated.planningProfile?.equipment.join(" ")).not.toContain("20 kg");
     expect(liveRecord(updated.athlete, USER).basis).toEqual(liveRecord(initial.athlete, USER).basis);
+    intake.athlete = reported({ trainingYears: 0, reportedOn: "2027-01-03" });
+    expect((await read(rows).record).planningProfile).toMatchObject({ trainingYears: 0, backgroundReportedOn: "2027-01-03" });
+    intake.athlete = reported({ trainingYears: 6, trainingBackground: "Future note", reportedOn: "2027-02-01" });
+    const future = await read(rows).record;
+    expect(future.planningProfile).not.toHaveProperty("background");
+    expect(future.planningProfile).not.toHaveProperty("trainingYears");
+  });
+
+  it("DC-K4: keeps an outside run schedule out of soft preferences without dropping independent constraints", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.runSchedule = reported({ source: "outside", days: [{ day: "Thu", kind: "long" }] });
+    const outside = await read(rows).record;
+    expect(outside.athlete.external[0]).toMatchObject({ sport: "run", days: ["Thu"] });
+    expect(outside.athlete.preferences).toContain("Run days: Thu (long)");
+    expect(outside.modelPreferences).not.toContain("Run days: Thu (long)");
+    expect(outside.modelPreferences).toContain("Mornings only (stated date unknown)");
+    const live = liveRecord(outside.athlete, USER, true);
+    const send = vi.fn<Send>(async () => ({ status: 400, headers: {}, text: "{}" }));
+    const deps = { record: live, profile: outside.planningProfile, preferences: outside.modelPreferences,
+      intake, identity: outside.identity, deadline: Date.now() + 285_000,
+      env: { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "2", COACH_AZURE_API_KEY: "unused-test-only",
+        COACH_AZURE_BASE_URL: "https://hta-coach-eu.openai.azure.com/openai/v1" },
+      store: { spentInMonth: async () => 0 }, replies: { keepCost: async () => {} }, send };
+    for (const delegated of [[], ["run"]]) {
+      await expect(liveConsult(deps, { revision: live.revision, state: { ...start(live.athlete), delegated },
+        action: "discuss", mode: "manual", question: "Review the week" })).rejects.toMatchObject({ code: "http" });
+      const request = JSON.parse(send.mock.calls.at(-1)![0].body);
+      const brief = JSON.parse(request.input.split("Athlete context:\n")[1]).brief.garmin;
+      expect(brief.preferences.join(" ")).not.toContain("Run days:");
+      expect(brief.externallyProgrammed).toHaveLength(delegated.length ? 0 : 1);
+    }
+    (intake.goals as Row).constraints = [reported({ text: "Early sessions", reportedOn: "2027-01-03" }),
+      reported({ text: "Future note", reportedOn: "2027-01-11" })];
+    const dated = await read(rows).record;
+    expect(dated.modelPreferences).toContain("Early sessions (stated 2027-01-03)");
+    expect(dated.modelPreferences?.join(" ")).not.toContain("Future note");
+    intake.runSchedule = reported({ days: [{ day: "Sat", kind: "quality" }] });
+    const independent = await read(rows).record;
+    expect(independent.modelPreferences).toContain("Run days: Sat (quality)");
   });
 
   it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {

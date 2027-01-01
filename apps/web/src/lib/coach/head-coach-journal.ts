@@ -267,7 +267,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       let goal: Reply["suggestedGoal"];
       try {
         const answer = await consult(state, requestedWorkout ? { ...intent, requestedWorkout } : intent, trial);
-        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion);
+        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion, intent.daysEdited);
         if (answer.proposal && repeatsApproval(athlete, state, next)) next = { ...next, pending: null, draft: undefined };
         // A clarification is not permission to replan the week on the next turn.
         if (intent.workout && next.question) next.question = { ...next.question, action: "discuss" };

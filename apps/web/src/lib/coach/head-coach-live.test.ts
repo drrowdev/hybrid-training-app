@@ -32,6 +32,52 @@ function fixture() {
 }
 
 describe("live Head Coach provider boundary", () => {
+  it("DC-K4: shares only supplied profile context through the identity scrubber", async () => {
+    const { deps, body, send } = fixture();
+    const profile = { equipment: ["Trap bar: 24 kg"], experience: "Intermediate", trainingYears: 6,
+      background: "Synthetic Name trained outdoors", backgroundReportedOn: "2027-01-03" };
+    await liveConsult({ ...deps, profile }, body);
+    const wire = JSON.parse(send.mock.calls[0]![0].body);
+    const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(brief.athleteProfile).toMatchObject({ equipment: profile.equipment, experience: "Intermediate", trainingYears: 6 });
+    expect(JSON.stringify(brief.athleteProfile)).not.toContain("Synthetic Name");
+    expect(brief.athleteProfile.background).toContain("trained outdoors");
+    await liveConsult({ ...deps, profile: { equipment: ["Rower"] } }, body);
+    const changed = JSON.parse(JSON.parse(send.mock.calls[1]![0].body).input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(changed.athleteProfile).toEqual({ equipment: ["Rower"] });
+  });
+
+  it("DC-K4: identifies unconfirmed regular days and week-specific days in the serialized brief, including follow-ups", async () => {
+    const { deps, body, send } = fixture();
+    send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
+    const all = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+    const initial = { ...body.state, accepted: null, pending: null, available: [...all], regularDays: [...all] };
+    const cases = [
+      { state: initial, available: [...all], mode: "manual" as const, expected: ["unconfirmed default", "unconfirmed default"] },
+      { state: { ...initial, daysConfirmed: true as const }, available: [...all], mode: "manual" as const,
+        expected: ["confirmed", "confirmed regular days"] },
+      { state: initial, available: ["Tue" as const, "Thu" as const], mode: "manual" as const,
+        expected: ["unconfirmed default", "week override"] },
+      { state: { ...initial, question: { text: "Which pool?", week: initial.week, action: "plan" as const,
+        available: ["Tue" as const, "Thu" as const] } }, available: [...all], mode: "answer" as const,
+        expected: ["unconfirmed default", "week override"] },
+      { state: initial, available: [...all], daysEdited: true as const, mode: "manual" as const,
+        expected: ["unconfirmed default", "week override"] },
+      { state: respond(deps.record.athlete, initial, "Plan", { message: "Check", proposal: null, followUp: "Which pool?" },
+        "plan", [...all], "manual", false, true), available: [...all], mode: "answer" as const,
+        expected: ["unconfirmed default", "week override"] },
+    ];
+    for (const [i, test] of cases.entries()) {
+      const { expected, ...input } = test;
+      await expect(liveConsult(deps, { ...body, action: "plan", ...input })).rejects.toMatchObject({ code: "http" });
+      const wire = JSON.parse(send.mock.calls[i]![0].body);
+      const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+      expect([brief.regularDaysBasis, brief.availableDaysBasis]).toEqual(expected);
+      if (i === 2 || i === 3) expect(brief.availableDays).toEqual(["Tue", "Thu"]);
+      else expect(brief.availableDays).toEqual(all);
+    }
+  });
+
   it.each(["unsupported_parameter", "unsupported_value", "invalid_json_schema"])(
     "never downgrades or resends Head Coach after %s", async code => {
       const { deps, body, send, keepCost } = fixture();

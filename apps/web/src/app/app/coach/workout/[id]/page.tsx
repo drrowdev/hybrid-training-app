@@ -11,6 +11,8 @@ import { startWorkout } from "@/lib/coach/start-workout";
 import { todayYmd } from "@/lib/dates";
 import { duration } from "../../../../../../../coach/src/record";
 import { changeableWorkout } from "../../../../../../../coach/src/training";
+import { coachStore } from "@/lib/coach/coach-store";
+import { readHeadCoachRecord } from "@/lib/coach/head-coach-record";
 
 export default async function WorkoutPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; from?: string }>;
@@ -23,10 +25,19 @@ export default async function WorkoutPage({ params, searchParams }: {
   const today = todayYmd(profile.data.timezone ?? "UTC");
   const { id } = await params;
   const { error, from } = await searchParams;
-  const message = Object.entries(workoutErrors).find(([code]) => code === error)?.[1];
+  let message = Object.entries(workoutErrors).find(([code]) => code === error)?.[1];
   // One read, so the page and its Change link describe the same plan.
   const saved = await journalStore(own, () => own, user.id).read();
   const workout = (await headWorkouts(own, user.id, today, saved)).find(w => w.id === id);
+  let booked = false;
+  if (workout?.headCoach && !workout.done && !workout.sessionId && workout.date === today) {
+    const coachState = await coachStore(own, user.id).state();
+    if (coachState?.shared) {
+      const { athlete } = await readHeadCoachRecord(own, user.id, coachState.intake, new Date());
+      booked = athlete.bookings.some(b => b.date === workout.date && b.sport === workout.headCoach!.sport);
+      if (booked && !message) message = workoutErrors.booking;
+    }
+  }
   const back = from === "coach" || from === "training" || from === "today" ? from : "plan";
   const coach = (action: string) => `/app/coach?view=training&workout=${id}&action=${action}`;
   const options = !!workout?.headCoach && !workout.done && !workout.sessionId;
@@ -42,7 +53,7 @@ export default async function WorkoutPage({ params, searchParams }: {
       {/* Above the steps, so a long workout on a sideways phone doesn't bury it. */}
       {workout.done ? <a className="cp-btn primary" href={`${workout.href}?from=${back}`}>View result</a> :
         (workout.date === today || workout.sessionId) && <form action={startWorkout.bind(null, id, back)}>
-          <button className="cp-btn primary">{workout.action}</button>
+          <button className="cp-btn primary" disabled={booked}>{workout.action}</button>
         </form>}
       <HeadWorkout item={workout.headCoach} />
       {options && <nav className={styles.actions} aria-label="Workout options">
