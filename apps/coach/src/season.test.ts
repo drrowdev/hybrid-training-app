@@ -300,7 +300,10 @@ describe("confirmed training", () => {
       expect(JSON.stringify(await read(edited))).not.toContain(feedback);
       const undone = reportSkip(athlete, matchWorkout(athlete, noted, first, null), second, null);
       const after = await read(undone);
-      expect(after.recent).toEqual(brief.recent);
+      // Unmatching withdraws that recording's Coach target and nothing else.
+      const unmatched = structuredClone(brief.recent);
+      delete unmatched.find((w: { week: string }) => w.week === weeks[0]).sessions[0].coachPurpose;
+      expect(after.recent).toEqual(unmatched);
       expect(JSON.stringify(after)).not.toContain(feedback);
       expect(JSON.stringify(after)).not.toContain("Missed the bus");
       const split = { ...athlete, history: [...athlete.history, { ...athlete.history[1]!, sport: "bike" }] };

@@ -35,6 +35,8 @@ const history = z.object({
   }).optional(),
   effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
   sets: z.array(recordedSet).optional(),
+  /** From the recording's own activity type. Absent means unknown, not outdoors. */
+  setting: z.enum(["indoor", "off-road"]).optional(),
   /** Totals the watch counted on a strength recording with no logged working sets. Not sets the athlete confirmed. */
   watchStrength: z.strictObject({
     activeSets: duration.optional(), totalSets: duration.optional(), totalReps: duration.optional(),

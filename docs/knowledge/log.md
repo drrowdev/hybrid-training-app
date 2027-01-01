@@ -8671,3 +8671,12 @@ times. Stated booking rows and weekly totals no longer display estimate prefixes
 Synthetic mobile/desktop captures cover editing, clearing, expansion and the
 weekly view. UI transport tests explicitly require protocol v5.
 Linux/Postgres verification and owner UI approval remain acceptance gates.
+
+## [2027-01-02] fix | Head Coach: recorded work, intent and lifting evidence
+
+ADR 0126, DC-K4. A recording now carries a Coach purpose only through a
+confirmed link or reported result; otherwise intent is what the athlete said,
+or unknown. Recordings state indoor or off-road where their activity type does.
+Garmin strength set and rep counts reach the provider when no working sets were
+logged, and lifting is compared by sets, reps and load rather than minutes.
+Synthetic stub-transport checks only; the real model was not run.

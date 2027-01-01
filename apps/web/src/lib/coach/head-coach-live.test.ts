@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { example, sampleOutlook, walkthrough } from "../../../../coach/src/sample";
 import { answerAction, journal, respond } from "../../../../coach/src/training";
 import { headCoachConfig, liveConsult, liveRecord } from "./head-coach-live";
+import { updateProposal } from "../../../../coach/src/live";
 import { adaptationMeters, comparisonMeters, trialMeter, TrialLimit } from "./head-coach-trial";
 import { INVESTIGATE } from "./performance";
 import type { Send } from "./provider";
@@ -294,6 +295,40 @@ describe("live Head Coach provider boundary", () => {
       ? [long, strength, { ...short, day: "Tue" }, ride]
       : [long, { ...ride, day: "Tue" }, short, { ...strength, day: "Sat" }] });
     expect(next.decisions).toMatchObject([{ outcome: "superseded", proposal: original }]);
+  });
+
+  it.each([
+    { linked: [] },
+    { linked: ["bike"] },
+    { linked: ["run"] },
+  ])("DC-K4: a pending-plan refresh gives a Coach target only to confirmed matches ($linked)", async ({ linked }) => {
+    const { deps, body, send } = fixture();
+    send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
+    const worked = { bike: "2027-02-06", run: "2027-02-01" } as const;
+    const athlete = { ...example, history: example.history.map(s => ({ ...s, refs: [`${s.sport}-${s.date}`] })) };
+    const record = liveRecord(athlete, "synthetic");
+    const sample = walkthrough();
+    const sessions = sample.accepted!.sessions.map(s => ({ ...s, id: crypto.randomUUID() }));
+    const links = (linked as ("bike" | "run")[]).map(sport => ({
+      sessionId: sessions.find(s => s.sport === sport)!.id, refs: [`${sport}-${worked[sport]}`],
+    }));
+    const accepted = { ...sample.accepted!, sessions };
+    const statement = "Those sessions came from somewhere else and were meant to be hard.";
+    const state = journal.parse(respond(record.athlete, { ...sample, week: "2027-02-01", accepted, pending: accepted, links },
+      statement, { message: "Noted.", proposal: null }));
+    const { kind: _kind, ...command } = updateProposal(state, record.athlete);
+    await liveConsult({ ...deps, record }, { ...body, ...command, revision: record.revision, state }).catch(() => {});
+    const wire = JSON.parse(send.mock.calls[0]![0].body);
+    expect(wire.instructions).toContain("coachPurpose");
+    expect(wire.input).toContain(statement);
+    const brief = JSON.parse(wire.input.split("Athlete context:\n")[1]).brief.garmin;
+    for (const sport of ["bike", "run"] as const) {
+      const entries = [...brief.observedThisWeek, ...brief.recent.flatMap((w: { sessions: object[] }) => w.sessions)]
+        .filter(s => s.date === worked[sport] && s.sport === sport);
+      expect(entries.length).toBeGreaterThan(0);
+      const purpose = (linked as string[]).includes(sport) ? sessions.find(s => s.sport === sport)!.purpose : undefined;
+      for (const entry of entries) expect(entry.coachPurpose).toBe(purpose);
+    }
   });
 
   it("does not start a full rewrite with only seconds left, but accounts for the initial response", async () => {

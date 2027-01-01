@@ -640,6 +640,21 @@ describe("head coach live record", () => {
     expect(JSON.stringify(watchOnly.wire)).not.toMatch(/averageHR|PRIVATE/);
   });
 
+  it.each([
+    ["virtual_ride", "indoor"],
+    ["indoor_rowing", "indoor"],
+    ["trail_running", "off-road"],
+    ["cycling", undefined],
+  ])("sends the setting only when the %s recording states it", async (type, setting) => {
+    const rows = record();
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 92, started_at: "2027-01-06T10:00:00Z",
+      sport: type, duration_s: 3000, summary: {} }));
+    const { athlete } = await read(rows).record;
+    const entry = athlete.history.find(s => s.date === "2027-01-06");
+    expect(entry).toBeDefined();
+    expect(entry?.setting).toBe(setting);
+  });
+
   it("does not take a warm-up rating as a workout rating when the working sets have no effort", async () => {
     const rows = tables();
     rows.set_logs![2]!.rpe = 7;

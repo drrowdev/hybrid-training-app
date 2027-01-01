@@ -1299,3 +1299,32 @@ titles. Editing still targets the opaque binding. Athlete-stated minutes have
 no estimate prefix in booking rows or weekly totals; legacy estimated bookings
 keep theirs. Synthetic browser checks exercise each twin's edit/clear path,
 estimate expansion and the actual weekly view at 390px and 900px.
+
+## 2027-01-02: what a recording can and cannot show
+
+The provider saw durations and efforts beside a plan with no statement of
+which recordings that plan had asked for. An unplanned workout could read as
+an easy prescription that felt hard, and watch-recorded lifting arrived as
+minutes only.
+
+**Intent.** A recording carries `coachPurpose` only through the confirmed
+one-to-one link (or a reported result) for a Coach session. Unlinking removes
+it. Without one the intent is the athlete's statement, from the existing
+conversation and feedback, or unknown. Nothing assumes that other or future
+work comes from elsewhere. The prompt tells the coach that high effort on
+intentionally moderate or hard work, one rating, back-to-back sessions,
+duration or time lifting are not by themselves grounds to ease or hold back,
+and to ask when the answer would change advice. No validator decides this.
+The recording's own activity type adds `setting` (`indoor` or `off-road`)
+for same-sport comparison; absence is unknown.
+
+**Lifting.** Garmin `activeSets`, `totalSets` and `totalReps` reach the
+provider as `watchStrength` when no working sets were logged for the session.
+They are counts, not proof of working sets, load, effort or a prescription.
+Logged non-warm-up sets take precedence, so paired sources are counted once.
+Weekly and phase comparisons use sets, reps and load, not minutes; minutes
+remain for scheduling. The weekly exercise list is capped at 20.
+
+Synthetic serialized requests with a stub transport cover linked and unlinked
+records and a pending-plan refresh. How the real model responds has not been
+run.

@@ -218,6 +218,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
       sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
+      setting: actual?.setting,
     };
   });
   return {
@@ -238,7 +239,19 @@ const setTrendSessions = 4;
 const pastSeasonWeeks = 52;
 const reviewWeeks = 4;
 
-type TrainingEntry = Evidence["history"][number];
+type TrainingEntry = Evidence["history"][number] & { coachPurpose?: string };
+
+/** Only a confirmed match gives a recording a Coach target. */
+export function withCoachPurpose(athlete: Evidence, state: Journal, entries: TrainingEntry[]) {
+  const purposes = new Map<TrainingEntry, string>();
+  for (const { week, plan } of [...state.archive, { week: state.week, plan: state.accepted }]) {
+    for (const s of plan?.sessions ?? []) {
+      const actual = linkedWorkout(athlete, state, week, s);
+      if (actual) purposes.set(actual, s.purpose);
+    }
+  }
+  return entries.map(e => purposes.has(e) ? { ...e, coachPurpose: purposes.get(e) } : e);
+}
 
 function liftSessions(history: TrainingEntry[], exercise: string) {
   return history.filter(s => s.sets?.some(set => set.exercise === exercise));
@@ -253,8 +266,9 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, setting, coachPurpose }: TrainingEntry) {
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
+    ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),
     ...(watchStrength && { watchStrength }) };
@@ -314,9 +328,9 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
 
 export function trainingHistory(athlete: Evidence, state: Journal) {
   const history: Evidence["history"] = [
-    ...athlete.history.filter(s => s.date <= athlete.asOf),
+    ...withCoachPurpose(athlete, state, athlete.history.filter(s => s.date <= athlete.asOf)),
     ...[...state.archive, state].flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
-      date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes,
+      date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes, coachPurpose: r.session.purpose,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),
   ].sort((a, b) => a.date.localeCompare(b.date));
@@ -407,7 +421,7 @@ export function performance(athlete: Evidence, state: Journal, question: string,
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
         mayBeSetSpan: s.mayBeSetSpan,
-        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength,
+        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, setting: s.setting,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),
