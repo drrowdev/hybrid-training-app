@@ -8604,3 +8604,7 @@ An approved week that no longer fits the schedule offers Review training beside 
 ## [2027-01-01] fix | No week draft for a date outside it
 
 A chat request naming a calendar date outside the week a draft would change gets the reply without Draft changes or Plan, and that draft is refused before any model call. A saved goal's date is allowed only beside a date inside the week. Season plans are unaffected (DC-K4).
+
+## [2027-01-01] fix | Resume a started workout from Progress
+
+The cardio logger's link reads View in Coach, and a workout with an open log offers Resume workout in place of View workout. Skipping a started workout stays refused (DC-K4).

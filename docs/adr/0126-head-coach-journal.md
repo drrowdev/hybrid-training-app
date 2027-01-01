@@ -122,8 +122,9 @@ triathlon leg separate. Avoid a readiness verdict. Without goals the
 four full calendar weeks before the athlete's current week use the same weekly
 grouping as `performance`. Missing, estimated and untimed work stay
 distinct. The training log and Coach's access to history are unchanged.
-The cardio skip link targets its approved workout; opening a link never
-reports a skip or requests a review.
+A started workout can't be marked as skipped. The cardio logger's View in
+Coach link targets its approved workout, which offers Resume workout while
+the log is open; opening a link never reports a skip or requests a review.
 
 ### 2026-12-31: from conversation to a draft
 

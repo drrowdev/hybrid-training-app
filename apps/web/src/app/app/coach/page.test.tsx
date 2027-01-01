@@ -457,6 +457,20 @@ describe("Head Coach in the app shell", () => {
       expect(html).not.toContain(`aria-label="Change workout: ${open.title}`);
     });
 
+    it("DC-K4: Progress resumes an open workout where an unstarted one can be skipped", () => {
+      const record = fixture();
+      for (const session of record.state.accepted!.sessions) session.id = crypto.randomUUID();
+      const [unstarted, open] = record.state.accepted!.sessions;
+      record.athlete.asOf = "2027-02-14";
+      record.activeWorkouts = record.startedWorkouts = [open!.id!];
+      const html = section(record, "Today");
+      const row = (id: string) => html.slice(html.indexOf(`id="workout-${id}"`)).split('<details class="outcome"')[0]!;
+      expect(row(open!.id!)).toContain(`href="/app/sessions/${open!.id}?from=coach">Resume workout</a>`);
+      expect(row(open!.id!)).not.toContain("Mark as skipped");
+      expect(row(unstarted!.id!)).toContain("Mark as skipped");
+      expect(row(unstarted!.id!)).not.toContain("Resume workout");
+    });
+
     it("DC-K4: offers a change only for editable work in the displayed week, including a next-week proposal", () => {
       const record = fixture();
       record.version = crypto.randomUUID();

@@ -977,10 +977,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const canOpen = !workoutLink(state, item) && !skipped(state, item) && week >= weekOf(athlete.asOf)
       && !athlete.bookings.some(b => b.date === date && b.sport === item.sport);
     const prompt = workoutPrompt(week, item);
+    const from = page === "Training" ? "training" : "coach";
     return <>
       <div className="workout-actions line" data-editable={!!target}>
-        {canOpen && item.id && <live.Link className="cp-btn" aria-label={`View workout: ${subject}`}
-          href={`/app/coach/workout/${item.id}?from=${page === "Training" ? "training" : "coach"}`}>View workout</live.Link>}
+        {item.id && live.activeWorkouts?.includes(item.id)
+          ? <live.Link className="cp-btn" aria-label={`Resume workout: ${subject}`}
+              href={`/app/sessions/${item.id}?from=${from}`}>Resume workout</live.Link>
+          : canOpen && item.id && <live.Link className="cp-btn" aria-label={`View workout: ${subject}`}
+              href={`/app/coach/workout/${item.id}?from=${from}`}>View workout</live.Link>}
         {change}
         {canOpen && !busy && !live.sync && !draft && date >= athlete.asOf && !athlete.limitations.length &&
           <live.CopyWorkout buttonClass="cp-btn" subject={subject} text={workoutInstructions(date, item)} />}
