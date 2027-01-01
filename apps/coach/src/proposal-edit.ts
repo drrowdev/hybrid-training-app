@@ -1,7 +1,11 @@
 import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
+import { stamp } from "./record";
 import { positionFor, positions } from "./strength";
-import { editableSessions, labels, order, plan, sameSession, seasonConflict, session, type Evidence, type Journal, type Plan, type Session } from "./training";
+import { editableSessions, labels, order, plan, sameSession, seasonConflict, session, sessionDate, type Evidence, type Journal, type Plan, type Session } from "./training";
+
+export const moveLine = (week: string, title: string, from: Session["day"], to: Session["day"]) =>
+  `Move ${title} from ${from} ${stamp(sessionDate(week, from))} to ${to} ${stamp(sessionDate(week, to))}.`;
 
 const describe = (s: Session) => `${s.day} ${labels[s.sport]} (${s.minutes} min${s.lifts?.map(l => `, ${l.exercise} ${l.kg} kg`).join("") ?? ""})`;
 const invalid = () => new ProposalError("edit_scope", "Use distinct editable references and change only those workouts. Use moves for date changes.");
@@ -31,7 +35,7 @@ export function editScope(athlete: Evidence, state: Journal, allowMoves: boolean
       const day = destinations.get(ref);
       if (!day) return session;
       if (day === session.day) throw invalid();
-      details.push(`Move ${labels[session.sport]} from ${session.day} to ${day}.`);
+      details.push(moveLine(state.week, session.title, session.day, day));
       return { ...session, day };
     }).sort(order);
     return { proposal: plan.parse({ ...source, sessions, reassess: value.reassess }), details };

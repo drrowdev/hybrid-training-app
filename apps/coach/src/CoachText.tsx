@@ -66,8 +66,9 @@ function paragraphs(line: string) {
 const dose = String.raw`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Run|Ride|Swim|Strength|HYROX) \(\d+ min(?:, [^();]+ \d+(?:\.\d+)? kg)*\)`;
 const inventory = new RegExp(`^(?:Replace|Remove|Proposed): ${dose}(?:; ${dose})*\\.$`);
 
-export function CoachText({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/);
+// `shown` holds generated lines already stated by a card beside the text.
+export function CoachText({ text, shown }: { text: string; shown?: ReadonlySet<string> | undefined }) {
+  const lines = text.split(/\r?\n/).filter(line => !shown?.has(line));
   return <div className="coach-text">{lines.map((line, i) => {
     if (!line) return null;
     if (i > 0 && inventory.test(line)) {

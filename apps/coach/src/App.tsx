@@ -9,6 +9,7 @@ import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview 
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
+import { moveLine } from "./proposal-edit";
 import { dated, retarget, type Aims, type Kept } from "./drafts";
 import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, RevisedWorkout, revisionSummary, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
@@ -872,6 +873,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     m.role === "coach" && m.week === state.draft?.week && m.text === state.draft?.reason && m.action !== "discuss") : -1;
   const proposalLink = live && draft && <ProposalSummary changes={changes} summary={scheduleView} before={approvedView} plan={draft} week={preview.week} season={seasonChange}
     revision={latestChange}>{review}</ProposalSummary>;
+  const cardInline = !focus && !earlierProposal && proposalMessage >= 0 && proposalMessage === state.messages.length - 1;
+  const movesInCard = cardInline && proposalLink && changes ? new Set([...changes.pairs].filter(([next, old]) => next.day !== old.day)
+    .map(([next, old]) => moveLine(preview.week, old.title, old.day, next.day))) : undefined;
   function match(week: string, item: Session) {
     const sessionId = item.id;
     if (!live || !sessionId) return null;
@@ -1054,7 +1058,13 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const alert = stale ? <div className="error" role="alert">This record changed in another tab.<button onClick={() => location.reload()}>Reload</button></div>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   const Content = live ? "div" : "main";
-  const requestChanges = canConsult && !healthPause && (!resuming || draft) && <button className={live ? "cp-btn" : undefined}
+  // A due review replaces Request changes, so the change behind it needn't be typed again.
+  const conflictReview = !!live && !draft && !!conflict && due && !blocked;
+  const conflictNotice = live && !draft && conflict && <div className="follow-up" role="status">
+    <span>{conflict}</span>
+    {conflictReview && <button className="cp-btn" onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>}
+  </div>;
+  const requestChanges = canConsult && !healthPause && (!resuming || draft) && !conflictReview && <button className={live ? "cp-btn" : undefined}
     disabled={busy} onClick={() => ask(update?.action ?? "adjust", "")}>Request changes</button>;
   const decision = draft && !healthPause && <div className="decision" id="plan-decision" tabIndex={-1}>
     {update ? !blocker && <button className="cp-btn primary" disabled={busy || !canConsult} onClick={() => {
@@ -1188,13 +1198,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           </>}
           {state.messages.map((m, i) => <div key={i} className="turn"
             ref={m.role === "coach" && i === state.messages.length - 1 ? latestReply : undefined}>
-            {m.role === "coach" ? <CoachText text={m.text} /> : <p data-role={m.role}>{m.text}</p>}
+            {m.role === "coach" ? <CoachText text={m.text} shown={i === proposalMessage ? movesInCard : undefined} />
+              : <p data-role={m.role}>{m.text}</p>}
             {live?.suggestedGoal && i === state.messages.length - 1 && m.role === "coach" && !m.withdrawn &&
               <div className="proposal-link">
                 <strong>{live.suggestedGoal.name}</strong><span>{fullDate(live.suggestedGoal.date)}</span>
                 <button className="cp-btn review" disabled={busy} onClick={() => live.openProfile("goals", true)}>Review goal</button>
               </div>}
-            {!focus && !earlierProposal && i === proposalMessage && i === state.messages.length - 1 && proposalLink}
+            {cardInline && i === proposalMessage && proposalLink}
             {live && current && !draft && m.role === "decision" && i === state.messages.length - 1 &&
               <button className="cp-btn" onClick={() => navigate("Training")}>View schedule</button>}
             {m.role === "athlete" && <div className="recall">
@@ -1323,8 +1334,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           </div>
           {live && !showSeason && todayView && <TodayCard athlete={athlete} state={todayView.state} week={todayView.week} view={todayView.view}
             approved={!!draft} SportIcon={live.SportIcon} Link={live.Link} swimHref={id => `/app/swim/${id}?from=coach`} />}
-          {live && <aside className={draft || conflict ? undefined : "active-controls"}>
-            {!draft && conflict && <p role="status">{conflict}</p>}
+          {live && <aside className={draft ? undefined : "active-controls"}>
             {combined && <div className="review-links" role="navigation" aria-label="Proposal">
               <ReviewLink to="review-season">Phases</ReviewLink>
               <ReviewLink to="review-week">{dateRange(preview.week, sessionDate(preview.week, "Sun"))}</ReviewLink>
@@ -1378,6 +1388,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             {goal && <div className="aim">{goalDate(goal) ? "Next" : "Goal"}: {goalTitle(goal)}{goalDate(goal) && ` · ${stamp(goalDate(goal)!)}`}</div>}
           </div>}
           {!(live && combined) && <div className="workouts">
+          {conflictNotice}
           {live && showSeason ? season : <>
           {home && otherWeeks.slice(0, earlier)}
           {home && <div className="line week-heading"><h2 className="week-title" tabIndex={-1}>{weekLabel}</h2>

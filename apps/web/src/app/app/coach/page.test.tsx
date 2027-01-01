@@ -4,6 +4,7 @@ import Link from "next/link";
 import { CopyWorkout } from "@/components/ui/CopyWorkout";
 import { App } from "../../../../../coach/src/App";
 import { CoachText } from "../../../../../coach/src/CoachText";
+import { moveLine } from "../../../../../coach/src/proposal-edit";
 import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
@@ -543,6 +544,29 @@ describe("Head Coach in the app shell", () => {
       const html = section(record, "Coach");
       expect(html).toMatch(/Keep the ride easy.*Easy run · Thu 11 Feb → Fri 12 Feb · 30 → 20 min.*Week total .*→.*Review changes.*class="composer/);
       expect(html.slice(html.indexOf('class="composer'))).not.toMatch(/Request changes|Available days/);
+      // The editor's own move line is not repeated beside the dated card.
+      const line = moveLine(record.state.week, next.sessions[2].title, "Thu", "Fri");
+      record.state.draft.reason += `\n${line}`;
+      record.state.messages.at(-1)!.text = record.state.draft.reason;
+      const moved = section(record, "Coach");
+      expect(moved).toContain("Keep the ride easy.");
+      expect(moved).not.toContain(line);
+      record.state.messages.push({ role: "coach", action: "discuss", text: "Anything else?" });
+      expect(section(record, "Coach")).toContain(line);
+    });
+
+    it("offers the due review with a goal conflict on My plan instead of asking for the change again", () => {
+      const record = fixture();
+      record.athlete.asOf = record.state.week;
+      record.state.approvedGoals = record.athlete.goals;
+      expect(section(record, "Training")).toContain(">Request changes<");
+      record.athlete.goals = [...record.athlete.goals, { ...record.athlete.goals[0]!, title: "Lake swim", sport: "swim" }];
+      const html = section(record, "Training");
+      expect(html).toMatch(/Your goals have changed.*>Review training<\/button>/);
+      expect(html).not.toContain(">Request changes<");
+      record.canConsult = false;
+      expect(section(record, "Training")).toContain("Your goals have changed");
+      expect(section(record, "Training")).not.toContain(">Review training<");
     });
 
     it("shows dated practice per triathlon leg without counting a scheduled swim or guessing durations", () => {
