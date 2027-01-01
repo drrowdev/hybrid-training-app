@@ -293,8 +293,11 @@ function strengthWork(entries: TrainingEntry[]) {
     const known = values.filter(v => v !== undefined);
     return known.length ? known.reduce((sum, v) => sum + v, 0) : undefined;
   };
-  const countedSets = total(counted.map(c => c.activeSets ?? c.totalSets));
-  const countedReps = total(counted.map(c => c.totalReps));
+  const watchTotal = (key: "sets" | "reps", values: (number | undefined)[]) => {
+    const known = values.filter(v => v !== undefined).length;
+    // A total that covers only some of the counted sessions says how many.
+    return known ? { [key]: total(values)!, ...(known < values.length && { [`${key}From`]: known }) } : {};
+  };
   const undetailed = lifting.filter(s => !s.sets?.length && !s.watchStrength).length;
   const byWork = [...exercises].sort((a, b) => b[1].length - a[1].length);
   const listed = byWork.slice(0, WEEK_EXERCISES), unlisted = byWork.slice(WEEK_EXERCISES);
@@ -307,7 +310,8 @@ function strengthWork(entries: TrainingEntry[]) {
     })) }),
     ...(unlisted.length && { unlisted: { exercises: unlisted.length, sets: total(unlisted.map(([, sets]) => sets.length)) } }),
     ...(counted.length && { watchCounted: { sessions: counted.length,
-      ...(countedSets && { sets: countedSets }), ...(countedReps && { reps: countedReps }) } }),
+      ...watchTotal("sets", counted.map(c => c.activeSets ?? c.totalSets)),
+      ...watchTotal("reps", counted.map(c => c.totalReps)) } }),
     ...(undetailed && { withoutSetDetail: undetailed }),
   };
 }

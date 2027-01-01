@@ -638,6 +638,10 @@ describe("head coach live record", () => {
     expect(watchOnly.week("2027-01-04").strength).toMatchObject({ watchCounted: { sets: 18, reps: 140 } });
     expect(watchOnly.week("2027-01-04").strength).not.toHaveProperty("logged");
     expect(JSON.stringify(watchOnly.wire)).not.toMatch(/averageHR|PRIVATE/);
+
+    rows.garmin_activities!.push(strength(92, "2027-01-06T10:00:00Z", { totalSets: 5 }));
+    const partial = await sent(rows);
+    expect(partial.week("2027-01-04").strength.watchCounted).toEqual({ sessions: 2, sets: 23, reps: 140, repsFrom: 1 });
   });
 
   it.each([
