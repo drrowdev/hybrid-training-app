@@ -102,7 +102,8 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
   return rows.filter(row => chosen.has(row));
 }
 
-export function conversation(state: Journal, question: string, active?: Topics) {
+/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */
+export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
@@ -115,7 +116,7 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     const prior = state.messages[i - 1];
     const hiddenRequest = omitted(i - 1) || (prior?.role === "coach" && prior.action === "discuss" && omitted(i - 2));
     if (m.role === "coach" && (hiddenRequest || m.withdrawn)) withheld.add(`${m.week}:${m.text}`);
-    if (m.withdrawn || omitted(i) || (m.role === "coach" && (hiddenRequest ||
+    if (m.withdrawn || omitted(i) || (fresh && m.role === "coach") || (m.role === "coach" && (hiddenRequest ||
       (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
     return [{ m, i }];
   });
@@ -133,7 +134,7 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
   // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
-  const decisions = state.decisions.filter(d => d.outcome !== "superseded").map(d =>
+  const decisions = state.decisions.filter(d => fresh ? d.outcome === "accepted" : d.outcome !== "superseded").map(d =>
     d.reason && withheld.has(`${d.week}:${d.reason}`) ? { ...d, reason: undefined } : d);
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
   const recentDecisionWeeks = new Set(decisions.slice(-3).filter(d => d.outcome === "accepted").map(d => d.week));

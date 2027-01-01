@@ -72,7 +72,8 @@ function liftChoices(athlete: Evidence, shareName: (name: string) => string = na
   return new Map(loadableMaxes(shared).map(m => [m.exercise, m.original]));
 }
 
-export function context(athlete: Evidence, state: Journal, question = "", choices = liftChoices(athlete), planning = false, daysEdited?: true) {
+export function context(athlete: Evidence, state: Journal, question = "", choices = liftChoices(athlete), planning = false, daysEdited?: true,
+  fresh = false) {
   state = expireReminders(state, planning && state.week > athlete.asOf ? state.week : athlete.asOf);
   const { history, bookings, external, ...facts } = athlete;
   const active = planning ? planningTopics(athlete, state, question) : undefined;
@@ -103,7 +104,7 @@ export function context(athlete: Evidence, state: Journal, question = "", choice
     ...(athlete.live && bookingsBeforeWeek.length && { bookingsBeforeWeek }),
     ...(athlete.live && bookingsAfterWeek.length && { bookingsAfterWeek }),
     ...(prior && { lastEndedWeek: { ...prior, logged: prior.sessions > prior.untimed ? prior.logged : null } }),
-    ...performance(athlete, state, question, active), ...conversation(state, question, active),
+    ...performance(athlete, state, question, active), ...conversation(state, question, active, fresh),
     approvedBlock: approvedBlock(athlete, state),
     ...(names.length && { strengthChoices: strengthChoices(athlete, state, names) }),
     weekStartingMonday: state.week, fixedBookings: booked(athlete, state.week).map(b => ({
@@ -208,7 +209,10 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const previousGoals = changedGoals(athlete, state);
   const reviewTask = previousGoals ? "Review changed goals" : state.reviewDue ? "Review new results" : "Review the approved plan against current availability and limits";
   const exercises = liftChoices(athlete, shareName);
-  const brief = context(athlete, state, recallQuery, exercises, producing, input.daysEdited);
+  // Planning anew builds from the athlete's record, not from advice they haven't accepted.
+  // Updating an open proposal, or drafting what was just discussed, keeps that conversation.
+  const fresh = action === "plan" && !input.fromDiscussion && !input.state.pending;
+  const brief = context(athlete, state, recallQuery, exercises, producing, input.daysEdited, fresh);
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved), input.requestedWorkout) : undefined;

@@ -8678,5 +8678,9 @@ ADR 0126, DC-K4. A recording now carries a Coach purpose only through a
 confirmed link or reported result; otherwise intent is what the athlete said,
 or unknown. Recordings state indoor or off-road where their activity type does.
 Garmin strength set and rep counts reach the provider when no working sets were
-logged, and lifting is compared by sets, reps and load rather than minutes.
 Synthetic stub-transport checks only; the real model was not run.
+
+## [2027-01-02] fix | Head Coach: a new plan is not anchored on earlier drafts
+
+ADR 0126. Planning with no open draft no longer sends the coach's earlier chat
+or declined proposals to the provider.

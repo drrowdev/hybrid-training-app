@@ -1328,3 +1328,12 @@ remain for scheduling. The weekly exercise list is capped at 20.
 Synthetic serialized requests with a stub transport cover linked and unlinked
 records and a pending-plan refresh. How the real model responds has not been
 run.
+
+## 2027-01-02: planning anew without earlier advice
+
+An explicit `plan` request with no open draft, and not drafted from a
+discussion, leaves the coach's chat and unaccepted proposals out of the
+provider input. The athlete's messages, corrections, instructions and answers,
+their bookings and recorded work, and approved plans stay. Updating an open
+draft and `adjust` keep the conversation as before. A question the coach asked
+earlier stays too, so it is not asked again.
