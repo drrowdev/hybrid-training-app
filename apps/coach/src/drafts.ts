@@ -1,3 +1,4 @@
+import { fullDate } from "./record";
 import type { Action } from "./training";
 
 export type Slot = Action | "context";
@@ -5,6 +6,12 @@ export type Drafts = Record<Slot, string>;
 /** The week each draft was written for, and the text it was filled with, if any. */
 export type Aims = Partial<Record<Slot, { week: string; prefill?: string }>>;
 export type Kept = { text: string; action: Action; week?: string | undefined };
+
+/** A kept request as it is sent, so the Coach reads the week it was written for. */
+export function dated(week: string, text: string) {
+  const prefix = `Week of ${fullDate(week)}: `;
+  return text.startsWith(prefix) ? text : prefix + text;
+}
 
 /** Takes a planning request written for another week out of its action. What the athlete typed
  * is kept as a message; it is never sent against a week they did not write it for. */

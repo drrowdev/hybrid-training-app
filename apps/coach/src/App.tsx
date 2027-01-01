@@ -9,7 +9,7 @@ import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview 
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
-import { retarget, type Aims, type Kept } from "./drafts";
+import { dated, retarget, type Aims, type Kept } from "./drafts";
 import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, RevisedWorkout, revisionSummary, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
 import { NextWeek, SeasonBar, TodayCard } from "./PlanHome";
@@ -311,6 +311,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const draftKey = context ? "context" : action;
   const question = drafts[draftKey];
   const [aims, setAims] = useState<Aims>({});
+  // A message kept from a planning action still belongs to the week it was written for.
+  const keptWeek = draftKey === "discuss" && question ? aims.discuss?.week : undefined;
+  const outgoing = keptWeek ? dated(keptWeek, question) : question;
+  const overlong = keptWeek ? outgoing.trim().length - 1600 : 0;
   const targetWeek = (mode: Exclude<Request["action"], "discuss">) =>
     state.accepted ? planningState(state, mode, undefined, athlete).week : state.week;
   const setQuestion = (text: string) => {
@@ -390,7 +394,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     else if (interrupted.intent.mode === "answer") {
       receivedWorkoutTurn(interrupted.before, live, true);
       setAnswerDraft(undefined);
-    } else if (!interrupted.intent.fromDiscussion && question === interrupted.intent.question && action === interrupted.intent.action) {
+    } else if (!interrupted.intent.fromDiscussion && outgoing === interrupted.intent.question && action === interrupted.intent.action) {
       setQuestion("");
       setContext(false);
       setAction("discuss");
@@ -738,8 +742,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const source = state.messages.at(-2);
     const line = workoutRequest ? workoutRequest.question : confirmation ? source?.role === "athlete" ? source.text : ""
       : automatic ? "Review the latest results." : mode === "answer" ? answer : question;
-    if (!canConsult || busy || stale || !line.trim()) return;
-    if (live && !automatic && !confirmation) setSubmitted(line);
+    const kept = mode === "manual" && !confirmation && !workoutRequest && !!keptWeek;
+    const text = kept ? outgoing : line;
+    if (!canConsult || busy || stale || !line.trim() || kept && overlong > 0) return;
+    if (live && !automatic && !confirmation) setSubmitted(text);
     setBusy(true);
     setError("");
     try {
@@ -752,9 +758,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const active = record.state;
       const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active, record.athlete) : confirmation ?? action;
       const selected = mode === "manual" && !confirmation ? available : planningState(active, target, undefined, record.athlete).available;
-      const intent = { available: selected, question: line, action: target, mode,
+      const intent = { available: selected, question: text, action: target, mode,
         ...(confirmation && { fromDiscussion: true as const }),
-        ...(mode === "manual" && target === "discuss" && { suggestActions: true as const, ...(live && { suggestGoal: true as const }) }) };
+        // A suggested action would plan the current week from words written for another one.
+        ...(mode === "manual" && target === "discuss" && !kept && { suggestActions: true as const, ...(live && { suggestGoal: true as const }) }) };
       if (live) {
         const next = await live.commit({ kind: "consult", ...intent, ...(automatic && { requestedReview: true as const }) });
         if (mode === "answer") receivedWorkoutTurn(live, next, true);
@@ -765,7 +772,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         const body = await response.json();
         if (!response.ok) throw Error(body.error || "The Coach couldn’t finish. Try again.");
         const parsed = reply.parse(body);
-        const next = respond(record.athlete, active, line, parsed, target, selected, mode, !!confirmation);
+        const next = respond(record.athlete, active, text, parsed, target, selected, mode, !!confirmation);
         if (!saveLocal(next, { ...record, workout: latest.current.workout })) return;
         suggest(parsed.suggestedAction && { action: parsed.suggestedAction, binding: latest.current.state });
       }
@@ -1240,8 +1247,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           <button type="button" disabled={busy} onClick={deferAnswer}>Later</button>
         </form> : <form className="composer cp-card" onKeyDown={submitShortcut} onSubmit={e => { e.preventDefault(); void send(); }}>
           {context && <div className="shortcuts"><button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to my draft</button></div>}
-          {live && action === "discuss" && !context && !submitted && question && aims.discuss &&
-            <p className="draft-week">Written for {dateRange(aims.discuss.week, sessionDate(aims.discuss.week, "Sun"))}</p>}
+          {keptWeek && !submitted &&
+            <p className="draft-week">Written for {dateRange(keptWeek, sessionDate(keptWeek, "Sun"))}</p>}
+          {overlong > 0 && !submitted && <p role="alert" className="draft-week">Shorten your message by {overlong} {overlong === 1 ? "character" : "characters"}.</p>}
           {live && action !== "discuss" && <div className="shortcuts">
             {action !== "plan" && <span>{dateRange(targetWeek(action), sessionDate(targetWeek(action), "Sun"))}</span>}
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>{drafts.discuss ? "Back to my draft" : "Cancel"}</button>
@@ -1250,7 +1258,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to chat</button></div>
             <Availability available={available} change={setAvailable} disabled={busy} elapsed={days.filter(d => pastDay(athlete, messageWeek, d))} /></>}
           <textarea ref={input} aria-label="Message" rows={live ? 1 : 3} placeholder={action === "adjust" && !submitted ? "What would you like to change?" : "Message Coach"} disabled={!live && busy} maxLength={1600} value={submitted ? nextMessage : question} onChange={e => submitted ? setNextMessage(e.target.value) : setQuestion(e.target.value)} />
-          <button type="submit" className="cp-btn primary" disabled={busy || !question.trim() || !!live && action !== "discuss" && !!chatBlocker}>{live && !submitted && action !== "discuss" ? actionNames[action] : "Send"}</button>
+          <button type="submit" className="cp-btn primary" disabled={busy || !question.trim() || overlong > 0 || !!live && action !== "discuss" && !!chatBlocker}>{live && !submitted && action !== "discuss" ? actionNames[action] : "Send"}</button>
         </form>)}
       </section>}
       {page === "Training" && skipForm}

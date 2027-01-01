@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retarget, type Aims, type Drafts } from "./drafts";
+import { dated, retarget, type Aims, type Drafts } from "./drafts";
 
 const empty: Drafts = { discuss: "", plan: "", adjust: "", next: "", context: "" };
 const week = (date: string) => () => date;
@@ -28,6 +28,12 @@ describe("a planning request left unsent while its week moves", () => {
       { text: "Shorten Friday", action: "discuss", week: "2027-02-08" },
       { text: drafts.next, action: "discuss", week: "2027-02-15" },
     ]);
+  });
+
+  it("is sent with the week it was written for, named once", () => {
+    const sent = dated("2027-02-08", "Move my ride to Friday.");
+    expect(sent).toBe("Week of 8 Feb 2027: Move my ride to Friday.");
+    expect(dated("2027-02-08", sent)).toBe(sent);
   });
 
   it("drops a request the athlete never edited", () => {

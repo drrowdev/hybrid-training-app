@@ -8566,4 +8566,5 @@ Unchanged or reverted forms close directly, and saving does not ask.
 An unsent planning or week-change request no longer follows the planning action
 to another week after a refresh, approval or restored draft. Its text is kept as
 a chat message marked with the week it was written for, and the planning box
-names the week it will act on.
+names the week it will act on. Sending it starts the message with that week and
+asks for no planning or goal suggestion.
