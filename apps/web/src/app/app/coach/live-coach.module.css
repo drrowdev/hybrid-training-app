@@ -375,6 +375,8 @@
 .live :global(.composer) :global(.shortcuts) { display: flex; flex-wrap: wrap; gap: 0 4px; }
 .live :global(.composer) :global(.shortcuts) button { padding-inline: 8px; font-weight: 500; }
 .live :global(.composer) :global(.shortcuts):empty { display: none; }
+.live :global(.composer) :global(.shortcuts) span { align-self: center; margin-right: auto; padding-inline: 8px; font-size: 13px; color: var(--cp-text-muted); }
+.live :global(.composer) > :global(.draft-week) { grid-column: 1 / -1; margin: 0; padding-inline: 8px; font-size: 13px; color: var(--cp-text-muted); }
 .live :global(.composer) > textarea { margin: 0; line-height: 1.4; padding: 10px 8px; field-sizing: content; min-height: 44px; max-height: 22dvh; resize: none; background: transparent; }
 .live :global(.composer) > :global(.primary) { width: auto; margin: 0; min-height: 44px; }
 .live :global(.chat) :global(.focused-change) {

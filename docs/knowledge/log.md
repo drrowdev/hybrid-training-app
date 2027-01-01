@@ -8560,3 +8560,10 @@ added workouts stay open.
 In the Coach profile, Escape, Back, Cancel and moving to another editor ask
 before discarding a changed goal, instruction, limit or training schedule.
 Unchanged or reverted forms close directly, and saving does not ask.
+
+## [2027-01-01] fix | Keep a planning request with the week it was written for
+
+An unsent planning or week-change request no longer follows the planning action
+to another week after a refresh, approval or restored draft. Its text is kept as
+a chat message marked with the week it was written for, and the planning box
+names the week it will act on.

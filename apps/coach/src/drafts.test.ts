@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { retarget, type Aims, type Drafts } from "./drafts";
+
+const empty: Drafts = { discuss: "", plan: "", adjust: "", next: "", context: "" };
+const week = (date: string) => () => date;
+
+describe("a planning request left unsent while its week moves", () => {
+  const drafts = { ...empty, next: "Keep Thursday free on 18 Feb" };
+  const aims: Aims = { next: { week: "2027-02-15", prefill: "Plan next week" } };
+
+  it("stays where it is while it still targets the week it was written for", () => {
+    expect(retarget(drafts, aims, week("2027-02-15"))).toBeUndefined();
+  });
+
+  it("is kept as a message for that week and leaves the planning action empty", () => {
+    const moved = retarget(drafts, aims, week("2027-02-22"))!;
+    expect(moved.drafts).toEqual({ ...empty, discuss: drafts.next });
+    expect(moved.aims).toEqual({ discuss: { week: "2027-02-15" } });
+    expect(moved.moved).toEqual(["next"]);
+    expect(retarget(moved.drafts, moved.aims, week("2027-02-22"))).toBeUndefined();
+  });
+
+  it("does not overwrite a message already being written", () => {
+    const moved = retarget({ ...drafts, discuss: "How was my squat?", adjust: "Shorten Friday" },
+      { ...aims, adjust: { week: "2027-02-08" } }, week("2027-02-22"))!;
+    expect(moved.drafts).toEqual({ ...empty, discuss: "How was my squat?" });
+    expect(moved.others).toEqual([
+      { text: "Shorten Friday", action: "discuss", week: "2027-02-08" },
+      { text: drafts.next, action: "discuss", week: "2027-02-15" },
+    ]);
+  });
+
+  it("drops a request the athlete never edited", () => {
+    const moved = retarget({ ...empty, next: "Plan next week" }, aims, week("2027-02-22"))!;
+    expect(moved.drafts).toEqual(empty);
+    expect(moved.others).toEqual([]);
+  });
+});
