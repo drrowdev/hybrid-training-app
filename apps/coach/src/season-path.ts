@@ -10,8 +10,8 @@ import { approvedMargin, blockedWeeks, bridgeTerms, historyWeeks, labels, openin
 type Sport = keyof typeof labels;
 
 export const SEASON_GUIDANCE = `Use preparation as a stress test, not a schedule. Compare dated practice with each event's demands, time left and competing goals. Address the weakest leg and what gives way if a build is lost. Check terrain, pool vs open water, or station transitions where relevant. No catch-up or readiness verdict.
-atRecordedPace is arithmetic from one recording, not a prediction or training target. Course, surface, stops, supplies and cutoffs are unknown unless stated. weeklyLimit covers training weeks, not event time. Estimates and reachable minutes are not recorded work.
-blockedAsEasier counts a week that can't be trained as an easier week; it isn't a taper, so check one still fits.
+atRecordedPace is arithmetic from one recording, not a prediction or training target. Its setting "not stated" is not proof of outdoors, and indoor or virtual rides and runs are left out. Course, surface, stops, supplies and cutoffs are unknown unless stated. weeklyLimit covers training weeks, not event time. Estimates and reachable minutes are not recorded work.
+spareWeeksIfBlockedWeeksWereEasier is optimistic: not being able to train is not evidence of recovery or a taper. Rely on it only if the athlete's account shows the week was or will be easy.
 afterEvent and beforeEvent mark open weeks beside an event. Decide which go to recovery, repeating a load or taper, and count them in easierWeeks.
 Fit checkpoints to the sport when records allow: run pace, effort and terrain; continuous swim distance apart from the session total; ride power or time; strength sets, reps and load; mixed-race stations and late run splits.
 Use regularDays for later weeks and availableDays for this one. In approvedSteps, negative spareWeeks means too few weeks; zero leaves no margin. reachableMinutes short of the estimate needs a stated fallback and what gives way, never reassurance. limitedToMinutes is an optimistic ceiling under dated limits and the chosen step. Compare free days with includingBookings only if bookedWeeksToCheck could cover the work. Bookings aren't free days or completed sessions; their minutes are estimates. Elapsed weeks need not have been easier. In an active phase, restarting from the last recorded week is hypothetical. Check earlier comparable work: a lighter week alone doesn't show lost fitness.
@@ -57,7 +57,11 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   if (spareWeeks < 0)
     throw new ProposalError("season_review",
       `${labels[sport]}: ${from} to ${to} min needs ${steps} increases at ${maxStepMinutes} min plus ${easierWeeks} easier weeks; ${weeks.length} open weeks outside events. Reconcile the estimate or leave the progression open.`, path);
-  const afterLoss = spareWeeks === 0 ? progressionMargin(value, from, to, caps.slice(0, -1), 0, blocked).reachableMinutes : undefined;
+  // Which week goes matters under dated limits, so state the worst one.
+  const afterLoss = spareWeeks === 0 ? caps.reduce<number | undefined>((worst, _, lost) => {
+    const left = progressionMargin(value, from, to, caps.toSpliced(lost, 1)).reachableMinutes;
+    return left === undefined ? worst : Math.min(worst ?? left, left);
+  }, undefined) : undefined;
   return { terms: { ...value, after, fromMinutes: from },
     summary: `${labels[sport]}: from ${from} to ${to} min in steps of up to ${maxStepMinutes} min${easierWeeks ? `, with ${easierWeeks} easier ${easierWeeks === 1 ? "week" : "weeks"}` : ""}.${
       afterLoss === undefined ? "" : ` No week to spare: losing one leaves about ${afterLoss} min.`}` };
@@ -97,8 +101,11 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
       const goalDistance = demand(goal, sport);
       const afterEvent = opportunities?.flatMap(w => eventWeeks.has(addDaysISO(w.week, -7)) ? [w.week] : []);
       const beforeEvent = opportunities?.flatMap(w => eventWeeks.has(addDaysISO(w.week, 7)) ? [w.week] : []);
-      const seconds = farthest && !farthest.mayBeSetSpan &&
-        (farthest.watch?.movingSeconds ?? (farthest.minutes ? farthest.minutes * 60 : 0));
+      // A trainer or treadmill distance says nothing about speed over a course.
+      const paced = sport === "bike" || sport === "run"
+        ? sportPractice(recent.filter(s => s.setting !== "indoor"), sport).farthest : farthest;
+      const seconds = paced && !paced.mayBeSetSpan &&
+        (paced.watch?.movingSeconds ?? (paced.minutes ? paced.minutes * 60 : 0));
       return [{
         goalIndex, through, sport, openWeeks: opportunities?.length ?? null,
         ...(opportunities?.length && { first: opportunities[0]?.week, last: opportunities.at(-1)?.week }),
@@ -106,8 +113,9 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
         ...(goalDistance && { goalDistance }),
         farthest: farthest ? { date: farthest.date, metres: farthest.metres, effort: farthest.effort,
           setting: farthest.setting, watch: farthest.watch } : null,
-        ...(goalDistance && farthest?.metres && seconds && {
-          atRecordedPace: { minutes: Math.round(goalDistance.metres / farthest.metres * seconds / 60), from: farthest.date } }),
+        ...(goalDistance && paced?.metres && seconds && {
+          atRecordedPace: { minutes: Math.round(goalDistance.metres / paced.metres * seconds / 60), from: paced.date,
+            setting: paced.setting ?? "not stated" } }),
         ...(sport !== "strength" && {
           longest: longest ? { date: longest.date, minutes: longest.minutes, effort: longest.effort } : null,
           lastRecordedWeek: recorded.get(sport) ?? null,

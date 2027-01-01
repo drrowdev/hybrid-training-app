@@ -116,13 +116,11 @@ it("DC-K4: reconcile the coach's own impossible progression in the affected outl
   const approved = journal.parse(JSON.parse(JSON.stringify(accepted)));
   expect(approved.accepted?.phases[1]?.outlook?.bridge).toEqual({ ...bridge, after: before.through, fromMinutes: 155 });
   const original = structuredClone(approved);
-  const away = { from: "2027-02-15", until: "2027-02-28" };
+  const away = { from: "2027-02-22", until: "2027-02-28" };
   const changed = { ...athlete, live: true as const, absences: [away] };
   expect(reviewReady(approved, changed)).toBe(true);
   expect(reviewReady(approved, { ...changed, absences: [{ ...away, modality: "run" }] })).toBe(false);
   expect(reviewReady(approved, { ...changed, absences: [{ ...away, until: "2027-02-27" }] })).toBe(false);
-  // One lost week is the planned easier week, not a second one.
-  expect(reviewReady(approved, { ...changed, absences: [{ from: "2027-02-22", until: "2027-02-28" }] })).toBe(false);
   const returning = { ...approved, week: "2027-02-01" };
   expect(reviewReady(returning, { ...changed, asOf: "2027-02-10" })).toBe(true);
   expect(reviewReady(returning, { ...changed, asOf: "2027-02-15" })).toBe(false);
@@ -130,7 +128,8 @@ it("DC-K4: reconcile the coach's own impossible progression in the affected outl
     async (_, raw, schema) => {
       const brief = JSON.parse(raw);
       expect(brief.preparation.paths.find((item: { through: string }) => item.through === build.through))
-        .toMatchObject({ openWeeks: 1, approvedSteps: { increases: 2, easierWeeks: 1, spareWeeks: -1, reachableMinutes: 170 } });
+        .toMatchObject({ openWeeks: 2, approvedSteps: { increases: 2, easierWeeks: 1, spareWeeks: -1,
+          spareWeeksIfBlockedWeeksWereEasier: 0, reachableMinutes: 170 } });
       expect(schema).toMatchObject({ properties: { decision: { enum: ["ask", "revise"] } } });
       return { decision: "revise", message: draft.message, followUp: null,
         proposal: { ...draft.proposal, intent: [], changes: { refs: [], reason: "Protect the easier week." },
@@ -225,7 +224,15 @@ it("DC-K4: lifting minutes aren't a load path, and distance arithmetic carries i
   expect(paths).toEqual([]);
   expect(events.find(e => e.sport === "strength")).not.toHaveProperty("longest");
   expect(events.find(e => e.goalIndex === 1 && e.sport === "run"))
-    .toMatchObject({ atRecordedPace: { minutes: 150, from: "2027-02-02" }, lastRecordedWeek: { value: 50 } });
+    .toMatchObject({ atRecordedPace: { minutes: 150, from: "2027-02-02", setting: "not stated" },
+      lastRecordedWeek: { value: 50 } });
+  // A farther indoor session doesn't become the basis for speed over a course.
+  const indoor = { date: "2027-02-03", sport: "run" as const, minutes: 40, metres: 9000, setting: "indoor" as const };
+  const pace = (history: Evidence["history"]) =>
+    seasonBrief({ ...record, history }, { ...state, week: "2027-02-08" }, []).events
+      .find(e => e.goalIndex === 1 && e.sport === "run");
+  expect(pace([...record.history, indoor])).toMatchObject({ atRecordedPace: { minutes: 150, from: "2027-02-02" } });
+  expect(pace([indoor])).not.toHaveProperty("atRecordedPace");
 });
 
 it("DC-K4: respect a dated cap on the available days without making it a permanent limit", async () => {
@@ -272,19 +279,18 @@ it("DC-K4: a booked week may cover one step, not two, and shares only dates and 
   const held = { date: "2027-02-27", sport: "bike", title: "Group ride", minutes: 170, id: "00000000-0000-4000-8000-000000000001" };
   const booked = { ...athlete, live: true as const, allowsDoubles: false, bookings: [held] };
   expect(reviewReady(weekends, booked)).toBe(false);
-  // A week taken by another sport is the easier week once; two taken weeks don't fit.
+  // A week taken by another sport isn't an easier week.
   const swim = { ...held, sport: "swim" };
-  expect(reviewReady(weekends, { ...booked, bookings: [swim] })).toBe(false);
-  expect(reviewReady(weekends, { ...booked, bookings: [swim, { ...swim, date: "2027-02-20" }] })).toBe(true);
+  expect(reviewReady(weekends, { ...booked, bookings: [swim] })).toBe(true);
   const multiple = { ...booked, bookings: [held, { ...held, date: "2027-02-28", minutes: null }] };
   const path = seasonBrief(multiple, weekends, phases).paths.find(p => p.through === build.through);
-  expect(path).toMatchObject({ openWeeks: 2, approvedSteps: { increases: 2, spareWeeks: 0, blockedAsEasier: 1 } });
+  expect(path).toMatchObject({ openWeeks: 2, approvedSteps: { increases: 2, spareWeeks: -1,
+    spareWeeksIfBlockedWeeksWereEasier: 0 } });
   expect(path?.approvedSteps?.bookedWeeksToCheck).toEqual([{ week: "2027-02-22", bookings: [
     { date: held.date, minutes: 170 }, { date: "2027-02-28", minutes: null },
   ] }]);
   const gone = { from: "2027-03-01", until: "2027-03-07" };
-  expect(reviewReady(weekends, { ...multiple, absences: [gone] })).toBe(false);
-  expect(reviewReady(weekends, { ...multiple, absences: [gone, { from: "2027-02-15", until: "2027-02-21" }] })).toBe(true);
+  expect(reviewReady(weekends, { ...multiple, absences: [gone] })).toBe(true);
   const mixed: Journal = { ...weekends, regularDays: ["Mon", "Sat"] };
   const limited: Evidence = { ...booked, limits: [{ modality: "bike", days: ["Mon"], maxMinutes: 155 }],
     absences: [{ from: "2027-02-20", until: "2027-02-20" }] };

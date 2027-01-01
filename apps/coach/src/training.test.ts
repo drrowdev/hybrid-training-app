@@ -42,8 +42,19 @@ describe("review, train and adjust", () => {
     const anew = await read(declined);
     expect(anew).toContain(correction);
     for (const advice of ["311 minutes", "Built around", "Declined block"]) expect(anew).not.toContain(advice);
-    // Updating an open proposal keeps the conversation it came from.
-    const updated = await read(state);
+    // Asking for a new plan while a draft is open starts from the record too, and leaves that draft as it was.
+    const open = structuredClone(state);
+    const replanned = await read(state);
+    expect(replanned).toContain(correction);
+    for (const advice of ["311 minutes", "Built around", "Declined block"]) expect(replanned).not.toContain(advice);
+    expect(state).toEqual(open);
+    // Changing the open draft keeps the conversation it came from.
+    let updated = "";
+    await expect(consult({ athlete: example, state, action: "adjust", mode: "manual", question: "Move the ride." },
+      async (_, raw) => {
+        updated = raw;
+        throw new Error("stop after the request");
+      })).rejects.toThrow("stop after the request");
     for (const advice of [correction, "311 minutes", "Built around"]) expect(updated).toContain(advice);
     // So does drafting what was just discussed.
     const question = "Could the long ride move to Saturday?";

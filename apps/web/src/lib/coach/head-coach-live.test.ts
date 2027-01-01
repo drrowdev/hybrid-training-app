@@ -188,6 +188,22 @@ describe("live Head Coach provider boundary", () => {
     });
   });
 
+  it("DC-K4: a new plan over an open draft sends the athlete's words, not the earlier advice", async () => {
+    const { deps, body, send } = fixture();
+    const correction = "I had a cold that week.";
+    const talked = respond(deps.record.athlete, body.state, correction,
+      { message: "Cap every week at 311 minutes.", proposal: null });
+    const state = { ...talked, pending: talked.accepted,
+      draft: { week: talked.week, available: talked.available, reason: "Existing draft" } };
+    send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
+    for (const [i, action] of (["plan", "adjust"] as const).entries()) {
+      await expect(liveConsult(deps, { ...body, state, action, question: "Plan my season." })).rejects.toMatchObject({ code: "http" });
+      const input: string = JSON.parse(send.mock.calls[i]![0].body).input;
+      expect(input).toContain(correction);
+      expect(input.includes("311 minutes")).toBe(action === "adjust");
+    }
+  });
+
   it("DC-D5, DC-K4: keeps ordinary answers available when there is no eligible draft and checks the actual target week", async () => {
     const { deps, body, send } = fixture();
     const booking = { date: "2027-02-16", sport: "swim", title: "Booked", minutes: null };

@@ -1331,21 +1331,24 @@ run.
 
 ## 2027-01-02: planning anew without earlier advice
 
-An explicit `plan` request with no open draft, and not drafted from a
-discussion, leaves the coach's chat and unaccepted proposals out of the
-provider input. The athlete's messages, corrections, instructions and answers,
-their bookings and recorded work, and approved plans stay. Updating an open
-draft and `adjust` keep the conversation as before. A question the coach asked
-earlier stays too, so it is not asked again.
+An explicit `plan` request not drafted from a discussion leaves the coach's chat
+and unaccepted proposals out of the provider input, whether or not a draft is
+open; the open draft itself is not changed or declined. The athlete's messages,
+corrections, instructions and answers, their bookings and recorded work, and
+approved plans stay. `adjust` keeps the conversation as before. A question the
+coach asked earlier stays too, so it is not asked again.
 
 ## 2027-01-02: approved steps that no longer fit are stated
 
 An approved progression that the remaining weeks cannot carry is stated under
 the reply, with what the same step and easier weeks would reach. Nothing is cut
-or blocked (DC-K4). A week away or blocked counts once, as one of the planned
-easier weeks; it is not a taper, and the season brief says so. Later targets
-are checked from the reachable figure of an earlier shortfall, and a first
-phase from the recorded work. Lifting minutes are not a progression path.
+or blocked (DC-K4). A week away or blocked is not counted as an easier week or a
+taper; where counting it would change the margin, that figure is shown apart as
+an assumption. The reachable figure is the best over which open weeks are held,
+and losing a week uses the worst one to lose. Later targets are checked from the
+reachable figure of an earlier shortfall, and a first phase from the recorded
+work. Lifting minutes are not a progression path. Indoor recordings are left out
+of the run and ride event-time arithmetic, and the setting used is stated.
 
 ## 2027-01-02: order, gear and what a session time covers
 

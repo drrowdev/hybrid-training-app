@@ -211,8 +211,8 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const reviewTask = previousGoals ? "Review changed goals" : state.reviewDue ? "Review new results" : "Review the approved plan against current availability and limits";
   const exercises = liftChoices(athlete, shareName);
   // Planning anew builds from the athlete's record, not from advice they haven't accepted.
-  // Updating an open proposal, or drafting what was just discussed, keeps that conversation.
-  const fresh = action === "plan" && !input.fromDiscussion && !input.state.pending;
+  // Changing an open proposal (adjust), or drafting what was just discussed, keeps that conversation.
+  const fresh = action === "plan" && !input.fromDiscussion;
   const brief = context(athlete, state, recallQuery, exercises, producing, input.daysEdited, fresh);
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
