@@ -8587,3 +8587,8 @@ that line out while the matching proposal card sits under the message.
 Once the prompt is replaced, the question is sent with the workout's title and
 date. A reply confirmed after a lost response clears only the workout that was
 asked about, even when another holds the same words.
+
+## [2027-01-01] fix | Reach today's workout on a phone held sideways
+
+In short landscape, My plan puts the section tabs and My profile on one row and
+places View workout above the workout's purpose.
