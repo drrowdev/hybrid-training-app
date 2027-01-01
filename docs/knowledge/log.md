@@ -8574,3 +8574,16 @@ asks for no planning or goal suggestion.
 An edited question from Discuss workout is kept for that workout while the
 Coach stays open. Opening another workout or returning to the ordinary draft no
 longer replaces it. Sending or clearing it affects only that workout.
+
+## [2027-01-01] fix | Review a changed goal from My plan; say a move once
+
+When goals have changed and a review is due, My plan shows Review training with
+the notice instead of Request changes, and no longer moves the side panel above
+Today. A move made in the editor is written with its dates, and the chat leaves
+that line out while the matching proposal card sits under the message.
+
+## [2027-01-01] fix | A sent workout question names its workout
+
+Once the prompt is replaced, the question is sent with the workout's title and
+date. A reply confirmed after a lost response clears only the workout that was
+asked about, even when another holds the same words.

@@ -12,6 +12,13 @@ export function dated(week: string, text: string) {
   return text.startsWith(prefix) ? text : prefix + text;
 }
 
+/** A workout question as it is sent. It names its workout once the athlete has replaced the
+ * prompt that did. */
+export function named(about: string | undefined, prompt: string, text: string) {
+  const prefix = `${about}: `;
+  return !about || text.includes(prompt) || text.startsWith(prefix) ? text : prefix + text;
+}
+
 /** Takes a planning request written for another week out of its action. What the athlete typed
  * is kept as a message; it is never sent against a week they did not write it for. */
 export function retarget(drafts: Drafts, aims: Aims, targetWeek: (action: Exclude<Action, "discuss">) => string) {

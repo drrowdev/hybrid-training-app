@@ -10,7 +10,7 @@ import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
 import { moveLine } from "./proposal-edit";
-import { dated, retarget, type Aims, type Kept } from "./drafts";
+import { dated, named, retarget, type Aims, type Kept } from "./drafts";
 import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, RevisedWorkout, revisionSummary, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
 import { NextWeek, SeasonBar, TodayCard } from "./PlanHome";
@@ -308,14 +308,15 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [action, setAction] = useState<Request["action"]>("discuss");
   const [drafts, setDrafts] = useState({ discuss: "", plan: "", adjust: "", next: "" });
   // A question opened about one subject has its own box; only what was typed into it is kept.
-  const [context, setContext] = useState<{ subject: string; prompt: string; text: string }>();
+  const [context, setContext] = useState<{ subject: string; prompt: string; about?: string | undefined; text: string }>();
   const [asked, setAsked] = useState<Record<string, string>>({});
   const question = context ? context.text : drafts[action];
   const [aims, setAims] = useState<Aims>({});
   // A message kept from a planning action still belongs to the week it was written for.
   const keptWeek = !context && action === "discuss" && question ? aims.discuss?.week : undefined;
-  const outgoing = keptWeek ? dated(keptWeek, question) : question;
-  const overlong = keptWeek ? outgoing.trim().length - 1600 : 0;
+  const outgoing = context ? named(context.about, context.prompt, question) : keptWeek ? dated(keptWeek, question) : question;
+  const about = question && outgoing !== question ? context?.about : undefined;
+  const overlong = outgoing !== question ? outgoing.trim().length - 1600 : 0;
   const targetWeek = (mode: Exclude<Request["action"], "discuss">) =>
     state.accepted ? planningState(state, mode, undefined, athlete).week : state.week;
   const forgetAsked = (subject: string) => setAsked(({ [subject]: _, ...others }) => others);
@@ -324,7 +325,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const { subject, prompt } = context;
       if (text.trim() && text !== prompt) setAsked(previous => ({ ...previous, [subject]: text }));
       else forgetAsked(subject);
-      setContext(text || drafts.discuss ? { subject, prompt, text } : undefined);
+      setContext(text || drafts.discuss ? { ...context, text } : undefined);
       return;
     }
     setDrafts(previous => ({ ...previous, [action]: text }));
@@ -393,7 +394,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   }
   if (suggestion && (suggestion.binding !== (live ? binding(live) : state) || !suggestedActions(athlete, state).includes(suggestion.action)))
     suggest(undefined);
-  const [interrupted, setInterrupted] = useState<InterruptedConsultation>();
+  const [interrupted, setInterrupted] = useState<InterruptedConsultation & { from?: typeof context }>();
   if (interrupted && live && !live.disconnected && !live.reviewing) {
     setInterrupted(undefined);
     if (!interrupted.answeredBy(live)) {
@@ -406,9 +407,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     } else if (!interrupted.intent.fromDiscussion) {
       // The subject it was asked about may no longer be the one on screen.
       const { question: delivered, action: deliveredAction } = interrupted.intent;
-      if (deliveredAction === "discuss")
-        setAsked(previous => Object.fromEntries(Object.entries(previous).filter(([, text]) => text !== delivered)));
-      if (outgoing === delivered && action === deliveredAction) {
+      const from = interrupted.from;
+      // Another workout can hold the same words; only the one that was sent is cleared.
+      if (from) setAsked(previous => previous[from.subject] !== from.text ? previous
+        : Object.fromEntries(Object.entries(previous).filter(([subject]) => subject !== from.subject)));
+      if (context?.subject === from?.subject && outgoing === delivered && action === deliveredAction) {
         if (!context) setQuestion("");
         setContext(undefined);
         setAction("discuss");
@@ -604,7 +607,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     if (!planned) { setError("This workout is no longer in your plan."); return; }
     setError("");
     if (intent.action === "ask") {
-      ask("discuss", workoutPrompt(planned.week, planned.item), workoutSubject(planned.week, planned.item));
+      askAbout(planned.week, planned.item, workoutPrompt(planned.week, planned.item));
       return;
     }
     if (intent.action === "change") {
@@ -694,10 +697,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     setAction(mode);
     setAvailable(undefined);
   }
-  function ask(mode: Request["action"], prompt: string, subject = prompt) {
+  function askAbout(week: string, item: Session, prompt: string) {
+    ask("discuss", prompt, workoutSubject(week, item),
+      `${item.title}, ${item.day} ${fullDate(sessionDate(week, item.day))}`);
+  }
+  function ask(mode: Request["action"], prompt: string, subject = prompt, about?: string) {
     selectMode(mode);
     if (mode === "discuss" && prompt) {
-      setContext({ subject, prompt, text: asked[subject] ?? prompt });
+      setContext({ subject, prompt, about, text: asked[subject] ?? prompt });
     } else if (prompt && !drafts[mode]) {
       setDrafts({ ...drafts, [mode]: prompt });
       if (mode !== "discuss") setAims(previous => ({ ...previous, [mode]: { week: targetWeek(mode), prefill: prompt } }));
@@ -756,9 +763,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const source = state.messages.at(-2);
     const line = workoutRequest ? workoutRequest.question : confirmation ? source?.role === "athlete" ? source.text : ""
       : automatic ? "Review the latest results." : mode === "answer" ? answer : question;
-    const kept = mode === "manual" && !confirmation && !workoutRequest && !!keptWeek;
-    const text = kept ? outgoing : line;
-    if (!canConsult || busy || stale || !line.trim() || kept && overlong > 0) return;
+    const composed = mode === "manual" && !confirmation && !workoutRequest;
+    const kept = composed && !!keptWeek;
+    const text = composed ? outgoing : line;
+    if (!canConsult || busy || stale || !line.trim() || composed && overlong > 0) return;
     if (live && !automatic && !confirmation) setSubmitted(text);
     setBusy(true);
     setError("");
@@ -802,7 +810,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         }
       }
     } catch (e) {
-      if (e instanceof InterruptedConsultation) setInterrupted(e);
+      if (e instanceof InterruptedConsultation) setInterrupted(Object.assign(e, { from: composed ? context : undefined }));
       else {
         if (focus && !(e instanceof RefreshInProgress)) {
           const key = e instanceof RetryWorkout ? binding(e.refreshed) : "";
@@ -818,7 +826,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   // the paid action. Keep an unsuccessful submission separately for editing.
   if (!sending && nextMessage && !interrupted) {
     const preserved = [...unsent];
-    if (question) preserved.push({ text: question, action, week: context ? undefined : aims[action]?.week });
+    if (question) preserved.push({ text: context ? outgoing : question, action, week: context ? undefined : aims[action]?.week });
     if ((context || action !== "discuss") && drafts.discuss)
       preserved.push({ text: drafts.discuss, action: "discuss", week: aims.discuss?.week });
     setUnsent(preserved);
@@ -977,7 +985,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         {canOpen && !busy && !live.sync && !draft && date >= athlete.asOf && !athlete.limitations.length &&
           <live.CopyWorkout buttonClass="cp-btn" subject={subject} text={workoutInstructions(date, item)} />}
         {canConsult && <button aria-label={`Discuss workout: ${subject}`} className={target ? "cp-btn" : undefined}
-          disabled={busy} onClick={() => ask("discuss", prompt, workoutSubject(week, item))}>Discuss workout</button>}
+          disabled={busy} onClick={() => askAbout(week, item, prompt)}>Discuss workout</button>}
       </div>
       {match(week, item)}
     </>;
@@ -1160,9 +1168,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <Activity key={todayWeek + JSON.stringify(s)} mode={s.day === day ? "visible" : "hidden"}><Workout item={s} logged={completed(state, s)} busy={busy}
               save={log}
               draft={draftFor(workout, todayWeek, s)} begin={skipping => begin(s, skipping)} change={writeWorkout} frozen={stale}
-              discuss={() => ask("discuss", completed(state, s)
-                ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`,
-                workoutSubject(todayWeek, s))} /></Activity>)}
+              discuss={() => askAbout(todayWeek, s, completed(state, s)
+                ? `Review my ${s.title} on ${s.day}. What changes, if anything?` : `What is the purpose of ${s.title} on ${s.day}?`)} /></Activity>)}
           {current && !todayPlan?.sessions.some(s => s.day === day) && !liveWork.some(w => w.date === date) && !held.some(b => b.date === date) && !external.some(p => p.days.includes(day)) &&
             <article className="workout cp-card"><Title>{pastDay(athlete, todayWeek, day) ? "No log" : resuming ? "No workout planned" : "Rest day"}</Title>
               <button onClick={() => ask("adjust", "")}>Adjust the week</button></article>}
@@ -1295,6 +1302,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {context && drafts.discuss && <div className="shortcuts"><button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to my draft</button></div>}
           {keptWeek && !submitted &&
             <p className="draft-week">Written for {dateRange(keptWeek, sessionDate(keptWeek, "Sun"))}</p>}
+          {about && !submitted && <p className="draft-week">About {about}</p>}
           {overlong > 0 && !submitted && <p role="alert" className="draft-week">Shorten your message by {overlong} {overlong === 1 ? "character" : "characters"}.</p>}
           {live && action !== "discuss" && <div className="shortcuts">
             {action !== "plan" && <span>{dateRange(targetWeek(action), sessionDate(targetWeek(action), "Sun"))}</span>}

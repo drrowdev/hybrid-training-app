@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { dated, retarget, type Aims, type Drafts } from "./drafts";
+import { dated, named, retarget, type Aims, type Drafts } from "./drafts";
 
 const empty: Drafts = { discuss: "", plan: "", adjust: "", next: "" };
 const week = (date: string) => () => date;
+
+describe("a question about one workout", () => {
+  const prompt = "What is the purpose of Easy run on 11 Feb 2027?";
+  const about = "Easy run, Thu 11 Feb 2027";
+
+  it("names the workout once the prompt that named it is gone", () => {
+    const sent = named(about, prompt, "Could I do this on a flat route?");
+    expect(sent).toBe("Easy run, Thu 11 Feb 2027: Could I do this on a flat route?");
+    expect(named(about, prompt, sent)).toBe(sent);
+  });
+
+  it("is sent as written while the prompt is still in it, and other messages are untouched", () => {
+    expect(named(about, prompt, `${prompt} It is hilly here.`)).toBe(`${prompt} It is hilly here.`);
+    expect(named(undefined, "", "How was my squat?")).toBe("How was my squat?");
+  });
+});
 
 describe("a planning request left unsent while its week moves", () => {
   const drafts = { ...empty, next: "Keep Thursday free on 18 Feb" };
