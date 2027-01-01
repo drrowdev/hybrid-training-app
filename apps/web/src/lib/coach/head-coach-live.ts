@@ -60,7 +60,8 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
   return prepareModelPayload({
     today: athlete.asOf, context, memory: [], limitations: [], identity,
     // The combined brief contains both watch and manual work under the app's single sharing choice (ADR 0096).
-    brief: { kind: "head-coach", garmin: { ...JSON.parse(data), ...(preferences && { preferences }), ...(profile && { athleteProfile: profile }),
+    brief: { kind: "head-coach", garmin: { ...JSON.parse(data), ...(preferences && { preferences }),
+      ...(profile && { athleteProfile: profile.equipment.length ? profile : { ...profile, equipment: "not recorded" } }),
       ...(reportedCompetitions?.length && { reportedCompetitions }) } },
   }, { granted: true, garmin: true });
 }

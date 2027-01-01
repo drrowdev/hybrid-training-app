@@ -269,7 +269,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
           : `${instruction} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if time allows and ${check}.`;
       });
       if (estimate && estimate + timed > s.minutes * 60)
-        notes.push(`${day}: the main lifts and timed work may take about ${Math.ceil((estimate + timed) / 60)} min including rests, assuming ${ESTIMATED_SET_SECONDS} s per set.`);
+        notes.push(`${day}: rests and timed work take at least ${Math.ceil((rest + timed) / 60)} min. With ${ESTIMATED_SET_SECONDS} s a set it may take about ${Math.ceil((estimate + timed) / 60)} min, before warm-up sets, changeovers and untimed work.`);
       if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || s.steps.some((item, j) => {
         const { seconds } = stepFacts(item);
         return seconds !== undefined && seconds !== stepMinutes[j]! * 60;

@@ -737,7 +737,7 @@ describe("main lift loading", () => {
     workout.minutes = 7;
     const warning = await consult(request, async () => work);
     expect(warning.proposal?.sessions[0]?.minutes).toBe(7);
-    expect(warning.message).toMatch(/about 8 min.*40 s/);
+    expect(warning.message).toMatch(/at least 6 min.*40 s.*about 8 min.*before warm-up/);
     workout.minutes = 40;
     Object.assign(workout, { stepMinutes: [35, 5] });
     await expect(consult(request, async () => work)).rejects.toThrow();

@@ -307,6 +307,8 @@ function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, captur
   return unique(out.map(scrub));
 }
 
+const UNREADABLE_KIT = "Check your equipment settings.";
+
 function equipmentDetails(profile: LegacyProfile) {
   if (!profile.equipment) {
     const legacy = resolveEquipment(profile);
@@ -317,7 +319,7 @@ function equipmentDetails(profile: LegacyProfile) {
   }
   let kit;
   try { kit = parseEquipment(profile.equipment); }
-  catch { return ["Check your equipment settings."]; }
+  catch { return [UNREADABLE_KIT]; }
   const { bars, plates, dumbbells, kettlebells, machines, cardio, accessories } = kit;
   const rawBars = isRow(profile.equipment) && isRow(profile.equipment.bars) ? profile.equipment.bars : {};
   return [PRESET_LABEL[kit.preset], rawBars.barbellKg != null && bars.barbellKg && `Barbell: ${bars.barbellKg} kg`,
@@ -350,6 +352,7 @@ export function planningProfile(intake: Row, profile: Row, asOf: string) {
       (!line.startsWith("Plates:") || plates.length !== defaultPlates.length || !defaultPlates.every(n => plates.includes(n))));
   }
   if (isRow(profile.equipment) && !text(profile.equipment.preset) && equipment[0] === PRESET_LABEL.custom) equipment.shift();
+  if (equipment[0] === UNREADABLE_KIT) equipment = [];
   return {
     equipment,
     ...(experience && { experience: EXPERIENCE_LABEL[experience] }),

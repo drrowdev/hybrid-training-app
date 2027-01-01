@@ -46,6 +46,9 @@ describe("live Head Coach provider boundary", () => {
     await liveConsult({ ...deps, profile: { equipment: ["Rower"] } }, body);
     const changed = JSON.parse(JSON.parse(send.mock.calls[1]![0].body).input.split("Athlete context:\n")[1]).brief.garmin;
     expect(changed.athleteProfile).toEqual({ equipment: ["Rower"] });
+    await liveConsult({ ...deps, profile: { equipment: [] } }, body);
+    const unknown = JSON.parse(JSON.parse(send.mock.calls[2]![0].body).input.split("Athlete context:\n")[1]).brief.garmin;
+    expect(unknown.athleteProfile).toEqual({ equipment: "not recorded" });
   });
 
   it("DC-K4: identifies unconfirmed regular days and week-specific days in the serialized brief, including follow-ups", async () => {
