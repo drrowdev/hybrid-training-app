@@ -998,6 +998,15 @@ export function proposalIsCurrent(state: Journal, athlete: Evidence) {
   }
 }
 
+/** The approved workout being logged that accepting this draft would remove or rewrite (DC-K4).
+ * A draft for another week leaves this week's approval in the archive. */
+export function displacedByProposal(state: Journal, active: readonly string[]) {
+  const pending = state.pending;
+  if (!pending || (state.draft?.week ?? state.week) !== state.week) return;
+  return state.accepted?.sessions.find(s => s.id && active.includes(s.id) &&
+    !pending.sessions.some(next => next.id === s.id && sameSession(next, s)));
+}
+
 export function decide(state: Journal, accept: boolean, athlete?: Evidence): Journal {
   if (!state.pending) throw Error("This proposal is no longer open.");
   const week = state.draft?.week ?? state.week;

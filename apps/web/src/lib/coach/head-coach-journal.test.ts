@@ -66,6 +66,62 @@ describe("profile continuity", () => {
   });
 });
 
+describe("an open workout log", () => {
+  function today() {
+    const { store, state } = fixture();
+    for (const item of state.accepted!.sessions) item.id = randomUUID();
+    const open = state.accepted!.sessions[0]!;
+    const other = state.accepted!.sessions[1]!;
+    const live = { ...record, activeWorkouts: [open.id!] };
+    const model = vi.fn();
+    const send = async (command: Command) => handleJournal(store, live,
+      { version: (await store.read())!.version, revision: live.revision, command }, model, Date.now());
+    const propose = async (edit: (sessions: typeof state.accepted & object) => void, week = state.week) => {
+      const saved = (await store.read())!;
+      const pending = structuredClone(saved.definition.state.accepted!);
+      edit(pending);
+      await store.replace(saved.version, { ...saved.definition, state: { ...saved.definition.state, pending,
+        draft: { week, available: state.available, reason: "Change" } } });
+    };
+    return { store, state, open, other, live, send, propose };
+  }
+
+  it.each([
+    ["removes", (sessions: { id?: string }[], id: string) => { sessions.splice(sessions.findIndex(s => s.id === id), 1); }],
+    ["moves", (sessions: { id?: string; day?: string }[], id: string) => { sessions.find(s => s.id === id)!.day = "Sun"; }],
+    ["rewrites", (sessions: { id?: string; minutes?: number }[], id: string) => { sessions.find(s => s.id === id)!.minutes = 20; }],
+  ])("DC-K4: a proposal that %s the workout being logged can be declined, not accepted", async (_, edit) => {
+    const { open, send, propose, state } = today();
+    await propose(plan => edit(plan.sessions, open.id!));
+    await expect(send({ kind: "decide", accept: true })).rejects.toThrow(JournalConflict);
+    const declined = await send({ kind: "decide", accept: false });
+    expect(declined.state.pending).toBeNull();
+    expect(declined.state.accepted).toEqual(state.accepted);
+  });
+
+  it("DC-K4: accepts changes to other workouts, and an early approval of another week", async () => {
+    const same = today();
+    await same.propose(plan => { plan.sessions.find(s => s.id === same.other.id)!.minutes = 20; });
+    expect((await same.send({ kind: "decide", accept: true })).state.accepted?.sessions.find(s => s.id === same.open.id))
+      .toEqual(same.open);
+
+    const next = today();
+    await next.propose(plan => { plan.sessions = plan.sessions.filter(s => s.id !== next.open.id); }, "2027-02-15");
+    const accepted = await next.send({ kind: "decide", accept: true });
+    expect(accepted.state.week).toBe("2027-02-15");
+    expect(accepted.state.archive.at(-1)?.plan.sessions).toContainEqual(next.open);
+  });
+
+  it("DC-K4: neither a skip nor another log takes the place of the open one", async () => {
+    const { open, send, live, store } = today();
+    await expect(send({ kind: "skip", sessionId: open.id!, reason: "Tired" })).rejects.toThrow(JournalConflict);
+    await expect(send({ kind: "match", sessionId: open.id!, ref: "a".repeat(64) })).rejects.toThrow(JournalConflict);
+    const shown = snapshot(live, await store.read(), Date.now());
+    expect(shown.activeWorkouts).toEqual([open.id]);
+    expect(browserSnapshot(shown, true, true, false)).not.toHaveProperty("activeWorkouts");
+  });
+});
+
 describe("prospective evaluation", () => {
   const off = liveRecord({ ...example, asOf: "2027-02-10", history: [] }, "fixture");
   const week = "2027-02-15";

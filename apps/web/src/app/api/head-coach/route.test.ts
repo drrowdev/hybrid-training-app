@@ -45,7 +45,7 @@ describe("Head Coach access", () => {
     mocks.user.mockResolvedValue({ data: { user: { id: owner } } });
     mocks.state.mockResolvedValue({ shared: true, intake: {} });
     mocks.spent.mockResolvedValue(0);
-    mocks.read.mockResolvedValue({ athlete: example, identity: ["Private name"] });
+    mocks.read.mockResolvedValue({ athlete: example, identity: ["Private name"], source: { tables: { sessions: [] } } });
     mocks.journal.mockResolvedValue({ version: crypto.randomUUID(), definition: {
       planner: "head", state: start(example), asOf: example.asOf, basis: "", training: "",
     } });
@@ -132,7 +132,7 @@ describe("Head Coach access", () => {
     vi.stubEnv("COACH_AZURE_API_KEY", "synthetic-only");
     vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
     const work = { repeats: 4, workSeconds: 900, workMetres: 3400 };
-    const load = (recoverySeconds: number) => mocks.read.mockResolvedValue({ identity: [], athlete: { ...example,
+    const load = (recoverySeconds: number) => mocks.read.mockResolvedValue({ identity: [], source: { tables: { sessions: [] } }, athlete: { ...example,
       history: [{ date: example.asOf, sport: "run", minutes: 40, watch: { intervals: { ...work, recoverySeconds } } }],
     } });
     load(240);
@@ -165,7 +165,7 @@ describe("Head Coach access", () => {
     state.delegated = ["run"];
     const id = crypto.randomUUID();
     const swim = { date: "2027-02-10", sport: "swim", minutes: 35, title: "Pool", plannedMain: [{ effort: "easy", distance: "500 m" }] };
-    mocks.read.mockResolvedValue({ identity: [], athlete: { ...example, fixedMinutes: { swim: 35 },
+    mocks.read.mockResolvedValue({ identity: [], source: { tables: { sessions: [] } }, athlete: { ...example, fixedMinutes: { swim: 35 },
       bookings: [{ ...swim, id }], external: [{ sport: "run", days: [], minutes: null }] } });
     mocks.journal.mockResolvedValue({ version: crypto.randomUUID(), definition: {
       planner: "head", state, asOf: example.asOf, basis: "", training: "",
@@ -258,7 +258,12 @@ describe("Head Coach access", () => {
       expect((await post({ ...body, command: { ...command, ...patch } }, undefined, "4")).status).toBe(409);
     }
     sessions.push({ id: target.sessionId });
-    expect((await read()).startedWorkouts).toEqual([target.sessionId]);
+    const open = source === "approved" ? [target.sessionId] : [];
+    expect(await read()).toMatchObject({ startedWorkouts: [target.sessionId], activeWorkouts: open });
+    for (const closed of [{ completed_at: "2027-02-11T08:00:00Z" }, { deleted_at: "2027-02-11T08:00:00Z" }]) {
+      Object.assign(sessions.at(-1)!, { completed_at: null, deleted_at: null }, closed);
+      expect(await read()).toMatchObject({ startedWorkouts: [target.sessionId], activeWorkouts: [] });
+    }
     expect(await (await GET()).json()).not.toHaveProperty("startedWorkouts");
     expect((await post(body, undefined, "4")).status).toBe(409);
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -381,7 +386,7 @@ describe("Head Coach access", () => {
     };
     for (const update of [{ limitations: ["PRIVATE LIMITATION"] },
       { bookings: [{ sport: "swim", date: "2027-02-11", title: "PRIVATE BOOKING", minutes: null }] }]) {
-      mocks.read.mockResolvedValue({ athlete: { ...example, ...update }, identity: [] });
+      mocks.read.mockResolvedValue({ athlete: { ...example, ...update }, identity: [], source: { tables: { sessions: [] } } });
       const response = await request("plan");
       expect(response.status).toBe(422);
       expect((await response.json()).error).not.toContain("PRIVATE");

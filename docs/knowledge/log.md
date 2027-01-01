@@ -8537,3 +8537,12 @@ headings, and approving further ahead hid the nearer week. Week headings now
 come from the athlete's local calendar week, farther weeks are named by date,
 every approved week still to come stays listed, and "Ask about next week"
 always means the next calendar week. Approval and the journal are unchanged.
+
+## [2027-01-01] fix | Keep the open workout through approval and skip
+
+DC-K4. A same-week proposal that removes, moves or changes a workout with an
+open log could be approved, dropping the log from the week, and the workout
+could be skipped. The server now reads open logs for every request and refuses
+that approval, and a skip or another match for that workout. The proposal can
+still be declined, other changes and an early approval of another week still
+go through, and the page says why and links to the workout.

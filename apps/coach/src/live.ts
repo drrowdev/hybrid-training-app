@@ -17,6 +17,8 @@ export const liveSnapshot = z.strictObject({
     status: z.enum(["scheduled", "started", "completed", "skipped"]), ref: z.string().length(64).optional(),
   })).optional(),
   startedWorkouts: z.array(z.uuid()).optional(),
+  /** Workouts with an open log: started, not finished or deleted. */
+  activeWorkouts: z.array(z.uuid()).optional(),
   liftTargets: z.array(z.strictObject({
     workout: z.int().nonnegative(), set: z.int().nonnegative(), lift: goalLift,
   })).optional(),
@@ -47,6 +49,7 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
   if (!version4) {
     delete snapshot.liftTargets;
     delete snapshot.startedWorkouts;
+    delete snapshot.activeWorkouts;
   }
   if (!version3) {
     delete snapshot.profileDetails;
@@ -120,8 +123,8 @@ export function sameWorkoutContext(before: Live, next: Live) {
     !next.canConsult || next.sync || next.reviewing) return false;
   const previous = before.state.messages;
   if (JSON.stringify(previous) !== JSON.stringify(next.state.messages.slice(0, previous.length))) return false;
-  const context = ({ athlete, state, startedWorkouts, nativeSwims, liftTargets, profileDetails }: Live) => JSON.stringify([
-    athlete, startedWorkouts, nativeSwims, liftTargets, profileDetails,
+  const context = ({ athlete, state, startedWorkouts, activeWorkouts, nativeSwims, liftTargets, profileDetails }: Live) => JSON.stringify([
+    athlete, startedWorkouts, activeWorkouts, nativeSwims, liftTargets, profileDetails,
     { ...state, messages: undefined, answers: undefined, question: undefined },
   ]);
   return context(before) === context(next);

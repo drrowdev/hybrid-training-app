@@ -3,13 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { changePreferences, currentDiscussion, decide, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { changePreferences, currentDiscussion, decide, displacedByProposal, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
 
-type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[] };
+type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[]; activeWorkouts?: readonly string[] };
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
   planner: z.enum(["head", "sxc"]).optional(),
@@ -146,6 +146,9 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
       (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
+    // Includes a workout the draft removes, and one left open in an earlier week.
+    ...(record.activeWorkouts && { activeWorkouts: record.activeWorkouts.filter(id =>
+      approvedSessions(state).some(s => s.id === id)) }),
     state: unstarted ? { ...state, week: firstWeek, available: state.regularDays ?? state.available, question: undefined } : state,
     sync, canConsult: record.canConsult, reviewing: (current?.leaseUntil ?? 0) > now };
 }
@@ -179,13 +182,15 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   const current = snapshot(record, saved, Date.now());
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
   const { athlete, state } = current;
+  const active = record.activeWorkouts ?? [];
   const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training, asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
     snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
   switch (command.kind) {
     case "sync": return current.sync ? commit(state) : current;
     case "decide": {
-      if (!state.pending || (command.accept && state.draft?.stale)) throw new JournalConflict();
+      if (!state.pending || (command.accept && (state.draft?.stale || displacedByProposal(state, active))))
+        throw new JournalConflict();
       return commit(decide(state, command.accept, athlete));
     }
     case "remember":
@@ -203,12 +208,16 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       return commit(command.confirmDays ? { ...next, daysConfirmed: true } : next);
     }
     case "match": {
+      // The open log is this workout's record until it is finished or removed.
+      if (command.ref && active.includes(command.sessionId)) throw new JournalConflict();
       const detached = (content.detached ?? []).filter(id => id !== command.sessionId);
       if (!command.ref) detached.push(command.sessionId);
       content.detached = detached;
       return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     }
-    case "skip": return commit(reportSkip(athlete, state, command.sessionId, command.reason));
+    case "skip":
+      if (command.reason !== null && active.includes(command.sessionId)) throw new JournalConflict();
+      return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "feedback": return commit(noteWorkout(athlete, state, command.sessionId, command.feedback));
     case "forecast": {
       const target = prospectiveWeek(current);

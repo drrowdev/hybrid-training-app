@@ -1,6 +1,6 @@
 import { Activity, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { z } from "zod/v4";
-import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, evidence, isNextDraft, journal, labels, nextWeek,
+import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, displacedByProposal, evidence, isNextDraft, journal, labels, nextWeek,
   linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   relevantGoals, reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, suggestedActions, thisWeeksApproval, total, weekOf, workoutLink,
   nextCalendarWeek, weekName,
@@ -396,6 +396,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const plan = draft ?? current;
   const upcoming = isNextDraft(state, athlete);
   const proposalStale = !!draft && (live ? state.draft?.stale === true : !proposalIsCurrent(state, athlete));
+  const inProgress = live && displacedByProposal(state, live.activeWorkouts ?? []);
   const preview = upcoming && current ? planningState(state, "adjust", undefined, athlete)
     : draft && state.draft && state.draft.week !== state.week ? { ...state, week: state.draft.week, results: [] } : state;
   const timeline = plan ? seasonTimeline(plan, preview, athlete) : [];
@@ -582,7 +583,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       return;
     }
     const skip = approved.find(w => w.item.id === intent.workout);
-    if (skip && canReportSkip(athlete, state, skip.week, skip.item) && !skipped(state, skip.item)) setSkipping(skip);
+    if (skip && !live.activeWorkouts?.includes(intent.workout) && canReportSkip(athlete, state, skip.week, skip.item) && !skipped(state, skip.item)) setSkipping(skip);
     else setError("This workout can’t be marked as skipped.");
   });
   useEffect(() => {
@@ -854,6 +855,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       <div>{missed.reason && <p>{missed.reason}</p>}</div>
       <button disabled={busy} onClick={() => mark(null)}>Undo skip</button>
     </div>;
+    // An open log is the record of this workout until it is finished or removed.
+    if (live.activeWorkouts?.includes(sessionId)) return null;
     return <>{choices.length > 0 && <details className="match"><summary>Link a logged workout</summary>
       {choices.map((work, index) => {
         const ref = work.refs?.[0];
@@ -1009,6 +1012,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           heading?.scrollIntoView({ block: "start" });
         });
       }}>Review changes</button>
+      : inProgress ? null
       : <button className="cp-btn primary" disabled={busy} onClick={async () => {
         if (!live && upcoming && unlogged && !confirm(`Start next week with ${unlogged} unreported ${unlogged === 1 ? "workout" : "workouts"}? This closes the current log.`)) return;
         if (live) {
@@ -1034,6 +1038,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     if (live && !confirm("Decline this proposal?")) return;
     void change({ kind: "decide", accept: false }, live ? undefined : { ...data, state: decide(state, false, athlete) });
   }}>Decline</button>;
+  const inProgressNotice = live && inProgress && <p role="status">{inProgress.title} is in progress. Finish it before accepting, or decline.{" "}
+    <live.Link className="cp-btn" href={`/app/coach/workout/${inProgress.id}?from=training`}>Open workout</live.Link></p>;
   const season = live && plan && <>
     <Season plan={plan} athlete={athlete} preview={preview} timeline={timeline} review={combined} edit={() => live.openProfile("goals")} />
     {!combined && canConsult && <button disabled={busy} onClick={() => ask("discuss", "What should I look for at my next review?")}>Discuss review</button>}
@@ -1254,6 +1260,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {decline}
               {proposalStale && <p role="status">{canConsult ? "Your record changed. This proposal needs an update." : "This proposal needs an update when coaching is available."}</p>}
               {proposalStale && blocker && !healthPause && blockerNotice(blocker)}
+              {inProgressNotice}
               {combined && <div className="season-reason" id="review-season" tabIndex={-1}>
                 <h2>{firstSeason ? `Through ${fullDate(plan.phases.at(-1)!.through)}` : "Season changes"}</h2>
                 <CoachText text={seasonReason ?? plan.block} />

@@ -440,6 +440,22 @@ describe("Head Coach in the app shell", () => {
       expect(html).toMatch(/Hills.*Event 9 May 2027.*href="#practice-0-run".*5:12\/km.*12 s\/km/);
     });
 
+    it("DC-K4: a proposal that removes the open workout can be declined, not accepted", () => {
+      const record = fixture();
+      const open = record.state.accepted!.sessions[3]!;
+      for (const session of record.state.accepted!.sessions) session.id = crypto.randomUUID();
+      record.state.pending = structuredClone(record.state.accepted);
+      record.state.pending!.sessions.splice(3, 1);
+      record.state.draft = { week: record.state.week, reason: "Less work", available: record.state.available };
+      record.activeWorkouts = record.startedWorkouts = [open.id!];
+      const html = section(record, "Training");
+      expect(html).toContain(`${open.title} is in progress.`);
+      expect(html).toContain(`href="/app/coach/workout/${open.id}?from=training"`);
+      expect(html).toContain(">Decline</button>");
+      expect(html).not.toMatch(/>Accept[^<]*<\/button>/);
+      expect(html).not.toContain(`aria-label="Change workout: ${open.title}`);
+    });
+
     it("DC-K4: offers a change only for editable work in the displayed week, including a next-week proposal", () => {
       const record = fixture();
       record.version = crypto.randomUUID();

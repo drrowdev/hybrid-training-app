@@ -45,9 +45,11 @@ async function handle(request: Request, write: boolean) {
     const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const { athlete, identity } = capture;
     const version4 = request.headers.get("X-Head-Coach") === "4";
+    const ids = (rows: typeof capture.source.tables.sessions) => rows.flatMap(s => typeof s.id === "string" ? [s.id] : []);
+    // Open logs guard every request's commands, whatever the tab's version; only version 4 tabs are sent them.
     const record = { ...liveRecord(athlete, user.id, !!headCoachConfig(process.env)),
-      ...(version4 && { startedWorkouts: capture.source.tables.sessions.flatMap(s =>
-        typeof s.id === "string" ? [s.id] : []) }) };
+      activeWorkouts: ids(capture.source.tables.sessions.filter(s => s.completed_at == null && s.deleted_at == null)),
+      ...(version4 && { startedWorkouts: ids(capture.source.tables.sessions) }) };
     const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
