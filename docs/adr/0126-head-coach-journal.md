@@ -1361,6 +1361,10 @@ The coach gives an alternative or asks when a workout depends on unlisted gear.
 
 The lifting time note separates the rests and timed work that must fit from the
 estimate using 40 s a set, and names what neither counts (DC-K4: advisory).
+Where steps are timed, each lift is checked against its own step, so a large
+session total cannot hide a short one. Strength and HYROX workouts are asked for
+step times with or without saved maxes. Free-text steps are not parsed for load
+or duration beyond a single stated time.
 
 A weekly watch total covering only some of its sessions says how many
 (`setsFrom`, `repsFrom`). A zero or invalid watch count is treated as missing.

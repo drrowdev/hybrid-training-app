@@ -8694,3 +8694,9 @@ Synthetic stub-transport checks only; the real model was not run.
 ADR 0126. Replacements keep their place in the day, unlisted equipment is
 unknown, the lift time note says what it covers and partial watch totals are
 marked. Synthetic checks only.
+
+## [2027-01-02] fix | Head Coach: fresh plans, blocked weeks and lift step time
+
+ADR 0126. A new plan ignores unaccepted advice with a draft open, blocked weeks
+are not counted as easier weeks, indoor rides and runs stay out of event-time
+arithmetic and a short lift step is stated. Synthetic checks only.

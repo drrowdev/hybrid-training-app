@@ -743,6 +743,23 @@ describe("main lift loading", () => {
     await expect(consult(request, async () => work)).rejects.toThrow();
   });
 
+  it("DC-K4: warns when a lift's own step is too short even though the session total is long enough", async () => {
+    const data: Evidence = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 100, loadable: true }] };
+    const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const read = async (stepMinutes: number[]) => {
+      const work = reply(null);
+      const workout = work.proposal.week.Tue![0]!;
+      workout.steps = ["Warm up · 10 min", liftStep("Back squat"), liftStep("Bench press"), "Accessories as you like"];
+      workout.minutes = 60;
+      Object.assign(workout, { stepMinutes });
+      return consult(request, async () => work);
+    };
+    const short = await read([10, 5, 5, 40]);
+    expect(short.proposal?.sessions[0]?.minutes).toBe(60);
+    expect(short.message).toMatch(/at least \d+ min.*Back squat may need about \d+ min and has 5; Bench press/);
+    expect((await read([10, 12, 12, 26])).message).not.toMatch(/may need/);
+  });
+
   it("keeps lighter triples and their own effort comparison when the working step calls for fives", async () => {
     const exercise = "Back squat";
     const data: Evidence = { ...athlete, history: [
