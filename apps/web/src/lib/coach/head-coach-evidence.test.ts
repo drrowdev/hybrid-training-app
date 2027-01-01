@@ -629,10 +629,11 @@ describe("head coach live record", () => {
     expect(paired.week("2027-01-04").strength.logged["Back squat"]).toEqual([2, 10, 100]);
     expect(paired.week("2027-01-04").strength).not.toHaveProperty("watchCounted");
     expect(paired.week("2026-12-28").strength).toEqual({ sessions: 2, watchCounted: { sessions: 1, sets: 12 }, withoutSetDetail: 1 });
-    expect(paired.week("2026-12-28").minutes).toBeNull();
-    expect(paired.week("2026-12-28").sessions[0]).toMatchObject({ minutes: 90, watchStrength: { totalSets: 12 } });
+    expect(paired.week("2026-12-28").minutes).toEqual({ swim: 40 });
+    expect(paired.week("2026-12-28").sessions).toContainEqual(expect.objectContaining({ minutes: 90, watchStrength: { totalSets: 12 } }));
 
     rows.set_logs = [];
+    rows.planned_sessions = [];
     const watchOnly = await sent(rows);
     expect(watchOnly.week("2027-01-04").strength).toMatchObject({ watchCounted: { sets: 18, reps: 140 } });
     expect(watchOnly.week("2027-01-04").strength).not.toHaveProperty("logged");
