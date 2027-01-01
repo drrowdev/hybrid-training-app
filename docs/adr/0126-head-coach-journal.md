@@ -1346,3 +1346,18 @@ or blocked (DC-K4). A week away or blocked counts once, as one of the planned
 easier weeks; it is not a taper, and the season brief says so. Later targets
 are checked from the reachable figure of an earlier shortfall, and a first
 phase from the recorded work. Lifting minutes are not a progression path.
+
+## 2027-01-02: order, gear and what a session time covers
+
+Same-day sessions happen in listed order. A replacement takes the place of what
+it replaces, additions follow and a moved session goes after those staying. No
+sport order is assumed and no text is parsed.
+
+An empty equipment list reaches the provider as `not recorded`, not as none.
+The coach gives an alternative or asks when a workout depends on unlisted gear.
+
+The lifting time note separates the rests and timed work that must fit from the
+estimate using 40 s a set, and names what neither counts (DC-K4: advisory).
+
+A weekly watch total covering only some of its sessions says how many
+(`setsFrom`, `repsFrom`). A zero or invalid watch count is treated as missing.

@@ -8687,6 +8687,10 @@ or declined proposals to the provider.
 
 ## [2027-01-02] fix | Head Coach: state an approved step that no longer fits
 
-ADR 0126. Initial plans and reviews carry lost-week figures and say what an
-approved progression can still reach. A blocked week is no longer counted twice.
 Synthetic stub-transport checks only; the real model was not run.
+
+## [2027-01-02] fix | Head Coach: same-day order, gear and session time
+
+ADR 0126. Replacements keep their place in the day, unlisted equipment is
+unknown, the lift time note says what it covers and partial watch totals are
+marked. Synthetic checks only.
