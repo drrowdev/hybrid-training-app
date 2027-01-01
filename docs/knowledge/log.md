@@ -8502,3 +8502,13 @@ Chromium at 320, 390 and 1360 px covered duplicate titles, keyboard focus
 return, a confirmed rejection and explicit retry through approval.
 Changed work, changed history and uncertain delivery did not enable
 in-place retry. No draft was written to browser storage.
+
+## [2026-12-31] evidence | Review the clarified request and the revised workout
+
+ADR 0126, DC-K4. In the same-title run fixture the athlete could send
+the complete request and answer together without retyping. The review
+showed the selected Saturday run changing from 25 to 15 minutes while
+keeping all four additions and removals against the approved week.
+At 320, 390 and 1360 px the synthetic browser also exercised overlength
+answers, a refresh before submission (zero POSTs) and loss of both the
+submission response and refresh (no automatic retry).

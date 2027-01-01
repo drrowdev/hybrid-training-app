@@ -8,12 +8,13 @@ import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview 
 import { liftDose, loadableMaxes } from "./strength";
 import { absenceText, byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalTitle, limitText, seasonTimeline, setDetails, sportName, stamp, unmatchedWorkouts, weeklyView, workoutInstructions, workoutSteps } from "./record";
 import { CoachText } from "./CoachText";
-import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, Season, WeekReview } from "./PlanReview";
+import { changedSessions, changeSubject, needsExpandedReview, needsPrescriptionReview, PhaseChanges, PlanChanges, prescriptionChange, ProposalSummary, ReservedTime, RevisedWorkout, revisionSummary, Season, WeekReview } from "./PlanReview";
 import { Progress } from "./Progress";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
-import { changeWorkout, InterruptedConsultation, RetryWorkout, sameWorkoutContext, updateProposal, workoutTargets, type Command, type Live, type WorkoutTarget } from "./live";
+import { changeWorkout, clarifiedWorkoutText, InterruptedConsultation, RefreshInProgress, RetryWorkout, sameWorkoutContext,
+  updateProposal, workoutRevision, workoutTargets, type Command, type Live, type WorkoutTarget } from "./live";
 import { example, walkthrough } from "./sample";
 import "./style.css";
 
@@ -292,6 +293,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const [weekReviewState, setWeekReviewState] = useState<{ key: string; expanded: boolean }>();
   const [focus, setFocus] = useState<WorkoutFocus>();
   const [continuation, setContinuation] = useState<WorkoutFocus & { text: string }>();
+  const [revision, setRevision] = useState<{ key: string; change: ReturnType<typeof workoutRevision> }>();
   const [workoutDrafts, setWorkoutDrafts] = useState<Record<string, string>>({});
   const [returnWorkout, setReturnWorkout] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -323,15 +325,39 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const eligible = focus && currentTarget(focus);
   const focused = focus && live && focus.key === binding(live) ? eligible : undefined;
   const resume = continuation && live && continuation.key === binding(live) && !state.question && currentTarget(continuation);
+  const latestChange = live && revision?.key === binding(live) ? revision.change : undefined;
+  const earlierProposal = live && state.pending && continuation?.key === binding(live);
   const focusedText = focus ? workoutDrafts[workoutDraftKey(focus.workout)] ?? "" : "";
   const setWorkoutText = (workout: WorkoutTarget, text: string) =>
     setWorkoutDrafts(previous => ({ ...previous, [workoutDraftKey(workout)]: text }));
   function receivedWorkoutTurn(before: Live, next: Live, answering: boolean) {
     const source = answering ? continuation : focus && { ...focus, text: focusedText };
     if (!source || source.key !== binding(before)) return;
-    const ongoing = (answering || next.state.question?.action === "discuss") && sameWorkoutContext(before, next);
-    setContinuation(ongoing ? { ...source, key: binding(next) } : undefined);
-    if (answering) return;
+    const key = binding(next);
+    if (answering) {
+      const text = clarifiedWorkoutText(before, next, source.text);
+      if (!text) {
+        setContinuation(undefined);
+        return;
+      }
+      if (next.state.question?.action === "discuss") {
+        setContinuation({ ...source, key, text });
+        return;
+      }
+      const workout = workoutTargets(next).find(t => workoutDraftKey(t) === workoutDraftKey(source.workout));
+      if (!workout) {
+        setContinuation(undefined);
+        return;
+      }
+      const continued = { workout, season: source.season, key };
+      setContinuation({ ...continued, text });
+      setWorkoutText(workout, text);
+      setFocus(continued);
+      return;
+    }
+    setContinuation(next.state.question?.action === "discuss" && sameWorkoutContext(before, next)
+      ? { ...source, key } : undefined);
+    setRevision({ key, change: workoutRevision(before, next, source.workout) });
     setWorkoutText(source.workout, "");
     setFocus(undefined);
   }
@@ -568,8 +594,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   function startChange(workout: WorkoutTarget, season = combined) {
     if (!live || busy) return;
     setError("");
-    if (continuation && resume === workout) setWorkoutText(workout, continuation.text);
-    setContinuation(undefined);
+    if (resume !== workout) setContinuation(undefined);
     setFocus({ key: binding(live), workout, season });
     navigate("Coach");
   }
@@ -591,7 +616,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       else setError(e instanceof Error ? e.message : "Couldn’t update the proposal.");
     } finally { setBusy(false); }
   }
-  const canRequestChange = !!focused && !!focusedText.trim() && focusedText.length + focused.prefix.length <= 1600;
+  const excess = focus ? focusedText.trim().length + focus.workout.prefix.length - 1600 : 0;
+  const canRequestChange = !!focused && !!focusedText.trim() && excess <= 0;
   async function send(mode: ReviewMode = "manual", record = data, confirmation?: SuggestedAction) {
     const automatic = mode === "automatic";
     if (focus && (!canRequestChange || mode !== "manual" || confirmation)) return;
@@ -640,8 +666,13 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     } catch (e) {
       if (e instanceof InterruptedConsultation) setInterrupted(e);
       else {
-        if (focus) setFocus({ ...focus, key: e instanceof RetryWorkout ? binding(e.refreshed) : "" });
-        setError(e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
+        if (focus && !(e instanceof RefreshInProgress)) {
+          const key = e instanceof RetryWorkout ? binding(e.refreshed) : "";
+          setFocus({ ...focus, key });
+          if (continuation) setContinuation({ ...continuation, key });
+        }
+        setError(focus && e instanceof RefreshInProgress ? "Training is updating. Your request wasn’t sent."
+          : e instanceof z.ZodError ? "The Coach returned an incomplete answer." : e instanceof Error ? e.message : "Couldn’t reach the Coach.");
       }
     } finally { setSubmitted(undefined); setBusy(false); }
   }
@@ -680,10 +711,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const review = draft && <button className="cp-btn review" onClick={() => {
     navigate("Training");
     if (seasonChange) setShowSeason(true);
-  }}>{seasonChange ? `Review ${scope}` : "Review changes"}</button>;
+  }}>{seasonChange ? `Review ${scope}` : latestChange ? "Review revised week" : "Review changes"}</button>;
   const proposalMessage = draft && state.draft ? state.messages.findLastIndex(m =>
     m.role === "coach" && m.week === state.draft?.week && m.text === state.draft?.reason && m.action !== "discuss") : -1;
-  const proposalLink = live && draft && <ProposalSummary changes={changes} summary={scheduleView} plan={draft} week={preview.week} season={seasonChange}>{review}</ProposalSummary>;
+  const proposalLink = live && draft && <ProposalSummary changes={changes} summary={scheduleView} plan={draft} week={preview.week} season={seasonChange}
+    revision={latestChange}>{review}</ProposalSummary>;
   function match(week: string, item: Session) {
     const sessionId = item.id;
     if (!live || !sessionId) return null;
@@ -943,8 +975,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {page === "Coach" && <section className="narrow chat">
         {live?.instructionNotice}
         {!live && <div className="line"><h2>Coach</h2><strong>{dateRange(messageWeek, sessionDate(messageWeek, "Sun"))}</strong>{review}</div>}
-        {live && !focus && draft && proposalMessage >= 0 && proposalMessage !== state.messages.length - 1 &&
-          <div className="line"><strong>{proposalStale ? "Needs an update" : changeSubject(changes) ?? dateRange(preview.week, sessionDate(preview.week, "Sun"))}</strong>{review}</div>}
+        {live && !focus && draft && !earlierProposal && proposalMessage >= 0 && proposalMessage !== state.messages.length - 1 &&
+          <div className="line"><strong>{proposalStale ? "Needs an update" : latestChange ? revisionSummary(latestChange) : changeSubject(changes) ?? dateRange(preview.week, sessionDate(preview.week, "Sun"))}</strong>{review}</div>}
         {!focus && alert}
         <div className="messages" aria-live="polite">
           {!state.messages.length && !canConsult && <p>No messages yet.</p>}
@@ -971,7 +1003,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                 <strong>{live.suggestedGoal.name}</strong><span>{fullDate(live.suggestedGoal.date)}</span>
                 <button className="cp-btn review" disabled={busy} onClick={() => live.openProfile("goals", true)}>Review goal</button>
               </div>}
-            {!focus && i === proposalMessage && i === state.messages.length - 1 && proposalLink}
+            {!focus && !earlierProposal && i === proposalMessage && i === state.messages.length - 1 && proposalLink}
             {live && current && !draft && m.role === "decision" && i === state.messages.length - 1 &&
               <button className="cp-btn" onClick={() => navigate("Training")}>View schedule</button>}
             {m.role === "athlete" && <div className="recall">
@@ -984,7 +1016,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               }}>{remembered[i] ? "Forget" : "Remember"}</button></details>
             </div>}
           </div>)}
-          {!focus && proposalMessage === -1 && proposalLink}
+          {!focus && !earlierProposal && proposalMessage === -1 && proposalLink}
           {live && !focus && chatBlocker && blockerNotice(chatBlocker)}
           {submitted && <p data-role="athlete">{submitted}</p>}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
@@ -1024,13 +1056,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             </details>
             <button type="button" onClick={backToWorkout}>Back to plan</button>
           </div>
-          {!busy && (!focused || error) && <p role="alert">{focused ? error
+          {!busy && (!focused || error) && <p role="alert">{live?.disconnected ? "Refresh to check the conversation." : focused ? error
             : live?.startedWorkouts?.includes(focus.workout.sessionId) ? "This workout has a log. Check it in My plan."
             : !eligible ? "This workout is no longer available to change. Check My plan."
             : `${error || "The plan changed."} Reopen the workout to check your request.`}</p>}
-          <textarea autoFocus ref={input} aria-label="Workout change" aria-describedby="change-subject" rows={2} value={focusedText}
-            placeholder="What would you like to change?" maxLength={1600 - focus.workout.prefix.length}
+          <textarea autoFocus ref={input} aria-label="Workout change" aria-describedby={excess > 0 ? "change-subject change-length" : "change-subject"}
+            aria-invalid={excess > 0} rows={2} value={focusedText} placeholder="What would you like to change?"
             onChange={e => setWorkoutText(focus.workout, e.target.value)} />
+          {excess > 0 && <p role="alert" id="change-length">Shorten your request by {excess} {excess === 1 ? "character" : "characters"}.</p>}
           <div className="change-actions">
             <button type="button" onClick={() => {
               setError(""); setFocus(undefined);
@@ -1063,7 +1096,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <div className="plan-switch" role="group" aria-label="Plan view">
               <button aria-pressed={!showSeason} onClick={() => setShowSeason(false)}>{preview.week === weekOf(athlete.asOf) ? "This week" : preview.week > athlete.asOf ? "Next week" : "Previous week"}</button>
               <button aria-pressed={showSeason} onClick={() => setShowSeason(true)}>Season</button>
-              <span>{draft ? seasonChange ? "Proposed season" : plan.revision ? "Proposed block" : "Proposed week" : resuming ? "Previous" : "Approved"}</span>
+              <span>{earlierProposal ? "Earlier proposal" : draft ? seasonChange ? "Proposed season" : plan.revision ? "Proposed block" : "Proposed week" : resuming ? "Previous" : "Approved"}</span>
             </div>
             {!combined && <><h2 className="week-title">{showSeason ? `Through ${fullDate(plan.phases.at(-1)!.through)}` : dateRange(preview.week, sessionDate(preview.week, "Sun"))}
               {!showSeason && <span>{resuming && !draft ? `${duration(scheduleView.logged)} logged` : weeklyTime}</span>}</h2>
@@ -1104,6 +1137,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
                   </details>
                 </WeekReview>
               </> : <PlanChanges state={state} plan={plan} week={preview.week} changes={changes} weeklyReason={weeklyReason} review={reviewDetails} />}
+              {latestChange && <RevisedWorkout revision={latestChange} />}
               {decision}
               {combined && <div className="review-return"><ReviewLink to="review-season">Back to phases ↑</ReviewLink>
                 <button onClick={() => live.openProfile("goals")}>Edit goals</button></div>}

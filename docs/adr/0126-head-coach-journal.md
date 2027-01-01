@@ -1184,12 +1184,17 @@ alone. The resulting week must change the selected workout and preserve
 the others, including their identities and calculated prescriptions.
 An invalid reply leaves the previous proposal open without a correction
 call. A clarification continues as discussion, not permission to change
-the whole week. After an explicit answer, the original change can be
-reopened for editing only against the unchanged workout and plan. A
+the whole week. After an explicit answer, show the full request and
+answer together in an editable draft only for the unchanged workout and
+plan. Require a separate send, including after a refresh prevented the
+original submission. Keep overlength text for editing. A
 confirmed workout refusal permits an in-place retry only if the refreshed
 journal differs by its lease version alone. A stale or unconfirmed
 request cannot use that path. Drafts live only in component state.
-A valid proposal still needs the full review.
+A valid proposal still needs the full review. When revising a proposal,
+also compare the selected workout to the new one only if the superseded
+plan matches and all other workout IDs and prescriptions are accounted
+for. Do not infer that link from a matching title.
 
 Progress groups dated evidence by goal, linking repeated comparisons to
 one set of workouts. Strength goals use exact catalogue keys from logged

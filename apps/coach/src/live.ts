@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, optionsForDay, planningState, result, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { actions, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, optionsForDay, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
 import { duration, fullDate } from "./record";
 
 export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
@@ -86,6 +86,35 @@ export function workoutTargets(live: Live) {
 
 export type WorkoutTarget = ReturnType<typeof workoutTargets>[number];
 
+// A replacement receives a fresh ID. Only a confirmed single-workout edit
+// with every other ID and prescription accounted for establishes the pair.
+export function workoutRevision(before: Live, next: Live, target: WorkoutTarget) {
+  const prior = before.state.pending?.sessions;
+  const revised = next.state.pending?.sessions;
+  const week = next.state.draft?.week;
+  if (!prior || !revised || !week || week !== before.state.draft?.week || next.state.draft?.stale ||
+    before.scope !== next.scope || before.revision !== next.revision || before.version === next.version ||
+    sessionDate(week, target.session.day) !== target.date || !next.version || next.sync || next.reviewing) return;
+  const closed = next.state.decisions.at(-1);
+  if (next.state.decisions.length !== before.state.decisions.length + 1 ||
+    closed?.outcome !== "superseded" || closed.week !== week ||
+    JSON.stringify(closed.proposal) !== JSON.stringify(before.state.pending)) return;
+  const old = prior.find(s => s.id === target.sessionId);
+  if (!old || !sameSession(old, target.session) || prior.some(s => !s.id) ||
+    new Set(prior.map(s => s.id)).size !== prior.length) return;
+  const remaining = new Map(revised.map(s => [s.id, s]));
+  if (remaining.has(undefined) || remaining.size !== revised.length || remaining.has(target.sessionId)) return;
+  for (const item of prior) {
+    if (item === old) continue;
+    const kept = remaining.get(item.id);
+    if (!kept || !sameSession(kept, item)) return;
+    remaining.delete(item.id);
+  }
+  const replacement = remaining.values().next().value;
+  if (remaining.size > 1 || (replacement && sameSession(old, replacement))) return;
+  return { old, replacement, week };
+}
+
 export function sameWorkoutContext(before: Live, next: Live) {
   if (before.scope !== next.scope || before.revision !== next.revision || !next.version ||
     !next.canConsult || next.sync || next.reviewing) return false;
@@ -98,6 +127,15 @@ export function sameWorkoutContext(before: Live, next: Live) {
   return context(before) === context(next);
 }
 
+export function clarifiedWorkoutText(before: Live, next: Live, original: string) {
+  const question = before.state.question;
+  const reply = next.state.answers.at(-1);
+  if (question?.action !== "discuss" || !reply || reply.action !== question.action ||
+    reply.week !== question.week || reply.text !== question.text || before.version === next.version ||
+    next.state.answers.length !== before.state.answers.length + 1 || !sameWorkoutContext(before, next)) return;
+  return `${original}\n${reply.answer}`;
+}
+
 /** Only a confirmed refusal can release a claim without changing the conversation. */
 export function canRetryWorkout(before: Live, next: Live, target: z.infer<typeof workoutTarget>) {
   return before.version !== next.version && sameWorkoutContext(before, next) &&
@@ -108,6 +146,8 @@ export function canRetryWorkout(before: Live, next: Live, target: z.infer<typeof
 export class RetryWorkout extends Error {
   constructor(message: string, readonly refreshed: Live) { super(message); }
 }
+
+export class RefreshInProgress extends Error {}
 
 export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sync") }),

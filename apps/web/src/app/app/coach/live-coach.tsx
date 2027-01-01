@@ -11,7 +11,7 @@ import tabs from "@/components/program/ProgramBuilder.module.css";
 import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
 import { profileSection, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
-import { canRetryWorkout, InterruptedConsultation, liveSnapshot, RetryWorkout, type Command, type Live } from "../../../../../coach/src/live";
+import { canRetryWorkout, InterruptedConsultation, liveSnapshot, RefreshInProgress, RetryWorkout, type Command, type Live } from "../../../../../coach/src/live";
 import { fullDate } from "../../../../../coach/src/record";
 import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
@@ -114,10 +114,10 @@ export function LiveCoach() {
   const [disconnected, setDisconnected] = useState(false);
   const pending = useRef(false);
   const reading = useRef<Promise<Live | undefined> | null>(null);
-  function readFailed(error: unknown) {
+  function readFailed(error: unknown, message = "Couldn’t refresh your training record.") {
     if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RefreshUnavailable) {
       setDisconnected(true);
-      setError("Couldn’t refresh your training record.");
+      setError(message);
     } else {
       setRecord(undefined);
       setDisconnected(false);
@@ -174,7 +174,7 @@ export function LiveCoach() {
     return () => clearTimeout(timer);
   }, [record, refresh, disconnected]);
   async function commit(command: Command) {
-    if (!record || disconnected || pending.current) throw Error("Training is updating. Try again.");
+    if (!record || disconnected || pending.current) throw new RefreshInProgress("Training is updating. Try again.");
     pending.current = true;
     try {
       const next = await request(record, command);
@@ -194,7 +194,8 @@ export function LiveCoach() {
         if (e instanceof WorkoutRefused && command.kind === "consult" && command.workout &&
           canRetryWorkout(record, refreshed, command.workout)) retry = new RetryWorkout(e.message, refreshed);
       } catch (readError) {
-        readFailed(readError);
+        const uncertain = command.kind === "consult" && command.workout && (e instanceof TypeError || e instanceof SyntaxError);
+        readFailed(readError, uncertain ? "Couldn’t confirm delivery. Refresh to check the conversation." : undefined);
         if (e instanceof RecordConflict) throw new Error("Your record changed. Check it before trying again.");
       }
       if (retry) throw retry;

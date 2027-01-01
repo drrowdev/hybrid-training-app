@@ -130,6 +130,9 @@
 .live :global(.week-review) > span { color: var(--cp-text-soft); }
 .live :global(.week-review) > p { margin: 8px 0 0; }
 .live :global(.week-review) > :global(.coach-text) p { margin-block: 8px; color: var(--cp-text); }
+.live :global(.revised-workout) { margin-top: 10px; padding-block: 10px; border-top: 1px solid var(--cp-border-strong); }
+.live :global(.revised-workout) small { display: block; color: var(--cp-text-soft); font-size: 13px; margin-bottom: 2px; }
+.live :global(.revised-workout) summary { color: var(--cp-accent); min-height: 44px; }
 .live :global(.changes) > h3 { margin: 0; max-width: calc(100% - 82px); padding-block: 10px; }
 .live :global(.decision) { scroll-margin-block: 76px calc(88px + env(safe-area-inset-bottom)); }
 .live :global(.training) :is(summary, button, a) { scroll-margin-top: 72px; }
@@ -153,6 +156,7 @@
   .live :global(.proposal)[data-combined=true] > :global(.week-review) { grid-area: 1 / 2 / span 4; align-self: start; border: 0; padding-top: 10px; }
   .live :global(.proposal)[data-combined=true] > :global(.decision) { grid-column: 1 / -1; justify-self: end; width: calc(50% - clamp(16px, 2.5vw, 36px)); }
   .live :global(.proposal)[data-combined=true] > :global(.review-return) { grid-column: 2; }
+  .live :global(.proposal)[data-combined=true] > :global(.revised-workout) { grid-column: 2; }
   .live :global(.review-links) { justify-content: start; gap: 32px; }
 }
 .live :global(.decision) button:global(.cp-btn), .live :global(.chat) button:global(.review) { white-space: normal; max-width: 100%; }

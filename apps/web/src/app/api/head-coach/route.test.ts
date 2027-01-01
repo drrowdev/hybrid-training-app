@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canRetryWorkout, changeWorkout, InterruptedConsultation, liveSnapshot, workoutTargets } from "../../../../../coach/src/live";
+import { canRetryWorkout, changeWorkout, InterruptedConsultation, liveSnapshot, workoutRevision, workoutTargets } from "../../../../../coach/src/live";
 import { liveRecord } from "@/lib/coach/head-coach-live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { start } from "../../../../../coach/src/training";
@@ -231,7 +231,8 @@ describe("Head Coach access", () => {
     vi.stubEnv("COACH_AZURE_BASE_URL", "https://hta-coach-eu.openai.azure.com/openai/v1");
     const state = walkthrough();
     const runs = state.accepted!.sessions.filter(s => s.sport === "run");
-    for (const run of runs) Object.assign(run, { id: crypto.randomUUID(), title: "Easy run" });
+    for (const item of state.accepted!.sessions) item.id = crypto.randomUUID();
+    for (const run of runs) run.title = "Easy run";
     if (source === "proposed") {
       state.pending = state.accepted;
       state.accepted = null;
@@ -297,6 +298,15 @@ describe("Head Coach access", () => {
     });
     expect(after.state.accepted).toEqual(state.accepted);
     expect(after.state.pending?.sessions.filter(s => s.sport === "run").map(s => s.day)).toEqual(["Mon", "Tue"]);
+    if (source === "proposed") {
+      expect(workoutRevision(restored, after, target)).toMatchObject({
+        old: { id: target.sessionId, day: "Thu" }, replacement: { day: "Tue" },
+      });
+      expect(workoutRevision(restored, after, workoutTargets(restored)[0]!)).toBeUndefined();
+      const ambiguous = structuredClone(after);
+      ambiguous.state.pending!.sessions[0]!.id = crypto.randomUUID();
+      expect(workoutRevision(restored, ambiguous, target)).toBeUndefined();
+    } else expect(workoutRevision(restored, after, target)).toBeUndefined();
     expect(new InterruptedConsultation(before, command).answeredBy(after)).toBe(true);
     expect(new InterruptedConsultation(before, changeWorkout(workoutTargets(before)[0]!, "Move to Tuesday.")).answeredBy(after)).toBe(false);
   });

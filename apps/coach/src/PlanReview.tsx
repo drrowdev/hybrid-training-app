@@ -1,4 +1,5 @@
 import { CoachText } from "./CoachText";
+import type { workoutRevision } from "./live";
 import { useEffect, useRef, type ReactNode } from "react";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { prescribedMinutes } from "./recall";
@@ -122,6 +123,12 @@ export function needsExpandedReview(changes: Changes) {
     [...changes.pairs].some(([next, old]) => (old.day !== next.day || old.minutes !== next.minutes) && prescriptionChange(old, next));
 }
 
+function changedTime(old: Session, next: Session) {
+  if (old.minutes === next.minutes) return duration(next.minutes);
+  const from = old.minutes < 60 && next.minutes < 60 ? old.minutes : duration(old.minutes);
+  return `${from} → ${duration(next.minutes)}`;
+}
+
 export function changeSubject(changes: Changes | undefined) {
   if (!changes) return;
   const { added, removed, pairs, unpaired } = changes;
@@ -131,9 +138,7 @@ export function changeSubject(changes: Changes | undefined) {
     const prescription = prescriptionChange(old, next);
     if (prescription && old.day === next.day && old.minutes === next.minutes) return `${next.day} · ${next.title} · ${prescription}`;
     const day = old.day === next.day ? next.day : `${old.day} → ${next.day}`;
-    const time = old.minutes === next.minutes ? duration(next.minutes) :
-      old.minutes < 60 && next.minutes < 60 ? `${old.minutes} → ${duration(next.minutes)}` : `${duration(old.minutes)} → ${duration(next.minutes)}`;
-    return `${labels[next.sport]} · ${day} · ${time}`;
+    return `${labels[next.sport]} · ${day} · ${changedTime(old, next)}`;
   }
   if (next && !old && added.length === 1) return `Add ${next.day} · ${next.title}`;
   if (old && !next && removed.length === 1) return `Remove ${old.day} · ${old.title}`;
@@ -145,20 +150,46 @@ export function changeSubject(changes: Changes | undefined) {
   return count ? `${count} workout changes` : undefined;
 }
 
+type Revision = NonNullable<ReturnType<typeof workoutRevision>>;
+
+export function revisionSummary({ old, replacement }: Revision) {
+  const name = `${old.day} · ${old.title}`;
+  if (!replacement) return `${name} · Removed`;
+  if (old.day !== replacement.day || old.title !== replacement.title || old.sport !== replacement.sport)
+    return `${name} · ${duration(old.minutes)} → ${replacement.day} · ${replacement.title} · ${duration(replacement.minutes)}`;
+  if (old.minutes === replacement.minutes) return `${name} · ${prescriptionChange(old, replacement)}`;
+  return `${name} · ${changedTime(old, replacement)}`;
+}
+
+export function RevisedWorkout({ revision }: { revision: Revision }) {
+  const { old, replacement, week } = revision;
+  const changes = replacement && prescriptionChange(old, replacement);
+  return <div className="revised-workout">
+    <small>Since the previous proposal</small>
+    <strong>{revisionSummary(revision)}</strong>
+    {replacement && changes && <details>
+      <summary>Compare instructions</summary>
+      <PairedChanges pairs={new Map([[replacement, old]])} grouped={false} week={week} />
+    </details>}
+  </div>;
+}
+
 function WeekTotals({ summary }: { summary: ReturnType<typeof weeklyView> }) {
   return <span>{summary.entries.length} planned{summary.extra.length > 0 && ` + ${summary.extra.length} other logged`} · {summary.time}</span>;
 }
 
-export function ProposalSummary({ changes, summary, plan, week, children, season }: {
+export function ProposalSummary({ changes, summary, plan, week, children, season, revision }: {
   changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; plan: Plan; week: string; children: ReactNode; season: boolean;
+  revision?: Revision | undefined;
 }) {
   const next = changes?.added.length === 1 && changes.pairs.has(changes.added[0]!) ? changes.added[0] : undefined;
   const dates = dateRange(week, sessionDate(week, "Sun"));
   const subject = changeSubject(changes);
   return <div className="proposal-link">
-    <strong>{season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : subject ?? dates}</strong>
+    <strong>{revision ? revisionSummary(revision) : season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : subject ?? dates}</strong>
+    {revision && !season && <span>{dates}</span>}
     {season && <span>{dates}{subject && ` · ${subject}`}</span>}
-    {next && <span>{next.title}</span>}
+    {next && !revision && <span>{next.title}</span>}
     <WeekTotals summary={summary} />
     {children}
   </div>;
@@ -179,7 +210,15 @@ export function WeekReview({ changes, summary, week, reason, children }: {
 
 function Comparison({ changes, week }: { changes: Changes; week: string }) {
   const { pairs, unpaired } = changes;
-  const grouped = pairs.size > 1 || changes.hasUnpaired;
+  return <>
+    <PairedChanges pairs={pairs} grouped={pairs.size > 1 || changes.hasUnpaired} week={week} />
+    <ChangedWorkouts items={unpaired.removed} label="Removed" />
+    <ChangedWorkouts items={unpaired.added} label="Added" />
+  </>;
+}
+
+function PairedChanges({ pairs, grouped, week }: { pairs: Changes["pairs"]; grouped: boolean; week: string }) {
+  if (!pairs.size) return null;
   const groups: ReactNode[] = [];
   const dose = (lift?: NonNullable<Session["lifts"]>[number]) => lift ? `${liftDose(lift)} · ${lift.kg} kg` : "—";
   for (const [next, old] of pairs) {
@@ -221,14 +260,10 @@ function Comparison({ changes, week }: { changes: Changes; week: string }) {
       {rows.map(([label, from, to], i) => <tr key={i}><th scope="row">{label}</th><td>{from}</td><td>→</td><td>{to}</td></tr>)}
     </tbody>);
   }
-  return <>
-    {groups.length > 0 && <table className="delta" aria-label="Workout changes">
-      {grouped && <colgroup><col /><col /><col className="arrow" /><col /></colgroup>}
-      {groups}
-    </table>}
-    <ChangedWorkouts items={unpaired.removed} label="Removed" />
-    <ChangedWorkouts items={unpaired.added} label="Added" />
-  </>;
+  return <table className="delta" aria-label="Workout changes">
+    {grouped && <colgroup><col /><col /><col className="arrow" /><col /></colgroup>}
+    {groups}
+  </table>;
 }
 
 function ChangedWorkouts({ items, compare, label }: { items: Session[]; compare?: Session[]; label: string }) {

@@ -8,7 +8,7 @@ import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
 import { liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
-import { canRetryWorkout, sameWorkoutContext, workoutTargets, type Live } from "../../../../../coach/src/live";
+import { canRetryWorkout, clarifiedWorkoutText, sameWorkoutContext, workoutTargets, type Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
@@ -17,7 +17,7 @@ import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
 import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
-import { changedSessions, needsExpandedReview, PhaseChanges, PlanChanges, Season, WeekReview } from "../../../../../coach/src/PlanReview";
+import { changedSessions, needsExpandedReview, PhaseChanges, PlanChanges, RevisedWorkout, Season, WeekReview } from "../../../../../coach/src/PlanReview";
 import { weeklyView } from "../../../../../coach/src/record";
 import { editorBack, type ProfileSection } from "@/lib/coach/profile-navigation";
 import WorkoutPage from "./workout/[id]/page";
@@ -428,6 +428,29 @@ describe("Head Coach in the app shell", () => {
       }
       after.state.accepted!.sessions[2]!.steps[0] = "New instruction";
       expect(sameWorkoutContext(before, after)).toBe(false);
+    });
+
+    it("DC-K4: carries the entire request and answer into an editable draft only for the same clarification", () => {
+      const before = fixture();
+      before.version = crypto.randomUUID();
+      before.state.question = { text: "How long?", action: "discuss", week: before.state.week };
+      const after = { ...structuredClone(before), version: crypto.randomUUID() };
+      delete after.state.question;
+      const original = "Make it shorter.";
+      const answer = "Fifteen minutes. ".repeat(94).trim();
+      after.state.answers.push({ ...before.state.question, answer });
+      expect(clarifiedWorkoutText(before, after, original)).toBe(`${original}\n${answer}`);
+      expect(clarifiedWorkoutText(before, { ...after, revision: "other" }, original)).toBeUndefined();
+      after.state.answers[0]!.text = "Which day?";
+      expect(clarifiedWorkoutText(before, after, original)).toBeUndefined();
+    });
+
+    it("shows the selected proposal’s duration and timed step changes separately from the approved week", () => {
+      const { state } = fixture();
+      const old = state.accepted!.sessions[2]!;
+      const replacement = { ...old, minutes: 15, stepMinutes: [5, 5, 5] };
+      const html = renderToStaticMarkup(<RevisedWorkout revision={{ old, replacement, week: state.week }} />);
+      expect(html).toMatch(/Thu · Easy run · 30 → 15 min.*Step 2.*5:00–25:00.*5:00–10:00/);
     });
 
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
