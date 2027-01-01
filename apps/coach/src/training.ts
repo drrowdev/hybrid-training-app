@@ -638,23 +638,26 @@ export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: 
   return { week: choice === "repeat" ? progress.previousStep ?? progress.week : progress.week, recovery: choice === "lighter" };
 }
 
+const dayMonth = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+
 function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
   const occupied = new Set<string>();
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
+    const on = `${s.day} ${dayMonth(when)}`;
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return new ProposalError("unavailable", `${labels[s.sport]} on ${s.day} conflicts with your schedule.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${s.day}.`);
+      return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
+    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${on}.`);
     occupied.add(when);
     const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
     if (cap !== null && s.minutes > cap)
-      return new ProposalError("session_limit", `${labels[s.sport]} on ${s.day} exceeds your ${cap}-minute limit.`);
+      return new ProposalError("session_limit", `${labels[s.sport]} on ${on} exceeds your ${cap}-minute limit.`);
   }
   return null;
 }
 
-function overLimit(time: ReturnType<typeof total>, athlete: Evidence) {
-  return `The week totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
+function overLimit(time: ReturnType<typeof total>, athlete: Evidence, week?: string) {
+  return `The week ${week ? `of ${dayMonth(week)} ` : ""}totals ${time.estimated ? "about " : ""}${time.minutes} minutes, above your ${athlete.weeklyLimit}-minute limit.`;
 }
 
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
@@ -663,7 +666,7 @@ export function remainingConflict(athlete: Evidence, state: Journal, existing: P
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
-    return overLimit(scheduled, athlete);
+    return overLimit(scheduled, athlete, state.week);
   return scheduleConflict(athlete, state, remaining)?.message ?? null;
 }
 

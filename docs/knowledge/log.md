@@ -8596,3 +8596,7 @@ places View workout above the workout's purpose.
 ## [2027-01-01] fix | Name the week on a chat suggestion
 
 The chat's Draft changes and Plan buttons show the dates of the week they act on.
+
+## [2027-01-01] fix | Review a schedule conflict from My plan
+
+An approved week that no longer fits the schedule offers Review training beside the dated conflict, sharing one notice with a goal conflict.

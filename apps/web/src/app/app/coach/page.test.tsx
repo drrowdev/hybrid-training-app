@@ -555,6 +555,29 @@ describe("Head Coach in the app shell", () => {
       expect(section(record, "Coach")).toContain(line);
     });
 
+    it("offers the due review for a dated schedule conflict, alone or with a goal conflict, once on My plan", () => {
+      const record = fixture();
+      record.athlete.asOf = "2027-02-08";
+      record.state.approvedGoals = record.athlete.goals;
+      record.athlete.absences = [{ from: "2027-02-11", until: "2027-02-11" }];
+      const simple = section(record, "Training");
+      expect(simple).toMatch(/Thu 11 Feb conflicts with your schedule\.<\/span><button[^>]*>Review training<\/button>/);
+      expect(simple.match(/conflicts with your schedule/g)).toHaveLength(1);
+      expect(simple).not.toContain(">Request changes<");
+      record.athlete.goals = [...record.athlete.goals, { ...record.athlete.goals[0]!, title: "Lake swim", sport: "swim" }];
+      const both = section(record, "Training");
+      expect(both).toMatch(/Your goals have changed[^<]*11 Feb conflicts with your schedule\.<\/span><button/);
+      expect(both.match(/>Review training</g)).toHaveLength(1);
+      record.canConsult = false;
+      expect(section(record, "Training")).toContain("11 Feb conflicts with your schedule");
+      expect(section(record, "Training")).not.toContain(">Review training<");
+      // A week that has passed isn't repaired by reviewing a later one.
+      record.canConsult = true;
+      record.athlete.goals = record.state.approvedGoals!;
+      record.athlete.asOf = "2027-02-15";
+      expect(section(record, "Training")).not.toContain("conflicts with your schedule");
+    });
+
     it("offers the due review with a goal conflict on My plan instead of asking for the change again", () => {
       const record = fixture();
       record.athlete.asOf = record.state.week;

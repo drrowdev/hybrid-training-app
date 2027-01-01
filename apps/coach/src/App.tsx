@@ -1067,9 +1067,12 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : error && <div className="error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>;
   const Content = live ? "div" : "main";
   // A due review replaces Request changes, so the change behind it needn't be typed again.
-  const conflictReview = !!live && !draft && !!conflict && due && !blocked;
-  const conflictNotice = live && !draft && conflict && <div className="follow-up" role="status">
-    <span>{conflict}</span>
+  // On My plan the approved week's schedule conflict joins the goal conflict in one notice.
+  const scheduleIssue = !!live && !draft && page === "Training" && warning || undefined;
+  const conflictText = [conflict, scheduleIssue !== conflict && scheduleIssue].filter(Boolean).join(" ");
+  const conflictReview = !!live && !draft && !!conflictText && due && !blocked;
+  const conflictNotice = live && !draft && conflictText && <div className="follow-up" role="status">
+    <span>{conflictText}</span>
     {conflictReview && <button className="cp-btn" onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>}
   </div>;
   const requestChanges = canConsult && !healthPause && (!resuming || draft) && !conflictReview && <button className={live ? "cp-btn" : undefined}
@@ -1134,7 +1137,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {live && !canConsult && <p role="status">Coaching is unavailable.</p>}
       {page !== "Coach" && alert}
       {busy && page !== "Coach" && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
-      {warning && <p role="status">{warning}</p>}
+      {warning && !scheduleIssue && <p role="status">{warning}</p>}
       {blocked && (page === "Today" || page === "Training" && plan) && blockerNotice(blocked)}
       {due && !blocked && (!live || page === "Today") &&
         <button onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>}
