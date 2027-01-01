@@ -289,7 +289,8 @@ function ChangedWorkouts({ items, compare, label, week }: { items: Session[]; co
         <ol>{workoutSteps(item).map(({ step, range }, n) =>
           <li key={n}>{range && `${range} · `}{step}</li>)}</ol>
       </>;
-      if (!compare) return <article key={i}><h4>{title}</h4>{prescription}</article>;
+      if (!compare) return <article key={i}>{label === "Removed"
+        ? <details><summary>{title}</summary>{prescription}</details> : <><h4>{title}</h4>{prescription}</>}</article>;
       const sameHeading = compare.some(s => s.day === item.day && s.title === item.title && s.minutes === item.minutes);
       return <details key={i} open={sameHeading}><summary>{title}</summary>{prescription}</details>;
     })}
@@ -350,17 +351,26 @@ export function PhaseChanges({ before, after, timeline }: { before: Plan; after:
     const from = starts(plan, p);
     return <>{p.focus}<small>{from ? dateRange(from, p.through) : `Through ${fullDate(p.through)}`}</small></>;
   };
-  const rows = after.phases.flatMap(phase => {
+  const compared = after.phases.map(phase => {
     const old = paired.get(phase);
     const moved = !old || old.focus !== phase.focus || old.through !== phase.through || starts(before, old) !== starts(after, phase);
-    const details = old ? phaseDetails(old, phase) : [];
+    return { phase, old, moved, details: old ? phaseDetails(old, phase) : [] };
+  });
+  const differences = (details: ReturnType<typeof phaseDetails>) => details.map(({ label, from, to }) => <div key={label}>
+    <small>{label}</small><span>{from}</span><b>→</b><span>{to}</span>
+  </div>);
+  // Said once only when every phase keeps its name and dates and changes in exactly the same way.
+  const common = compared.length > 1 && !available.size && compared[0]!.details.length > 0 &&
+    compared.every(c => !c.moved && JSON.stringify(c.details) === JSON.stringify(compared[0]!.details));
+  const rows = common ? [<li key="all">
+    <strong>All {compared.length} phases<small>Through {fullDate(after.phases.at(-1)!.through)}</small></strong>
+    {differences(compared[0]!.details)}
+  </li>] : compared.flatMap(({ phase, old, moved, details }) => {
     if (!moved && !details.length) return [];
     return [<li key={phase.through}>
       {moved ? <><span>{old ? describe(before, old) : "New phase"}</span><b>→</b><span>{describe(after, phase)}</span></>
         : <strong>{describe(after, phase)}</strong>}
-      {details.map(({ label, from, to }) => <div key={label}>
-        <small>{label}</small><span>{from}</span><b>→</b><span>{to}</span>
-      </div>)}
+      {differences(details)}
     </li>];
   });
   const diff = rows.length || available.size ? <ul className="phase-diff" aria-label="Season changes">{rows}

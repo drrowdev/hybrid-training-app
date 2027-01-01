@@ -616,6 +616,26 @@ describe("Head Coach in the app shell", () => {
       expect(renderToStaticMarkup(timeline)).toMatch(/1 h 10 min.*Prepare for the 10 km.*Run 2× · 1 h 25 min.*Build riding endurance.*1 h 10 min/);
     });
 
+    it("states an identical change to every phase once, and each one when they differ", () => {
+      const before = walkthrough().accepted!;
+      const after = structuredClone(before);
+      for (const phase of [...before.phases, ...after.phases]) phase.outlook = structuredClone(before.phases[0].outlook);
+      const shorten = () => {
+        for (const phase of after.phases) phase.outlook!.sports[0].minutes = 65;
+        return renderToStaticMarkup(<PhaseChanges before={before} after={after} />);
+      };
+      const once = shorten();
+      expect(once).toContain(`All ${after.phases.length} phases`);
+      expect(once.match(/1 h 5 min/g)).toHaveLength(1);
+      after.phases[1].outlook!.checkpoint = "Only this phase.";
+      const each = renderToStaticMarkup(<PhaseChanges before={before} after={after} />);
+      expect(each).not.toMatch(/All \d+ phases/);
+      expect(each.match(/1 h 5 min/g)).toHaveLength(after.phases.length);
+      after.phases[1].outlook!.checkpoint = before.phases[1].outlook!.checkpoint;
+      after.phases[0].through = "2027-02-28";
+      expect(shorten()).not.toMatch(/All \d+ phases/);
+    });
+
     it("shows the actual weekly change even when phase dates and names stay the same", () => {
       const before = walkthrough().accepted!;
       const after = structuredClone(before);
@@ -743,20 +763,25 @@ describe("Head Coach in the app shell", () => {
             expect(html).toMatch(/<tbody><tr><th scope="rowgroup"[^>]*>Lifting · Wed 10 Feb → Sun 14 Feb.*Cues Wed.*Cues Sun.*<\/tbody>/);
         }
         for (const html of [weekly, combined]) {
-          const visible = html.split("<details", 1)[0];
+          // A removed workout is named, dated and timed in view; what it held is one tap away.
+          const shown = html.replace(/<details><summary>([^<]*)<\/summary>.*?<\/details>/g, "$1");
+          const visible = shown.split("<details", 1)[0];
           expect(visible).not.toContain(held.purpose);
           if (!pairCount) expect(visible).not.toContain("→");
-          for (const work of [...removed, ...added]) {
+          const gone = new Set<Session>(changes.unpaired.removed);
+          for (const work of [...removed, ...added].filter(work => !gone.has(work))) {
             expect(visible.split(work.purpose)).toHaveLength(2);
             for (const step of work.steps) expect(visible.split(step)).toHaveLength(2);
           }
           for (const [label, list] of [["Removed", changes.unpaired.removed], ["Added", changes.unpaired.added]] as const) {
             if (!list.length) continue;
-            const group = visible.slice(visible.indexOf(`>${label}</strong>`)).split("</section>")[0];
+            const from = (text: string) => text.slice(text.indexOf(`>${label}</strong>`)).split("</section>")[0];
             for (const work of list) {
-              expect(group).toMatch(new RegExp(`${work.day} \\d+ Feb · ${work.title}`));
-              if (work.lifts) expect(group).toMatch(/Back squat.*75 kg.*75% of 100 kg/);
-              else expect(group).toContain(`5:00–25:00 · Main ${work.day}`);
+              expect(from(visible)).toMatch(new RegExp(`${work.day} \\d+ Feb · ${work.title} · \\d+ min`));
+              const behind = from(label === "Removed" ? html : visible);
+              for (const text of [work.purpose, ...work.steps]) expect(behind.split(text)).toHaveLength(2);
+              if (work.lifts) expect(behind).toMatch(/Back squat.*75 kg.*75% of 100 kg/);
+              else expect(behind).toContain(`5:00–25:00 · Main ${work.day}`);
             }
           }
         }

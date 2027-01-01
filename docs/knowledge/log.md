@@ -8546,3 +8546,11 @@ could be skipped. The server now reads open logs for every request and refuses
 that approval, and a skip or another match for that workout. The proposal can
 still be declined, other changes and an early approval of another week still
 go through, and the page says why and links to the workout.
+
+## [2027-01-01] fix | State an identical season change once
+
+When every phase of a season proposal changes in the same way, and no phase is
+added, removed or redated, the review states the difference once with the phase
+count and end date. Any difference between phases lists each one. A removed
+workout shows its date, title and duration, with its instructions one tap away;
+added workouts stay open.

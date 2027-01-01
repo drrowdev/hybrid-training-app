@@ -262,7 +262,9 @@
 .live :global(.changed-workouts):has(> article) > strong { color: var(--cp-accent); }
 .live :global(.changed-workouts) article { padding-block: 10px; border-bottom: 1px solid var(--cp-border); }
 .live :global(.changed-workouts) article h4 { margin: 0; font-size: 15px; }
-.live :global(.changed-workouts) article > strong { font-size: 13px; color: var(--cp-text-soft); font-weight: 500; }
+.live :global(.changed-workouts) article strong { font-size: 13px; color: var(--cp-text-soft); font-weight: 500; }
+.live :global(.changed-workouts) article details { margin: 0; padding: 0; background: none; }
+.live :global(.changed-workouts) article summary { min-height: 32px; align-content: center; font-size: 15px; font-weight: 600; }
 .live :global(.changed-workouts) article :is(p, ol) { margin: 6px 0 0; }
 .live :global(.changed-workouts) article ol { padding-left: 22px; }
 .live :global(.phase-diff) { padding: 0; margin: 0; }
