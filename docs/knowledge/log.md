@@ -8603,4 +8603,4 @@ An approved week that no longer fits the schedule offers Review training beside 
 
 ## [2027-01-01] fix | No week draft for a date outside it
 
-A chat request naming a calendar date outside the week a draft would change gets the reply without Draft changes or Plan, and that draft is refused before any model call. Season plans and saved goal dates are unaffected (DC-K4).
+A chat request naming a calendar date outside the week a draft would change gets the reply without Draft changes or Plan, and that draft is refused before any model call. A saved goal's date is allowed only beside a date inside the week. Season plans are unaffected (DC-K4).

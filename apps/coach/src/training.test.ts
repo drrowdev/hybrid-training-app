@@ -74,8 +74,20 @@ describe("review, train and adjust", () => {
     }
     expect(await offered("Move the 18 Feb run.", "next")).toBe("next");
     expect(await offered("Rebuild the season for 20 June.", "plan")).toBe("plan");
-    const racing = { ...example, goals: [{ ...example.goals[0]!, date: "2027-06-20" }] };
-    expect(await offered("With my race on 20 June, ease this week.", "adjust", state, racing)).toBe("adjust");
+    const saved = (date: string) => ({ ...example, goals: [{ ...example.goals[0]!, date }] });
+    expect(await offered("For my hill race on 16 May, shorten my run on 11 February.", "adjust", state, saved("2027-05-16"))).toBe("adjust");
+    // A saved goal's date on its own does not make a request about this week.
+    for (const question of ["Move the run on 16 may to Friday.", "Move the run on 16 May to Friday.", "Move the run on 2027-05-16.",
+      "With my race on 16 May, ease this week."]) {
+      expect(await offered(question, "adjust", state, saved("2027-05-16"))).toBeUndefined();
+    }
+    expect(await offered("Move the run on 3 may.", "adjust")).toBeUndefined();
+    for (const question of ["Move the 11 May 20 minute run.", "Move 11 Feb 1999."]) {
+      expect(await offered(question, "adjust")).toBeUndefined();
+    }
+    for (const question of ["Move the 11 Feb 20 minute run.", "On 11 February 1500 m of swimming.", "In May 20 minutes a day is enough."]) {
+      expect(await offered(question, "adjust")).toBe("adjust");
+    }
     const newYear = { ...state, week: "2026-12-28" };
     expect(await offered("Move 2 January.", "adjust", newYear)).toBe("adjust");
     expect(await offered("Move 2 January 2027.", "adjust", newYear)).toBe("adjust");

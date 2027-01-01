@@ -835,9 +835,12 @@ export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAc
 export function datesFit(athlete: Evidence, state: Journal, action: SuggestedAction, words: string) {
   if (action === "plan") return true;
   const week = planningState(state, action, undefined, athlete).week;
-  // A saved goal's date is context for the week, not a day to change.
-  const allowed = [...Array.from({ length: 7 }, (_, i) => addDaysISO(week, i)), ...athlete.goals.map(g => g.date ?? g.blockThrough ?? "")];
-  return namedDates(words).every(named => allowed.some(date => date.endsWith(named)));
+  const weekDates = Array.from({ length: 7 }, (_, i) => addDaysISO(week, i));
+  const goalDates = athlete.goals.map(g => g.date ?? g.blockThrough ?? "");
+  const named = namedDates(words);
+  const inWeek = (date: string) => weekDates.some(day => day.endsWith(date));
+  // A saved goal's date is context only beside a day in the week; alone it says nothing about this week.
+  return !named.length || named.some(inWeek) && named.every(date => inWeek(date) || goalDates.some(goal => goal.endsWith(date)));
 }
 
 export function currentDiscussion(athlete: Evidence, state: Journal, intent: {
