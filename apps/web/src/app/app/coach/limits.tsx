@@ -10,7 +10,7 @@ import styles from "./profile.module.css";
 
 const modalities = limitSnapshot.shape.limits.element.shape.modality.options;
 const labels = { weeklyLimit: "Weekly limit", allowsDoubles: "Two workouts a day", absences: "Unavailable dates",
-  limits: "Session limits", reserved: "Reserved time", external: "Training planned elsewhere" };
+  limits: "Session limits", reserved: "Reserved time", external: "Training planned elsewhere", workouts: "Independent workout" };
 type Action = keyof typeof labels;
 type Edit = { snapshot: LimitSnapshot; action: Action; index?: number | undefined };
 
@@ -25,7 +25,7 @@ class ScheduleChanged extends Error {}
 
 export async function requestLimits(body?: LimitRequest) {
   const response = await fetch("/api/head-coach/limits", {
-    cache: "no-store", headers: { "X-Head-Coach": "2", ...(body && { "content-type": "application/json" }) },
+    cache: "no-store", headers: { "X-Head-Coach": "3", ...(body && { "content-type": "application/json" }) },
     ...(body && { method: "POST", body: JSON.stringify(body) }),
   });
   const data = await response.json();
@@ -36,12 +36,13 @@ export async function requestLimits(body?: LimitRequest) {
   return parsed.data;
 }
 
-function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => void; save: (change: LimitRequest["change"]) => void; stale: boolean }) {
+export function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => void; save: (change: LimitRequest["change"]) => void; stale: boolean }) {
   const { snapshot, action, index } = edit;
   const limit = action === "limits" && index !== undefined ? snapshot.limits[index] : undefined;
   const booking = action === "reserved" && index !== undefined ? snapshot.reserved[index] : undefined;
   const absence = action === "absences" && index !== undefined ? snapshot.absences[index] : undefined;
   const external = action === "external" && index !== undefined ? snapshot.external?.[index] : undefined;
+  const workout = action === "workouts" && index !== undefined ? snapshot.workouts?.[index] : undefined;
   const [selected, select] = useState<Journal["available"]>(limit?.days ?? [...days]);
   const [from, setFrom] = useState((absence ?? limit)?.from ?? "");
   const [error, setError] = useState("");
@@ -57,6 +58,9 @@ function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => vo
       const value = Number(get("hours")) * 60 + Number(get("minutes"));
       if (!value) return setError("Enter a weekly limit greater than zero.");
       save({ action, value });
+    } else if (action === "workouts") {
+      if (!workout) return setError("Reload availability to check this workout.");
+      save({ action: "bookingTime", key: workout.key, value: Number(get("minutes")) });
     } else if (action === "external") {
       if (!external) return setError("Reload availability to check this sport.");
       save({ action, modality: external.modality, value: Number(get("minutes")) });
@@ -83,7 +87,9 @@ function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => vo
       {action === "weeklyLimit" ? <>
         <label>Hours<input name="hours" type="number" inputMode="numeric" min="0" step="1" defaultValue={minutes ? Math.floor(minutes / 60) : ""} /></label>
         <label>Minutes<input name="minutes" type="number" inputMode="numeric" min="0" max="59" step="1" defaultValue={minutes ? minutes % 60 : ""} /></label>
-      </> : external ? <label className={styles.wide}>{sportName(external.modality)} · Minutes per week
+      </> : workout ? <label className={styles.wide}>{sportName(workout.sport)} · {workout.date} · Minutes
+        <input type="number" name="minutes" inputMode="numeric" min="1" max="1440" step="1" required defaultValue={workout.minutes ?? ""} />
+      </label> : external ? <label className={styles.wide}>{sportName(external.modality)} · Minutes per week
         <input type="number" name="minutes" inputMode="numeric" min="1" step="1" required defaultValue={external.minutesPerWeek ?? ""} />
       </label> : action === "allowsDoubles" ? <label className={styles.wide}>Allow two workouts on the same day?
         <select name="answer" defaultValue={snapshot.allowsDoubles === null ? "" : snapshot.allowsDoubles ? "yes" : "no"}>
@@ -109,7 +115,8 @@ function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => vo
     <div className={styles.actions}>
       <button className="cp-btn primary" disabled={stale}>Save changes</button>
       {removable && index !== undefined && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
-        if (confirm("Remove this entry?")) save({ action, index, value: null });
+        if (confirm("Remove this entry?") && (action === "absences" || action === "limits" || action === "reserved"))
+          save({ action, index, value: null });
       }}>Remove</button>}
       {action === "weeklyLimit" && minutes !== null && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
         if (confirm("Remove the weekly limit?")) save({ action, value: null });
@@ -117,6 +124,8 @@ function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => vo
       {external && external.minutesPerWeek !== null && <button type="button" disabled={stale} className={styles.remove} onClick={() => {
         if (confirm("Clear the weekly time?")) save({ action: "external", modality: external.modality, value: null });
       }}>Clear time</button>}
+      {workout?.timeBasis === "stated" && <button type="button" disabled={stale} className={styles.remove} onClick={() =>
+        save({ action: "bookingTime", key: workout.key, value: null })}>Clear time</button>}
     </div>
   </form>;
 }
@@ -224,6 +233,8 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
       {snapshot.limits.map((l, i) => (l.from || l.until) && row("limits", limitText(l), i))}
       <h2>Commitments</h2>
       {row("reserved")}{snapshot.reserved.map((r, i) => row("reserved", [sportName(r.modality), r.what, `${duration(r.minutesPerWeek)} a week`].filter(Boolean).join(" · "), i))}
+      {snapshot.workouts?.map((w, i) => row("workouts", [sportName(w.sport), w.date,
+        w.minutes === null ? "Time not set" : `${w.timeBasis === "estimated" ? "~" : ""}${duration(w.minutes)}`].join(" · "), i))}
       <WorkoutPlanners record={record} edit={editPlanner} editTime={sport => {
         const index = snapshot.external?.findIndex(entry => entry.modality === sport) ?? -1;
         if (index < 0) return setError("Your schedule changed. Reload to check your workouts.");

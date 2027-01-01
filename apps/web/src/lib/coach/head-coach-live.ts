@@ -11,7 +11,7 @@ import { EXPLANATION_CHARS } from "./figure";
 import { armMicros, isHeadCoachTarget, trialMeter } from "./head-coach-trial";
 import { intakeToLedger } from "./intake";
 import { prepareModelPayload, scrubText } from "./outbound";
-import type { planningProfile } from "./head-coach-projection";
+import type { planningProfile, projectWithOrigins } from "./head-coach-projection";
 import { askUntil, CoachProviderError, type ProviderDeps } from "./provider";
 import { MIN_SEASON_CORRECTION_MS } from "./season-proposal";
 import type { ReplyStore } from "./reply-store";
@@ -41,7 +41,8 @@ export function liveRecord(athlete: unknown, owner: string, canConsult = false) 
 const input = request.omit({ athlete: true }).extend({ revision: z.string().length(64), mode: request.shape.mode.unwrap() });
 
 function briefing(athlete: Evidence, identity: string[], intake: Record<string, unknown>, data: string,
-  profile?: ReturnType<typeof planningProfile>, preferences?: string[]) {
+  profile?: ReturnType<typeof planningProfile>, preferences?: string[],
+  reportedCompetitions?: ReturnType<typeof projectWithOrigins>["reportedCompetitions"]) {
   const sessions = athlete.history.map((s, i) => ({ id: String(i), date: s.date, completed: true }));
   const context = assembleCoachContext({
     today: athlete.asOf, sessions,
@@ -59,7 +60,8 @@ function briefing(athlete: Evidence, identity: string[], intake: Record<string, 
   return prepareModelPayload({
     today: athlete.asOf, context, memory: [], limitations: [], identity,
     // The combined brief contains both watch and manual work under the app's single sharing choice (ADR 0096).
-    brief: { kind: "head-coach", garmin: { ...JSON.parse(data), ...(preferences && { preferences }), ...(profile && { athleteProfile: profile }) } },
+    brief: { kind: "head-coach", garmin: { ...JSON.parse(data), ...(preferences && { preferences }), ...(profile && { athleteProfile: profile }),
+      ...(reportedCompetitions?.length && { reportedCompetitions }) } },
   }, { granted: true, garmin: true });
 }
 
@@ -91,6 +93,7 @@ export async function liveConsult(deps: {
   store: Pick<CoachStore, "spentInMonth">; replies: Pick<ReplyStore, "keepCost">;
   profile?: ReturnType<typeof planningProfile>;
   preferences?: string[];
+  reportedCompetitions?: ReturnType<typeof projectWithOrigins>["reportedCompetitions"];
   deadline: number; send?: ProviderDeps["send"]; trial?: boolean | {
     meter: ReturnType<typeof trialMeter>; clarification: string; validation: Rejection[]; adaptation?: { sourceDay: string };
   };
@@ -114,7 +117,7 @@ export async function liveConsult(deps: {
   const model: Model = async (system, content, headCoachSchema) => {
     if (correcting && deadline - Date.now() < MIN_SEASON_CORRECTION_MS)
       throw new CoachProviderError("timeout", "Too little time remains for a complete correction.");
-    const prepared = briefing(athlete, identity, deps.intake, content, deps.profile, deps.preferences);
+    const prepared = briefing(athlete, identity, deps.intake, content, deps.profile, deps.preferences, deps.reportedCompetitions);
     let billed = 0;
     const ledger = storedLedger(deps.store, amount => { billed += amount; });
     if (adaptation) {

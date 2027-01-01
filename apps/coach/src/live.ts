@@ -49,7 +49,8 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
       state.pending = null;
     }
   }
-  const snapshot = { ...current, state, athlete: { ...current.athlete, history } };
+  const bookings = version5 ? current.athlete.bookings : current.athlete.bookings.map(({ bookingRef: _, timeBasis: __, ...booking }) => booking);
+  const snapshot = { ...current, state, athlete: { ...current.athlete, history, bookings } };
   if (!version4) {
     delete snapshot.liftTargets;
     delete snapshot.startedWorkouts;

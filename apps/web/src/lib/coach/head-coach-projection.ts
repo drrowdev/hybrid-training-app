@@ -3,7 +3,7 @@ import { historyWeeks, maxSource, type Evidence, type RecordedSet } from "../../
 import { goalLift, type GoalLift, type Live } from "../../../../coach/src/live";
 import { directEngineKeysForSlug } from "../platform/movement-keys";
 import { CARDIO_LABEL, MACHINE_LABEL, parseEquipment } from "../settings/equipment-schema";
-import { PRESET_LABEL, resolveEquipment, type LegacyProfile } from "../settings/equipment-presets";
+import { COMMERCIAL_GYM_PRESET, PRESET_LABEL, resolveEquipment, type LegacyProfile } from "../settings/equipment-presets";
 import { asTrainingExperience, EXPERIENCE_LABEL } from "../settings/training-experience";
 import { needsConfirmation, unknownRestriction } from "./head-coach-limits";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
@@ -108,15 +108,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
   const words = (value: string) => value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const sameTitle = (a: string, b: string) => {
     const left = words(a), right = words(b);
-    if (left.join(" ") === right.join(" ")) return left.length > 0;
-    const [short, long] = left.length <= right.length ? [left, right] : [right, left];
-    const remaining = [...long];
-    return short.length >= 2 && short.every(word => {
-      const index = remaining.indexOf(word);
-      if (index < 0) return false;
-      remaining.splice(index, 1);
-      return true;
-    });
+    return left.length > 0 && left.join(" ") === right.join(" ");
   };
   const candidates = new Map<string, { date: string; title: string; sport: string }>();
   for (const row of tables.priority_events!) {
@@ -342,7 +334,7 @@ function equipmentDetails(profile: LegacyProfile) {
 
 export function planningProfile(intake: Row, profile: Row, asOf: string) {
   const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(text(intake.athlete.reportedOn)) && text(intake.athlete.reportedOn) <= asOf
+    isISODate(text(intake.athlete.reportedOn)) && text(intake.athlete.reportedOn) <= asOf
     ? intake.athlete : {};
   const experience = asTrainingExperience(profile.training_experience);
   const years = typeof background.trainingYears === "number" && Number.isInteger(background.trainingYears) &&
@@ -350,11 +342,11 @@ export function planningProfile(intake: Row, profile: Row, asOf: string) {
   const description = text(background.trainingBackground);
   let equipment = equipmentDetails(profile);
   if (!profile.equipment) {
-    const defaultPlates = [25, 20, 15, 10, 5, 2.5, 1.25];
+    const defaultPlates = COMMERCIAL_GYM_PRESET.plates;
     const plates = list(profile.plate_inventory_kg).flatMap(p => isRow(p) && positive(p.weight_kg) ? [positive(p.weight_kg)!] : []);
     equipment = equipment.filter(line =>
-      (!line.startsWith("Barbell:") || Number(profile.barbell_kg) !== 20) &&
-      (!line.startsWith("Trap bar:") || Number(profile.trap_bar_kg) !== 25) &&
+      (!line.startsWith("Barbell:") || Number(profile.barbell_kg) !== COMMERCIAL_GYM_PRESET.bars.barbellKg) &&
+      (!line.startsWith("Trap bar:") || Number(profile.trap_bar_kg) !== COMMERCIAL_GYM_PRESET.bars.trapBarKg) &&
       (!line.startsWith("Plates:") || plates.length !== defaultPlates.length || !defaultPlates.every(n => plates.includes(n))));
   }
   if (isRow(profile.equipment) && !text(profile.equipment.preset) && equipment[0] === PRESET_LABEL.custom) equipment.shift();
@@ -368,7 +360,7 @@ export function planningProfile(intake: Row, profile: Row, asOf: string) {
 }
 
 /** The profile display is separate from the planner's evidence and approval fingerprint. */
-export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvidence): NonNullable<Live["profileDetails"]> {
+export function profileDetails(intake: Row, profile: Row, athlete: Pick<Evidence, "asOf" | "limitations">): NonNullable<Live["profileDetails"]> {
   const { asOf, limitations } = athlete;
   const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" && text(intake.athlete.reportedOn) <= asOf
     ? intake.athlete : {};
@@ -497,6 +489,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
     if (row.rpe != null && positive(row.weight_kg) && positive(row.reps)) ratedSets.add(row.session_id);
   }
   const out: HeadCoachEvidence["history"] = [];
+  const reportedCompetitions: { date: string; sport: string; title: string; finishSeconds: number; basis: "stated" }[] = [];
   const lifts = new Map<RecordedSet, GoalLift>();
   const reports = new Map(intake.activityResults.map(r => [r.activityId, r]));
   for (const source of fusedSessionsWithSources(raw, rules)) {
@@ -543,6 +536,9 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
     const start = text(activity?.started_at) || text(session?.performed_at);
     const report = activity && reports.get(activityIdOf(activity) ?? "");
     const result = report && resultEvidence(report);
+    if (result?.competition && result.finishSeconds !== undefined) reportedCompetitions.push({
+      date: day, sport: modality, title: scrub(result.title), finishSeconds: result.finishSeconds, basis: "stated",
+    });
     out.push({
       date: day, sport: modality, minutes: minutes > 0 ? minutes : null,
       ...(result && { reportedResult: {
@@ -561,7 +557,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
     const lift = lifts.get(entry);
     return lift ? [{ workout, set, lift }] : [];
   }) ?? []);
-  return { history, liftTargets };
+  return { history, liftTargets, reportedCompetitions: reportedCompetitions.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12) };
 }
 
 function plannedMainOf(workout: SwimWorkout) {
@@ -621,7 +617,7 @@ export function projectWithOrigins(capturedAt: string, intake: Row, tables: Evid
   const current = { ...intake, activityResults: currentReports(intake, raw, asOf) };
   const fixedMinutes = commitmentsFromIntake(intake, { held: true });
   const { origins, ...goals } = goalsOf(intake, tables, asOf, current.activityResults);
-  const { history, liftTargets } = historyOf(current, raw, tables, asOf, reference);
+  const { history, liftTargets, reportedCompetitions } = historyOf(current, raw, tables, asOf, reference);
   const athlete: HeadCoachEvidence = {
     asOf,
     ...goals,
@@ -647,5 +643,5 @@ export function projectWithOrigins(capturedAt: string, intake: Row, tables: Evid
       }];
     }).sort((a, b) => a.exercise.localeCompare(b.exercise)),
   };
-  return { athlete, origins, liftTargets };
+  return { athlete, origins, liftTargets, reportedCompetitions };
 }

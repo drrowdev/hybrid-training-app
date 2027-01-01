@@ -3,21 +3,33 @@ import { limitSnapshot, needsConfirmation, type LimitRequest } from "./head-coac
 import { commitmentListFromIntake, EXTERNAL_PROGRAM_MINUTES_MAX } from "./intake";
 import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { applyTell, TellError, type Tell } from "./tell";
+import { bookingTime, type ProgramBooking } from "./head-coach-program-bookings";
 
 type Row = Record<string, unknown>;
 const isRow = (entry: unknown): entry is Row => entry !== null && typeof entry === "object" && !Array.isArray(entry);
 const held = (intake: Row) => commitmentListFromIntake(intake).filter(entry => entry.held);
 
-export function readLimits(intake: Row, athlete: Evidence, state: Journal, version: string) {
+export function readLimits(intake: Row, athlete: Evidence, state: Journal, version: string, workouts?: ProgramBooking[]) {
   const { asOf, weeklyLimit, allowsDoubles, limits, absences } = athlete;
   const reserved = held(intake).map(({ modality, minutesPerWeek, what }) => ({ modality, minutesPerWeek, what }));
   const external = outside(athlete, state).map(({ sport, minutes }) => ({ modality: sport, minutesPerWeek: minutes }));
   return limitSnapshot.parse({ version, asOf, weeklyLimit, allowsDoubles, limits, absences, reserved,
-    ...(external.length && { external }) });
+    ...(external.length && { external }), ...(workouts && { workouts }) });
 }
 
-export function editLimit(intake: Row, change: LimitRequest["change"], athlete: Evidence, state: Journal): Row {
+export function editLimit(intake: Row, change: LimitRequest["change"], athlete: Evidence, state: Journal, workouts: ProgramBooking[] = []): Row {
   const today = athlete.asOf;
+  if (change.action === "bookingTime") {
+    if (workouts.filter(workout => workout.key === change.key && workout.date >= today).length !== 1)
+      throw new TellError("This workout changed. Reload availability.");
+    const saved = intake.headCoachBookingTimes;
+    if (saved !== undefined && !Array.isArray(saved)) throw new TellError("Check the saved workout times.");
+    const active = new Set(workouts.map(workout => workout.key));
+    const times = (saved ?? []).map(time => bookingTime.parse(time)).filter(time =>
+      time.key !== change.key && active.has(time.key));
+    if (change.value !== null) times.push({ key: change.key, minutes: change.value, provenance: "reported", reportedOn: today });
+    return { ...intake, headCoachBookingTimes: times };
+  }
   if (change.action === "confirmNone") {
     if (!needsConfirmation(athlete.limitations) || intake.restrictions != null)
       throw new TellError("Review your current limitations before making a change.");

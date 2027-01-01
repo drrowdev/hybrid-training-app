@@ -91,7 +91,8 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0125: Give assessment and correction independent deadlines](../adr/0125-background-coach-reviews.md)
 - [ADR 0126: Keep Head Coach decisions in a versioned journal](../adr/0126-head-coach-journal.md)
   includes sourced live profile context, availability provenance, uniquely linked
-  competition finishes and bounded historical recall.
+  competition finishes, bounded historical recall, and dated independent-workout
+  accounting with scoped time corrections.
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

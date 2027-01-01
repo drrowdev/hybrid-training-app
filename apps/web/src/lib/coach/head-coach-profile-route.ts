@@ -25,7 +25,8 @@ export async function handleProfile(request: Request, write: boolean, section: "
     const body = write ? await request.text() : "";
     if (body.length > 262144) return json({ error: "The change is too large." }, 413);
     const input = section === "goals" ? { section, input: write ? goalRequest.parse(JSON.parse(body)) : undefined } as const
-      : { section, input: write ? limitRequest.parse(JSON.parse(body)) : undefined } as const;
+      : { section, input: write ? limitRequest.parse(JSON.parse(body)) : undefined,
+        bookingTimes: request.headers.get("X-Head-Coach") === "3" } as const;
     return json(await headCoachProfile(await createClient(), createAdmin, user.id, new Date(), input));
   } catch (error) {
     if (error instanceof ProfileSharingRequired) return json({ error: "Enable Coach sharing before using Head Coach." }, 403);

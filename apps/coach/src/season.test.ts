@@ -1393,6 +1393,20 @@ describe("durable recall", () => {
     expect(JSON.stringify(context(example, reload(state), "What should I consider?"))).not.toContain(preference);
   });
 
+  it("DC-K4: withdrawing a newer accepted rationale does not restore an older one for that week", () => {
+    let state = walkthrough();
+    const proposal = state.accepted!;
+    state = respond(example, state, "Use the court", { message: "New choice", proposal: null });
+    state = rememberMessage(state, state.messages.findIndex(m => m.text === "Use the court"), false);
+    state.decisions = [
+      { week: state.week, outcome: "accepted", proposal, reason: "Old choice" },
+      { week: state.week, outcome: "accepted", proposal, reason: "New choice" },
+      ...["2027-01-18", "2027-01-25", "2027-02-01"].map(week =>
+        ({ week, outcome: "accepted" as const, proposal, reason: "Later choice" })),
+    ];
+    expect(context(example, state, "What should I consider?").earlierAcceptedDecisions).toBeUndefined();
+  });
+
   it("DC-K4: retains older accepted decisions without restoring a later replacement or declined change", () => {
     const state = walkthrough();
     const proposal = state.accepted!;

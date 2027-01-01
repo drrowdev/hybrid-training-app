@@ -1222,9 +1222,10 @@ An outside running programme's legacy days do not enter model preferences.
 Dated notes and current structured constraints remain available; newer
 corrections take precedence without language-specific instruction matching.
 A reported competition finish marks an event only with a unique title,
-sport and date linkage in both directions. A title variant needs shared
-name tokens, never the date alone. Recorded duration stays independent of
-reported finish time.
+sport and date linkage in both directions. Punctuation, spacing and case can
+vary, but additional words do not establish identity. Differing names retain
+their separate reported result without asserting event completion. Recorded
+duration stays independent of reported finish time.
 
 Bounded older athlete discussion and accepted decision rationales supplement
 query-based recall for generic questions. They are historical context, not
@@ -1233,3 +1234,44 @@ withdrawn quoted replies cannot return through decision rationales.
 Synthetic provider-wire, journal and replay tests cover these boundaries.
 Independent programme calendar and duration recovery are a separate increment;
 Linux integration and owner acceptance remain outstanding.
+
+## 2027-01-01: dated independent workouts and time recovery
+
+The signed-in reader uses the shared schedule's authoritative active dates
+for independent primary workouts. Read failures remain errors, not empty
+calendars. It excludes inactive or deleted programmes, Coach shadow rows,
+rest, paused, skipped and completed work, and keeps a started session booked
+only while its linked log remains unfinished. Existing swim bookings and
+actuals are not added a second time. Historical replay does not read the
+current independent calendar.
+
+Use Plan's autoregulated prescription, then its applied date-specific
+modifications, before the shared display-duration estimate. Label the result
+estimated. Any untimed cardio segment leaves the whole commitment unknown,
+not partially priced. Mixed programmes retain an unknown mixed modality
+rather than guessing a sport. Existing dated bookings reserve the day and
+participate in the same per-sport reservation floor and weekly time accounting.
+Private programme titles, row identifiers and booking bindings do not reach
+the provider.
+
+DC-D5 and DC-K4 still block planning with unknown reserved time and an
+athlete-stated weekly limit before any provider request. Discussion remains
+available. Through the existing Availability editor the athlete can save,
+correct or clear minutes for one workout. Bind that value to its parent,
+planned row, active date and effective prescription. Moving, replacing or
+removing the workout invalidates the binding. Store only this scoped reported
+value in existing intake JSON, using the existing profile lease/version check
+and draft invalidation; no schema, auth or RLS change. Limits protocol v3 opts
+into the workout rows; older snapshots retain their strict shape.
+
+The separate reported-competition context keeps at most twelve most recent
+projected results. A title variant does not become proof of event identity.
+Withdrawing a newer decision rationale cannot revive an older rationale for
+the same week.
+
+Synthetic coverage exercises dated taper and autoregulation, unknown-time
+blocking and unrestricted requests, actual serialized provider context,
+rescheduling and replacement, scoped save/correction/clear, stale versions
+and older protocol views. The existing form was exercised in a synthetic
+browser at 390px and 900px with screenshots. These are local development
+checks, not Linux/Postgres acceptance or owner approval.

@@ -71,6 +71,7 @@ export const evidence = z.strictObject({
   limitations: z.array(text),
   bookings: z.array(z.object({
     date, sport: text, title: text, minutes: duration.nullable(), id: z.uuid().optional(),
+    bookingRef: z.string().length(64).optional(), timeBasis: z.enum(["estimated", "stated"]).optional(),
     plannedMain: z.array(z.strictObject({ effort: z.enum(SWIM_EFFORTS), distance: text })).optional(),
   })),
   maxes: z.array(z.object({
@@ -469,7 +470,8 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
     minutes, aboveLimit: athlete.weeklyLimit !== null && minutes > athlete.weeklyLimit,
     unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
     reserved,
-    logged, estimated: observed.some(s => s.mayBeSetSpan), overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
+    logged, estimated: observed.some(s => s.mayBeSetSpan) || booked(athlete, state.week).some(b => b.timeBasis === "estimated"),
+    overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
   };
 }
 

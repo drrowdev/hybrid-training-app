@@ -8636,3 +8636,23 @@ Bounded historical discussion and accepted decisions respect withdrawal and
 expiry (DC-K4). Synthetic local tests cover the provider wire and older-client
 views; Linux integration and independent-programme bookings remain outstanding.
 See ADR 0126.
+
+## [2027-01-01] fix | Different event names are not the same race
+
+The independent Linux rehearsal found a token-subset false positive. Finish
+linkage now permits only normalized punctuation, case and spacing, with unique
+support in both directions. Extra words leave the reported result separate.
+Withdrawing a newer accepted rationale also prevents generic recall from
+restoring the older rationale for that week. Added synthetic regressions.
+
+## [2027-01-01] implementation | Independent workouts in Head Coach availability
+
+ADR 0126, DC-D5, DC-K4. Shared scheduled primary workouts now reserve their
+authoritative active dates using Plan's effective prescription and labelled
+duration estimate. Unknown commitments retain the existing planning guard.
+Availability can save, correct and clear athlete-stated minutes bound to one
+workout/date/prescription through the existing profile version check.
+Reschedules, content changes and removal invalidate that value. Older limits
+views keep their strict shape; private titles and bindings stay off the wire.
+Synthetic provider, reader, API and mobile/desktop form checks are local only.
+Linux/Postgres integrated verification and owner approval remain outstanding.

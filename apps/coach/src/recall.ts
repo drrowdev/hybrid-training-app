@@ -138,9 +138,9 @@ export function conversation(state: Journal, question: string, active?: Topics) 
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
   const recentDecisionWeeks = new Set(decisions.slice(-3).filter(d => d.outcome === "accepted").map(d => d.week));
   const olderDecisions = decisions.slice(0, -3).toReversed().filter(d => {
-    if (d.outcome !== "accepted" || !d.reason || recentDecisionWeeks.has(d.week)) return false;
+    if (d.outcome !== "accepted" || recentDecisionWeeks.has(d.week)) return false;
     recentDecisionWeeks.add(d.week);
-    return true;
+    return !!d.reason;
   }).slice(0, 3).toReversed();
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));

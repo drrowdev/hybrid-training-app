@@ -13,7 +13,7 @@ import { canRetryWorkout, clarifiedWorkoutText, liveSnapshot, sameWorkoutContext
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
-import { sameLimitSource } from "./limits";
+import { LimitForm, sameLimitSource } from "./limits";
 import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
@@ -125,6 +125,19 @@ describe("Head Coach in the app shell", () => {
   });
 
   describe("Coach reading and profile", () => {
+    it("DC-K4: bounds the scoped workout-time editor and disables stale submissions", () => {
+      const snapshot = { version: "a".repeat(64), asOf: "2027-01-01", weeklyLimit: null, allowsDoubles: null,
+        absences: [], reserved: [], limits: [], workouts: [{ key: "b".repeat(64), date: "2027-01-05", sport: "run", minutes: 35 }] };
+      const form = (stale: boolean) => renderToStaticMarkup(<LimitForm edit={{ snapshot, action: "workouts", index: 0 }}
+        stale={stale} cancel={vi.fn()} save={vi.fn()} />);
+      const input = form(false).match(/<input[^>]*name="minutes"[^>]*>/)![0];
+      expect(input).toContain('min="1"');
+      expect(input).toContain('max="1440"');
+      expect(input).toContain('value="35"');
+      expect(form(true)).toMatch(/button[^>]*class="cp-btn primary"[^>]*disabled/);
+      expect(form(false)).not.toContain(snapshot.workouts[0]!.key);
+    });
+
     it("DC-K4: separates the recorded workouts and exact rounded loads without losing a warning", () => {
       const figures = recordedFigures([
         { sport: "bike", date: "2027-02-03", minutes: 69, metres: 24356, effort: 6 },

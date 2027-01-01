@@ -130,8 +130,12 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
   };
   const client = {
     from: (table: string) => builder(table),
-    rpc: async (name: string, args: Row) => {
+    rpc: async (name: string, args: Row = {}) => {
       if (failing.has("rpc")) return { data: null, error: { message: "boom" } };
+      if (name === "training_schedule_read" || name === "training_schedule_snapshot") {
+        if (failing.has(name)) return { data: null, error: { message: "boom", code: "XX000" } };
+        return { data: { revision: "fixture", entries: tables.training_schedule ?? [] }, error: null };
+      }
       const state = tables["coach_state"]!.find((row) => row["user_id"] === args["p_user"]);
       if (!state || !args["p_expected"] || state["updated_at"] !== args["p_expected"]) return { data: name === "coach_replace_plan" ? null : false, error: null };
       const plan = args["p_roadmap"] ? { roadmap: args["p_roadmap"], revision_archive: args["p_archive"] } : {};

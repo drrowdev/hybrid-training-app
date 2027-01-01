@@ -60,6 +60,7 @@ async function handle(request: Request, write: boolean) {
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
       const result = await liveConsult({
         record, intake: state.intake, profile: capture.planningProfile, preferences: capture.modelPreferences,
+        reportedCompetitions: capture.reportedCompetitions,
         identity: [...identity, user.id, user.email ?? ""], store, env: process.env, deadline,
         replies: { keepCost: (amount, purpose) => replyStore(own, createAdmin(), user.id).keepCost(amount, purpose) },
       }, { revision: record.revision, state: journal, action: intent.action, question: intent.question,
