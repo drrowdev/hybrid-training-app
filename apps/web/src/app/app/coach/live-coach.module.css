@@ -68,12 +68,32 @@
 .live :global(.training)[data-home] :global(.week):has(> aside:not(:global(.active-controls))) > :global(.season-home) { grid-row: 3; }
 .live :global(.training)[data-season] { grid-template-columns: minmax(0, 1fr); }
 .live :global(.training)[data-season] :global(.week) > aside { grid-column: 1; grid-row: auto; }
+/* With a proposal open, the approved day stays above it. */
+.live :global(.training):not([data-home]):has(:global(.today)) { grid-template-rows: auto auto 1fr; }
+.live :global(.training):not([data-home]) :global(.week) > :global(.today) { grid-column: 1; min-width: 0; margin: 16px 0 20px; }
+.live :global(.training):not([data-home]):has(:global(.today)) :global(.week) > aside { grid-row: 1 / 4; }
+.live :global(.change-lines) { margin: 4px 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.live :global(.week-change) { margin: 4px 0; font-size: 13px; color: var(--cp-text-soft); }
+.live :global(.head-coach) :global(.skip-form) { display: grid; gap: 10px; max-width: 520px; margin-bottom: 20px; }
+.live :global(.skip-form) :is(h2, h3, p) { margin: 0; }
+.live :global(.skip-form) :is(input, select, textarea) { font-size: 16px; }
+.live :global(.skip-form) :global(.line) { justify-content: start; gap: 8px; }
+.live :global(.skip-form) button:global(.cp-btn) { margin: 0; width: auto; min-height: 44px; }
 .live :global(.today) > :global(.line), .live :global(.season-strip) > :global(.line), .live :global(.next-week) > :global(.line),
 .live :global(.week-heading) { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .live :global(.today) h2, .live :global(.season-strip) h2, .live :global(.next-week) h2 { font-size: 18px; }
 .live :global(.today) > :global(.line) span, .live :global(.next-week) > :global(.line) span,
 .live :global(.week-heading) > span { color: var(--cp-text-soft); font-size: 14px; }
-.live :global(.head-coach) :global(.today-card) { margin-top: 8px; display: grid; gap: 8px; border-color: var(--cp-accent); background: var(--cp-accent-soft); }
+.live :global(.head-coach) :global(.today-card) {
+  --cp-plate: color-mix(in srgb, var(--cp-accent) 24%, var(--cp-bg));
+  --cp-plate-mid: color-mix(in srgb, var(--cp-accent) 36%, var(--cp-bg));
+  --cp-plate-rim: color-mix(in srgb, var(--cp-accent) 58%, var(--cp-bg));
+  --cp-plate-edge: color-mix(in srgb, var(--cp-accent) 16%, var(--cp-bg));
+  position: relative; overflow: hidden; isolation: isolate;
+  margin-top: 8px; display: grid; gap: 8px; border-color: var(--cp-accent); background: var(--cp-accent-soft);
+}
+.live :global(.today-art) { position: absolute; z-index: -1; top: -26px; right: -15%; width: 57%; max-width: 300px; transform: rotate(-25deg); pointer-events: none; }
+.live :global(.today-card)[data-art] :is(h3, p) { max-width: 66%; }
 .live :global(.today-card) h3 { position: relative; margin: 0; padding-left: 30px; font-size: 20px; }
 .live :global(.today-card) h3 > svg { position: absolute; left: 0; top: 2px; }
 .live :global(.today-card) p { margin: 0; }
@@ -86,10 +106,10 @@
 }
 .live :global(.season-bar) > [data-featured=true] { background: var(--cp-accent); }
 .live :global(.season-bar) > :is(span, button) > span { display: none; }
-.live :global(.season-bar) :global(.today-line) { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--cp-text); }
+.live :global(.season-bar) :global(.today-line) { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--cp-text); pointer-events: none; }
 .live :global(.season-bar) :global(.goal-flag) {
   position: absolute; top: -6px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg);
-  background: var(--cp-text); border: 1px solid var(--cp-bg);
+  background: var(--cp-text); border: 1px solid var(--cp-bg); pointer-events: none;
 }
 .live :global(.season-caption) { display: grid; gap: 2px; font-size: 14px; }
 .live :global(.season-caption) strong { margin: 0; font-weight: 600; }
@@ -112,9 +132,17 @@
   }
   .live :global(.phase-heading) :global(.season-bar) > button { background: var(--cp-surface); border: 1px solid var(--cp-border-strong); color: var(--cp-text); }
   .live :global(.phase-heading) :global(.season-bar) > button[data-featured=true] { background: var(--cp-accent); border-color: var(--cp-accent); color: var(--cp-accent-fg); }
+  /* The today marker stops above the phase names. */
+  .live :global(.phase-heading) :global(.season-bar) :global(.today-line) { top: -7px; bottom: auto; height: 7px; }
 }
 @media (max-width: 768px) {
-  .live :global(.phase-heading) :global(.season-bar) { pointer-events: none; }
+  /* A thin bar to look at, a full-height target to tap. */
+  .live :global(.phase-heading) :global(.season-bar) { margin-block: -11px 1px; }
+  .live :global(.phase-heading) :global(.season-bar) > button {
+    height: 44px; border-block: 17px solid transparent; border-radius: 3px / 20px; background-clip: padding-box; cursor: pointer;
+  }
+  .live :global(.phase-heading) :global(.season-bar) :global(.today-line) { top: 12px; bottom: 12px; }
+  .live :global(.phase-heading) :global(.season-bar) :global(.goal-flag) { top: 11px; }
   .live :global(.training)[data-home] :global(.week) > :global(.season-home) { order: 2; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--cp-border); }
   .live :global(.training)[data-home] :global(.week) > aside { margin-top: 12px; }
   .live :global(.training)[data-home] :global(.week-heading) { margin-top: 24px; }
@@ -216,6 +244,7 @@
 @media (min-width: 769px) {
   .live :global(.training)[data-review=true] { grid-template-columns: minmax(0, 1fr); }
   .live :global(.training)[data-review=true] :global(.week) > aside { grid-column: 1; grid-row: 2; margin-top: 18px; }
+  .live :global(.training)[data-review=true]:has(:global(.today)) :global(.week) > aside { grid-row: 3; }
   .live :global(.proposal)[data-combined=true] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(32px, 5vw, 72px); }
   .live :global(.proposal)[data-combined=true] > button { grid-area: 1 / 1; justify-self: end; }
   .live :global(.proposal)[data-combined=true] > :not(button) { grid-column: 1; }
@@ -359,6 +388,8 @@
   flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px;
 }
 .live :global(.change-context):has(> details[open]) { min-height: 96px; }
+/* Closed, the dated subject and the way back are never squeezed under the message. */
+.live :global(.change-context):not(:has(> details[open])) { flex-shrink: 0; overflow: visible; }
 .live :global(.change-context) details { grid-area: 1 / 1 / 2 / -1; min-width: 0; }
 .live :global(.change-context) summary { padding: 4px 108px 6px 6px; overflow-wrap: anywhere; position: sticky; top: 0; background: var(--cp-bg-elevated); }
 .live :global(.change-context) summary::marker { color: var(--cp-accent); }
@@ -376,10 +407,15 @@
 .live :global(.focused-change) > [role=alert] { color: var(--cp-danger); margin: 0 6px; }
 .live :global(.change-actions) button:global(.primary) { margin: 0; width: auto; white-space: normal; min-height: 44px; }
 .live :global(.composer) > :global(.choices) button { font-size: 13px; font-weight: 500; }
-/* A phone held sideways has no room for the page title and a workout change. */
+/* A phone held sideways has no room for a page title above a conversation. */
 @media (max-height: 500px) {
+  .live:has(:global(.chat)) { position: relative; }
+  .live:has(:global(.chat)) > header { position: absolute; top: 5px; right: 0; margin: 0 !important; }
+  .live:has(:global(.chat)) > header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* My profile shares this row. */
+  .live:has(:global(.chat)) > nav { margin-block: 0; align-self: flex-start; max-width: calc(100% - 132px); }
+  .live:has(:global(.chat)) > :global(.head-coach) { margin-top: 8px; }
   .live:has(:global(.focused-change)) > header { display: none; }
-  .live:has(:global(.focused-change)) > nav { margin-block: 0; }
   .live :global(.chat) :global(.focused-change) { min-height: 0; max-height: none; }
   .live :global(.change-context):has(> details[open]) { min-height: 48px; }
   .live :global(.focused-change) > textarea { min-height: 48px; }

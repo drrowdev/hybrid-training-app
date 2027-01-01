@@ -771,6 +771,15 @@ export function isNextDraft(state: Journal, athlete?: Evidence) {
   return !!state.pending && state.draft?.week === nextWeek(state, athlete);
 }
 
+/** Whether a saved journal alone still allows asking to change this workout.
+ * Logged and booked work is checked against the athlete's record when asked. */
+export function changeableWorkout(state: Journal, sessionId: string, today: string) {
+  if (isNextDraft(state)) return false;
+  const item = (state.pending ?? state.accepted)?.sessions.find(s => s.id === sessionId);
+  return !!item && sessionDate(state.week, item.day) >= today && state.available.includes(item.day) &&
+    !skipped(state, item) && !workoutLink(state, item) && !completed(state, item);
+}
+
 /** Preview a new week without replacing the approved one. Commit this same transition only on acceptance. */
 export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence, mode?: ReviewMode): Journal {
   if (action === "discuss") return state;

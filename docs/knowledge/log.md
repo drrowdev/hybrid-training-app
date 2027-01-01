@@ -8522,3 +8522,10 @@ and sends or skips nothing without a tap. A repeated, otherwise identical
 approved week no longer waits for a second approval. Synthetic browser
 journeys at 320, 360x640, 390, 667x375, 844x390 and 1360 px; no signed-in
 run against a real record.
+
+## [2027-01-01] fix | Keep the approved day usable beside a proposal
+
+DC-K4. A proposal no longer hides the approved Today card or its workout, and
+a skip link opens a dated form for the approved workout, whatever the draft
+holds. Start sits above the steps on the workout page. With next week already
+approved, the planning action names the week it plans. Same synthetic viewports.

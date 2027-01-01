@@ -6,9 +6,11 @@ import styles from "@/components/coach/HeadWorkout.module.css";
 import { BackLink } from "@/components/ui/BackLink";
 import { headWorkouts } from "@/lib/coach/head-coach-workouts";
 import { workoutErrors } from "@/lib/coach/head-coach-prescription";
+import { journalStore } from "@/lib/coach/head-coach-journal";
 import { startWorkout } from "@/lib/coach/start-workout";
 import { todayYmd } from "@/lib/dates";
 import { duration } from "../../../../../../../coach/src/record";
+import { changeableWorkout } from "../../../../../../../coach/src/training";
 
 export default async function WorkoutPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; from?: string }>;
@@ -25,6 +27,9 @@ export default async function WorkoutPage({ params, searchParams }: {
   const workout = (await headWorkouts(own, user.id, today)).find(w => w.id === id);
   const back = from === "coach" || from === "training" || from === "today" ? from : "plan";
   const coach = (action: string) => `/app/coach?view=training&workout=${id}&action=${action}`;
+  const options = !!workout?.headCoach && !workout.done && !workout.sessionId;
+  const journal = options ? await journalStore(own, () => own, user.id).read() : null;
+  const changeable = !!journal && changeableWorkout(journal.definition.state, id, today);
   return <div className={styles.preview}>
     <BackLink href={back === "training" ? "/app/coach?view=training" : back === "coach" ? "/app/coach?view=results" : back === "today" ? "/app" : "/app/plan"}
       label={back === "training" ? "My plan" : back === "coach" ? "Progress" : back === "today" ? "Today" : "Plan"} />
@@ -32,15 +37,16 @@ export default async function WorkoutPage({ params, searchParams }: {
       <div><h1>{workout.title}</h1>
         <time dateTime={workout.date}>{new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(workout.date))}</time>
         {" · "}{duration(workout.headCoach.minutes)}</div>
-      <HeadWorkout item={workout.headCoach} />
       {message && <p role="alert">{message}</p>}
+      {/* Above the steps, so a long workout on a sideways phone doesn't bury it. */}
       {workout.done ? <a className="cp-btn primary" href={`${workout.href}?from=${back}`}>View result</a> :
         (workout.date === today || workout.sessionId) && <form action={startWorkout.bind(null, id, back)}>
           <button className="cp-btn primary">{workout.action}</button>
         </form>}
-      {!workout.done && !workout.sessionId && <nav className={styles.actions} aria-label="Workout options">
+      <HeadWorkout item={workout.headCoach} />
+      {options && <nav className={styles.actions} aria-label="Workout options">
         <Link className="cp-btn" href={coach("ask")}>Ask Coach</Link>
-        <Link className="cp-btn" href={coach("change")}>Change workout</Link>
+        {changeable && <Link className="cp-btn" href={coach("change")}>Change workout</Link>}
         {workout.date <= today && <Link className="cp-btn" href={coach("skip")}>Mark as skipped</Link>}
       </nav>}
     </article> : <p role="alert">This workout is no longer in your plan.</p>}

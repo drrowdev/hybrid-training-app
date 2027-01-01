@@ -281,6 +281,30 @@ describe("Head Coach in the app shell", () => {
       expect(section(record, "Training")).toMatch(/<button [^>]*disabled=""[^>]*>Ask for update/);
     });
 
+    it("keeps the approved day and its workout above a proposal", () => {
+      const record = fixture();
+      record.athlete.asOf = record.state.week;
+      record.state.accepted!.sessions[0].id = mock.owner;
+      record.state.pending = structuredClone(record.state.accepted!);
+      record.state.pending.sessions[0].minutes = 20;
+      record.state.draft = { week: record.state.week, reason: "Shorter Monday.", available: ["Mon"] };
+      const html = section(record, "Training");
+      expect(html).toMatch(/id="today-heading".*class="proposal"/);
+      expect(html).toContain(`/workout/${mock.owner}?from=training`);
+    });
+
+    it("names the week it plans once next week is already approved", () => {
+      const record = fixture();
+      const { state } = record;
+      state.archive = [{ week: state.week, plan: state.accepted!, results: [] }];
+      record.athlete.asOf = state.week;
+      state.week = "2027-02-15";
+      const html = section(record, "Training");
+      expect(html).toContain("Plan week of 22 Feb");
+      expect(html).toContain("Ask about next week");
+      expect(html).not.toContain(">Plan next week<");
+    });
+
     it("passes the originating Coach tab into an available workout", () => {
       const record = fixture();
       record.athlete.asOf = record.state.week;
@@ -450,7 +474,8 @@ describe("Head Coach in the app shell", () => {
       const old = state.accepted!.sessions[2]!;
       const replacement = { ...old, minutes: 15, stepMinutes: [5, 5, 5] };
       const html = renderToStaticMarkup(<RevisedWorkout revision={{ old, replacement, week: state.week }} />);
-      expect(html).toMatch(/Thu · Easy run · 30 → 15 min.*Step 2.*5:00–25:00.*5:00–10:00/);
+      expect(html).toMatch(/Easy run · Thu 11 Feb · 30 → 15 min.*Step 2.*5:00–25:00.*5:00–10:00/);
+      expect(html.match(/Thu 11 Feb/g)).toHaveLength(1);
     });
 
     it("puts a moved workout and its proposed time beside the reply, not inside the composer", () => {
@@ -461,7 +486,7 @@ describe("Head Coach in the app shell", () => {
       record.state.draft = { week: record.state.week, reason: "Keep the ride easy.", available: ["Fri"] };
       record.state.messages.push({ role: "coach", week: record.state.week, action: "adjust", text: record.state.draft.reason });
       const html = section(record, "Coach");
-      expect(html).toMatch(/Keep the ride easy.*Thu → Fri.*30 → 20 min.*Easy run.*Review changes.*class="composer/);
+      expect(html).toMatch(/Keep the ride easy.*Easy run · Thu 11 Feb → Fri 12 Feb · 30 → 20 min.*Week total .*→.*Review changes.*class="composer/);
       expect(html.slice(html.indexOf('class="composer'))).not.toMatch(/Request changes|Available days/);
     });
 
@@ -555,8 +580,10 @@ describe("Head Coach in the app shell", () => {
       record.state.draft = { week: record.state.week, reason: "Leave Monday open.", available: ["Thu"] };
       record.state.decisions.push({ week: record.state.week, outcome: "declined", proposal: { ...before, sessions: [] } });
       const html = section(record, "Training");
-      expect(html).toContain("3 h 15 min → 2 h 35 min");
-      expect(html).toContain("Mon · Steady intervals · 40 min");
+      // The approved week and the proposal are totalled the way the week heading is, swims included.
+      expect(html).toContain("Week total ~3 h 57 min → ~3 h 17 min");
+      expect(html).toContain("Remove Steady intervals · Mon 8 Feb");
+      expect(html).toContain("Mon 8 Feb · Steady intervals · 40 min");
       expect(html).toMatch(/class="focus".*Leave Monday open.*class="row"/);
     });
 
@@ -613,7 +640,7 @@ describe("Head Coach in the app shell", () => {
       const diff = table(weekly);
       expect(diff).toBe(table(combined));
       expect(diff).toMatch(/Thu 11 Feb.*→.*Fri 12 Feb/);
-      if (kind === "timing" || kind === "mixed") expect(diff).toMatch(/30 min.*→.*20 min.*5:00–25:00.*→.*5:00–15:00/);
+      if (kind === "timing" || kind === "mixed") expect(diff).toMatch(/30 → 20 min.*5:00–25:00.*→.*5:00–15:00/);
       if (kind === "intensity" || kind === "mixed") expect(diff).toMatch(/Conversational pace.*→.*threshold effort/);
       if (kind === "purpose" || kind === "mixed") expect(diff).toMatch(/Check how your legs feel.*→.*sustained effort/);
       if (kind === "lift") expect(diff).toMatch(/Tue 9 Feb.*→.*Wed 10 Feb.*75 kg.*→.*65 kg.*→.*three reps in reserve/);
@@ -658,7 +685,7 @@ describe("Head Coach in the app shell", () => {
         if (!pairCount) expect(weekly).not.toContain("Compare workouts");
         if (pairCount && changes.hasUnpaired) {
           for (const html of [weekly, combined])
-            expect(html).toMatch(/<tbody><tr><th scope="rowgroup"[^>]*>Sun · Lifting.*Cues Wed.*Cues Sun.*<\/tbody>/);
+            expect(html).toMatch(/<tbody><tr><th scope="rowgroup"[^>]*>Lifting · Wed 10 Feb → Sun 14 Feb.*Cues Wed.*Cues Sun.*<\/tbody>/);
         }
         for (const html of [weekly, combined]) {
           const visible = html.split("<details", 1)[0];
@@ -672,7 +699,7 @@ describe("Head Coach in the app shell", () => {
             if (!list.length) continue;
             const group = visible.slice(visible.indexOf(`>${label}</strong>`)).split("</section>")[0];
             for (const work of list) {
-              expect(group).toContain(`${work.day} · ${work.title}`);
+              expect(group).toMatch(new RegExp(`${work.day} \\d+ Feb · ${work.title}`));
               if (work.lifts) expect(group).toMatch(/Back squat.*75 kg.*75% of 100 kg/);
               else expect(group).toContain(`5:00–25:00 · Main ${work.day}`);
             }
@@ -698,8 +725,8 @@ describe("Head Coach in the app shell", () => {
       for (const html of [weekly, combined]) {
         const groups = html.match(/<tbody>.*?<\/tbody>/g);
         expect(groups).toHaveLength(2);
-        expect(groups?.[0]).toMatch(/scope="rowgroup"[^>]*>Mon · Steady intervals.*Step 2.*Shorter repeats/);
-        expect(groups?.[1]).toMatch(/scope="rowgroup"[^>]*>Fri · Easy run.*Step 2.*Longer rests/);
+        expect(groups?.[0]).toMatch(/scope="rowgroup"[^>]*>Steady intervals · Mon 8 Feb.*Step 2.*Shorter repeats/);
+        expect(groups?.[1]).toMatch(/scope="rowgroup"[^>]*>Easy run · Thu 11 Feb → Fri 12 Feb.*Step 2.*Longer rests/);
       }
     });
 

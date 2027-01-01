@@ -129,36 +129,44 @@ function changedTime(old: Session, next: Session) {
   return `${from} → ${duration(next.minutes)}`;
 }
 
-export function changeSubject(changes: Changes | undefined) {
+const dated = (week: string, item: Session) => `${item.day} ${stamp(sessionDate(week, item.day))}`;
+
+// The one wording of a changed workout, wherever a proposal is summarised.
+function changeLine(old: Session, next: Session, week: string, flag = true) {
+  return [old.title === next.title ? next.title : `${old.title} → ${next.title}`,
+    old.day === next.day ? dated(week, next) : `${dated(week, old)} → ${dated(week, next)}`,
+    old.minutes !== next.minutes && changedTime(old, next),
+    flag && prescriptionChange(old, next)].filter(Boolean).join(" · ");
+}
+
+export function datedChanges(changes: Changes, week: string) {
+  const { added, removed, pairs } = changes;
+  const paired = new Set(pairs.values());
+  return [
+    ...added.map(next => {
+      const old = pairs.get(next);
+      return old ? changeLine(old, next, week) : `Add ${next.title} · ${dated(week, next)} · ${duration(next.minutes)}`;
+    }),
+    ...removed.filter(old => !paired.has(old)).map(old => `Remove ${old.title} · ${dated(week, old)}`),
+  ];
+}
+
+export function changeSubject(changes: Changes | undefined, week: string) {
   if (!changes) return;
+  const lines = datedChanges(changes, week);
+  if (lines.length < 2) return lines[0];
   const { added, removed, pairs, unpaired } = changes;
-  const next = added[0];
-  const old = removed[0];
-  if (next && old && added.length === 1 && removed.length === 1 && pairs.get(next) === old) {
-    const prescription = prescriptionChange(old, next);
-    if (prescription && old.day === next.day && old.minutes === next.minutes) return `${next.day} · ${next.title} · ${prescription}`;
-    const day = old.day === next.day ? next.day : `${old.day} → ${next.day}`;
-    return `${labels[next.sport]} · ${day} · ${changedTime(old, next)}`;
-  }
-  if (next && !old && added.length === 1) return `Add ${next.day} · ${next.title}`;
-  if (old && !next && removed.length === 1) return `Remove ${old.day} · ${old.title}`;
   if (changes.hasUnpaired) return [
     pairs.size && `${pairs.size} changed`, unpaired.removed.length && `${unpaired.removed.length} removed`,
     unpaired.added.length && `${unpaired.added.length} added`,
   ].filter(Boolean).join(" · ");
-  const count = added.length + removed.length - pairs.size;
-  return count ? `${count} workout changes` : undefined;
+  return `${added.length + removed.length - pairs.size} workout changes`;
 }
 
 type Revision = NonNullable<ReturnType<typeof workoutRevision>>;
 
-export function revisionSummary({ old, replacement }: Revision) {
-  const name = `${old.day} · ${old.title}`;
-  if (!replacement) return `${name} · Removed`;
-  if (old.day !== replacement.day || old.title !== replacement.title || old.sport !== replacement.sport)
-    return `${name} · ${duration(old.minutes)} → ${replacement.day} · ${replacement.title} · ${duration(replacement.minutes)}`;
-  if (old.minutes === replacement.minutes) return `${name} · ${prescriptionChange(old, replacement)}`;
-  return `${name} · ${changedTime(old, replacement)}`;
+export function revisionSummary({ old, replacement, week }: Revision) {
+  return replacement ? changeLine(old, replacement, week) : `Remove ${old.title} · ${dated(week, old)}`;
 }
 
 export function RevisedWorkout({ revision }: { revision: Revision }) {
@@ -169,7 +177,7 @@ export function RevisedWorkout({ revision }: { revision: Revision }) {
     <strong>{revisionSummary(revision)}</strong>
     {replacement && changes && <details>
       <summary>Compare instructions</summary>
-      <PairedChanges pairs={new Map([[replacement, old]])} grouped={false} week={week} />
+      <PairedChanges pairs={new Map([[replacement, old]])} week={week} named />
     </details>}
   </div>;
 }
@@ -178,18 +186,8 @@ function WeekTotals({ summary }: { summary: ReturnType<typeof weeklyView> }) {
   return <span>{summary.entries.length} planned{summary.extra.length > 0 && ` + ${summary.extra.length} other logged`} · {summary.time}</span>;
 }
 
-export function datedChanges(changes: Changes, week: string) {
-  const day = (item: Session) => `${item.day} ${stamp(sessionDate(week, item.day))}`;
-  const { added, removed, pairs } = changes;
-  const paired = new Set(pairs.values());
-  return [
-    ...added.map(next => {
-      const old = pairs.get(next);
-      if (!old) return `Add ${next.title} · ${day(next)}`;
-      return `${next.title} · ${old.day === next.day ? day(next) : `${day(old)} → ${day(next)}`}`;
-    }),
-    ...removed.filter(old => !paired.has(old)).map(old => `Remove ${old.title} · ${day(old)}`),
-  ];
+function ChangeLines({ lines }: { lines: string[] }) {
+  return lines.length ? <ul className="change-lines">{lines.map((line, i) => <li key={i}>{line}</li>)}</ul> : null;
 }
 
 export function ProposalSummary({ changes, summary, before, plan, week, children, season, revision }: {
@@ -197,26 +195,25 @@ export function ProposalSummary({ changes, summary, before, plan, week, children
   plan: Plan; week: string; children: ReactNode; season: boolean; revision?: Revision | undefined;
 }) {
   const dates = dateRange(week, sessionDate(week, "Sun"));
-  const subject = changeSubject(changes);
-  const dated = changes && !revision ? datedChanges(changes, week) : [];
+  const lines = changes ? datedChanges(changes, week) : revision ? [revisionSummary(revision)] : [];
   return <div className="proposal-link">
-    <strong>{revision ? revisionSummary(revision) : season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : subject ?? dates}</strong>
-    {revision && !season && <span>{dates}</span>}
-    {season && <span>{dates}{subject && ` · ${subject}`}</span>}
-    {dated.length > 0 && <ul>{dated.slice(0, 3).map((line, i) => <li key={i}>{line}</li>)}
-      {dated.length > 3 && <li>+{dated.length - 3} more</li>}</ul>}
-    {before && before.time !== summary.time ? <span>{before.time} → {summary.time} this week</span>
+    <strong>{season ? `Season through ${fullDate(plan.phases.at(-1)!.through)}` : dates}</strong>
+    {season && <span>{dates}</span>}
+    <ChangeLines lines={lines} />
+    {before && before.time !== summary.time ? <span>Week total {before.time} → {summary.time}</span>
       : <WeekTotals summary={summary} />}
     {children}
   </div>;
 }
 
-export function WeekReview({ changes, summary, week, reason, children }: {
-  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; week: string; reason?: string | undefined; children: ReactNode;
+export function WeekReview({ changes, summary, before, week, reason, children }: {
+  changes: Changes | undefined; summary: ReturnType<typeof weeklyView>; before?: ReturnType<typeof weeklyView> | undefined;
+  week: string; reason?: string | undefined; children: ReactNode;
 }) {
   return <section className="week-review" id="review-week" tabIndex={-1}>
     <h3>{dateRange(week, sessionDate(week, "Sun"))}</h3>
-    <WeekTotals summary={summary} />
+    {before && before.time !== summary.time ? <span>Week total {before.time} → {summary.time}</span>
+      : <WeekTotals summary={summary} />}
     {reason && <CoachText text={reason} />}
     {changes && (changes.added.length || changes.removed.length
       ? <Comparison changes={changes} week={week} /> : <p>Workouts unchanged</p>)}
@@ -227,13 +224,15 @@ export function WeekReview({ changes, summary, week, reason, children }: {
 function Comparison({ changes, week }: { changes: Changes; week: string }) {
   const { pairs, unpaired } = changes;
   return <>
-    <PairedChanges pairs={pairs} grouped={pairs.size > 1 || changes.hasUnpaired} week={week} />
-    <ChangedWorkouts items={unpaired.removed} label="Removed" />
-    <ChangedWorkouts items={unpaired.added} label="Added" />
+    <PairedChanges pairs={pairs} week={week} />
+    <ChangedWorkouts items={unpaired.removed} label="Removed" week={week} />
+    <ChangedWorkouts items={unpaired.added} label="Added" week={week} />
   </>;
 }
 
-function PairedChanges({ pairs, grouped, week }: { pairs: Changes["pairs"]; grouped: boolean; week: string }) {
+// Each workout is named once with its dates and duration; the rows below it are what changed inside.
+// `named` leaves the heading out where the caller already shows it.
+function PairedChanges({ pairs, week, named }: { pairs: Changes["pairs"]; week: string; named?: boolean }) {
   if (!pairs.size) return null;
   const groups: ReactNode[] = [];
   const dose = (lift?: NonNullable<Session["lifts"]>[number]) => lift ? `${liftDose(lift)} · ${lift.kg} kg` : "—";
@@ -242,12 +241,6 @@ function PairedChanges({ pairs, grouped, week }: { pairs: Changes["pairs"]; grou
     const add = (label: string, from: string, to: string) => {
       if (from !== to) rows.push([label, from, to]);
     };
-    const name = labels[old.sport];
-    const date = (item: Session) => `${item.day} ${stamp(sessionDate(week, item.day))}`;
-    const identified = old.day !== next.day;
-    add(grouped ? "Day" : name, date(old), date(next));
-    add(grouped || identified ? "Session" : `${next.day} · ${name}`, old.title, next.title);
-    add(grouped || identified || old.title !== next.title ? "Duration" : `${next.day} · ${name}`, duration(old.minutes), duration(next.minutes));
     const exercises = new Set([...(old.lifts ?? []), ...(next.lifts ?? [])].map(l => l.exercise));
     for (const exercise of exercises) {
       const from = old.lifts?.find(l => l.exercise === exercise);
@@ -259,7 +252,7 @@ function PairedChanges({ pairs, grouped, week }: { pairs: Changes["pairs"]; grou
     if (old.lifts && next.lifts && old.lifts.length === next.lifts.length)
       add("Lift order", old.lifts.map(l => l.exercise).join(" → "), next.lifts.map(l => l.exercise).join(" → "));
     if (prescriptionChange(old, next)) {
-      add(grouped ? "Purpose" : `${next.day} · Purpose`, old.purpose, next.purpose);
+      add("Purpose", old.purpose, next.purpose);
       const from = workoutSteps(old);
       const to = workoutSteps(next);
       const step = (s: typeof from[number] | undefined) => s ? [s.range, s.step].filter(Boolean).join(" · ") : "—";
@@ -270,24 +263,23 @@ function PairedChanges({ pairs, grouped, week }: { pairs: Changes["pairs"]; grou
           add(`Step ${i + 1}`, from[i]?.range ?? "Untimed", to[i]?.range ?? "Untimed");
       }
     }
-    if (!rows.length) add(`${old.day} · ${name}`, old.title, "Revised instructions");
     groups.push(<tbody key={groups.length}>
-      {grouped && <tr><th scope="rowgroup" colSpan={4}>{next.day} · {next.title}</th></tr>}
+      {!named && <tr><th scope="rowgroup" colSpan={4}>{changeLine(old, next, week, false)}</th></tr>}
       {rows.map(([label, from, to], i) => <tr key={i}><th scope="row">{label}</th><td>{from}</td><td>→</td><td>{to}</td></tr>)}
     </tbody>);
   }
   return <table className="delta" aria-label="Workout changes">
-    {grouped && <colgroup><col /><col /><col className="arrow" /><col /></colgroup>}
+    <colgroup><col /><col /><col className="arrow" /><col /></colgroup>
     {groups}
   </table>;
 }
 
-function ChangedWorkouts({ items, compare, label }: { items: Session[]; compare?: Session[]; label: string }) {
+function ChangedWorkouts({ items, compare, label, week }: { items: Session[]; compare?: Session[]; label: string; week: string }) {
   if (!items.length) return null;
   return <section className="changed-workouts">
     <strong>{label}</strong>
     {items.map((item, i) => {
-      const title = `${item.day} · ${item.title} · ${duration(item.minutes)}`;
+      const title = `${dated(week, item)} · ${item.title} · ${duration(item.minutes)}`;
       const prescription = <>
         {item.title !== labels[item.sport] && <strong>{labels[item.sport]}</strong>}
         <p>{item.purpose}</p>
@@ -379,8 +371,9 @@ export function PhaseChanges({ before, after, timeline }: { before: Plan; after:
     <details className="review-timeline"><summary>All training phases</summary>{timeline}</details>}</>;
 }
 
-export function PlanChanges({ state, plan, week, changes, weeklyReason, review }: {
+export function PlanChanges({ state, plan, week, changes, totals, weeklyReason, review }: {
   state: Journal; plan: Plan; week: string; changes: Changes | undefined; weeklyReason?: string | undefined;
+  totals?: { before: string; after: string } | undefined;
   review?: { expanded: boolean; toggle: () => void } | undefined;
 }) {
   const disclosure = useRef<HTMLDetailsElement>(null);
@@ -399,7 +392,9 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason, review }
   const { added, removed } = changes ? { added: [...changes.pairs.keys()], removed: [...changes.pairs.values()] }
     : changedSessions(before?.sessions ?? [], plan.sessions);
   const sameWeek = previous?.week === week;
-  const subject = changeSubject(changes);
+  const lines = changes ? datedChanges(changes, week) : [];
+  const total = pending && totals && totals.before !== totals.after &&
+    <p className="week-change">Week total {totals.before} → {totals.after}</p>;
   const showDose = !!changes && needsPrescriptionReview(changes);
   const detail = <>
     {plan.revision && <><p>{plan.revision.reason}</p><p>Block through {fullDate(plan.revision.blockThrough)} · Based on weeks starting {plan.revision.weeks.map(stamp).join(", ")}</p></>}
@@ -408,7 +403,7 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason, review }
     {!showDose && weeklyReason && weeklyReason !== plan.block && <CoachText text={plan.block} />}
   </>;
   const historyTopics = before && [
-    (before.sessions.length !== plan.sessions.length || prescribedMinutes(before) !== prescribedMinutes(plan)) && "Week totals",
+    (before.sessions.length !== plan.sessions.length || !total && prescribedMinutes(before) !== prescribedMinutes(plan)) && "Week totals",
     before.block !== plan.block && "Previous focus",
     before.reassess !== plan.reassess && "Previous review point",
     !pending && JSON.stringify(before.phases) !== JSON.stringify(plan.phases) && "Season changes",
@@ -420,21 +415,24 @@ export function PlanChanges({ state, plan, week, changes, weeklyReason, review }
   const labelSections = comparing || (historyTopics?.length ?? 0) > 1;
   const history = before && previous && historyLabel && <details>
     <summary>{historyLabel}</summary>
-    {prescribedMinutes(before) !== prescribedMinutes(plan) && <p>Coach workouts · {duration(prescribedMinutes(before))} → {duration(prescribedMinutes(plan))}</p>}
+    {!total && prescribedMinutes(before) !== prescribedMinutes(plan) && <p>Coach workouts · {duration(prescribedMinutes(before))} → {duration(prescribedMinutes(plan))}</p>}
     {before.sessions.length !== plan.sessions.length && <p>Coach workouts · {before.sessions.length} → {plan.sessions.length}</p>}
-    <ChangedWorkouts items={removed} compare={added} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
-    <ChangedWorkouts items={added} compare={removed} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
+    <ChangedWorkouts items={removed} compare={added} week={previous.week} label={sameWeek ? "Previously approved" : `Week of ${fullDate(previous.week)}`} />
+    <ChangedWorkouts items={added} compare={removed} week={week} label={sameWeek ? state.pending ? "Proposed" : "Now" : `Week of ${fullDate(week)}`} />
     {before.block !== plan.block && <>{labelSections && <strong>Previous focus</strong>}<p>{before.block}</p></>}
     {!state.pending && <PhaseChanges before={before} after={plan} />}
     {before.reassess !== plan.reassess && <>{labelSections && <strong>Previous review point</strong>}<p>{before.reassess}</p></>}
   </details>;
   if (review) return <div className="changes" data-expanded={review.expanded}>
+    {!review.expanded && <ChangeLines lines={lines} />}
+    {total}
     <button type="button" className="review-toggle" id="prescription-toggle" aria-expanded={review.expanded} aria-controls="prescription-details"
-      onClick={review.toggle}>{subject}</button>
+      onClick={review.toggle}>{review.expanded ? "Hide details" : changes ? "Compare workouts" : "Plan details"}</button>
     <div id="prescription-details" hidden={!review.expanded}>{detail}{history}</div>
   </div>;
-  return showDose ? <div className="changes"><h3>{subject}</h3>{detail}{history}</div> : <details className="changes" ref={disclosure}>
+  const subject = changeSubject(changes, week);
+  return showDose ? <div className="changes"><h3>{subject}</h3>{total}{detail}{history}</div> : <details className="changes" ref={disclosure}>
     <summary aria-label={subject && `${subject}. What changed and why`}>{subject ?? (pending ? "Why this plan" : "Plan history")}</summary>
-    {detail}{history}
+    {total}{detail}{history}
   </details>;
 }

@@ -1,4 +1,4 @@
-import { type ComponentType } from "react";
+import { useId, type ComponentType } from "react";
 import { addDaysISO, daysBetweenISO } from "../../../packages/domain/src/swimming";
 import { dateRange, duration, fullDate, goalTitle, stamp, type seasonTimeline, type weeklyView } from "./record";
 import { booked, sessionDate, skipped, workoutLink, type Evidence, type Journal, type Session } from "./training";
@@ -15,8 +15,42 @@ export function sessionSize(item: Session) {
     .filter(Boolean).join(" · ");
 }
 
-export function TodayCard({ athlete, state, week, view, SportIcon, Link, swimHref }: {
+const rings = [[124, 4, "plate-mid"], [119, 2, "plate-rim"], [111, 9, "plate"], [104, 1, "plate-edge"],
+  [82, 2, "plate-mid"], [77, 1, "plate-rim"], [51, 2, "plate-mid"], [32, 8, "plate"], [25, 3, "plate-rim"]] as const;
+
+// Decorative weight plate on a strength day; its colours come from the card.
+function PlateArt() {
+  const id = useId();
+  return <svg className="today-art" aria-hidden="true" focusable="false" viewBox="0 0 280 280">
+    <defs>
+      <path id={`${id}rim`} d="M44 140a96 96 0 0 1 192 0" />
+      <path id={`${id}base`} d="M35 140a105 105 0 0 0 210 0" />
+      <pattern id={`${id}grain`} width="5" height="5" patternUnits="userSpaceOnUse">
+        <path d="M0 5 5 0" stroke="var(--cp-plate-mid)" strokeWidth=".7" />
+      </pattern>
+    </defs>
+    <circle cx="137" cy="148" r="126" fill="var(--cp-bg)" />
+    <circle cx="140" cy="140" r="126" fill="var(--cp-accent-soft)" />
+    <circle cx="140" cy="140" r="76" fill={`url(#${id}grain)`} />
+    {rings.map(([r, width, colour]) =>
+      <circle key={r} cx="140" cy="140" r={r} fill="none" stroke={`var(--cp-${colour})`} strokeWidth={width} />)}
+    <circle cx="140" cy="140" r="114" fill="none" stroke="var(--cp-plate-rim)" strokeWidth="4" strokeDasharray="1 5" />
+    {[0, 120, 240].map(angle => <path key={angle} transform={`rotate(${angle} 140 140)`} d="M117 96 Q140 83 163 96"
+      stroke="var(--cp-bg)" strokeWidth="17" strokeLinecap="round" fill="none" />)}
+    <circle cx="140" cy="140" r="21" fill="var(--cp-bg)" />
+    <g fill="var(--cp-plate-rim)" fontFamily="var(--cp-font-display)" fontSize="16" fontWeight="600" letterSpacing="4" textAnchor="middle">
+      <text><textPath href={`#${id}rim`} startOffset="50%">S×C</textPath></text>
+      <text><textPath href={`#${id}base`} startOffset="50%">S×C</textPath></text>
+      <text x="43" y="139">20</text><text x="43" y="152" fontSize="9">KG</text>
+      <text x="237" y="139">20</text><text x="237" y="152" fontSize="9">KG</text>
+    </g>
+  </svg>;
+}
+
+export function TodayCard({ athlete, state, week, view, approved, SportIcon, Link, swimHref }: {
   athlete: Evidence; state: Journal; week: string; view: ReturnType<typeof weeklyView>;
+  /** Beside a proposal, Today still shows what is approved. */
+  approved?: boolean;
   SportIcon?: ComponentType<{ sport: string }> | undefined;
   Link: ComponentType<{ href: string; className: string; children: string; "aria-label"?: string }>;
   swimHref: (id: string) => string;
@@ -25,7 +59,7 @@ export function TodayCard({ athlete, state, week, view, SportIcon, Link, swimHre
   const entries = view.entries.filter(e => e.date === date);
   const logged = view.extra.filter(w => w.date === date);
   return <section className="today" aria-labelledby="today-heading">
-    <div className="line"><h2 id="today-heading">Today</h2><span>{stamp(date)}</span></div>
+    <div className="line"><h2 id="today-heading">Today</h2><span>{approved && "Approved · "}{stamp(date)}</span></div>
     {entries.map((entry, i) => {
       const item = entry.booking ? undefined : entry.item;
       const status = entry.missed || item && skipped(state, item) ? "Skipped"
@@ -34,7 +68,9 @@ export function TodayCard({ athlete, state, week, view, SportIcon, Link, swimHre
         && !booked(athlete, week).some(b => b.date === date && b.sport === item.sport);
       const swim = entry.booking?.sport === "swim" && entry.booking.id && !status;
       const button = i ? "cp-btn" : "cp-btn primary";
-      return <article className="cp-card today-card" key={entry.item?.id ?? entry.booking?.id ?? i}>
+      return <article className="cp-card today-card" key={entry.item?.id ?? entry.booking?.id ?? i}
+        data-art={entry.sport === "strength" || undefined}>
+        {entry.sport === "strength" && <PlateArt />}
         <h3>{SportIcon && <SportIcon sport={entry.sport} />}{entry.title}</h3>
         <p className="today-size">{[status, item ? sessionSize(item) : entry.minutes !== null && duration(entry.minutes, true)]
           .filter(Boolean).join(" · ")}</p>
@@ -45,7 +81,7 @@ export function TodayCard({ athlete, state, week, view, SportIcon, Link, swimHre
       </article>;
     })}
     {!entries.length && <article className="cp-card today-card">
-      <h3>{logged.length ? "Logged" : "Rest day"}</h3>
+      <h3>{logged.length ? "Logged" : view.sessions.length ? "Rest day" : "Nothing planned"}</h3>
     </article>}
   </section>;
 }
