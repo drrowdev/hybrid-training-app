@@ -14,6 +14,8 @@ import type { Send } from "./provider";
 import { watchSessionIdOf } from "./workout-id";
 import { COACH_PROGRAM_ID } from "@hta/domain";
 import { editLimit, readLimits } from "./head-coach-limit-edit";
+import { programBookings } from "./head-coach-program-bookings";
+import { weeklyView } from "../../../../coach/src/record";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -301,6 +303,32 @@ describe("head coach live record", () => {
     return rows;
   }
 
+  it.each(["run", "bike", "row"] as const)("DC-D5, DC-K4: attributes an explicit %s item in a hybrid programme without double charging its reservation", async sport => {
+    const items = [{ movementId: "run-easy-z2", kind: "cardio_z2", durationMin: 45, meta: { modality: sport } }];
+    const entry = { id: "work", programId: "hybrid", source: "primary" as const, state: "scheduled" as const,
+      date: "2027-01-11", title: "PRIVATE Running programme" };
+    const parent = { id: "hybrid", program_id: "authored", program_kind: "hybrid", status: "active", deleted_at: null };
+    const work = { id: "work", block_id: "hybrid", role: "cardio", prescription: { items }, skipped_at: null, completed_session_id: null, slot: "am" };
+    const project = (prescription: object) => programBookings([entry], [parent], [{ ...work, prescription }], [], USER, "2027-01-10")[0]!;
+    const booking = project({ items });
+    expect(booking).toMatchObject({ sport, slot: "am", minutes: 45, timeBasis: "estimated" });
+    const source = await read(record()).record;
+    const athlete = liveRecord({ ...source.athlete, asOf: "2027-01-10", history: [], external: [], bookings: [{
+      sport: booking.sport, date: booking.date, minutes: booking.minutes, timeBasis: booking.timeBasis, title: "Independent workout",
+    }], fixedMinutes: { [sport]: 60 }, allowsDoubles: true }, USER).athlete;
+    const state = start(athlete);
+    expect(weeklyView(athlete, state, state.week, [])).toMatchObject({ minutes: 60,
+      reserved: [{ sport, minutes: 15 }] });
+    if (sport !== "row") expect(optionsForDay(athlete, state, "Mon")).not.toContain(sport);
+    expect(optionsForDay({ ...athlete, allowsDoubles: false }, state, "Mon")).toEqual([]);
+    for (const extra of [{ movementId: "squat", kind: "main" }, { ...items[0], meta: {} },
+      { ...items[0], meta: { modality: sport === "run" ? "bike" : "run" } }]) {
+      expect(project({ items: [...items, extra] }).sport).toBe("training");
+    }
+    expect(project({ items: [{ ...items[0], meta: {} }] }).sport).toBe("training");
+    expect(project({ items }).key).not.toBe(programBookings([entry], [parent], [{ ...work, slot: "pm" }], [], USER, "2027-01-10")[0]!.key);
+  });
+
   it("DC-D5, DC-K4: counts independently scheduled effective workouts once and binds corrected time to their active date", async () => {
     const rows = record();
     rows.limitations = [];
@@ -314,9 +342,9 @@ describe("head coach live record", () => {
     const timed = { items: [{ movementId: "run", kind: "cardio_z2", durationMin: 40 }] };
     const untimed = { items: [...timed.items, { movementId: "run", kind: "cardio_external" }] };
     rows.planned_sessions!.push(
-      owned({ id: "booked", block_id: "running", role: "cardio", prescription: timed, completed_session_id: null, skipped_at: null }),
-      owned({ id: "unpriced", block_id: "running", role: "cardio", prescription: untimed, completed_session_id: null, skipped_at: null }),
-      owned({ id: "resume", block_id: "running", role: "cardio", prescription: timed, completed_session_id: "open", skipped_at: null }));
+      owned({ id: "booked", block_id: "running", role: "cardio", prescription: timed, completed_session_id: null, skipped_at: null, slot: "single" }),
+      owned({ id: "unpriced", block_id: "running", role: "cardio", prescription: untimed, completed_session_id: null, skipped_at: null, slot: "single" }),
+      owned({ id: "resume", block_id: "running", role: "cardio", prescription: timed, completed_session_id: "open", skipped_at: null, slot: "single" }));
     const entry = (id: string, date: string, state = "scheduled", programId = "running") => ({
       id, date, state, programId, source: "primary", title: "PRIVATE PROGRAM",
     });

@@ -19,7 +19,7 @@ export const limitSnapshot = z.strictObject({
   absences: z.array(absence), limits: z.array(limit), reserved: z.array(reserved),
   external: z.array(z.strictObject({ modality, minutesPerWeek: minutes.int().nullable() })).optional(),
   workouts: z.array(z.strictObject({ key: version, date, sport: z.string(), minutes: minutes.int().nullable(),
-    timeBasis: z.enum(["estimated", "stated"]).optional() })).optional(),
+    timeBasis: z.enum(["estimated", "stated"]).optional(), slot: z.enum(["am", "pm"]).optional() })).optional(),
 });
 export type LimitSnapshot = z.infer<typeof limitSnapshot>;
 

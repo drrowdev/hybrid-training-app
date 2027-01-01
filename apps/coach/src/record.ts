@@ -109,7 +109,7 @@ export function weeklyView(athlete: Evidence, state: Journal, week: string, item
   for (const w of work) accounted.set(w.sport, (accounted.get(w.sport) ?? 0) + (w.minutes ?? 0));
   const external = outside(athlete, state);
   const budget = weeklyTime(accounted, external, athlete.fixedMinutes);
-  const estimated = logs.some(w => w.mayBeSetSpan) || upcoming.some(w => w.booking && w.minutes);
+  const estimated = logs.some(w => w.mayBeSetSpan) || upcoming.some(w => w.booking && w.minutes && w.booking.timeBasis !== "stated");
   const unknown = work.some(w => w.minutes === null) || external.some(e => e.minutes === null);
   const logged = logs.reduce((sum, w) => sum + (w.minutes ?? 0), 0);
   const time = `${duration(budget.minutes, estimated)}${unknown ? " + untimed" : ""}`;

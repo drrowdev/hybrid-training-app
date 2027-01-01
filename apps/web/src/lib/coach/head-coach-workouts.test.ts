@@ -39,6 +39,34 @@ function setup() {
 }
 
 describe("planner selection and native training", () => {
+  it("DC-D5, DC-K4: a new independent booking prevents a start but not a validated resume", async () => {
+    const { begin, approve, tables } = setup();
+    await approve();
+    const parent = randomUUID(), work = randomUUID();
+    tables.training_blocks = [{ user_id: user, id: parent, program_id: "independent", program_kind: "hybrid",
+      status: "active", deleted_at: null }];
+    tables.planned_sessions = [{ user_id: user, id: work, block_id: parent, role: "strength", completed_session_id: null,
+      skipped_at: null, slot: "single", prescription: { items: [{ movementId: movement, kind: "main", sets: 3 }] } }];
+    tables.prescription_modifications = [];
+    const booking = { id: work, source: "primary", programId: parent, date: today, state: "scheduled", title: "Private" };
+    tables.training_schedule = [booking];
+    await expect(begin()).rejects.toMatchObject({ code: "booking" });
+    expect(tables.sessions).toHaveLength(0);
+    tables.training_schedule = [];
+    expect(await begin()).toBe(id);
+    tables.training_schedule = [booking];
+    expect(await begin()).toBe(id);
+    expect(tables.sessions).toHaveLength(1);
+    tables.limitations!.push({ user_id: user, region: "knee", severity: "moderate", resolved_at: null });
+    await expect(begin()).rejects.toMatchObject({ code: "limited" });
+    tables.limitations = [];
+    const rx = tables.sessions![0]!.prescription as ReturnType<typeof headPrescription>;
+    tables.sessions![0]!.prescription = { ...rx, meta: { ...rx.meta,
+      headCoach: { ...rx.meta.headCoach, item: { ...rx.meta.headCoach.item, minutes: item.minutes + 1 } } } };
+    await expect(begin()).rejects.toThrow(JournalConflict);
+    expect(tables.sessions).toHaveLength(1);
+  });
+
   it("DC-K4: defaults to S×C, excludes a switch during work, then refuses inactive or stale writes", async () => {
     const { store, tables } = setup();
     expect(plannerOf(await store.read())).toBe("sxc");

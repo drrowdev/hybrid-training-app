@@ -8656,3 +8656,18 @@ Reschedules, content changes and removal invalidate that value. Older limits
 views keep their strict shape; private titles and bindings stay off the wire.
 Synthetic provider, reader, API and mobile/desktop form checks are local only.
 Linux/Postgres integrated verification and owner approval remain outstanding.
+
+## [2027-01-01] fix | Independent sport attribution and reachable workout recovery
+
+ADR 0126, DC-D5, DC-K4. An integrated hold-out exposed a single-sport hybrid
+workout charged as generic training. Attribution now uses unambiguous effective
+items; synthetic run, bike and row variants check reservation accounting and
+day occupancy, with mixed/unknown cases retained. A validated started Head Coach
+log resumes despite a new booking; new conflicting starts still refuse, including
+on the workout page, without relaxing limitations or journal checks.
+Availability prioritizes untimed/stated entries, collapses estimates and names
+dated twins by scheduled slot or local ordinal. Slot changes invalidate scoped
+times. Stated booking rows and weekly totals no longer display estimate prefixes.
+Synthetic mobile/desktop captures cover editing, clearing, expansion and the
+weekly view. UI transport tests explicitly require protocol v5.
+Linux/Postgres verification and owner UI approval remain acceptance gates.

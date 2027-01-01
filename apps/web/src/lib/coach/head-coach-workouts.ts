@@ -51,8 +51,6 @@ export async function startHeadWorkout(own: SupabaseClient, store: JournalStore,
   const { athlete, source } = await readHeadCoachRecord(own, userId, coach.intake, now);
   const { item, date } = work;
   if (athlete.limitations.length) throw new WorkoutUnavailable("limited");
-  if (athlete.bookings.some(b => b.date === date && b.sport === item.sport))
-    throw new WorkoutUnavailable("booking");
   const resume = async () => {
     const [log] = await sessions(own, userId, [workoutId]);
     if (!log) return false;
@@ -65,6 +63,8 @@ export async function startHeadWorkout(own: SupabaseClient, store: JournalStore,
     if ((await store.read())?.version !== saved.version) throw new JournalConflict();
     return workoutId;
   }
+  if (athlete.bookings.some(b => b.date === date && b.sport === item.sport))
+    throw new WorkoutUnavailable("booking");
   if (date !== athlete.asOf) throw new WorkoutUnavailable("date");
   if (athlete.history.some(s => s.date === date && s.sport === item.sport))
     throw new WorkoutUnavailable("recorded");

@@ -1248,8 +1248,10 @@ current independent calendar.
 Use Plan's autoregulated prescription, then its applied date-specific
 modifications, before the shared display-duration estimate. Label the result
 estimated. Any untimed cardio segment leaves the whole commitment unknown,
-not partially priced. Mixed programmes retain an unknown mixed modality
-rather than guessing a sport. Existing dated bookings reserve the day and
+not partially priced. Attribute a single unambiguous effective modality from
+the prescribed items, including explicit cardio modality in a hybrid programme;
+mixed or unknown items retain an unknown mixed modality. Programme titles and
+movement names never establish a sport. Existing dated bookings reserve the day and
 participate in the same per-sport reservation floor and weekly time accounting.
 Private programme titles, row identifiers and booking bindings do not reach
 the provider.
@@ -1258,7 +1260,7 @@ DC-D5 and DC-K4 still block planning with unknown reserved time and an
 athlete-stated weekly limit before any provider request. Discussion remains
 available. Through the existing Availability editor the athlete can save,
 correct or clear minutes for one workout. Bind that value to its parent,
-planned row, active date and effective prescription. Moving, replacing or
+planned row, active date, scheduled slot and effective prescription. Moving, replacing or
 removing the workout invalidates the binding. Store only this scoped reported
 value in existing intake JSON, using the existing profile lease/version check
 and draft invalidation; no schema, auth or RLS change. Limits protocol v3 opts
@@ -1275,3 +1277,25 @@ rescheduling and replacement, scoped save/correction/clear, stale versions
 and older protocol views. The existing form was exercised in a synthetic
 browser at 390px and 900px with screenshots. These are local development
 checks, not Linux/Postgres acceptance or owner approval.
+
+### Integrated hold-out corrections
+
+A hybrid programme with only explicit running cardio is running work, not a
+second generic reservation. Synthetic run, bike and row variants check the
+reservation floor; same-sport bookings remove that day's new-start option.
+Conflicting or missing modality remains unknown, including a misleading title
+or movement identifier.
+
+Validate a started Head Coach log before checking new-start bookings, retaining
+sharing, limitations, origin, prescription and journal-version checks. An
+independent booking can refuse a new start but cannot strand a valid resume.
+The workout page disables a conflicting new start and reuses the existing
+booking notice; a started log remains reachable.
+
+Availability puts untimed and athlete-stated commitments first and collapses
+estimates. Scheduled AM/PM slots and existing date formatting distinguish
+same-day workouts; same-slot twins receive local ordinal labels, never private
+titles. Editing still targets the opaque binding. Athlete-stated minutes have
+no estimate prefix in booking rows or weekly totals; legacy estimated bookings
+keep theirs. Synthetic browser checks exercise each twin's edit/clear path,
+estimate expansion and the actual weekly view at 390px and 900px.

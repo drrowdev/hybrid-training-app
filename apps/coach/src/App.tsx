@@ -475,7 +475,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   const held = booked(athlete, todayWeek);
   const scheduledWorkout = (b: (typeof held)[number]) => <div className="scheduled">
     {live && b.sport === "swim" && b.id ? <a href={`/app/swim/${b.id}?from=coach`}>{live.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}</a> : <strong>{b.title}</strong>}
-    <span>{time(b.minutes, true)}</span>
+    <span>{time(b.minutes, b.timeBasis !== "stated")}</span>
     {!!b.plannedMain?.length && <small>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</small>}
   </div>;
   const external = outside(athlete, state);
@@ -1019,8 +1019,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           ...native ? native.map(({ booking: b, actual, item, missed }, i) => ({ at: actual?.time, node: b && <details className="session-review" key={b.id ?? i}>
             <summary><strong>{live?.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}
               {(missed || actual) && <small>{missed ? "Skipped" : `Logged${actual?.time ? ` · ${actual.time}` : ""}`}</small>}</strong>
-              <span>{actual ? observedTime(actual) : time(b.minutes, true)}</span></summary>
-            {actual && <p>{time(b.minutes, true)} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
+              <span>{actual ? observedTime(actual) : time(b.minutes, b.timeBasis !== "stated")}</span></summary>
+            {actual && <p>{time(b.minutes, b.timeBasis !== "stated")} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
             {!!b.plannedMain?.length && <p>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</p>}
             {b.sport === "swim" && b.id && <div className="workout-actions line"><a className="cp-btn" href={`/app/swim/${b.id}?from=coach`}>View swim</a></div>}
             {item && approved && match(week, item)}

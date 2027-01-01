@@ -234,7 +234,7 @@ export async function readHeadCoachRecord(
   if (pending.some(entry => !blocks.some(block => block.id === entry.programId))) throw new EvidenceError("read_training_blocks");
   const [planned, modifications] = await Promise.all([
     readFor("planned_sessions", entries.map(entry => entry.id), (some, from, to) => own.from("planned_sessions")
-      .select("id, block_id, role, prescription, completed_session_id, skipped_at").eq("user_id", userId)
+      .select("id, block_id, role, prescription, completed_session_id, skipped_at, slot").eq("user_id", userId)
       .in("id", some).order("id").range(from, to)),
     entries.length ? readAll("prescription_modifications", (from, to) => own.from("prescription_modifications")
       .select("kind, start_date, end_date, ramp_end_date, payload").eq("user_id", userId).eq("status", "applied")
@@ -262,7 +262,7 @@ export async function readHeadCoachRecord(
   const projectGoals = (input: Row) => {
     const projection = projectWithOrigins(capturedAt, input, tables, key => trainingRef(userId, key));
     const workouts = historical ? [] : withBookingTimes(independentBookings, input, today);
-    const bookings: Evidence["bookings"] = [...projection.athlete.bookings, ...workouts.map(({ key, ...booking }) => ({
+    const bookings: Evidence["bookings"] = [...projection.athlete.bookings, ...workouts.map(({ key, slot: _, ...booking }) => ({
       ...booking, title: "Independent workout", bookingRef: key,
     }))];
     return { ...projection, programBookings: workouts, athlete: evidence.parse({ ...projection.athlete, bookings }) };

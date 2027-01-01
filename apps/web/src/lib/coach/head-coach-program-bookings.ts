@@ -14,10 +14,21 @@ const prescription = z.custom<Prescription>(value => row(value) && Array.isArray
 const block = z.object({ id: z.string(), program_id: z.string().nullable(), status: z.string(), deleted_at: z.string().nullable(),
   program_kind: z.enum(["strength", "running", "hybrid"]).nullable() });
 const planned = z.object({ id: z.string(), block_id: z.string(), prescription, skipped_at: z.string().nullable(),
-  role: z.string(), completed_session_id: z.string().nullable() });
+  role: z.string(), completed_session_id: z.string().nullable(), slot: z.enum(["single", "am", "pm"]).optional() });
 export const bookingTime = z.strictObject({ key: z.string().length(64), minutes: z.int().positive().max(1440),
   provenance: z.literal("reported"), reportedOn: z.iso.date() });
-export type ProgramBooking = { key: string; date: string; sport: string; minutes: number | null; timeBasis?: "estimated" | "stated" };
+export type ProgramBooking = { key: string; date: string; sport: string; minutes: number | null;
+  timeBasis?: "estimated" | "stated"; slot?: "am" | "pm" };
+
+function bookingSport(effective: Prescription, kind: z.infer<typeof block>["program_kind"]) {
+  const sports = new Set(effective.items.filter(item => item.meta?.rehab !== true).map(item => {
+    const modality = item.meta?.modality;
+    if (modality !== undefined) return ["run", "bike", "swim", "row", "ski"].find(sport => sport === modality);
+    if (item.kind.startsWith("cardio_")) return kind === "running" ? "run" : undefined;
+    return ["warmup", "main", "back_off", "accessory", "tendon", "power_potentiation"].includes(item.kind) ? "strength" : undefined;
+  }));
+  return sports.size === 1 ? [...sports][0] ?? "training" : "training";
+}
 
 /** Bind a stated time to the effective workout on its authoritative active date. */
 export function programBookings(entries: TrainingCommitment[], blocks: unknown[], plannedRows: unknown[],
@@ -40,9 +51,10 @@ export function programBookings(entries: TrainingCommitment[], blocks: unknown[]
       !item.kind.startsWith("cardio_") || typeof item.durationMin === "number" && Number.isFinite(item.durationMin) && item.durationMin > 0);
     const estimate = complete ? estimateSessionDurationBreakdown(effective.items).displayMinutes : null;
     const minutes = estimate !== null && Number.isFinite(estimate) && estimate > 0 ? Math.ceil(estimate) : null;
-    const sport = parent.program_kind === "running" ? "run" : parent.program_kind === "strength" ? "strength" : "training";
-    return [{ key: trainingRef(owner, JSON.stringify(["program-booking", parent.id, workout.id, entry.date, effective])),
-      date: entry.date, sport, minutes, ...(minutes !== null && { timeBasis: "estimated" as const }) }];
+    const sport = bookingSport(effective, parent.program_kind);
+    return [{ key: trainingRef(owner, JSON.stringify(["program-booking", parent.id, workout.id, entry.date, workout.slot ?? "single", effective])),
+      date: entry.date, sport, minutes, ...(minutes !== null && { timeBasis: "estimated" as const }),
+      ...(workout.slot && workout.slot !== "single" && { slot: workout.slot }) }];
   });
 }
 
