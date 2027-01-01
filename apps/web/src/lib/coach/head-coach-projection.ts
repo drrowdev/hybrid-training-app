@@ -326,6 +326,28 @@ export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvid
   };
 }
 
+/**
+ * Finishing a Head Coach cardio workout copies its one block's time and effort onto the session,
+ * and editing the block leaves those copies behind. For such a workout the block is the result.
+ */
+function loggedSessions(tables: EvidenceTables): Row[] {
+  const owned = new Set([...tables.set_logs!.map((row) => row.session_id),
+    ...tables.planned_sessions!.map((row) => row.completed_session_id), ...tables.swim_workouts!.map((row) => row.session_id)]);
+  return tables.sessions!.map((row) => {
+    const meta = isRow(row.prescription) ? row.prescription.meta : undefined;
+    const head = isRow(meta) && isRow(meta.headCoach) && isRow(meta.headCoach.item) ? meta.headCoach.item : undefined;
+    const sport = row.headSport ?? head?.sport;
+    const lifts = row.headLifts ?? head?.lifts;
+    if (!sport || sport === "strength" || (Array.isArray(lifts) && lifts.length) || row.completed_at == null ||
+      row.strava_activity_id != null || owned.has(row.id)) return row;
+    const [block, ...others] = tables.cardio_logs!.filter((log) => log.session_id === row.id);
+    const seconds = positive(block?.duration_sec);
+    if (!block || others.length || !seconds || Number(block.block_index) !== 0 ||
+      block.strava_activity_id != null || block.external_source != null) return row;
+    return { ...row, duration_min: Math.max(1, Math.round(seconds / 60)), session_rpe: block.rpe ?? null };
+  });
+}
+
 /** The export the coach's readers take, without the watch activities the athlete put in Trash. */
 export function recordOf(profile: Row, tables: EvidenceTables, capturedAt: string): Row {
   const movements = new Map(tables.movements!.map((row) => [row.id, row]));
@@ -336,7 +358,7 @@ export function recordOf(profile: Row, tables: EvidenceTables, capturedAt: strin
   const trashed = new Set(tables.sessions!.filter((row) => row.deleted_at != null).map((row) => row.id));
   return {
     exported_at: capturedAt, profile,
-    sessions: tables.sessions, planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
+    sessions: loggedSessions(tables), planned_sessions: tables.planned_sessions, coach_memory: tables.coach_memory,
     set_logs: tables.set_logs!.map(withMovement), cardio_logs: tables.cardio_logs!.map(withMovement),
     training_maxes: tables.training_maxes!.map(withMovement), limitations: tables.limitations, priority_events: tables.priority_events,
     garmin_activities: tables.garmin_activities!.filter((row) => !trashed.has(watchSessionIdOf(Number(row.garmin_activity_id)))),

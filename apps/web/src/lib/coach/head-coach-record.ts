@@ -119,7 +119,7 @@ export async function readHeadCoachRecord(
   });
 
   const [allSessions, activities, allMaxes, allLimitations, events, allPlans, observations, splits] = await Promise.all([
-    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat" + created)
+    readAll("sessions", (from, to) => own.from("sessions").select("id, performed_at, completed_at, deleted_at, duration_min, session_rpe, quickFormat:prescription->meta->hyroxQuickFormat, headSport:prescription->meta->headCoach->item->sport, headLifts:prescription->meta->headCoach->item->lifts" + created)
       .eq("user_id", userId).is("strava_activity_id", null).order("performed_at").order("id").range(from, to)),
     all("garmin_activities", ["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
       ...WATCH_FIELDS.map(key => `${key}:summary->${key}`)].join(", "), ["started_at", "garmin_activity_id"]),
@@ -150,7 +150,7 @@ export async function readHeadCoachRecord(
       .select(`session_id, movement_id, set_kind, skipped, reps, weight_kg, external_load_kg, duration_sec, distance_m, rpe, prescription_item_index, ${MOVEMENT}${created}`)
       .in("session_id", some).order("created_at").order("set_index").order("id").range(from, to)),
     readFor("cardio_logs", done, (some, from, to) => own.from("cardio_logs")
-      .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, strava_activity_id, external_source, ${MOVEMENT}${created}`)
+      .select(`session_id, movement_id, block_index, modality, duration_sec, distance_km, rpe, strava_activity_id, external_source, ${MOVEMENT}${created}`)
       .in("session_id", some).order("created_at").order("id").range(from, to)),
     readFor("planned_sessions", done, (some, from, to) => own.from("planned_sessions")
       .select("completed_session_id, prescription, skipped_at" + created)

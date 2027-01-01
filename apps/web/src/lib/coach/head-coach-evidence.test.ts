@@ -346,6 +346,35 @@ describe("head coach live record", () => {
     expect(historicalFingerprint(source, intake)).not.toBe(digest);
   });
 
+  /** A finished Head Coach ride logged as 32 min at effort 7, whose block was then edited. */
+  function editedRide(block: Row = {}, session: Row = {}, extra: Row[] = [], item: Row = { sport: "ride" }) {
+    const rows = record();
+    rows.sessions!.push(owned({ id: "ride", performed_at: "2027-01-02T15:00:00Z", completed_at: "2027-01-02T15:32:00Z",
+      duration_min: 32, session_rpe: 7, prescription: { meta: { headCoach: { date: "2027-01-02", item } } }, ...session }));
+    rows.cardio_logs!.push({ id: "ride-block", session_id: "ride", block_index: 0, modality: "bike", duration_sec: 1680, distance_km: 10.5, rpe: 5, ...block },
+      ...extra);
+    return rows;
+  }
+  const ride = (history: { date: string }[]) => history.find((row) => row.date === "2027-01-02");
+
+  it("reads an edited Head Coach cardio workout from its block, live and from a capture", async () => {
+    const rows = editedRide();
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 28, effort: 5 });
+    expect(ride(readEvidence(capture(rows)).history)).toMatchObject({ minutes: 28, effort: 5 });
+    const cleared = ride((await read(editedRide({ rpe: null })).record).athlete.history);
+    expect(cleared).toMatchObject({ minutes: 28 });
+    expect(cleared).not.toHaveProperty("effort");
+  });
+
+  it.each([
+    ["not started from Head Coach", editedRide({}, { prescription: {} })],
+    ["with lifting", editedRide({}, {}, [], { sport: "hyrox", lifts: [{ movement: "back-squat" }] })],
+    ["with a second block", editedRide({}, {}, [{ id: "second", session_id: "ride", block_index: 1, modality: "bike", duration_sec: 240 }])],
+    ["with an imported block", editedRide({ external_source: "watch-file" })],
+  ])("keeps the session's own time and effort for a workout %s", async (_, rows) => {
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 32, effort: 7 });
+  });
+
   it("offers completed mixed station work for a HYROX match without counting a plain run or an unfinished circuit", async () => {
     const rows = record();
     const add = (day: number, format: string, modality: string, done = true) => {
@@ -867,7 +896,8 @@ describe("head coach live record", () => {
     expect(asked.map(({ table }) => table).filter((table) => ["wellness", "coach_state", "coach_proposals", "coach_runs"].includes(table))).toEqual([]);
     expect(asked.map(({ columns }) => columns).join()).not.toMatch(/\*|avg_hr|max_hr|title|email|notes, fatigue|summary(?!->)/);
     for (const { columns } of asked.filter(q => q.table === "sessions")) {
-      expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat"]);
+      expect(columns.split(/,\s*/).filter(c => c.includes("prescription"))).toEqual(["quickFormat:prescription->meta->hyroxQuickFormat",
+        "headSport:prescription->meta->headCoach->item->sport", "headLifts:prescription->meta->headCoach->item->lifts"]);
     }
     const eventReads = asked.filter(q => q.table === "priority_events");
     expect(eventReads.length).toBeGreaterThan(0);

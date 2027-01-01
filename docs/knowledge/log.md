@@ -8608,3 +8608,7 @@ A chat request naming a calendar date outside the week a draft would change gets
 ## [2027-01-01] fix | Resume a started workout from Progress
 
 The cardio logger's link reads View in Coach, and a workout with an open log offers Resume workout in place of View workout. Skipping a started workout stays refused (DC-K4).
+
+## [2027-01-01] fix | Coach reads an edited cardio result
+
+For a finished Head Coach cardio workout with one block, the Coach takes the time and effort from that block. The session's copies were written when it was logged and kept the old values after an edit.
