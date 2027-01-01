@@ -8,8 +8,8 @@ import { moveLine } from "../../../../../coach/src/proposal-edit";
 import { recordedFigures } from "../../../../../coach/src/proposal-evidence";
 import { liftDecisions } from "../../../../../coach/src/lift-decision";
 import { prescribeLifts } from "../../../../../coach/src/strength";
-import { liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
-import { canRetryWorkout, clarifiedWorkoutText, sameWorkoutContext, workoutTargets, type Live } from "../../../../../coach/src/live";
+import { decide, liftProgress, type Journal, type Session } from "../../../../../coach/src/training";
+import { canRetryWorkout, clarifiedWorkoutText, liveSnapshot, sameWorkoutContext, workoutTargets, type Command, type Live } from "../../../../../coach/src/live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { CoachRecord } from "./coach-record";
 import { sameGoalSource } from "./coach-profile";
@@ -17,7 +17,7 @@ import { sameLimitSource } from "./limits";
 import { GoalEditor, goalChange, type EditableGoal } from "./goal-editor";
 import HeadCoachPage from "../../head-coach/page";
 import CoachRoute from "./page";
-import { coachPage, CoachHeader, LiveCoach, refreshedRecord } from "./live-coach";
+import { coachPage, CoachHeader, LiveCoach, refreshedRecord, sendChange } from "./live-coach";
 import { changedSessions, needsExpandedReview, PhaseChanges, PlanChanges, RevisedWorkout, Season, WeekReview } from "../../../../../coach/src/PlanReview";
 import { weeklyView, stamp } from "../../../../../coach/src/record";
 import { addDaysISO } from "../../../../../../packages/domain/src/swimming";
@@ -228,6 +228,82 @@ describe("Head Coach in the app shell", () => {
       expect(refreshedRecord(offered, next).suggestedGoal).toEqual(offered.suggestedGoal);
       for (const changed of [{ scope: "other" }, { version: "edited" }, { revision: "different" }, { sync: true }, { reviewing: true }])
         expect(refreshedRecord(offered, { ...next, ...changed }).suggestedGoal).toBeUndefined();
+    });
+
+    describe("DC-K4: an interrupted change", () => {
+      const unconfirmed = "Couldn’t confirm the change. Check your training record.";
+      const [v1, v2] = ["1", "2"].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+      const proposed = (): Live => {
+        const record = fixture();
+        const state = walkthrough();
+        // Parsed, as a record read from the server is.
+        return liveSnapshot.parse({ ...record, scope: "a".repeat(64), revision: "b".repeat(64), version: v1,
+          state: { ...state, pending: state.accepted, accepted: null } });
+      };
+      const decided = (before: Live, accept: boolean): Live =>
+        ({ ...before, version: v2, state: decide(before.state, accept) });
+      const dropped = () => Promise.reject(new TypeError("Failed to fetch"));
+      const unreadable = () => Promise.resolve(new Response("<html>", { status: 502 }));
+      function send(before: Live, post: () => Promise<Response>, readback: Live | "lost",
+        command: Command = { kind: "decide", accept: true }) {
+        const fetch = vi.fn((_: string, init?: RequestInit) => init?.method === "POST" ? post()
+          : readback === "lost" ? dropped() : Promise.resolve(Response.json(readback)));
+        vi.stubGlobal("fetch", fetch);
+        const read = vi.fn(), readFailed = vi.fn();
+        return { fetch, read, readFailed, result: sendChange(before, command, read, readFailed) };
+      }
+      const posts = (fetch: ReturnType<typeof send>["fetch"]) => fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+      afterEach(() => { vi.unstubAllGlobals(); });
+
+      it.each([[true, dropped], [false, dropped], [true, unreadable]] as const)(
+        "returns the saved record when it shows that decision (accept: %s)", async (accept, post) => {
+          const before = proposed();
+          const { fetch, result } = send(before, post, decided(before, accept), { kind: "decide", accept });
+          await expect(result).resolves.toMatchObject({ version: v2, state: { pending: null } });
+          expect(fetch).toHaveBeenCalledTimes(2);
+          expect(posts(fetch)).toHaveLength(1);
+        });
+
+      it("does not take another record for the requested decision", async () => {
+        const before = proposed();
+        const saved = decided(before, true);
+        const [closed] = saved.state.decisions.slice(-1);
+        const closing = (change: Partial<typeof closed>) => ({ ...saved,
+          state: { ...saved.state, decisions: [...saved.state.decisions.slice(0, -1), { ...closed, ...change }] } });
+        for (const readback of [
+          before,
+          { ...before, version: v2 },
+          { ...before, version: v2, state: { ...before.state, pending: null } },
+          closing({ week: "2027-03-01" }),
+          closing({ proposal: { ...closed.proposal, sessions: closed.proposal.sessions.slice(1) } }),
+          decided(before, false),
+          { ...saved, scope: "c".repeat(64) },
+        ]) {
+          const { fetch, read, result } = send(before, dropped, readback);
+          await expect(result).rejects.toThrow(new Error(unconfirmed));
+          expect(read).toHaveBeenCalledTimes(1);
+          expect(posts(fetch)).toHaveLength(1);
+        }
+      });
+
+      it("asks for a refresh when the record can't be read either", async () => {
+        const { fetch, readFailed, result } = send(proposed(), dropped, "lost");
+        await expect(result).rejects.toThrow(new Error(unconfirmed));
+        expect(readFailed).toHaveBeenCalledWith(expect.any(TypeError),
+          "Couldn’t confirm the change. Refresh to check your training record.");
+        expect(posts(fetch)).toHaveLength(1);
+      });
+
+      it("keeps a refused decision refused, and words other lost changes plainly", async () => {
+        const before = proposed();
+        const refused = send(before, async () => Response.json({ error: "stale" }, { status: 409 }), decided(before, true));
+        await expect(refused.result).rejects.toThrow("Your plan changed. Review the latest schedule before deciding.");
+        const failed = send(before, async () => Response.json({ error: "Not saved." }, { status: 500 }), decided(before, true));
+        await expect(failed.result).rejects.toThrow("Not saved.");
+        const other = send(before, dropped, before, { kind: "remember", index: 0, keep: true });
+        await expect(other.result).rejects.toThrow(new Error(unconfirmed));
+        expect(posts(other.fetch)).toHaveLength(1);
+      });
     });
 
     it("DC-D5: links a planning blocker to the relevant profile section and keeps discussion open", () => {

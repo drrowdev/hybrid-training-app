@@ -11,7 +11,7 @@ import tabs from "@/components/program/ProgramBuilder.module.css";
 import { useCoachKeyboard } from "@/components/coach/useCoachKeyboard";
 import { profileSection, type ProfileSection } from "@/lib/coach/profile-navigation";
 import { App, type CoachHeaderProps, type Page } from "../../../../../coach/src/App";
-import { canRetryWorkout, InterruptedConsultation, liveSnapshot, RefreshInProgress, RetryWorkout, type Command, type Live } from "../../../../../coach/src/live";
+import { canRetryWorkout, decisionConfirmed, InterruptedConsultation, liveSnapshot, RefreshInProgress, RetryWorkout, type Command, type Live } from "../../../../../coach/src/live";
 import { fullDate } from "../../../../../coach/src/record";
 import styles from "./live-coach.module.css";
 import { CoachProfile } from "./coach-profile";
@@ -99,6 +99,40 @@ async function request(current?: Live, command?: Command) {
   return snapshot.data;
 }
 
+/** One send and, if it fails, one readback. Nothing is sent again. */
+export async function sendChange(record: Live, command: Command, read: (refreshed: Live) => void,
+  readFailed: (error: unknown, message?: string) => void) {
+  try {
+    return await request(record, command);
+  } catch (e) {
+    const interrupted = e instanceof TypeError || e instanceof SyntaxError;
+    let retry: RetryWorkout | undefined;
+    try {
+      const refreshed = await request();
+      read(refreshed);
+      if (e instanceof WorkoutRefused && command.kind === "consult" && command.workout &&
+        canRetryWorkout(record, refreshed, command.workout)) retry = new RetryWorkout(e.message, refreshed);
+      if (interrupted && command.kind === "decide" && decisionConfirmed(record, refreshed, command.accept)) return refreshed;
+    } catch (readError) {
+      readFailed(readError, !interrupted ? undefined
+        : command.kind !== "consult" ? "Couldn’t confirm the change. Refresh to check your training record."
+        : command.workout ? "Couldn’t confirm delivery. Refresh to check the conversation." : undefined);
+      if (e instanceof RecordConflict) throw new Error("Your record changed. Check it before trying again.");
+    }
+    if (retry) throw retry;
+    if (e instanceof RecordConflict) {
+      if (command.kind === "decide") throw new Error("Your plan changed. Review the latest schedule before deciding.");
+      if (command.kind === "consult" && command.workout) throw new Error("Your training record changed.");
+      if (command.kind === "consult") throw new Error("Your record changed. Check the conversation before sending again.");
+      throw new Error("Your record changed. Check the latest details before trying again.");
+    }
+    if (interrupted && command.kind !== "consult") throw new Error("Couldn’t confirm the change. Check your training record.");
+    if (interrupted && command.kind === "consult" && command.mode !== "automatic")
+      throw new InterruptedConsultation(record, command);
+    throw e;
+  }
+}
+
 export function LiveCoach() {
   const shell = useCoachKeyboard();
   const query = useSearchParams();
@@ -180,7 +214,8 @@ export function LiveCoach() {
     if (!record || disconnected || pending.current) throw new RefreshInProgress("Training is updating. Try again.");
     pending.current = true;
     try {
-      const next = await request(record, command);
+      const next = await sendChange(record, command,
+        refreshed => setRecord(previous => refreshedRecord(previous, refreshed)), readFailed);
       setRecord(next);
       if ((command.kind === "remember" && command.keep) || (command.kind === "preferences" && command.fromMessage !== undefined)) {
         const until = command.kind === "remember" ? command.until :
@@ -189,28 +224,6 @@ export function LiveCoach() {
       }
       setError("");
       return next;
-    } catch (e) {
-      let retry: RetryWorkout | undefined;
-      try {
-        const refreshed = await request();
-        setRecord(previous => refreshedRecord(previous, refreshed));
-        if (e instanceof WorkoutRefused && command.kind === "consult" && command.workout &&
-          canRetryWorkout(record, refreshed, command.workout)) retry = new RetryWorkout(e.message, refreshed);
-      } catch (readError) {
-        const uncertain = command.kind === "consult" && command.workout && (e instanceof TypeError || e instanceof SyntaxError);
-        readFailed(readError, uncertain ? "Couldn’t confirm delivery. Refresh to check the conversation." : undefined);
-        if (e instanceof RecordConflict) throw new Error("Your record changed. Check it before trying again.");
-      }
-      if (retry) throw retry;
-      if (e instanceof RecordConflict) {
-        if (command.kind === "decide") throw new Error("Your plan changed. Review the latest schedule before deciding.");
-        if (command.kind === "consult" && command.workout) throw new Error("Your training record changed.");
-        if (command.kind === "consult") throw new Error("Your record changed. Check the conversation before sending again.");
-        throw new Error("Your record changed. Check the latest details before trying again.");
-      }
-      if (command.kind === "consult" && command.mode !== "automatic" && (e instanceof TypeError || e instanceof SyntaxError))
-        throw new InterruptedConsultation(record, command);
-      throw e;
     } finally { pending.current = false; }
   }
   return <div ref={shell} className={styles.live}>

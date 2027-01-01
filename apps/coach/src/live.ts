@@ -188,6 +188,17 @@ export function updateProposal(state: Journal, athlete: Evidence): Extract<Comma
     question: "Update my proposal using my latest goals, instructions, availability and training. Keep what still fits." };
 }
 
+/** Only the added decision on this dated proposal proves it. A new version or a missing draft doesn't. */
+export function decisionConfirmed(before: Live, next: Live, accept: boolean) {
+  const { pending, draft, decisions, week } = before.state;
+  const closed = next.state.decisions.at(-1);
+  return !!pending && next.scope === before.scope && next.version !== before.version &&
+    next.state.decisions.length === decisions.length + 1 &&
+    JSON.stringify(next.state.decisions.slice(0, -1)) === JSON.stringify(decisions) &&
+    closed?.outcome === (accept ? "accepted" : "declined") && closed.week === (draft?.week ?? week) &&
+    JSON.stringify(closed.proposal) === JSON.stringify(pending);
+}
+
 /** A changed version alone can be a claim or another device's edit. Require the new exchange. */
 export class InterruptedConsultation extends Error {
   constructor(readonly before: Live, readonly intent: Extract<Command, { kind: "consult" }>) {

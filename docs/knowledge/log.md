@@ -8616,3 +8616,7 @@ For a finished Head Coach cardio workout with one block, the Coach takes the tim
 ## [2027-01-01] fix | Today shows the logged time
 
 A logged workout on My plan's Today card shows the time in the log, marked untimed or estimated as This week does. A skipped one shows no planned size.
+
+## [2027-01-01] fix | An interrupted accept or decline is read back
+
+When the reply to Accept changes or Decline is lost, one read of the record decides what to show. If it holds that decision for that week and proposal, the saved record is shown. Otherwise the athlete is told the change could not be confirmed. Nothing is sent again (DC-K4).
