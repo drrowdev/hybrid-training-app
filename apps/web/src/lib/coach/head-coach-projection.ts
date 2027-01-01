@@ -333,6 +333,8 @@ export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvid
 function loggedSessions(tables: EvidenceTables): Row[] {
   const owned = new Set([...tables.set_logs!.map((row) => row.session_id),
     ...tables.planned_sessions!.map((row) => row.completed_session_id), ...tables.swim_workouts!.map((row) => row.session_id)]);
+  const blocks = new Map<unknown, Row[]>();
+  for (const log of tables.cardio_logs!) blocks.set(log.session_id, [...blocks.get(log.session_id) ?? [], log]);
   return tables.sessions!.map((row) => {
     const meta = isRow(row.prescription) ? row.prescription.meta : undefined;
     const head = isRow(meta) && isRow(meta.headCoach) && isRow(meta.headCoach.item) ? meta.headCoach.item : undefined;
@@ -340,11 +342,12 @@ function loggedSessions(tables: EvidenceTables): Row[] {
     const lifts = row.headLifts ?? head?.lifts;
     if (!sport || sport === "strength" || (Array.isArray(lifts) && lifts.length) || row.completed_at == null ||
       row.strava_activity_id != null || owned.has(row.id)) return row;
-    const [block, ...others] = tables.cardio_logs!.filter((log) => log.session_id === row.id);
+    const [block, ...others] = blocks.get(row.id) ?? [];
     const seconds = positive(block?.duration_sec);
     if (!block || others.length || !seconds || Number(block.block_index) !== 0 ||
       block.strava_activity_id != null || block.external_source != null) return row;
-    return { ...row, duration_min: Math.max(1, Math.round(seconds / 60)), session_rpe: block.rpe ?? null };
+    // A null effort was cleared. A capture without the field says nothing about it.
+    return { ...row, duration_min: Math.max(1, Math.round(seconds / 60)), session_rpe: block.rpe === undefined ? row.session_rpe : block.rpe };
   });
 }
 

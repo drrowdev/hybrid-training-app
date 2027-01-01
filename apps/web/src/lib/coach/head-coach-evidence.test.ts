@@ -347,7 +347,7 @@ describe("head coach live record", () => {
   });
 
   /** A finished Head Coach ride logged as 32 min at effort 7, whose block was then edited. */
-  function editedRide(block: Row = {}, session: Row = {}, extra: Row[] = [], item: Row = { sport: "ride" }) {
+  function editedRide(block: Row = {}, session: Row = {}, extra: Row[] = [], item: Row = { sport: "bike" }) {
     const rows = record();
     rows.sessions!.push(owned({ id: "ride", performed_at: "2027-01-02T15:00:00Z", completed_at: "2027-01-02T15:32:00Z",
       duration_min: 32, session_rpe: 7, prescription: { meta: { headCoach: { date: "2027-01-02", item } } }, ...session }));
@@ -364,6 +364,17 @@ describe("head coach live record", () => {
     const cleared = ride((await read(editedRide({ rpe: null })).record).athlete.history);
     expect(cleared).toMatchObject({ minutes: 28 });
     expect(cleared).not.toHaveProperty("effort");
+    expect(ride(readEvidence(capture(editedRide({ rpe: null }))).history)).not.toHaveProperty("effort");
+    const older = editedRide();
+    delete older.cardio_logs!.at(-1)!.rpe;
+    expect(ride(readEvidence(capture(older)).history)).toMatchObject({ minutes: 28, effort: 7 });
+  });
+
+  it("takes a linked watch's time and the edited effort", async () => {
+    const rows = editedRide();
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 20, sport: "cycling", started_at: "2027-01-02T15:00:00Z", duration_s: 2100 }));
+    expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 35, effort: 5 });
+    expect(ride(readEvidence(capture(rows)).history)).toMatchObject({ minutes: 35, effort: 5 });
   });
 
   it.each([
