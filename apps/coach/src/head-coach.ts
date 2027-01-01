@@ -8,7 +8,7 @@ import { goalOffer, statedGoal } from "./goal-suggestion";
 import { componentRepair, editIssues, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory, withCoachPurpose } from "./recall";
 import { loadableMaxes } from "./strength";
-import { seasonBrief, SEASON_GUIDANCE } from "./season-path";
+import { seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
 import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
@@ -219,10 +219,11 @@ export async function consult(input: Request, model: Model, interaction: "intera
   if (input.requestedWorkout && (!edits?.selected || input.mode !== "manual")) throw new WorkoutChangeRejected();
   const options = input.suggestActions ? suggestedActions(athlete, state) : [];
   const actionWeeks = Object.fromEntries(options.map(key => [key, planningState(state, key, undefined, athlete).week]));
+  const preparation = producing ? seasonBrief(athlete, state, previousGoals ? [] : carry) : undefined;
   const data = JSON.stringify({ ...brief, ...(producing && { figures }), ...(edits && { editable: edits.editable }),
     requestedWorkout: input.requestedWorkout,
     ...(options.length && { actionWeeks }),
-    ...(producing && { preparation: seasonBrief(athlete, state, previousGoals ? [] : carry) }),
+    ...(preparation && { preparation }),
     ...(previousGoals ? { previousGoals } : carry.length && { approvedPhases: carry }),
     ...(input.mode === "answer" ? { answerToOpenQuestion: question } : automatic ? { task: reviewTask } : { question }) },
     (key, value) => {
@@ -344,14 +345,16 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
         if ((answer.seasonReview.decision === "replace") !== (revision?.scope === "season"))
           throw new ProposalError("season_review", "Match the season review to the proposal. Only replace uses a season revision with new milestones.");
       }
+      // A season kept as it is must still say which approved step no longer fits.
+      const shortfalls = preparation && !edits?.selected && proposal?.revision?.scope !== "season" ? shortfallLines(preparation) : [];
       if (draft) {
         if (typeof answer.message === "string")
           throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);
-        return { proposal, message: [proposalMessage(answer.message, athlete, state, draft, figures), ...draft.details].join("\n"),
+        return { proposal, message: [proposalMessage(answer.message, athlete, state, draft, figures), ...draft.details, ...shortfalls].join("\n"),
           followUp: scoped?.text ?? null, ...(scoped && { performance: { date: scoped.date, sport: scoped.sport } }) };
       }
       if (typeof answer.message !== "string") throw new ProposalError("open_question", "Give a plain message when not proposing work.");
-      return { proposal, message: answer.message, followUp: typeof question === "string" ? question : null };
+      return { proposal, message: [answer.message, ...shortfalls].join("\n"), followUp: typeof question === "string" ? question : null };
     } catch (error) {
       if (!(error instanceof ProposalError) && !(received && error instanceof z.ZodError)) throw error;
       const issue = edits && error instanceof z.ZodError ? editIssues(output, error) : error;

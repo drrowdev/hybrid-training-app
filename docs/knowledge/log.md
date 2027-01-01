@@ -8684,3 +8684,9 @@ Synthetic stub-transport checks only; the real model was not run.
 
 ADR 0126. Planning with no open draft no longer sends the coach's earlier chat
 or declined proposals to the provider.
+
+## [2027-01-02] fix | Head Coach: state an approved step that no longer fits
+
+ADR 0126. Initial plans and reviews carry lost-week figures and say what an
+approved progression can still reach. A blocked week is no longer counted twice.
+Synthetic stub-transport checks only; the real model was not run.

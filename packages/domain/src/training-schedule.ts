@@ -28,21 +28,36 @@ export function sessionLimitOn(limits: readonly SessionLimit[], sport: string, d
 }
 
 /** Only the coach's stated steps, not a rate limit. After the start this is
- * optimistic: at most one easier week could have elapsed per calendar week. */
+ * optimistic: at most one easier week could have elapsed per calendar week.
+ * A coming week that can't be trained is already missing from caps, so it
+ * also counts as one of the easier weeks rather than costing a second one. */
 export function progressionMargin(terms: { maxStepMinutes: number; easierWeeks: number },
-  from: number, to: number, caps: readonly (number | null)[], elapsed = 0) {
+  from: number, to: number, caps: readonly (number | null)[], elapsed = 0, blocked = 0) {
   const weeks = caps.length;
   const { maxStepMinutes, easierWeeks } = terms;
   const increases = Math.ceil(Math.max(0, to - from) / maxStepMinutes);
-  const stillNeeded = Math.max(0, easierWeeks - elapsed);
+  const stillNeeded = Math.max(0, easierWeeks - elapsed - blocked);
   const spareWeeks = weeks - increases - stillNeeded;
   // An easier week can hold a previous high, not erase it. Take the most
   // generous step every week to disprove only impossible time commitments.
-  let ceiling = from;
-  for (const cap of caps) ceiling = Math.max(ceiling, Math.min(ceiling + maxStepMinutes, cap ?? Infinity));
+  const climb = (rises: number) => {
+    let ceiling = from;
+    for (const cap of caps) {
+      const next = Math.min(ceiling + maxStepMinutes, cap ?? Infinity);
+      if (rises > 0 && next > ceiling) {
+        ceiling = next;
+        rises--;
+      }
+    }
+    return ceiling;
+  };
+  const ceiling = climb(weeks);
   return { maxStepMinutes, increases, easierWeeks, spareWeeks,
     ...(spareWeeks >= 0 && ceiling < to && { limitedToMinutes: ceiling }),
-    ...(elapsed > 0 && { elapsed, minimumEasierWeeksLeft: stillNeeded }),
+    ...((spareWeeks < 0 || ceiling < to) && { reachableMinutes: Math.min(to, climb(weeks - stillNeeded)) }),
+    ...(elapsed > 0 && { elapsed }),
+    ...(blocked > 0 && { blockedAsEasier: Math.min(blocked, Math.max(0, easierWeeks - elapsed)) }),
+    ...((elapsed > 0 || blocked > 0) && { minimumEasierWeeksLeft: stillNeeded }),
     ...(weeks > 0 && { spareIfOneLost: spareWeeks - 1 }) };
 }
 

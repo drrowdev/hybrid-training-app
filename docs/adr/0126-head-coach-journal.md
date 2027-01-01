@@ -1337,3 +1337,12 @@ provider input. The athlete's messages, corrections, instructions and answers,
 their bookings and recorded work, and approved plans stay. Updating an open
 draft and `adjust` keep the conversation as before. A question the coach asked
 earlier stays too, so it is not asked again.
+
+## 2027-01-02: approved steps that no longer fit are stated
+
+An approved progression that the remaining weeks cannot carry is stated under
+the reply, with what the same step and easier weeks would reach. Nothing is cut
+or blocked (DC-K4). A week away or blocked counts once, as one of the planned
+easier weeks; it is not a taper, and the season brief says so. Later targets
+are checked from the reachable figure of an earlier shortfall, and a first
+phase from the recorded work. Lifting minutes are not a progression path.
