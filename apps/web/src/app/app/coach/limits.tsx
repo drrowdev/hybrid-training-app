@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { limitSnapshot, type LimitRequest, type LimitSnapshot } from "@/lib/coach/head-coach-limits";
 import { Availability } from "../../../../../coach/src/App";
 import type { Live } from "../../../../../coach/src/live";
 import { absenceText, duration, limitText, sportName } from "../../../../../coach/src/record";
 import { days, type Journal } from "../../../../../coach/src/training";
 import { WorkoutPlanners } from "./coach-record";
+import { mayDiscard, trackEdits } from "./unsaved";
 import styles from "./profile.module.css";
 
 const modalities = limitSnapshot.shape.limits.element.shape.modality.options;
@@ -74,7 +75,7 @@ function LimitForm({ edit, cancel, save, stale }: { edit: Edit; cancel: () => vo
         ...(from && { from }), ...(until && { until }) } });
     }
   }
-  return <form onSubmit={submit} className={styles.limitForm} onKeyDown={e => {
+  return <form ref={trackEdits} onSubmit={submit} className={styles.limitForm} onKeyDown={e => {
     if (e.key === "Escape") { e.preventDefault(); cancel(); }
   }}>
     <div className={styles.sectionHeading}><h3>{labels[action]}</h3><button type="button" onClick={cancel}>Cancel</button></div>
@@ -131,6 +132,7 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
   const [stale, setStale] = useState(false);
   const [sourceChanged, setSourceChanged] = useState(false);
   const [restored, setRestored] = useState(false);
+  const root = useRef<HTMLElement>(null);
   useEffect(() => {
     let active = true;
     requestLimits().then(value => { if (active) setSnapshot(value); }).catch(() => {
@@ -170,6 +172,7 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
     window.scrollTo(0, 0);
   }
   function cancel() {
+    if (!mayDiscard(root.current)) return;
     setEdit(undefined);
     setRestored(false);
     setStale(false);
@@ -210,7 +213,7 @@ export function Limits({ record, refresh, setBusy, children, editPlanner, setSav
     </div>;
   return <>
     {!edit && children}
-    <section className={styles.record}>
+    <section ref={root} className={styles.record}>
     {restored && edit && <p role="status">Check your edits, then save.</p>}
     {edit ? <LimitForm edit={edit} save={save} cancel={cancel} stale={stale} /> : snapshot ? <>
       {row("weeklyLimit", snapshot.weeklyLimit ? duration(snapshot.weeklyLimit) : "Not set")}

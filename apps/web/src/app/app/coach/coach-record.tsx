@@ -66,7 +66,7 @@ export function CoachRecord({ record, section, edit, show, query, confirmNone }:
     const next = athlete.goals.filter(g => g.date || g.blockThrough).sort(byGoalDate)[0];
     const count = athlete.goals.length;
     const summary = {
-      goals: count ? [`${count} goal${count === 1 ? "" : "s"}`, next && `${sportName(next.sport)} · ${fullDate((next.date ?? next.blockThrough)!)}`].filter(Boolean).join(" · ") : "Add a goal",
+      goals: count ? [`${count} goal${count === 1 ? "" : "s"}`, next && `${sportName(next.sport)} · ${fullDate((next.date ?? next.blockThrough)!)}`].filter(Boolean).join(" · ") : "Add goal",
       availability: [usual.length ? schedule : "Days not set", athlete.weeklyLimit && `Up to ${duration(athlete.weeklyLimit)} a week`].filter(Boolean).join(" · "),
       memory: instructions.length ? [regular.length && `${regular.length} regular`, expiring.length && `${expiring.length} temporary`].filter(Boolean).join(" · ") : "Training background and instructions",
       details: ["Swimming", "equipment", maxes.length ? `${maxes.length} saved max${maxes.length === 1 ? "" : "es"}` : "1-rep maxes"].join(", "),

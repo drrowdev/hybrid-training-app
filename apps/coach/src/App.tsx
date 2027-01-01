@@ -1117,7 +1117,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               <Goals goals={athlete.goals} />
               <div className="setup">
                 <button className="cp-btn" onClick={() => live.openProfile("goals")}>
-                  {athlete.goals.length ? "Edit goals" : "Add a goal"}</button>
+                  {athlete.goals.length ? "Edit goals" : "Add goal"}</button>
                 {!blocker && <>
                   <button className="cp-btn" onClick={() => live.openProfile("availability")}>Set availability</button>
                   <button className="cp-btn primary" disabled={busy} onClick={() => ask("plan", requestPlan)}>Plan my season</button>

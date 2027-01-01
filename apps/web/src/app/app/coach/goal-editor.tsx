@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EVENT_KINDS, EVENT_NAME_MAX, kindOf, TRI_DISTANCES, TRI_LABEL, TRI_RANGE, type EventKind } from "@/lib/coach/events";
 import type { GoalFields, GoalRequest, GoalRow } from "@/lib/coach/head-coach-goals";
 import { goalDistance, priorityLabels } from "../../../../../coach/src/record";
+import { mayDiscard, trackEdits } from "./unsaved";
 import styles from "./profile.module.css";
 
 export type EditableGoal = Extract<GoalRow, { source: "coach" }>;
@@ -73,7 +74,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, stale = false, 
   }
 
   const change = read();
-  return <form onChange={e => {
+  return <form ref={trackEdits} onChange={e => {
     setConfirmed(false);
     const field = e.target;
     if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
@@ -83,7 +84,7 @@ export function GoalEditor({ row, suggestion, today, save, busy, stale = false, 
     if (change && reviewed && !busy && !stale) save(change);
   }}>
     <fieldset disabled={busy} className={styles.fields}>
-      <label>Sport<select required value={strength ? "strength" : kind ?? ""} onChange={e => {
+      <label>Sport<select name="sport" required value={strength ? "strength" : kind ?? ""} onChange={e => {
         setStrength(e.target.value === "strength");
         setKind(EVENT_KINDS.find(k => k === e.target.value));
       }}>
@@ -92,7 +93,9 @@ export function GoalEditor({ row, suggestion, today, save, busy, stale = false, 
         {EVENT_KINDS.map(k => <option key={k} value={k}>{sports[k]}</option>)}
       </select></label>
       {strength && <div className={`${styles.wide} ${styles.links}`}>
-        <Link href={`/app/settings/events${query}&add=strength`} prefetch={false}>Add a strength event</Link>
+        <Link href={`/app/settings/events${query}&add=strength`} prefetch={false} onClick={e => {
+          if (!mayDiscard(e.currentTarget.closest("section"), "sport")) e.preventDefault();
+        }}>Add a strength event</Link>
         <button type="button" disabled={stale} onClick={instruction}>Add a strength preference</button>
       </div>}
       <label hidden={strength}>Goal type<select value={type} onChange={e => setType(e.target.value as GoalFields["type"])}>

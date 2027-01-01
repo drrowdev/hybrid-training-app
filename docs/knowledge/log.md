@@ -8554,3 +8554,9 @@ added, removed or redated, the review states the difference once with the phase
 count and end date. Any difference between phases lists each one. A removed
 workout shows its date, title and duration, with its instructions one tap away;
 added workouts stay open.
+
+## [2027-01-01] fix | Ask before dropping unsaved profile edits
+
+In the Coach profile, Escape, Back, Cancel and moving to another editor ask
+before discarding a changed goal, instruction, limit or training schedule.
+Unchanged or reverted forms close directly, and saving does not ask.

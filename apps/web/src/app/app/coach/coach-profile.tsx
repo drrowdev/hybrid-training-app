@@ -9,6 +9,7 @@ import type { Command, Live } from "../../../../../coach/src/live";
 import { GoalEditor, type EditableGoal, type GoalChange } from "./goal-editor";
 import { CoachRecord, SportDays, usualDays, type PreferenceEdit } from "./coach-record";
 import { Limits, requestLimits } from "./limits";
+import { mayDiscard, trackEdits } from "./unsaved";
 import styles from "./profile.module.css";
 
 type Preferences = Extract<Command, { kind: "preferences" | "remember" }>;
@@ -101,7 +102,7 @@ function PreferencesEditor({ edit, save, busy, stale }: {
       ...(edit.section === "schedule" && { confirmDays: true }),
       delegated: delegated.filter(sport => athlete.external.some(p => p.sport === sport)) });
   }
-  return <form onSubmit={e => {
+  return <form ref={trackEdits} onSubmit={e => {
     e.preventDefault();
     if (busy || stale || !changed || !available.length || duplicate) return;
     submit(edit.section !== "instruction" ? state.reminders : index === undefined
@@ -154,6 +155,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
 }) {
   const query = `${origin.href.slice(origin.href.indexOf("?"))}&profile=${section}`;
   const heading = useRef<HTMLHeadingElement>(null);
+  const root = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [edit, setEdit] = useState<Edit | undefined>(() =>
     section === "memory" && rememberIndex !== undefined && record.state.messages[rememberIndex]?.role === "athlete"
@@ -238,7 +240,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
     } finally { setBusy(false); }
   }
   function back() {
-    if (busy) return;
+    if (busy || !mayDiscard(root.current)) return;
     if (!edit) return show(section === "home" || direct ? undefined : "home");
     if (stale) {
       setSnapshot(undefined);
@@ -320,7 +322,7 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
   const title = !edit ? profileSections[section] : edit.kind === "goals" ? edit.row ? "Edit goal" : "Add goal"
     : edit.section === "instruction" ? edit.index === undefined ? "Add instruction" : "Edit instruction"
     : edit.section === "planner" ? "Who plans my workouts" : "Usual training days";
-  return <section className={styles.profile} aria-labelledby="profile-heading"
+  return <section ref={root} className={styles.profile} aria-labelledby="profile-heading"
     onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) void back(); }}>
     <div className={styles.top}>
       <button disabled={busy} onClick={back}><span aria-hidden="true">‹</span> {edit ? "Cancel" : section === "home" || direct ? origin.label : "My profile"}</button>
@@ -348,7 +350,9 @@ export function CoachProfile({ record, commit, refresh, section, origin, show, s
     </div>
     {edit && restored && <p role="status">Check your edits, then save.</p>}
     {edit?.kind === "goals" && <GoalEditor row={edit.row} suggestion={edit.suggestion} today={edit.snapshot.asOf} save={saveGoal} busy={busy} stale={stale}
-      query={query} instruction={() => open({ kind: "preferences", record, section: "instruction" })} />}
+      query={query} instruction={() => {
+        if (mayDiscard(root.current, "sport")) open({ kind: "preferences", record, section: "instruction" });
+      }} />}
     {edit?.kind === "preferences" && <PreferencesEditor edit={edit} save={savePreferences} busy={busy} stale={stale} />}
     {busy && <p role="status">{stale ? "Refreshing…" : "Saving…"}</p>}
     {error && <p role="alert" tabIndex={-1} ref={el => { el?.focus(); }}>{error}{stale && <> <button disabled={busy} onClick={reloadEditor}>Reload profile</button></>}</p>}
