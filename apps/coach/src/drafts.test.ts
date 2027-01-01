@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dated, retarget, type Aims, type Drafts } from "./drafts";
 
-const empty: Drafts = { discuss: "", plan: "", adjust: "", next: "", context: "" };
+const empty: Drafts = { discuss: "", plan: "", adjust: "", next: "" };
 const week = (date: string) => () => date;
 
 describe("a planning request left unsent while its week moves", () => {

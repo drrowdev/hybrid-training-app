@@ -1,10 +1,9 @@
 import { fullDate } from "./record";
 import type { Action } from "./training";
 
-export type Slot = Action | "context";
-export type Drafts = Record<Slot, string>;
+export type Drafts = Record<Action, string>;
 /** The week each draft was written for, and the text it was filled with, if any. */
-export type Aims = Partial<Record<Slot, { week: string; prefill?: string }>>;
+export type Aims = Partial<Record<Action, { week: string; prefill?: string }>>;
 export type Kept = { text: string; action: Action; week?: string | undefined };
 
 /** A kept request as it is sent, so the Coach reads the week it was written for. */

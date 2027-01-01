@@ -8568,3 +8568,9 @@ to another week after a refresh, approval or restored draft. Its text is kept as
 a chat message marked with the week it was written for, and the planning box
 names the week it will act on. Sending it starts the message with that week and
 asks for no planning or goal suggestion.
+
+## [2027-01-01] fix | Keep each workout question with its workout
+
+An edited question from Discuss workout is kept for that workout while the
+Coach stays open. Opening another workout or returning to the ordinary draft no
+longer replaces it. Sending or clearing it affects only that workout.
