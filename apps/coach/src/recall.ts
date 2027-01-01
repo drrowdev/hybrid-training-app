@@ -102,7 +102,8 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
   return rows.filter(row => chosen.has(row));
 }
 
-export function conversation(state: Journal, question: string, active?: Topics) {
+/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */
+export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
@@ -115,7 +116,7 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     const prior = state.messages[i - 1];
     const hiddenRequest = omitted(i - 1) || (prior?.role === "coach" && prior.action === "discuss" && omitted(i - 2));
     if (m.role === "coach" && (hiddenRequest || m.withdrawn)) withheld.add(`${m.week}:${m.text}`);
-    if (m.withdrawn || omitted(i) || (m.role === "coach" && (hiddenRequest ||
+    if (m.withdrawn || omitted(i) || (fresh && m.role === "coach") || (m.role === "coach" && (hiddenRequest ||
       (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
     return [{ m, i }];
   });
@@ -133,7 +134,7 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
   // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
-  const decisions = state.decisions.filter(d => d.outcome !== "superseded").map(d =>
+  const decisions = state.decisions.filter(d => fresh ? d.outcome === "accepted" : d.outcome !== "superseded").map(d =>
     d.reason && withheld.has(`${d.week}:${d.reason}`) ? { ...d, reason: undefined } : d);
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
   const recentDecisionWeeks = new Set(decisions.slice(-3).filter(d => d.outcome === "accepted").map(d => d.week));
@@ -217,7 +218,8 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
-      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch,
+      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
+      setting: actual?.setting,
     };
   });
   return {
@@ -238,7 +240,19 @@ const setTrendSessions = 4;
 const pastSeasonWeeks = 52;
 const reviewWeeks = 4;
 
-type TrainingEntry = Evidence["history"][number];
+type TrainingEntry = Evidence["history"][number] & { coachPurpose?: string };
+
+/** Only a confirmed match gives a recording a Coach target. */
+export function withCoachPurpose(athlete: Evidence, state: Journal, entries: TrainingEntry[]) {
+  const purposes = new Map<TrainingEntry, string>();
+  for (const { week, plan } of [...state.archive, { week: state.week, plan: state.accepted }]) {
+    for (const s of plan?.sessions ?? []) {
+      const actual = linkedWorkout(athlete, state, week, s);
+      if (actual) purposes.set(actual, s.purpose);
+    }
+  }
+  return entries.map(e => purposes.has(e) ? { ...e, coachPurpose: purposes.get(e) } : e);
+}
 
 function liftSessions(history: TrainingEntry[], exercise: string) {
   return history.filter(s => s.sets?.some(set => set.exercise === exercise));
@@ -253,10 +267,53 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, mayBeSetSpan }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, setting, coachPurpose }: TrainingEntry) {
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
+    ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
-    ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }) };
+    ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),
+    ...(watchStrength && { watchStrength }) };
+}
+
+/** Keeps a week's summary bounded; the detailed sets are carried with the recent sessions. */
+const WEEK_EXERCISES = 20;
+
+/** A week's lifting from logged sets, with watch totals and undetailed sessions kept apart. */
+function strengthWork(entries: TrainingEntry[]) {
+  const lifting = entries.filter(s => s.sport === "strength" || s.sets?.some(set => set.kg !== undefined));
+  if (!lifting.length) return;
+  const exercises = new Map<string, NonNullable<TrainingEntry["sets"]>>();
+  for (const set of lifting.flatMap(s => s.sets ?? [])) {
+    const sets = exercises.get(set.exercise) ?? [];
+    sets.push(set);
+    exercises.set(set.exercise, sets);
+  }
+  const counted = lifting.flatMap(s => !s.sets?.length && s.watchStrength ? [s.watchStrength] : []);
+  const total = (values: (number | undefined)[]) => {
+    const known = values.filter(v => v !== undefined);
+    return known.length ? known.reduce((sum, v) => sum + v, 0) : undefined;
+  };
+  const watchTotal = (key: "sets" | "reps", values: (number | undefined)[]) => {
+    const known = values.filter(v => v !== undefined).length;
+    // A total that covers only some of the counted sessions says how many.
+    return known ? { [key]: total(values)!, ...(known < values.length && { [`${key}From`]: known }) } : {};
+  };
+  const undetailed = lifting.filter(s => !s.sets?.length && !s.watchStrength).length;
+  const byWork = [...exercises].sort((a, b) => b[1].length - a[1].length);
+  const listed = byWork.slice(0, WEEK_EXERCISES), unlisted = byWork.slice(WEEK_EXERCISES);
+  return {
+    sessions: lifting.length,
+    ...(listed.length && { logged: Object.fromEntries(listed.map(([exercise, sets]) => {
+      const kg = sets.flatMap(s => s.kg === undefined ? [] : [s.kg]);
+      return [exercise, [sets.length, sets.every(s => s.reps !== undefined) ? total(sets.map(s => s.reps)) : null,
+        kg.length ? Math.max(...kg) : null]];
+    })) }),
+    ...(unlisted.length && { unlisted: { exercises: unlisted.length, sets: total(unlisted.map(([, sets]) => sets.length)) } }),
+    ...(counted.length && { watchCounted: { sessions: counted.length,
+      ...watchTotal("sets", counted.map(c => c.activeSets ?? c.totalSets)),
+      ...watchTotal("reps", counted.map(c => c.totalReps)) } }),
+    ...(undetailed && { withoutSetDetail: undetailed }),
+  };
 }
 
 /** Keep older experience separate from recent load, including a more recent season than a lifetime best. */
@@ -276,9 +333,9 @@ function enduranceHistory(history: TrainingEntry[], since: string, week: string)
 
 export function trainingHistory(athlete: Evidence, state: Journal) {
   const history: Evidence["history"] = [
-    ...athlete.history.filter(s => s.date <= athlete.asOf),
+    ...withCoachPurpose(athlete, state, athlete.history.filter(s => s.date <= athlete.asOf)),
     ...[...state.archive, state].flatMap(w => w.results.filter(r => r.minutes > 0).map(r => ({
-      date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes,
+      date: sessionDate(w.week, r.session.day), sport: r.session.sport, minutes: r.minutes, coachPurpose: r.session.purpose,
       ...(r.effort !== null && { effort: r.effort }), sets: r.sets, feedback: r.feedback,
     }))),
   ].sort((a, b) => a.date.localeCompare(b.date));
@@ -292,26 +349,36 @@ export function weeklyPerformance(history: Evidence["history"], before: string, 
     if (item.date < since || item.date >= before) continue;
     const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
-    week.push(summary(item));
+    week.push(item);
     weekly.set(monday, week);
   }
   const currentWeek = asOf && weekOf(asOf);
   return Array.from({ length: historyWeeks }, (_, i) => {
     const week = addDaysISO(before, (i - historyWeeks) * 7);
-    const sessions = weekly.get(week) ?? [];
+    const items = weekly.get(week) ?? [];
+    const sessions = items.map(summary);
     const totals = new Map<string, number>();
     for (const s of sessions) {
       if (s.minutes !== null) totals.set(s.sport, (totals.get(s.sport) ?? 0) + s.minutes);
     }
+    const strength = strengthWork(items);
     return { week, ...(week === currentWeek && { inProgress: true }), sessions,
-      minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
+      minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null,
+      ...(strength && { strength }) };
   });
+}
+
+/** The brief compares lifting by what was done. Minutes only schedule it. */
+function comparedByWork(week: ReturnType<typeof weeklyPerformance>[number]) {
+  if (!week.minutes) return week;
+  const { strength: _, ...minutes } = week.minutes;
+  return { ...week, minutes: Object.keys(minutes).length ? minutes : null };
 }
 
 export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
   const history = trainingHistory(athlete, state);
   const since = addDaysISO(state.week, -historyWeeks * 7);
-  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined);
+  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined).map(comparedByWork);
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
   const approvals = state.archive.slice(-reviewWeeks);
@@ -359,7 +426,7 @@ export function performance(athlete: Evidence, state: Journal, question: string,
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
         mayBeSetSpan: s.mayBeSetSpan,
-        metres: s.metres, watch: s.watch,
+        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, setting: s.setting,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),

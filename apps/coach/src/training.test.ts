@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, suggestedActions, total, type Evidence, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, suggestedActions, total, type Evidence, type Journal, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -25,6 +25,44 @@ const answer = (sessions: Session[], available: readonly string[] = days) => ({
 });
 
 describe("review, train and adjust", () => {
+  it("plans anew from the athlete's words and record, without advice they haven't accepted", async () => {
+    const correction = "I had a cold that week, so the slow ride was not fatigue.";
+    let state = respond(example, start(example), correction, { message: "Cap every week at 311 minutes.", proposal: null });
+    state = respond(example, state, "Plan it.", { message: "Built around the ceiling.", proposal: { ...plan, block: "Declined block" } }, "plan");
+    const declined = decide(state, false);
+    const read = async (current: Journal, intent: Partial<Parameters<typeof consult>[0]> = {}) => {
+      let input = "";
+      await consult({ athlete: example, state: current, action: "plan", mode: "manual", question: "Plan my season.", ...intent },
+        async (_, raw) => {
+          input = raw;
+          return { ...answer([run, ride]), followUp: null };
+        });
+      return input;
+    };
+    const anew = await read(declined);
+    expect(anew).toContain(correction);
+    for (const advice of ["311 minutes", "Built around", "Declined block"]) expect(anew).not.toContain(advice);
+    // Asking for a new plan while a draft is open starts from the record too, and leaves that draft as it was.
+    const open = structuredClone(state);
+    const replanned = await read(state);
+    expect(replanned).toContain(correction);
+    for (const advice of ["311 minutes", "Built around", "Declined block"]) expect(replanned).not.toContain(advice);
+    expect(state).toEqual(open);
+    // Changing the open draft keeps the conversation it came from.
+    let updated = "";
+    await expect(consult({ athlete: example, state, action: "adjust", mode: "manual", question: "Move the ride." },
+      async (_, raw) => {
+        updated = raw;
+        throw new Error("stop after the request");
+      })).rejects.toThrow("stop after the request");
+    for (const advice of [correction, "311 minutes", "Built around"]) expect(updated).toContain(advice);
+    // So does drafting what was just discussed.
+    const question = "Could the long ride move to Saturday?";
+    const discussed = respond(example, declined, question, { message: "Yes, Saturday works.", proposal: null, suggestedAction: "plan" });
+    const drafted = await read(discussed, { question, fromDiscussion: true, available: discussed.available });
+    for (const advice of ["Yes, Saturday works.", "311 minutes", "Declined block"]) expect(drafted).toContain(advice);
+  });
+
   it("DC-K4: a goal review needs an explicit date and quoted details, not an inferred deadline or target", async () => {
     const goal = { type: "event", name: "Harbour run", date: "2027-08-25", kind: "run", target: "under 50 minutes" };
     const ask = (question: string, fields = goal) => consult({

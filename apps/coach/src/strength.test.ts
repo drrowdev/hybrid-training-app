@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { consult, context } from "./head-coach";
 import { previousSets } from "./recall";
+import { recordedFigures } from "./proposal-evidence";
 import { workoutInstructions, workoutSteps } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { positions, prescribeLifts } from "./strength";
@@ -491,6 +492,16 @@ describe("main lift loading", () => {
     expect(legacy).toEqual(state);
   });
 
+  it("cites lifting by its sets and counts, never by how long it took", () => {
+    const row = { date: "2027-02-04", sport: "strength", minutes: 95 };
+    const phrase = (more: object) => recordedFigures([{ ...row, ...more }]).work0?.phrase;
+    expect(phrase({ sets: [{ exercise: "Back squat" }, { exercise: "Back squat" }] })).toMatch(/\(2 logged sets\)$/);
+    expect(phrase({ watchStrength: { activeSets: 1, totalSets: 4 } })).toMatch(/\(1 set counted by your watch\)$/);
+    expect(phrase({ effort: 7 })).toMatch(/\(effort 7\/10\)$/);
+    expect(phrase({})).toBeUndefined();
+    expect(recordedFigures([{ ...row, sport: "run" }]).work0?.phrase).toContain("95 min");
+  });
+
   it("keeps two exposures of the named lift across sports even when more recent workouts contain other lifts", () => {
     const training = (kg: number): Evidence => ({ ...athlete, history: [
       { date: "2027-01-03", sport: "strength", minutes: 40, sets: [{ exercise: "Back squat", reps: 5, kg: 90 }] },
@@ -502,7 +513,9 @@ describe("main lift loading", () => {
     ] });
     const brief = (kg: number) => context(training(kg), walkthrough(), "Plan next week");
     const up = brief(100), down = brief(80);
-    expect(up.recent).toEqual(down.recent);
+    expect(up.recent.map(w => w.sessions)).toEqual(down.recent.map(w => w.sessions));
+    expect([up, down].map(data => data.recent.find(w => w.week === "2027-01-04")?.strength?.logged?.["Back squat"]))
+      .toEqual([[1, 5, 100], [1, 5, 80]]);
     for (const data of [up, down]) {
       const sets = data.last.flatMap(s => s.sets?.filter(set => set.exercise === "Back squat") ?? []);
       expect(sets.map(s => s.kg)).toEqual([90, data === up ? 100 : 80]);
@@ -724,10 +737,27 @@ describe("main lift loading", () => {
     workout.minutes = 7;
     const warning = await consult(request, async () => work);
     expect(warning.proposal?.sessions[0]?.minutes).toBe(7);
-    expect(warning.message).toMatch(/about 8 min.*40 s/);
+    expect(warning.message).toMatch(/at least 6 min.*40 s.*about 8 min.*before warm-up/);
     workout.minutes = 40;
     Object.assign(workout, { stepMinutes: [35, 5] });
     await expect(consult(request, async () => work)).rejects.toThrow();
+  });
+
+  it("DC-K4: warns when a lift's own step is too short even though the session total is long enough", async () => {
+    const data: Evidence = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 100, loadable: true }] };
+    const request = { athlete: data, state: { ...walkthrough(), accepted: null }, action: "plan" as const, question: "Plan" };
+    const read = async (stepMinutes: number[]) => {
+      const work = reply(null);
+      const workout = work.proposal.week.Tue![0]!;
+      workout.steps = ["Warm up · 10 min", liftStep("Back squat"), liftStep("Bench press"), "Accessories as you like"];
+      workout.minutes = 60;
+      Object.assign(workout, { stepMinutes });
+      return consult(request, async () => work);
+    };
+    const short = await read([10, 5, 5, 40]);
+    expect(short.proposal?.sessions[0]?.minutes).toBe(60);
+    expect(short.message).toMatch(/at least \d+ min.*Back squat may need about \d+ min and has 5; Bench press/);
+    expect((await read([10, 12, 12, 26])).message).not.toMatch(/may need/);
   });
 
   it("keeps lighter triples and their own effort comparison when the working step calls for fives", async () => {
@@ -850,6 +880,37 @@ describe("main lift loading", () => {
     expect(repaired).toEqual(revised);
     await expect(consult(request, async () => ({ ...change, proposal: { ...change.proposal,
       changes: { ...change.proposal.changes, refs: ["S1"] } } }))).rejects.toMatchObject({ code: "edit_scope" });
+  });
+
+  it("keeps the order of a shared day when one of its workouts is replaced or moved onto", async () => {
+    const base = walkthrough();
+    const run = base.accepted!.sessions[0]!;
+    const work = (sport: "run" | "strength", purpose: string): Session =>
+      ({ day: "Thu", sport, title: sport === "run" ? "Run" : "Strength", minutes: 30, purpose, steps: ["Easy"] });
+    const { seasonReview, message } = reply(null, false, "strength", true);
+    async function revise(sessions: Session[], refs: string[], added: ("run" | "strength")[]) {
+      const state = walkthrough();
+      state.accepted!.sessions = sessions;
+      const draft = reply(null, false, "strength", true).proposal;
+      const answer = await consult({ athlete, state, action: "adjust", mode: "manual", question: "Change Thursday" },
+        async () => ({ seasonReview, message, followUp: null, proposal: { ...draft, intent: added,
+          changes: { refs, reason: "As asked." },
+          week: { ...draft.week, Tue: [], Thu: added.map(sport =>
+            ({ sport, minutes: 20, purpose: "New", stepMinutes: null, steps: ["Easy"] })) } } }));
+      return answer.proposal!.sessions.map(s => `${s.sport} ${s.purpose}`);
+    }
+    const first = work("run", "Old"), second = work("strength", "Old");
+    expect(await revise([first, second], ["S1"], ["run"])).toEqual(["run New", "strength Old"]);
+    expect(await revise([second, first], ["S2"], ["run"])).toEqual(["strength Old", "run New"]);
+    expect(await revise([first, second], ["S1", "S2"], ["strength", "run"])).toEqual(["strength New", "run New"]);
+    expect(await revise([run, second], ["S1"], ["run"])).toEqual(["strength Old", "run New"]);
+
+    const state = walkthrough();
+    state.accepted!.sessions = [run, second];
+    const moved = await consult({ athlete, state, action: "adjust", mode: "manual", question: "Move Monday to Thursday" },
+      async () => ({ seasonReview, message, followUp: null,
+        proposal: { moves: [{ ref: "S1", day: "Thu" }], reassess: "Compare effort." } }));
+    expect(moved.proposal!.sessions.map(s => s.sport)).toEqual(["strength", "run"]);
   });
 
   it("does not spend a wave week on a recovery week, and restarts the wave instead of testing a max", async () => {

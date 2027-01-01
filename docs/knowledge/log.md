@@ -8671,3 +8671,32 @@ times. Stated booking rows and weekly totals no longer display estimate prefixes
 Synthetic mobile/desktop captures cover editing, clearing, expansion and the
 weekly view. UI transport tests explicitly require protocol v5.
 Linux/Postgres verification and owner UI approval remain acceptance gates.
+
+## [2027-01-02] fix | Head Coach: recorded work, intent and lifting evidence
+
+ADR 0126, DC-K4. A recording now carries a Coach purpose only through a
+confirmed link or reported result; otherwise intent is what the athlete said,
+or unknown. Recordings state indoor or off-road where their activity type does.
+Garmin strength set and rep counts reach the provider when no working sets were
+Synthetic stub-transport checks only; the real model was not run.
+
+## [2027-01-02] fix | Head Coach: a new plan is not anchored on earlier drafts
+
+ADR 0126. Planning with no open draft no longer sends the coach's earlier chat
+or declined proposals to the provider.
+
+## [2027-01-02] fix | Head Coach: state an approved step that no longer fits
+
+Synthetic stub-transport checks only; the real model was not run.
+
+## [2027-01-02] fix | Head Coach: same-day order, gear and session time
+
+ADR 0126. Replacements keep their place in the day, unlisted equipment is
+unknown, the lift time note says what it covers and partial watch totals are
+marked. Synthetic checks only.
+
+## [2027-01-02] fix | Head Coach: fresh plans, blocked weeks and lift step time
+
+ADR 0126. A new plan ignores unaccepted advice with a draft open, blocked weeks
+are not counted as easier weeks, indoor rides and runs stay out of event-time
+arithmetic and a short lift step is stated. Synthetic checks only.

@@ -28,22 +28,38 @@ export function sessionLimitOn(limits: readonly SessionLimit[], sport: string, d
 }
 
 /** Only the coach's stated steps, not a rate limit. After the start this is
- * optimistic: at most one easier week could have elapsed per calendar week. */
+ * optimistic: at most one easier week could have elapsed per calendar week.
+ * A week that can't be trained isn't evidence of an easier week; the margin
+ * if it served as one is reported apart. */
 export function progressionMargin(terms: { maxStepMinutes: number; easierWeeks: number },
-  from: number, to: number, caps: readonly (number | null)[], elapsed = 0) {
+  from: number, to: number, caps: readonly (number | null)[], elapsed = 0, blocked = 0) {
   const weeks = caps.length;
   const { maxStepMinutes, easierWeeks } = terms;
   const increases = Math.ceil(Math.max(0, to - from) / maxStepMinutes);
-  const stillNeeded = Math.max(0, easierWeeks - elapsed);
+ const stillNeeded = Math.max(0, easierWeeks - elapsed);
   const spareWeeks = weeks - increases - stillNeeded;
-  // An easier week can hold a previous high, not erase it. Take the most
-  // generous step every week to disprove only impossible time commitments.
-  let ceiling = from;
-  for (const cap of caps) ceiling = Math.max(ceiling, Math.min(ceiling + maxStepMinutes, cap ?? Infinity));
+ const reachableMinutes = Math.min(to, longestReachable(maxStepMinutes, from, caps, stillNeeded));
+ const overlap = Math.min(blocked, stillNeeded);
   return { maxStepMinutes, increases, easierWeeks, spareWeeks,
-    ...(spareWeeks >= 0 && ceiling < to && { limitedToMinutes: ceiling }),
-    ...(elapsed > 0 && { elapsed, minimumEasierWeeksLeft: stillNeeded }),
+   ...(reachableMinutes < to && { reachableMinutes, ...(spareWeeks >= 0 && { limitedToMinutes: reachableMinutes }) }),
+   ...(elapsed > 0 && { elapsed, minimumEasierWeeksLeft: stillNeeded }),
+   ...(overlap > 0 && { spareWeeksIfBlockedWeeksWereEasier: spareWeeks + overlap }),
     ...(weeks > 0 && { spareIfOneLost: spareWeeks - 1 }) };
+}
+
+/** The highest length the steps and caps allow, over every choice of which weeks to hold as easier. */
+function longestReachable(step: number, from: number, caps: readonly (number | null)[], easier: number) {
+ // best[n] is the highest length after the weeks so far with n of them held.
+ let best = [from];
+ for (const cap of caps) {
+   best = Array.from({ length: Math.min(easier, best.length) + 1 }, (_, held) => {
+     const rose = best[held];
+     return Math.max(
+       held > 0 ? best[held - 1]! : -Infinity,
+       rose === undefined ? -Infinity : Math.max(rose, Math.min(rose + step, cap ?? Infinity)));
+   });
+ }
+ return best.at(-1)!;
 }
 
 /** Remove each week in turn, without redistributing its training. A deliberate

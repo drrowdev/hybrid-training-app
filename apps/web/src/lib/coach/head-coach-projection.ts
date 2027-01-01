@@ -307,6 +307,8 @@ function limitationsOf(intake: Row, tables: EvidenceTables, asOf: string, captur
   return unique(out.map(scrub));
 }
 
+const UNREADABLE_KIT = "Check your equipment settings.";
+
 function equipmentDetails(profile: LegacyProfile) {
   if (!profile.equipment) {
     const legacy = resolveEquipment(profile);
@@ -317,7 +319,7 @@ function equipmentDetails(profile: LegacyProfile) {
   }
   let kit;
   try { kit = parseEquipment(profile.equipment); }
-  catch { return ["Check your equipment settings."]; }
+  catch { return [UNREADABLE_KIT]; }
   const { bars, plates, dumbbells, kettlebells, machines, cardio, accessories } = kit;
   const rawBars = isRow(profile.equipment) && isRow(profile.equipment.bars) ? profile.equipment.bars : {};
   return [PRESET_LABEL[kit.preset], rawBars.barbellKg != null && bars.barbellKg && `Barbell: ${bars.barbellKg} kg`,
@@ -350,6 +352,7 @@ export function planningProfile(intake: Row, profile: Row, asOf: string) {
       (!line.startsWith("Plates:") || plates.length !== defaultPlates.length || !defaultPlates.every(n => plates.includes(n))));
   }
   if (isRow(profile.equipment) && !text(profile.equipment.preset) && equipment[0] === PRESET_LABEL.custom) equipment.shift();
+  if (equipment[0] === UNREADABLE_KIT) equipment = [];
   return {
     equipment,
     ...(experience && { experience: EXPERIENCE_LABEL[experience] }),
@@ -447,6 +450,21 @@ function watchConditions(activity: Row, sport: string) {
   return Object.keys(watch).length ? watch : undefined;
 }
 
+function settingOf(activity: Row) {
+  const type = text(activity.sport);
+  if (/indoor|virtual|treadmill/.test(type)) return "indoor" as const;
+  if (/^(trail_running|mountain_biking|gravel_cycling)$/.test(type)) return "off-road" as const;
+}
+
+function watchStrengthOf(activity: Row) {
+  const summary = isRow(activity.summary) ? activity.summary : {};
+  const counts = Object.fromEntries((["activeSets", "totalSets", "totalReps"] as const).flatMap(key => {
+    const value = positive(summary[key]);
+    return value && Number.isInteger(value) ? [[key, value]] : [];
+  }));
+  return Object.keys(counts).length ? counts : undefined;
+}
+
 /** Quick HYROX records one cardio block, not the individual stations. A format alone is not a result. */
 function mixedSessions(tables: EvidenceTables) {
   const mixed = new Set<unknown>();
@@ -526,6 +544,9 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       : undefined;
     const minutes = Math.round(source.minutes);
     const watch = activity && watchConditions(activity, modality);
+    // Logged sets replace the watch's totals, so the same lifting is never counted twice.
+    const watchStrength = activity && modality === "strength" && !sets.length ? watchStrengthOf(activity) : undefined;
+    const setting = activity && settingOf(activity);
     const rating = statedEffort(source, marks);
     const effort = rating?.source === "session" && session && ratedSets.has(session.id)
       ? { unverifiedLogRpe: rating.rpe } : rating ? { effort: rating.rpe } : {};
@@ -548,6 +569,8 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       } }),
       ...(!activity && session && positive(session.duration_min) && (setCounts.get(session.id) ?? 0) >= 2 && { mayBeSetSpan: true as const }),
       ...(watch && { watch }),
+      ...(watchStrength && { watchStrength }),
+      ...(setting && { setting }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
     });

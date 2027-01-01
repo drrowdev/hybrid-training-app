@@ -1299,3 +1299,72 @@ titles. Editing still targets the opaque binding. Athlete-stated minutes have
 no estimate prefix in booking rows or weekly totals; legacy estimated bookings
 keep theirs. Synthetic browser checks exercise each twin's edit/clear path,
 estimate expansion and the actual weekly view at 390px and 900px.
+
+## 2027-01-02: what a recording can and cannot show
+
+The provider saw durations and efforts beside a plan with no statement of
+which recordings that plan had asked for. An unplanned workout could read as
+an easy prescription that felt hard, and watch-recorded lifting arrived as
+minutes only.
+
+**Intent.** A recording carries `coachPurpose` only through the confirmed
+one-to-one link (or a reported result) for a Coach session. Unlinking removes
+it. Without one the intent is the athlete's statement, from the existing
+conversation and feedback, or unknown. Nothing assumes that other or future
+work comes from elsewhere. The prompt tells the coach that high effort on
+intentionally moderate or hard work, one rating, back-to-back sessions,
+duration or time lifting are not by themselves grounds to ease or hold back,
+and to ask when the answer would change advice. No validator decides this.
+The recording's own activity type adds `setting` (`indoor` or `off-road`)
+for same-sport comparison; absence is unknown.
+
+**Lifting.** Garmin `activeSets`, `totalSets` and `totalReps` reach the
+provider as `watchStrength` when no working sets were logged for the session.
+They are counts, not proof of working sets, load, effort or a prescription.
+Logged non-warm-up sets take precedence, so paired sources are counted once.
+Weekly and phase comparisons use sets, reps and load, not minutes; minutes
+remain for scheduling. The weekly exercise list is capped at 20.
+
+Synthetic serialized requests with a stub transport cover linked and unlinked
+records and a pending-plan refresh. How the real model responds has not been
+run.
+
+## 2027-01-02: planning anew without earlier advice
+
+An explicit `plan` request not drafted from a discussion leaves the coach's chat
+and unaccepted proposals out of the provider input, whether or not a draft is
+open; the open draft itself is not changed or declined. The athlete's messages,
+corrections, instructions and answers, their bookings and recorded work, and
+approved plans stay. `adjust` keeps the conversation as before. A question the
+coach asked earlier stays too, so it is not asked again.
+
+## 2027-01-02: approved steps that no longer fit are stated
+
+An approved progression that the remaining weeks cannot carry is stated under
+the reply, with what the same step and easier weeks would reach. Nothing is cut
+or blocked (DC-K4). A week away or blocked is not counted as an easier week or a
+taper; where counting it would change the margin, that figure is shown apart as
+an assumption. The reachable figure is the best over which open weeks are held,
+and losing a week uses the worst one to lose. Later targets are checked from the
+reachable figure of an earlier shortfall, and a first phase from the recorded
+work. Lifting minutes are not a progression path. Indoor recordings are left out
+of the run and ride event-time arithmetic, and the setting used is stated.
+
+## 2027-01-02: order, gear and what a session time covers
+
+Same-day sessions happen in listed order. A replacement takes the place of what
+it replaces, additions follow and a moved session goes after those staying. No
+sport order is assumed and no text is parsed.
+
+An empty equipment list reaches the provider as `not recorded`, not as none.
+The coach gives an alternative or asks when a workout depends on unlisted gear.
+
+The lifting time note separates the rests and timed work that must fit from the
+estimate using 40 s a set, and names what neither counts (DC-K4: advisory).
+Where steps are timed, each lift is checked against its own step, so a large
+session total cannot hide a short one. Strength and HYROX workouts are asked for
+step times with or without saved maxes. Free-text steps are not parsed for load
+or duration beyond a single stated time.
+
+A weekly watch total covering only some of its sessions says how many
+(`setsFrom`, `repsFrom`). A zero or invalid watch count is treated as missing.

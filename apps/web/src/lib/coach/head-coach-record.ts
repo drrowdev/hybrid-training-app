@@ -42,7 +42,8 @@ const PAGE_SIZE = 1000;
 /** Ids named in one request, to keep its address within limits. */
 const IDS_PER_READ = 100;
 const MOVEMENT = "movement:movements(id, slug, display_name, is_compound)";
-const WATCH_FIELDS = ["directWorkoutRpe", "movingDuration", "poolLength", "elevationGain", "avgPower", "averagePower"];
+const WATCH_FIELDS = ["directWorkoutRpe", "movingDuration", "poolLength", "elevationGain", "avgPower", "averagePower",
+  "activeSets", "totalSets", "totalReps"];
 const EVENT_TARGETS = ["targetDistanceKm", "targetTime", "paceSecPerKm", "avgPowerW", "targetTotal"];
 const EVENT_LIFTS = ["squat", "bench", "deadlift"];
 const SPLIT_FIELDS = ["splitType", "noOfSplits", "duration", "distance"];

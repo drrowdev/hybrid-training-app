@@ -238,6 +238,7 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         throw new ProposalError("lift_cue", "Reference a technique check used in this workout or give a plain training aim.", [...path, "purpose"]);
       const prescribed: Lift[] = [];
       let rest = 0, estimate = 0;
+      const short: string[] = [];
       const timed = s.steps.reduce((sum, item) => sum + (typeof item === "string" ? stepFacts(item).seconds ?? 0 : 0), 0);
       const steps = s.steps.map((item, j) => {
         if (typeof item === "string") {
@@ -263,13 +264,21 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
         if (time.rest >= availableSeconds)
           throw new ProposalError("lift_time", `Leave time for the reps: ${setsMin - 1} mandatory rests share ${availableSeconds} seconds with the work.`,
             [...path, "steps", j, "restSeconds"]);
+        const budget = stepMinutes?.[j];
+        if (budget !== undefined && time.estimate > budget * 60)
+          short.push(`${exercise} may need about ${Math.ceil(time.estimate / 60)} min and has ${budget}`);
         const check = typeof item.cue === "number" ? `effort stays at or below RPE ${item.cue}` : cues[item.cue].check;
         const instruction = `${exercise}: Rest ${item.restSeconds} s between sets.`;
         return setsMin === setsMax ? `${instruction} Check that ${check}.`
           : `${instruction} After ${setsMin} sets, add one at a time (up to ${setsMax} total) only if time allows and ${check}.`;
       });
-      if (estimate && estimate + timed > s.minutes * 60)
-        notes.push(`${day}: the main lifts and timed work may take about ${Math.ceil((estimate + timed) / 60)} min including rests, assuming ${ESTIMATED_SET_SECONDS} s per set.`);
+      // A large session total can hide one lift's step being too short, so each is checked against its own.
+      if (short.length || (estimate && estimate + timed > s.minutes * 60)) {
+        const required = Math.floor((rest + timed) / 60);
+        notes.push(`${day}: ${required ? `required rests and stated timed work take at least ${required} min. ` : ""}Estimating ${ESTIMATED_SET_SECONDS} s a set, ` +
+          (short.length ? `${short.join("; ")}, before warm-up sets and changeovers.`
+            : `it may take about ${Math.ceil((estimate + timed) / 60)} min, before warm-up sets, changeovers and untimed work.`));
+      }
       if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || s.steps.some((item, j) => {
         const { seconds } = stepFacts(item);
         return seconds !== undefined && seconds !== stepMinutes[j]! * 60;

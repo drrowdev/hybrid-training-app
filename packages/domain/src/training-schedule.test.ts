@@ -18,6 +18,18 @@ it("DC-K4: a short window can cover an easier week but cannot supply a longer ou
   expect(margin([null, null, null, 18])).not.toHaveProperty("limitedToMinutes");
 });
 
+it("DC-K4: the reachable length is the exact best over which weeks are held as easier", () => {
+  const terms = { maxStepMinutes: 15, easierWeeks: 1 };
+  expect(progressionMargin(terms, 60, 105, [61, null, null])).toMatchObject({ reachableMinutes: 90 });
+  expect(progressionMargin(terms, 60, 91, [61, null, null])).toMatchObject({ reachableMinutes: 90 });
+  expect(progressionMargin(terms, 60, 90, [61, null, null])).not.toHaveProperty("reachableMinutes");
+  // Enough weeks by count, but the dated limits hold the length back.
+  expect(progressionMargin(terms, 60, 90, [61, 61, 61, null])).toMatchObject({ spareWeeks: 1, limitedToMinutes: 76 });
+  // A blocked week is shown as an assumption, never credited.
+  expect(progressionMargin(terms, 60, 90, [null, null], 0, 1))
+    .toMatchObject({ spareWeeks: -1, reachableMinutes: 75, spareWeeksIfBlockedWeeksWereEasier: 0 });
+});
+
 it("DC-K4: the tightest matching session limit applies through both date boundaries", () => {
   const limits = [
     { modality: "run", maxMinutes: 60 },

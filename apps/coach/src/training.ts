@@ -35,6 +35,12 @@ const history = z.object({
   }).optional(),
   effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
   sets: z.array(recordedSet).optional(),
+  /** From the recording's own activity type. Absent means unknown, not outdoors. */
+  setting: z.enum(["indoor", "off-road"]).optional(),
+  /** Totals the watch counted on a strength recording with no logged working sets. Not sets the athlete confirmed. */
+  watchStrength: z.strictObject({
+    activeSets: duration.optional(), totalSets: duration.optional(), totalReps: duration.optional(),
+  }).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
@@ -403,6 +409,16 @@ export function openings(athlete: Evidence, state: Journal) {
   };
 }
 
+/** Coming weeks with no opening, apart from event weeks. The week being planned is not counted. */
+export function blockedWeeks(athlete: Evidence, week: string, from: string, through: string, open: Opening[]) {
+  const usable = new Set([...open.map(o => o.week),
+    ...athlete.goals.flatMap(g => g.date && !g.targetOnly ? [weekOf(g.date)] : [])]);
+  let blocked = 0;
+  for (let monday = weekOf(from > week ? from : week); monday <= through; monday = addDaysISO(monday, 7))
+    if (monday > week && !usable.has(monday)) blocked++;
+  return blocked;
+}
+
 /** A booking may cover the outing. It isn't an extra free day or a completed step. */
 export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<typeof approvedBridge>,
   from: number, to: number, through: string, weeks: Opening[]) {
@@ -418,7 +434,8 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
   }
   // A booking can cover a longer outing than the free days in the same week,
   // but cannot turn it into two progression weeks.
-  const margin = progressionMargin(terms, from, to, weeks.map(w => w.maxMinutes), elapsed);
+  const margin = progressionMargin(terms, from, to, weeks.map(w => w.maxMinutes), elapsed,
+    blockedWeeks(athlete, week, start, through, weeks));
   for (const open of weeks) if (open.maxMinutes === null) held.delete(open.week);
   for (const g of athlete.goals) if (g.date && !g.targetOnly) held.delete(weekOf(g.date));
   if (!held.size) return { ...margin, bookedWeeksToCheck: undefined, includingBookings: undefined };
@@ -433,8 +450,10 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
     }
     if (best > 0) possible.set(monday, best === Infinity ? null : best);
   }
-  const caps = [...possible].sort(([a], [b]) => a.localeCompare(b)).map(([, cap]) => cap);
-  return { ...margin, bookedWeeksToCheck, includingBookings: progressionMargin(terms, from, to, caps, elapsed) };
+  const sorted = [...possible].sort(([a], [b]) => a.localeCompare(b));
+  const caps = sorted.map(([, cap]) => cap);
+  return { ...margin, bookedWeeksToCheck, includingBookings: progressionMargin(terms, from, to, caps, elapsed,
+    blockedWeeks(athlete, week, start, through, sorted.map(([monday, maxMinutes]) => ({ week: monday, maxMinutes })))) };
 }
 
 /** Reserve same-sport observations without claiming they completed the prescription. */
