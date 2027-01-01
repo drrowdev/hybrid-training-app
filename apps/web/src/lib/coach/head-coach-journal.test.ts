@@ -29,6 +29,19 @@ function fixture() {
 }
 
 describe("profile continuity", () => {
+  it("DC-K4: keeps explicit week-day intent across a follow-up but hides it from older strict tabs", async () => {
+    const { store, state, submit } = fixture();
+    state.pending = null;
+    delete state.draft;
+    const answer = vi.fn(async () => ({ message: "Check the venue", proposal: null, followUp: "Which venue?" }));
+    const current = await handleJournal(store, record, submit({ kind: "consult", action: "adjust", mode: "manual",
+      question: "Move the sessions", available: state.available, daysEdited: true }), answer, Date.now() + 120_000);
+    expect(current.state.question?.daysEdited).toBe(true);
+    expect(context(current.athlete, current.state).availableDaysBasis).toBe("week override");
+    expect(browserSnapshot(current, true, true, true).state.question).not.toHaveProperty("daysEdited");
+    expect(browserSnapshot(current, true, true, true, true).state.question?.daysEdited).toBe(true);
+    expect(current.state.daysConfirmed).toBeUndefined();
+  });
   it("DC-K4: adding the structured equivalent of a stated distance preserves the approved season and pending draft", async () => {
     const { store } = fixture();
     const saved = (await store.read())!;

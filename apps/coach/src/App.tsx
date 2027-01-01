@@ -781,6 +781,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       const target = automatic ? reviewAction(active, record.athlete) : mode === "answer" ? answerAction(active, record.athlete) : confirmation ?? action;
       const selected = mode === "manual" && !confirmation ? available : planningState(active, target, undefined, record.athlete).available;
       const intent = { available: selected, question: text, action: target, mode,
+        ...(mode === "manual" && !confirmation && selectedDays && { daysEdited: true as const }),
         ...(confirmation && { fromDiscussion: true as const }),
         // A suggested action would plan the current week from words written for another one.
         ...(mode === "manual" && target === "discuss" && !kept && { suggestActions: true as const, ...(live && { suggestGoal: true as const }) }) };
@@ -794,7 +795,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         const body = await response.json();
         if (!response.ok) throw Error(body.error || "The Coach couldn’t finish. Try again.");
         const parsed = reply.parse(body);
-        const next = respond(record.athlete, active, text, parsed, target, selected, mode, !!confirmation);
+        const next = respond(record.athlete, active, text, parsed, target, selected, mode, !!confirmation, intent.daysEdited);
         if (!saveLocal(next, { ...record, workout: latest.current.workout })) return;
         suggest(parsed.suggestedAction && { action: parsed.suggestedAction, binding: latest.current.state });
       }

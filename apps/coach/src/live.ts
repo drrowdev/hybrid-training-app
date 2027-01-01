@@ -30,13 +30,17 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false): Live {
+export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false, version5 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
     return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
   });
   const state = { ...current.state };
+  if (!version5) {
+    if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
+    if (state.question) { state.question = { ...state.question }; delete state.question.daysEdited; }
+  }
   if (!version2) {
     delete state.reminderExpiry;
     // A strict older tab must not present obsolete work as ready to accept.

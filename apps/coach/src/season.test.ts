@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { WorkoutChangeRejected } from "./proposal-edit";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
-import { answerAction, changePreferences, completed, days, decide, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
+import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
   remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
@@ -1366,6 +1366,46 @@ describe("durable recall", () => {
     const after = context(example, reload(forgotten), query);
     expect(after.historicalAnswers).toEqual([]);
     expect(JSON.stringify(after)).not.toContain("45 minutes");
+  });
+
+  it("DC-K4: keeps a bounded older discussion for generic questions, but not a withdrawn statement", () => {
+    const preference = "The downstairs room has a rowing machine.";
+    let state = respond(example, walkthrough(), preference, { message: "Noted", proposal: null });
+    for (let i = 0; i < 7; i++)
+      state = respond(example, state, `Other topic ${i}`, { message: "Noted", proposal: null });
+    const brief = context(example, reload(state), "What should I consider?");
+    expect(brief.earlierConversation?.some(m => m.text === preference)).toBe(true);
+    expect(brief.earlierConversation!.length).toBeLessThanOrEqual(12);
+    const index = state.messages.findIndex(m => m.text === preference);
+    state = rememberMessage(rememberMessage(state, index, true), index, false);
+    expect(JSON.stringify(context(example, reload(state), "What should I consider?"))).not.toContain(preference);
+  });
+
+  it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {
+    const preference = "Use the community track this week.";
+    let state = respond(example, walkthrough(), preference, { message: `Noted: ${preference}`, proposal: null });
+    const index = state.messages.findIndex(m => m.text === preference);
+    state = rememberMessage(state, index, true, "2027-01-01");
+    state.decisions.push({ week: state.week, outcome: "accepted", proposal: state.accepted!, reason: `Noted: ${preference}` });
+    for (let i = 0; i < 16; i++)
+      state = respond(example, state, `Different sport ${i}`, { message: "Noted", proposal: null });
+    state = expireReminders(state, "2027-01-02");
+    expect(JSON.stringify(context(example, reload(state), "What should I consider?"))).not.toContain(preference);
+  });
+
+  it("DC-K4: retains older accepted decisions without restoring a later replacement or declined change", () => {
+    const state = walkthrough();
+    const proposal = state.accepted!;
+    const decisions = [
+      { week: "2027-01-04", proposal, outcome: "accepted" as const, reason: "Earlier decision" },
+      { week: "2027-01-11", proposal, outcome: "accepted" as const, reason: "Replaced decision" },
+      { week: "2027-01-18", proposal, outcome: "declined" as const, reason: "Declined change" },
+      { week: "2027-01-11", proposal, outcome: "accepted" as const, reason: "Replacement" },
+      { week: "2027-01-25", proposal, outcome: "accepted" as const, reason: "Later decision" },
+      { week: "2027-02-01", proposal, outcome: "accepted" as const, reason: "Latest decision" },
+    ];
+    const data = context(example, { ...state, decisions }, "What should I consider?");
+    expect(data.earlierAcceptedDecisions).toEqual([{ week: "2027-01-04", reason: "Earlier decision" }]);
   });
 
   it("held out: retrieves older athlete words about returning sports and the latest answer, not a declined change", async () => {

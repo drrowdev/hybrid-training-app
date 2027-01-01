@@ -1,4 +1,4 @@
-import { formatSwimDistance, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
+import { formatSwimDistance, isISODate, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
 import { historyWeeks, maxSource, type Evidence, type RecordedSet } from "../../../../coach/src/training";
 import { goalLift, type GoalLift, type Live } from "../../../../coach/src/live";
 import { directEngineKeysForSlug } from "../platform/movement-keys";
@@ -105,15 +105,44 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
   const events = eventsWithSources(intake);
   const since = addDaysToYmd(mondayOfYmd(asOf), -historyWeeks * 7);
   const recent = new Map<string, NonNullable<Evidence["recentEvents"]>[number]>();
-  const finished = (id: string, sport: string) => results.some(r =>
-    r.competition && r.finish && r.modality === sport && key(r.date, r.title) === id);
+  const words = (value: string) => value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const sameTitle = (a: string, b: string) => {
+    const left = words(a), right = words(b);
+    if (left.join(" ") === right.join(" ")) return left.length > 0;
+    const [short, long] = left.length <= right.length ? [left, right] : [right, left];
+    const remaining = [...long];
+    return short.length >= 2 && short.every(word => {
+      const index = remaining.indexOf(word);
+      if (index < 0) return false;
+      remaining.splice(index, 1);
+      return true;
+    });
+  };
+  const candidates = new Map<string, { date: string; title: string; sport: string }>();
+  for (const row of tables.priority_events!) {
+    const date = text(row.event_date).slice(0, 10), title = text(row.name);
+    const sport = sportOf(text(row.modality) || "general");
+    if (date && title) candidates.set(`${key(date, title)}|${sport}`, { date, title, sport });
+  }
+  for (const { event } of events) if (!event.goal) {
+    const title = eventName(event), sport = sportOf(event.kind), id = `${key(event.date, title)}|${sport}`;
+    if (!candidates.has(id)) candidates.set(id, { date: event.date, title, sport });
+  }
+  const possible = (event: { date: string; title: string; sport: string }, result: ActivityResult) =>
+    result.competition && !!result.finish && result.date === event.date && result.modality === event.sport &&
+    sameTitle(event.title, result.title);
+  const finished = (date: string, title: string, sport: string) => {
+    const event = { date, title, sport };
+    const matching = results.filter(result => possible(event, result));
+    return matching.length === 1 && [...candidates.values()].filter(candidate => possible(candidate, matching[0]!)).length === 1;
+  };
   for (const row of tables.priority_events!) {
     const name = text(row.name);
     const date = text(row.event_date).slice(0, 10);
     if (!name || date < since || date > asOf) continue;
     const id = key(date, name);
     const sport = sportOf(text(row.modality) || "general");
-    const finish = finished(id, sport);
+    const finish = finished(date, name, sport);
     if (date === asOf && row.completed !== true && !finish) continue;
     if (recent.has(id) && recent.get(id)?.completion !== "unknown") continue;
     recent.set(id, { title: scrub(name), date, sport,
@@ -124,7 +153,7 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
     const id = key(event.date, name);
     if (event.goal || event.date < since || event.date > asOf || recent.has(id)) continue;
     const sport = sportOf(event.kind);
-    const finish = finished(id, sport);
+    const finish = finished(event.date, name, sport);
     if (event.date === asOf && !finish) continue;
     recent.set(id, { title: scrub(name), date: event.date, sport, completion: finish ? "reported finish" : "unknown" });
   }
@@ -175,10 +204,14 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
   return { origins, goals, ...(recent.size && { recentEvents: [...recent.values()].sort((a, b) => a.date.localeCompare(b.date)) }) };
 }
 
-function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
+function preferencesOf(intake: Row, profile: Row, asOf: string, includeRunSchedule = true, dated = false): string[] {
   const out: string[] = [];
-  out.push(...notesFromIntake(intake).map((note) => note.text));
-  if (text(profile.ai_notes)) out.push(text(profile.ai_notes));
+  out.push(...notesFromIntake(intake).flatMap(note => {
+    const on = text(note.reportedOn);
+    if (dated && isISODate(on) && on > asOf) return [];
+    return [dated ? `${note.text} (stated ${isISODate(on) ? on : "date unknown"})` : note.text];
+  }));
+  if (text(profile.ai_notes)) out.push(dated ? `${text(profile.ai_notes)} (saved profile, date unknown)` : text(profile.ai_notes));
   out.push(...sessionLimitsFromIntake(intake, asOf).map((limit) => `Session limit: ${describeLimit(limit)}`));
   out.push(...unavailableFromIntake(intake, asOf).map((absence) => `Unavailable: ${describeAbsence(absence)}`));
   out.push(...focusFromIntake(intake).filter((focus) => !focus.until || focus.until >= asOf).map((focus) => describeFocus(focus)));
@@ -186,11 +219,15 @@ function preferencesOf(intake: Row, profile: Row, asOf: string): string[] {
     out.push(`Regular ${commitment.modality}: ${commitment.minutesPerWeek} min a week${commitment.what ? `, ${commitment.what}` : ""}${commitment.held ? ", fixed" : ""}`);
   }
   const runs = runScheduleFromIntake(intake);
-  if (runs.length) out.push(`Run days: ${runs.map((run) => `${run.day}${run.kind ? ` (${run.kind})` : ""}`).join(", ")}`);
+  if (includeRunSchedule && runs.length) out.push(`Run days: ${runs.map((run) => `${run.day}${run.kind ? ` (${run.kind})` : ""}`).join(", ")}`);
   const sameDay = isRow(intake.sameDayTraining) && intake.sameDayTraining.provenance === "reported" ? intake.sameDayTraining : {};
   if (typeof sameDay.allowsTwoADays === "boolean") out.push(sameDay.allowsTwoADays ? "Two sessions a day are fine" : "No two sessions a day");
   if (text(sameDay.athleteStatement)) out.push(text(sameDay.athleteStatement));
   return unique([...out, ...swimPreferences(intake, profile, asOf)].map(scrub));
+}
+
+export function modelPreferences(intake: Row, profile: Row, asOf: string) {
+  return preferencesOf(intake, profile, asOf, !externalProgramsFromIntake(intake).some(program => program.modality === "run"), true);
 }
 
 function swimPreferences(intake: Row, profile: Row, asOf: string, display = false) {
@@ -303,7 +340,34 @@ function equipmentDetails(profile: LegacyProfile) {
   ].filter((s): s is string => !!s);
 }
 
-/** Display-only facts stay out of the planner, its approval fingerprint and historical exports. */
+export function planningProfile(intake: Row, profile: Row, asOf: string) {
+  const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(text(intake.athlete.reportedOn)) && text(intake.athlete.reportedOn) <= asOf
+    ? intake.athlete : {};
+  const experience = asTrainingExperience(profile.training_experience);
+  const years = typeof background.trainingYears === "number" && Number.isInteger(background.trainingYears) &&
+    background.trainingYears >= 0 && background.trainingYears <= 80 ? background.trainingYears : null;
+  const description = text(background.trainingBackground);
+  let equipment = equipmentDetails(profile);
+  if (!profile.equipment) {
+    const defaultPlates = [25, 20, 15, 10, 5, 2.5, 1.25];
+    const plates = list(profile.plate_inventory_kg).flatMap(p => isRow(p) && positive(p.weight_kg) ? [positive(p.weight_kg)!] : []);
+    equipment = equipment.filter(line =>
+      (!line.startsWith("Barbell:") || Number(profile.barbell_kg) !== 20) &&
+      (!line.startsWith("Trap bar:") || Number(profile.trap_bar_kg) !== 25) &&
+      (!line.startsWith("Plates:") || plates.length !== defaultPlates.length || !defaultPlates.every(n => plates.includes(n))));
+  }
+  if (isRow(profile.equipment) && !text(profile.equipment.preset) && equipment[0] === PRESET_LABEL.custom) equipment.shift();
+  return {
+    equipment,
+    ...(experience && { experience: EXPERIENCE_LABEL[experience] }),
+    ...(years !== null && { trainingYears: years }),
+    ...(description && { background: scrub(description) }),
+    ...(years !== null || description ? { backgroundReportedOn: text(background.reportedOn) } : {}),
+  };
+}
+
+/** The profile display is separate from the planner's evidence and approval fingerprint. */
 export function profileDetails(intake: Row, profile: Row, athlete: HeadCoachEvidence): NonNullable<Live["profileDetails"]> {
   const { asOf, limitations } = athlete;
   const background = isRow(intake.athlete) && intake.athlete.provenance === "reported" && text(intake.athlete.reportedOn) <= asOf

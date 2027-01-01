@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
 import { Progress } from "../../../../coach/src/Progress";
 import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
 import { historicalFingerprint } from "./comparison-inputs";
-import { liveRecord } from "./head-coach-live";
+import { liveConsult, liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
 import { readHeadCoachRecord } from "./head-coach-record";
+import type { Send } from "./provider";
 import { watchSessionIdOf } from "./workout-id";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -598,6 +599,11 @@ describe("head coach live record", () => {
     }
     expect((await brief({ ...result, finish: undefined })).recentEvents?.[0]?.completion).toBe("unknown");
     expect((await brief({ ...result, title: "Another race" })).recentEvents?.[0]?.completion).toBe("unknown");
+    expect((await brief({ ...result, title: "Club run 10k" })).recentEvents?.[0]?.completion).toBe("reported finish");
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" }),
+      reported({ name: "Club run 10k", date, kind: "run" })] };
+    expect((await brief({ ...result, title: "Club run 10k" })).recentEvents?.map(e => e.completion)).toEqual(["unknown", "unknown"]);
+    intake.goals = { events: [reported({ name: "Club run", date, kind: "run" })] };
     const mixed = await brief({ ...result, modality: "hyrox" });
     expect(mixed.last.at(-1)).toMatchObject({ sport: "hyrox", reportedResult: { finishSeconds: 1780 } });
     expect(mixed.recentEvents?.[0]?.completion).toBe("unknown");
@@ -698,7 +704,54 @@ describe("head coach live record", () => {
     expect(updated.profileDetails.equipment.join(" ")).toMatch(/24 kg.*rower/i);
     expect(updated.profileDetails.equipment.join(" ")).not.toContain("20 kg");
     expect(updated.profileDetails.background).toEqual(["Intermediate", "Long-distance cycling"]);
+    expect(updated.planningProfile).toMatchObject({ equipment: expect.arrayContaining(["Trap bar: 24 kg", "Rower"]),
+      experience: "Intermediate", background: "Long-distance cycling", backgroundReportedOn: "2026-12-31" });
+    expect(initial.planningProfile?.equipment).toEqual([]);
+    const defaults = record();
+    Object.assign(defaults.profiles![0]!, { barbell_kg: "20.00", trap_bar_kg: "25.00", plate_inventory_kg: [] });
+    expect((await read(defaults).record).planningProfile?.equipment).toEqual([]);
+    expect(updated.planningProfile?.equipment.join(" ")).not.toContain("20 kg");
     expect(liveRecord(updated.athlete, USER).basis).toEqual(liveRecord(initial.athlete, USER).basis);
+    intake.athlete = reported({ trainingYears: 0, reportedOn: "2027-01-03" });
+    expect((await read(rows).record).planningProfile).toMatchObject({ trainingYears: 0, backgroundReportedOn: "2027-01-03" });
+    intake.athlete = reported({ trainingYears: 6, trainingBackground: "Future note", reportedOn: "2027-02-01" });
+    const future = await read(rows).record;
+    expect(future.planningProfile).not.toHaveProperty("background");
+    expect(future.planningProfile).not.toHaveProperty("trainingYears");
+  });
+
+  it("DC-K4: keeps an outside run schedule out of soft preferences without dropping independent constraints", async () => {
+    const rows = record();
+    const intake = rows.coach_state![0]!.intake as Row;
+    intake.runSchedule = reported({ source: "outside", days: [{ day: "Thu", kind: "long" }] });
+    const outside = await read(rows).record;
+    expect(outside.athlete.external[0]).toMatchObject({ sport: "run", days: ["Thu"] });
+    expect(outside.athlete.preferences).toContain("Run days: Thu (long)");
+    expect(outside.modelPreferences).not.toContain("Run days: Thu (long)");
+    expect(outside.modelPreferences).toContain("Mornings only (stated date unknown)");
+    const live = liveRecord(outside.athlete, USER, true);
+    const send = vi.fn<Send>(async () => ({ status: 400, headers: {}, text: "{}" }));
+    const deps = { record: live, profile: outside.planningProfile, preferences: outside.modelPreferences,
+      intake, identity: outside.identity, deadline: Date.now() + 285_000,
+      env: { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "2", COACH_AZURE_API_KEY: "unused-test-only",
+        COACH_AZURE_BASE_URL: "https://hta-coach-eu.openai.azure.com/openai/v1" },
+      store: { spentInMonth: async () => 0 }, replies: { keepCost: async () => {} }, send };
+    for (const delegated of [[], ["run"]]) {
+      await expect(liveConsult(deps, { revision: live.revision, state: { ...start(live.athlete), delegated },
+        action: "discuss", mode: "manual", question: "Review the week" })).rejects.toMatchObject({ code: "http" });
+      const request = JSON.parse(send.mock.calls.at(-1)![0].body);
+      const brief = JSON.parse(request.input.split("Athlete context:\n")[1]).brief.garmin;
+      expect(brief.preferences.join(" ")).not.toContain("Run days:");
+      expect(brief.externallyProgrammed).toHaveLength(delegated.length ? 0 : 1);
+    }
+    (intake.goals as Row).constraints = [reported({ text: "Early sessions", reportedOn: "2027-01-03" }),
+      reported({ text: "Future note", reportedOn: "2027-01-11" })];
+    const dated = await read(rows).record;
+    expect(dated.modelPreferences).toContain("Early sessions (stated 2027-01-03)");
+    expect(dated.modelPreferences?.join(" ")).not.toContain("Future note");
+    intake.runSchedule = reported({ days: [{ day: "Sat", kind: "quality" }] });
+    const independent = await read(rows).record;
+    expect(independent.modelPreferences).toContain("Run days: Sat (quality)");
   });
 
   it("DC-K4: distinguishes the planned main work of equal-time swims without copying private set instructions", async () => {

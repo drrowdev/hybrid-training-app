@@ -8624,3 +8624,15 @@ When the reply to Accept changes or Decline is lost, one read of the record deci
 ## [2027-01-01] fix | A workout change stays usable above the keyboard
 
 On narrow or short screens, the focused workout change fills the visible area while the keyboard is open, keeping the workout, Back to plan, the input and Request change in view. Checked in WebKit with a simulated keyboard, not on a phone.
+
+## [2027-01-01] refine | Head Coach context has a source and a scope
+
+Live-only saved equipment, experience and dated background pass through identity
+scrubbing without changing historical replay or profile-only approval evidence.
+Regular days retain their confirmation basis; explicit week edits survive
+prerequisite follow-ups behind protocol v5. Outside-programme days are not soft
+preferences. Competition finishes need unique title, date and sport support.
+Bounded historical discussion and accepted decisions respect withdrawal and
+expiry (DC-K4). Synthetic local tests cover the provider wire and older-client
+views; Linux integration and independent-programme bookings remain outstanding.
+See ADR 0126.

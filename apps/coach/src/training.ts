@@ -135,6 +135,7 @@ export const suggestedAction = z.enum(["plan", "adjust", "next"]);
 export type SuggestedAction = z.infer<typeof suggestedAction>;
 export const discussionOptions = {
   suggestActions: z.literal(true).optional(), suggestGoal: z.literal(true).optional(), fromDiscussion: z.literal(true).optional(),
+  daysEdited: z.literal(true).optional(),
 };
 export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
   performance: performanceSource.optional(), suggestedAction: suggestedAction.optional(), suggestedGoal: suggestedGoal.optional() });
@@ -164,13 +165,13 @@ export const journal = z.strictObject({
   available: availability, regularDays: availability.optional(), daysConfirmed: z.literal(true).optional(), reminders: z.array(text),
   reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
   draft: z.strictObject({ week: date, available: availability, reason: text,
-    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional() }).optional(),
+    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional(), daysEdited: z.literal(true).optional() }).optional(),
   delegated: z.array(text),
   results: z.array(result),
   messages: z.array(message),
   archive: z.array(closedWeek).default([]),
   decisions: z.array(decision).default([]),
-  question: question.extend({ available: availability.optional() }).optional(),
+  question: question.extend({ available: availability.optional(), daysEdited: z.literal(true).optional() }).optional(),
   answers: z.array(question.extend({ answer: text })).default([]),
   reviewDue: z.boolean().optional(),
   skips: z.array(skippedWorkout).optional(),
@@ -940,17 +941,19 @@ export function repeatsApproval(athlete: Evidence, state: Journal, replied: Jour
 
 export function respond(athlete: Evidence, state: Journal, question: string, response: Reply,
   action: Action = response.proposal ? "plan" : "discuss", available?: Journal["available"], mode: ReviewMode = "manual",
-  fromDiscussion = false): Journal {
+  fromDiscussion = false, daysEdited?: true): Journal {
   if (action === "discuss" && response.proposal) throw Error("A discussion cannot change the plan.");
   if (fromDiscussion && !currentDiscussion(athlete, state, { action, mode, question, available }))
     throw Error("That request is no longer current.");
   if (mode === "answer" && !state.question) throw Error("That question is no longer open.");
   if (mode === "automatic" && !reviewReady(state, athlete)) throw Error("This review is no longer current.");
   const target = planningState(state, action, available, athlete, mode);
+  const edited = daysEdited || (mode === "answer" && state.question?.week === target.week && state.question.daysEdited) ||
+    (target.draft?.week === target.week && !target.draft.daysChanged && target.draft.daysEdited);
   const next = response.proposal ? { ...closeDraft(state, "superseded") } : { ...state };
   if (response.proposal) {
     next.pending = checkProposal(athlete, target, response.proposal);
-    next.draft = { week: target.week, available: target.available, reason: response.message };
+    next.draft = { week: target.week, available: target.available, reason: response.message, ...(edited && { daysEdited: edited }) };
   }
   if (mode === "answer" && state.question) {
     const { text: prompt, week, action: asked, performance } = state.question;
@@ -963,7 +966,8 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   }
   if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {
     const { available: _, ...prompt } = next.question;
-    next.question = next.draft?.week === target.week ? prompt : { ...prompt, available: target.available };
+    next.question = next.draft?.week === target.week ? prompt : { ...prompt, available: target.available,
+      ...(edited && { daysEdited: edited }) };
   }
   const reviewed = mode === "answer" ? action !== "discuss" && !state.question?.performance
     : mode === "automatic" || !!response.proposal;
@@ -1118,7 +1122,7 @@ export function changePreferences(state: Journal, updates: Pick<Journal, "availa
   return { ...next, ...updates, reminderExpiry, regularDays: updates.available,
     ...(daysChanged && next.draft && { draft: { ...next.draft, daysChanged: true } }),
     ...(daysChanged && next.question && next.question.action !== "discuss" && {
-      question: { ...next.question, available: updates.available },
+      question: { ...next.question, available: updates.available, daysEdited: undefined },
     }),
     available: daysChanged ? updates.available : state.available,
     ...withdraw(state, retired) };

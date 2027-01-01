@@ -1202,3 +1202,34 @@ one set of workouts. Strength goals use exact catalogue keys from logged
 main sets rather than display names. The v4 view locates those sets in
 the full history before filtering by date. These display coordinates do
 not enter the planning fingerprint or the model brief.
+
+## 2027-01-01: sourced planning context
+
+The live provider brief includes explicitly saved equipment and experience,
+and reported training years and background with their date. It passes through
+the existing identity scrubber. Inferred legacy equipment defaults and
+future-dated background are not athlete facts. This live-only context does
+not alter historical captures or the profile-only approval fingerprint.
+
+Regular days carry their confirmation basis. A different week selection, or
+an explicit edit signal from the existing control, is a week override, not
+confirmation of usual availability. The journal retains that signal with a
+draft or prerequisite question; protocol v5 exposes it, while earlier views
+remove the added fields. An unchanged unconfirmed seven-day default stays
+unknown. Changing usual days retires the old question's week-edit signal.
+
+An outside running programme's legacy days do not enter model preferences.
+Dated notes and current structured constraints remain available; newer
+corrections take precedence without language-specific instruction matching.
+A reported competition finish marks an event only with a unique title,
+sport and date linkage in both directions. A title variant needs shared
+name tokens, never the date alone. Recorded duration stays independent of
+reported finish time.
+
+Bounded older athlete discussion and accepted decision rationales supplement
+query-based recall for generic questions. They are historical context, not
+standing rules. Withdrawal and expiry use the existing journal paths, and
+withdrawn quoted replies cannot return through decision rationales.
+Synthetic provider-wire, journal and replay tests cover these boundaries.
+Independent programme calendar and duration recovery are a separate increment;
+Linux integration and owner acceptance remain outstanding.

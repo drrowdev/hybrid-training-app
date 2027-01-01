@@ -114,7 +114,7 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     // A confirmed request has two replies to the same athlete line: discussion, then proposal.
     const prior = state.messages[i - 1];
     const hiddenRequest = omitted(i - 1) || (prior?.role === "coach" && prior.action === "discuss" && omitted(i - 2));
-    if (m.role === "coach" && hiddenRequest) withheld.add(`${m.week}:${m.text}`);
+    if (m.role === "coach" && (hiddenRequest || m.withdrawn)) withheld.add(`${m.week}:${m.text}`);
     if (m.withdrawn || omitted(i) || (m.role === "coach" && (hiddenRequest ||
       (omitted(i + 1) && keys[i + 1] !== state.messages[i + 1]?.text)))) return [];
     return [{ m, i }];
@@ -136,6 +136,12 @@ export function conversation(state: Journal, question: string, active?: Topics) 
   const decisions = state.decisions.filter(d => d.outcome !== "superseded").map(d =>
     d.reason && withheld.has(`${d.week}:${d.reason}`) ? { ...d, reason: undefined } : d);
   const relevant = related(decisions.slice(0, -3), question, d => `${d.week} ${d.proposal.block} ${d.reason ?? ""}`, 2);
+  const recentDecisionWeeks = new Set(decisions.slice(-3).filter(d => d.outcome === "accepted").map(d => d.week));
+  const olderDecisions = decisions.slice(0, -3).toReversed().filter(d => {
+    if (d.outcome !== "accepted" || !d.reason || recentDecisionWeeks.has(d.week)) return false;
+    recentDecisionWeeks.add(d.week);
+    return true;
+  }).slice(0, 3).toReversed();
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
@@ -145,6 +151,10 @@ export function conversation(state: Journal, question: string, active?: Topics) 
     recentAnswers,
     historicalAnswers: recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`),
     historicalStatements: recallForPlan(older, question, active, m => `${m.week} ${m.text}`),
+    ...(older.length > 0 && { earlierConversation: older.slice(-12) }),
+    ...(olderDecisions.length > 0 && { earlierAcceptedDecisions: olderDecisions.map(d => ({
+      week: d.week, reason: d.reason,
+    })) }),
     decisions: [...relevant, ...decisions.slice(-3)].map(d => ({
       week: d.week, outcome: d.outcome, block: d.proposal.block, reason: d.reason,
       sessions: d.proposal.sessions.map(({ day, sport, minutes }) => ({ day, sport, minutes })),

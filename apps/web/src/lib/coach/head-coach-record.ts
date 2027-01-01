@@ -2,7 +2,7 @@ import { trainingRef } from "./head-coach-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_LAPS } from "../garmin/parse";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { EvidenceError, profileDetails, projectWithOrigins } from "./head-coach-projection";
+import { EvidenceError, modelPreferences, planningProfile, profileDetails, projectWithOrigins } from "./head-coach-projection";
 import { z } from "zod/v4";
 import type { NativeSwim } from "../../../../coach/src/record";
 import type { Evidence } from "../../../../coach/src/training";
@@ -224,6 +224,8 @@ export async function readHeadCoachRecord(
   const current = projectGoals(intake);
   const nativeSwims = nativeSwimsOf(swimHistory, sessions, activePlans, current.athlete, userId);
   return { ...current, nativeSwims, profileDetails: profileDetails(intake, profile.data, current.athlete),
+    ...(!historical && { planningProfile: planningProfile(intake, profile.data, current.athlete.asOf),
+      modelPreferences: modelPreferences(intake, profile.data, current.athlete.asOf) }),
     identity: typeof name === "string" && name.trim() ? [name.trim()] : [],
     source: { capturedAt, tables, project, projectGoals } };
 }
