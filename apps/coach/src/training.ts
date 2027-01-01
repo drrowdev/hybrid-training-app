@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import { ProposalError } from "./proposal-repair";
 import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { suggestedGoal } from "./goal-suggestion";
+import { namedDates } from "./named-dates";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
@@ -830,11 +831,21 @@ export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAc
   });
 }
 
+/** A week's draft isn't offered for words that name a date outside it. A season plan reaches further. */
+export function datesFit(athlete: Evidence, state: Journal, action: SuggestedAction, words: string) {
+  if (action === "plan") return true;
+  const week = planningState(state, action, undefined, athlete).week;
+  // A saved goal's date is context for the week, not a day to change.
+  const allowed = [...Array.from({ length: 7 }, (_, i) => addDaysISO(week, i)), ...athlete.goals.map(g => g.date ?? g.blockThrough ?? "")];
+  return namedDates(words).every(named => allowed.some(date => date.endsWith(named)));
+}
+
 export function currentDiscussion(athlete: Evidence, state: Journal, intent: {
   action: Action; mode?: ReviewMode | undefined; question: string; available?: Journal["available"] | undefined;
 }) {
   const sent = state.messages.at(-2), reply = state.messages.at(-1);
   if (intent.mode !== "manual" || intent.action === "discuss" || !suggestedActions(athlete, state).includes(intent.action) ||
+    !datesFit(athlete, state, intent.action, intent.question) ||
     sent?.role !== "athlete" || sent.action !== "discuss" || sent.withdrawn || sent.text !== intent.question.trim() ||
     reply?.role !== "coach" || reply.action !== "discuss" || reply.withdrawn ||
     sent.week !== state.week || reply.week !== state.week) return false;

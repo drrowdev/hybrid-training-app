@@ -9,7 +9,7 @@ import { componentRepair, editIssues, explainRejection, parseModelText, Proposal
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory } from "./recall";
 import { loadableMaxes } from "./strength";
 import { seasonBrief, SEASON_GUIDANCE } from "./season-path";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
+import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -235,7 +235,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
       const goal = statedGoal(suggestedGoal, question, athlete.asOf);
       if (goal && !athlete.goals.some(g => (g.date ?? g.blockThrough) === goal.date)) return { ...reply, suggestedGoal: goal };
     }
-    return suggestedAction ? { ...reply, suggestedAction } : reply;
+    return suggestedAction && datesFit(athlete, state, suggestedAction, question) ? { ...reply, suggestedAction } : reply;
   }
   const { format, build, components } = proposalFormat(athlete, state, conflict ? [] : carry, exercises, edits, subject);
   function response<T extends z.ZodRawShape>(shape: T) {

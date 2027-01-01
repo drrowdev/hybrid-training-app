@@ -8600,3 +8600,7 @@ The chat's Draft changes and Plan buttons show the dates of the week they act on
 ## [2027-01-01] fix | Review a schedule conflict from My plan
 
 An approved week that no longer fits the schedule offers Review training beside the dated conflict, sharing one notice with a goal conflict.
+
+## [2027-01-01] fix | No week draft for a date outside it
+
+A chat request naming a calendar date outside the week a draft would change gets the reply without Draft changes or Plan, and that draft is refused before any model call. Season plans and saved goal dates are unaffected (DC-K4).
