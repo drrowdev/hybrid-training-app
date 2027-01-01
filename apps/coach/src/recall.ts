@@ -217,7 +217,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
-      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch,
+      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
     };
   });
   return {
@@ -253,10 +253,48 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, mayBeSetSpan }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan }: TrainingEntry) {
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
-    ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }) };
+    ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),
+    ...(watchStrength && { watchStrength }) };
+}
+
+/** Keeps a week's summary bounded; the detailed sets are carried with the recent sessions. */
+const WEEK_EXERCISES = 20;
+
+/** A week's lifting from logged sets, with watch totals and undetailed sessions kept apart. */
+function strengthWork(entries: TrainingEntry[]) {
+  const lifting = entries.filter(s => s.sport === "strength" || s.sets?.some(set => set.kg !== undefined));
+  if (!lifting.length) return;
+  const exercises = new Map<string, NonNullable<TrainingEntry["sets"]>>();
+  for (const set of lifting.flatMap(s => s.sets ?? [])) {
+    const sets = exercises.get(set.exercise) ?? [];
+    sets.push(set);
+    exercises.set(set.exercise, sets);
+  }
+  const counted = lifting.flatMap(s => !s.sets?.length && s.watchStrength ? [s.watchStrength] : []);
+  const total = (values: (number | undefined)[]) => {
+    const known = values.filter(v => v !== undefined);
+    return known.length ? known.reduce((sum, v) => sum + v, 0) : undefined;
+  };
+  const countedSets = total(counted.map(c => c.activeSets ?? c.totalSets));
+  const countedReps = total(counted.map(c => c.totalReps));
+  const undetailed = lifting.filter(s => !s.sets?.length && !s.watchStrength).length;
+  const byWork = [...exercises].sort((a, b) => b[1].length - a[1].length);
+  const listed = byWork.slice(0, WEEK_EXERCISES), unlisted = byWork.slice(WEEK_EXERCISES);
+  return {
+    sessions: lifting.length,
+    ...(listed.length && { logged: Object.fromEntries(listed.map(([exercise, sets]) => {
+      const kg = sets.flatMap(s => s.kg === undefined ? [] : [s.kg]);
+      return [exercise, [sets.length, sets.every(s => s.reps !== undefined) ? total(sets.map(s => s.reps)) : null,
+        kg.length ? Math.max(...kg) : null]];
+    })) }),
+    ...(unlisted.length && { unlisted: { exercises: unlisted.length, sets: total(unlisted.map(([, sets]) => sets.length)) } }),
+    ...(counted.length && { watchCounted: { sessions: counted.length,
+      ...(countedSets && { sets: countedSets }), ...(countedReps && { reps: countedReps }) } }),
+    ...(undetailed && { withoutSetDetail: undetailed }),
+  };
 }
 
 /** Keep older experience separate from recent load, including a more recent season than a lifetime best. */
@@ -292,26 +330,36 @@ export function weeklyPerformance(history: Evidence["history"], before: string, 
     if (item.date < since || item.date >= before) continue;
     const monday = weekOf(item.date);
     const week = weekly.get(monday) ?? [];
-    week.push(summary(item));
+    week.push(item);
     weekly.set(monday, week);
   }
   const currentWeek = asOf && weekOf(asOf);
   return Array.from({ length: historyWeeks }, (_, i) => {
     const week = addDaysISO(before, (i - historyWeeks) * 7);
-    const sessions = weekly.get(week) ?? [];
+    const items = weekly.get(week) ?? [];
+    const sessions = items.map(summary);
     const totals = new Map<string, number>();
     for (const s of sessions) {
       if (s.minutes !== null) totals.set(s.sport, (totals.get(s.sport) ?? 0) + s.minutes);
     }
+    const strength = strengthWork(items);
     return { week, ...(week === currentWeek && { inProgress: true }), sessions,
-      minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null };
+      minutes: totals.size ? Object.fromEntries([...totals].map(([sport, n]) => [sport, Math.round(n)])) : null,
+      ...(strength && { strength }) };
   });
+}
+
+/** The brief compares lifting by what was done. Minutes only schedule it. */
+function comparedByWork(week: ReturnType<typeof weeklyPerformance>[number]) {
+  if (!week.minutes) return week;
+  const { strength: _, ...minutes } = week.minutes;
+  return { ...week, minutes: Object.keys(minutes).length ? minutes : null };
 }
 
 export function performance(athlete: Evidence, state: Journal, question: string, active?: Topics) {
   const history = trainingHistory(athlete, state);
   const since = addDaysISO(state.week, -historyWeeks * 7);
-  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined);
+  const recent = weeklyPerformance(history, state.week, athlete.live ? athlete.asOf : undefined).map(comparedByWork);
   // Keep comparable efforts even when a more frequent sport fills the recent window.
   const selected = new Set(history.slice(-recentSessions));
   const approvals = state.archive.slice(-reviewWeeks);
@@ -359,7 +407,7 @@ export function performance(athlete: Evidence, state: Journal, question: string,
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
         mayBeSetSpan: s.mayBeSetSpan,
-        metres: s.metres, watch: s.watch,
+        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),

@@ -12,11 +12,16 @@ export function recordedFigures(last: Evidence["history"]): Figures {
   for (const [index, row] of last.entries()) {
     const sport = sports.find(s => s === row.sport);
     if (!sport) continue;
-    const observations = [
+    // Lifting is cited by its sets, never by how long it took.
+    const counted = row.watchStrength?.activeSets ?? row.watchStrength?.totalSets;
+    const work = sport === "strength" ? [
+      row.sets?.length ? `${row.sets.length} logged ${row.sets.length === 1 ? "set" : "sets"}`
+        : counted && `${counted} ${counted === 1 ? "set" : "sets"} counted by your watch`,
+    ] : [
       row.minutes && `${row.mayBeSetSpan ? "about " : ""}${row.minutes} min`,
       row.metres !== undefined && `${row.metres} m`,
-      row.effort !== undefined && `effort ${row.effort}/10`,
-    ].filter(Boolean);
+    ];
+    const observations = [...work, row.effort !== undefined && `effort ${row.effort}/10`].filter(Boolean);
     if (observations.length) figures[`work${index}`] = { date: row.date, sport,
       phrase: `your recorded ${labels[sport].toLowerCase()} on ${fullDate(row.date)} (${observations.join(", ")})` };
   }

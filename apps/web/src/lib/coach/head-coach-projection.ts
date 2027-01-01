@@ -447,6 +447,15 @@ function watchConditions(activity: Row, sport: string) {
   return Object.keys(watch).length ? watch : undefined;
 }
 
+function watchStrengthOf(activity: Row) {
+  const summary = isRow(activity.summary) ? activity.summary : {};
+  const counts = Object.fromEntries((["activeSets", "totalSets", "totalReps"] as const).flatMap(key => {
+    const value = positive(summary[key]);
+    return value && Number.isInteger(value) ? [[key, value]] : [];
+  }));
+  return Object.keys(counts).length ? counts : undefined;
+}
+
 /** Quick HYROX records one cardio block, not the individual stations. A format alone is not a result. */
 function mixedSessions(tables: EvidenceTables) {
   const mixed = new Set<unknown>();
@@ -526,6 +535,8 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       : undefined;
     const minutes = Math.round(source.minutes);
     const watch = activity && watchConditions(activity, modality);
+    // Logged sets replace the watch's totals, so the same lifting is never counted twice.
+    const watchStrength = activity && modality === "strength" && !sets.length ? watchStrengthOf(activity) : undefined;
     const rating = statedEffort(source, marks);
     const effort = rating?.source === "session" && session && ratedSets.has(session.id)
       ? { unverifiedLogRpe: rating.rpe } : rating ? { effort: rating.rpe } : {};
@@ -548,6 +559,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       } }),
       ...(!activity && session && positive(session.duration_min) && (setCounts.get(session.id) ?? 0) >= 2 && { mayBeSetSpan: true as const }),
       ...(watch && { watch }),
+      ...(watchStrength && { watchStrength }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
     });

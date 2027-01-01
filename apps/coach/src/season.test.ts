@@ -1085,7 +1085,7 @@ describe("season continuity", () => {
       ["skipped", 0], ["completed", 17], ["unknown", null], ["unknown", null],
     ]);
     expect(ctx.previousWeek?.unreportedBookings).toEqual([athlete.bookings[0]]);
-    expect(ctx.recent.at(-1)?.minutes).toEqual({ strength: 17 });
+    expect(ctx.recent.at(-1)).toMatchObject({ minutes: null, strength: { logged: { "Goblet squat": [1, 4, 16] } } });
     expect(ctx.last.at(-1)).toMatchObject({ date: "2027-02-09", sets: state.results[1]?.sets });
     expect(ctx.remainingMinutes).toBe(330);
     const proposal = await consult({ athlete, state, action: "next", question: "Review" }, async () => nextReply(40));

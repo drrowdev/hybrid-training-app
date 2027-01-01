@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { consult, context } from "./head-coach";
 import { previousSets } from "./recall";
+import { recordedFigures } from "./proposal-evidence";
 import { workoutInstructions, workoutSteps } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { positions, prescribeLifts } from "./strength";
@@ -491,6 +492,16 @@ describe("main lift loading", () => {
     expect(legacy).toEqual(state);
   });
 
+  it("cites lifting by its sets and counts, never by how long it took", () => {
+    const row = { date: "2027-02-04", sport: "strength", minutes: 95 };
+    const phrase = (more: object) => recordedFigures([{ ...row, ...more }]).work0?.phrase;
+    expect(phrase({ sets: [{ exercise: "Back squat" }, { exercise: "Back squat" }] })).toMatch(/\(2 logged sets\)$/);
+    expect(phrase({ watchStrength: { activeSets: 1, totalSets: 4 } })).toMatch(/\(1 set counted by your watch\)$/);
+    expect(phrase({ effort: 7 })).toMatch(/\(effort 7\/10\)$/);
+    expect(phrase({})).toBeUndefined();
+    expect(recordedFigures([{ ...row, sport: "run" }]).work0?.phrase).toContain("95 min");
+  });
+
   it("keeps two exposures of the named lift across sports even when more recent workouts contain other lifts", () => {
     const training = (kg: number): Evidence => ({ ...athlete, history: [
       { date: "2027-01-03", sport: "strength", minutes: 40, sets: [{ exercise: "Back squat", reps: 5, kg: 90 }] },
@@ -502,7 +513,9 @@ describe("main lift loading", () => {
     ] });
     const brief = (kg: number) => context(training(kg), walkthrough(), "Plan next week");
     const up = brief(100), down = brief(80);
-    expect(up.recent).toEqual(down.recent);
+    expect(up.recent.map(w => w.sessions)).toEqual(down.recent.map(w => w.sessions));
+    expect([up, down].map(data => data.recent.find(w => w.week === "2027-01-04")?.strength?.logged?.["Back squat"]))
+      .toEqual([[1, 5, 100], [1, 5, 80]]);
     for (const data of [up, down]) {
       const sets = data.last.flatMap(s => s.sets?.filter(set => set.exercise === "Back squat") ?? []);
       expect(sets.map(s => s.kg)).toEqual([90, data === up ? 100 : 80]);

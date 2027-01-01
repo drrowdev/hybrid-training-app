@@ -599,6 +599,46 @@ describe("head coach live record", () => {
     expect(await readLift()).toMatchObject({ effort: 5 });
   });
 
+  it("carries watch strength counts to the provider only where no working sets were logged", async () => {
+    const strength = (id: number, started_at: string, summary: Row) => owned({ garmin_activity_id: id, started_at,
+      sport: "strength_training", duration_s: 5400, summary });
+    const sent = async (rows: Record<string, Row[]>) => {
+      const current = await read(rows).record;
+      const live = liveRecord(current.athlete, USER);
+      const send = vi.fn<Send>(async () => ({ status: 400, headers: {}, text: "{}" }));
+      await expect(liveConsult({ record: live, identity: current.identity, deadline: Date.now() + 285_000,
+        intake: rows.coach_state![0]!.intake as Row, send,
+        env: { HEAD_COACH_AZURE_ENABLED: "1", COACH_MONTHLY_CAP_USD: "2", COACH_AZURE_API_KEY: "unused-test-only",
+          COACH_AZURE_BASE_URL: "https://hta-coach-eu.openai.azure.com/openai/v1" },
+        store: { spentInMonth: async () => 0 }, replies: { keepCost: async () => {} },
+      }, { revision: live.revision, state: start(live.athlete), action: "discuss", mode: "manual", question: "How is my lifting?" }))
+        .rejects.toMatchObject({ code: "http" });
+      const wire = JSON.parse(JSON.parse(send.mock.calls[0]![0].body).input.split("Athlete context:\n")[1]).brief.garmin;
+      const week = (monday: string) => wire.recent.find((w: Row) => w.week === monday);
+      return { history: live.athlete.history, wire, week };
+    };
+    const rows = record();
+    rows.garmin_activities!.push(
+      strength(89, "2027-01-05T10:02:00Z", { activeSets: 18, totalSets: 31, totalReps: 140, averageHR: 150 }),
+      strength(90, "2026-12-29T10:00:00Z", { totalSets: 12, totalReps: 0, activeSets: -1 }),
+      strength(91, "2026-12-30T10:00:00Z", {}),
+    );
+
+    const paired = await sent(rows);
+    expect(paired.history.find(s => s.date === "2027-01-05")).not.toHaveProperty("watchStrength");
+    expect(paired.week("2027-01-04").strength.logged["Back squat"]).toEqual([2, 10, 100]);
+    expect(paired.week("2027-01-04").strength).not.toHaveProperty("watchCounted");
+    expect(paired.week("2026-12-28").strength).toEqual({ sessions: 2, watchCounted: { sessions: 1, sets: 12 }, withoutSetDetail: 1 });
+    expect(paired.week("2026-12-28").minutes).toBeNull();
+    expect(paired.week("2026-12-28").sessions[0]).toMatchObject({ minutes: 90, watchStrength: { totalSets: 12 } });
+
+    rows.set_logs = [];
+    const watchOnly = await sent(rows);
+    expect(watchOnly.week("2027-01-04").strength).toMatchObject({ watchCounted: { sets: 18, reps: 140 } });
+    expect(watchOnly.week("2027-01-04").strength).not.toHaveProperty("logged");
+    expect(JSON.stringify(watchOnly.wire)).not.toMatch(/averageHR|PRIVATE/);
+  });
+
   it("does not take a warm-up rating as a workout rating when the working sets have no effort", async () => {
     const rows = tables();
     rows.set_logs![2]!.rpe = 7;
@@ -1119,7 +1159,8 @@ describe("head coach live record", () => {
     for (const { columns } of totals) {
       expect(new Set(columns.split(/,\s*/))).toEqual(new Set(["garmin_activity_id", "started_at", "sport", "duration_s", "distance_m",
         "directWorkoutRpe:summary->directWorkoutRpe", "movingDuration:summary->movingDuration", "poolLength:summary->poolLength",
-        "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower"]));
+        "elevationGain:summary->elevationGain", "avgPower:summary->avgPower", "averagePower:summary->averagePower",
+        "activeSets:summary->activeSets", "totalSets:summary->totalSets", "totalReps:summary->totalReps"]));
     }
     const splits = watch.filter(q => q.columns.includes("summary->laps"));
     expect(splits.length).toBeGreaterThan(0);

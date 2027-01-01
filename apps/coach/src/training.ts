@@ -35,6 +35,10 @@ const history = z.object({
   }).optional(),
   effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
   sets: z.array(recordedSet).optional(),
+  /** Totals the watch counted on a strength recording with no logged working sets. Not sets the athlete confirmed. */
+  watchStrength: z.strictObject({
+    activeSets: duration.optional(), totalSets: duration.optional(), totalReps: duration.optional(),
+  }).optional(),
   refs: z.array(text).min(1).optional(), time: text.optional(),
 });
 export const maxSource = z.enum(["entered", "derived_amrap", "derived_rpe", "scheduled_progression"]);
