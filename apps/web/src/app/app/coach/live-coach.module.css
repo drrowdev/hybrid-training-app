@@ -411,6 +411,17 @@
 .live :global(.focused-change) > [role=alert] { color: var(--cp-danger); margin: 0 6px; }
 .live :global(.change-actions) button:global(.primary) { margin: 0; width: auto; white-space: normal; min-height: 44px; }
 .live :global(.composer) > :global(.choices) button { font-size: 13px; font-weight: 500; }
+/* With a phone keyboard up, a workout change takes what is left to see. */
+@media (max-width: 599px), (max-height: 500px) {
+  .live:global([data-keyboard]) :global(.chat) :global(.focused-change) {
+    position: fixed; z-index: 100; inset: var(--visual-top, 0px) 0 var(--keyboard, 0px);
+    max-height: none; margin: 0; border: 0; border-radius: 0; background: var(--cp-bg-elevated);
+    padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  }
+  .live:global([data-keyboard]) :global(.focused-change) > textarea { flex: 1 1 0; min-height: 48px; max-height: none; }
+  .live:global([data-keyboard]) :global(.change-context):has(> details[open]) { flex: 1 1 0; min-height: 48px; }
+  .live:global([data-keyboard]) :global(.focused-change):has(details[open]) > textarea { flex: 0 0 48px; }
+}
 /* A phone held sideways has no room for a page title above a conversation. */
 @media (max-height: 500px) {
   .live:has(:global(.chat)) { position: relative; }
