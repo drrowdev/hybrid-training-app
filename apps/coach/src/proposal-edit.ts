@@ -31,13 +31,19 @@ export function editScope(athlete: Evidence, state: Journal, allowMoves: boolean
     const destinations = new Map(value.moves.map(item => [item.ref, item.day]));
     if (destinations.size !== value.moves.length) throw invalid();
     const details: string[] = [];
-    const sessions = rows.map(({ ref, session }) => {
+    const stayed: Session[] = [], arrived: Session[] = [];
+    for (const { ref, session } of rows) {
       const day = destinations.get(ref);
-      if (!day) return session;
+      if (!day) {
+        stayed.push(session);
+        continue;
+      }
       if (day === session.day) throw invalid();
       details.push(moveLine(state.week, session.title, session.day, day));
-      return { ...session, day };
-    }).sort(order);
+      arrived.push({ ...session, day });
+    }
+    // Order within a day is the array order: moved work follows what was already there.
+    const sessions = [...stayed, ...arrived].sort(order);
     return { proposal: plan.parse({ ...source, sessions, reassess: value.reassess }), details };
   }
   function revise(value: z.infer<typeof changes>, work: Plan, subject?: string) {
@@ -60,7 +66,14 @@ export function editScope(athlete: Evidence, state: Journal, allowMoves: boolean
       }
     }
     const loading = positions([...loads].map(([exercise, pos]) => ({ exercise, ...pos })));
-    const sessions = [...kept, ...work.sessions].sort(order);
+    // A replacement takes the replaced workout's place in its day; added work follows what stays.
+    const added = [...work.sessions];
+    const placed = rows.flatMap(({ ref, session }) => {
+      if (!changed.has(ref)) return [session];
+      const at = added.findIndex(s => s.day === session.day);
+      return at < 0 ? [] : added.splice(at, 1);
+    });
+    const sessions = [...placed, ...added].sort(order);
     const details = [value.reason];
     if (before.length) details.push(`${work.sessions.length ? "Replace" : "Remove"}: ${before.map(describe).join("; ")}.`);
     if (work.sessions.length) details.push(`Proposed: ${work.sessions.map(describe).join("; ")}.`);

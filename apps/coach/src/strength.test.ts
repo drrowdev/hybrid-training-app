@@ -865,6 +865,37 @@ describe("main lift loading", () => {
       changes: { ...change.proposal.changes, refs: ["S1"] } } }))).rejects.toMatchObject({ code: "edit_scope" });
   });
 
+  it("keeps the order of a shared day when one of its workouts is replaced or moved onto", async () => {
+    const base = walkthrough();
+    const run = base.accepted!.sessions[0]!;
+    const work = (sport: "run" | "strength", purpose: string): Session =>
+      ({ day: "Thu", sport, title: sport === "run" ? "Run" : "Strength", minutes: 30, purpose, steps: ["Easy"] });
+    const { seasonReview, message } = reply(null, false, "strength", true);
+    async function revise(sessions: Session[], refs: string[], added: ("run" | "strength")[]) {
+      const state = walkthrough();
+      state.accepted!.sessions = sessions;
+      const draft = reply(null, false, "strength", true).proposal;
+      const answer = await consult({ athlete, state, action: "adjust", mode: "manual", question: "Change Thursday" },
+        async () => ({ seasonReview, message, followUp: null, proposal: { ...draft, intent: added,
+          changes: { refs, reason: "As asked." },
+          week: { ...draft.week, Tue: [], Thu: added.map(sport =>
+            ({ sport, minutes: 20, purpose: "New", stepMinutes: null, steps: ["Easy"] })) } } }));
+      return answer.proposal!.sessions.map(s => `${s.sport} ${s.purpose}`);
+    }
+    const first = work("run", "Old"), second = work("strength", "Old");
+    expect(await revise([first, second], ["S1"], ["run"])).toEqual(["run New", "strength Old"]);
+    expect(await revise([second, first], ["S2"], ["run"])).toEqual(["strength Old", "run New"]);
+    expect(await revise([first, second], ["S1", "S2"], ["strength", "run"])).toEqual(["strength New", "run New"]);
+    expect(await revise([run, second], ["S1"], ["run"])).toEqual(["strength Old", "run New"]);
+
+    const state = walkthrough();
+    state.accepted!.sessions = [run, second];
+    const moved = await consult({ athlete, state, action: "adjust", mode: "manual", question: "Move Monday to Thursday" },
+      async () => ({ seasonReview, message, followUp: null,
+        proposal: { moves: [{ ref: "S1", day: "Thu" }], reassess: "Compare effort." } }));
+    expect(moved.proposal!.sessions.map(s => s.sport)).toEqual(["strength", "run"]);
+  });
+
   it("does not spend a wave week on a recovery week, and restarts the wave instead of testing a max", async () => {
     let state = await following(train(await first()));
     state = await following(train(state), true);
