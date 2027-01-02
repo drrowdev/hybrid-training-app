@@ -17,7 +17,7 @@ import { NextWeek, SeasonBar, TodayCard } from "./PlanHome";
 import { draftFits, draftFor, hasInput, startDraft, workoutDraft, type WorkoutDraft } from "./execution";
 import { WorkoutForm } from "./WorkoutForm";
 import type { Request } from "./head-coach";
-import { changeWorkout, clarifiedWorkoutText, InterruptedConsultation, RefreshInProgress, RetryWorkout, sameWorkoutContext,
+import { askedNow, changeWorkout, clarifiedWorkoutText, InterruptedConsultation, RefreshInProgress, RetryWorkout, sameWorkoutContext,
   updateProposal, workoutRevision, workoutTargets, type Command, type Live, type WorkoutTarget } from "./live";
 import { example, walkthrough } from "./sample";
 import "./style.css";
@@ -387,7 +387,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       setFocus(continued);
       return;
     }
-    setContinuation(next.state.question?.action === "discuss" && sameWorkoutContext(before, next)
+    setContinuation(askedNow(before, next)?.action === "discuss" && sameWorkoutContext(before, next)
       ? { ...source, key } : undefined);
     setRevision({ key, change: workoutRevision(before, next, source.workout) });
     setWorkoutText(source.workout, "");
@@ -1327,7 +1327,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {about && !submitted && <p className="draft-week">About {about}</p>}
           {overlong > 0 && !submitted && <p role="alert" className="draft-week">Shorten your message by {overlong} {overlong === 1 ? "character" : "characters"}.</p>}
           {live && action !== "discuss" && <div className="shortcuts">
-            {action !== "plan" && <span>{dateRange(targetWeek(action), sessionDate(targetWeek(action), "Sun"))}</span>}
+            {(action !== "plan" || isNextDraft(state, athlete)) && <span>{dateRange(targetWeek(action), sessionDate(targetWeek(action), "Sun"))}</span>}
             <button type="button" disabled={busy} onClick={() => selectMode("discuss")}>{drafts.discuss ? "Back to my draft" : "Cancel"}</button>
           </div>}
           {!live && action !== "discuss" && <><div className="line"><strong>{actionNames[action]} · Available days</strong>

@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, planningState, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -462,6 +462,22 @@ describe("what a new proposal accounts for", () => {
       expect(answered.answers.at(-1)?.performance).toEqual(aboutRun);
       expect(reviewReady(answered, updated)).toBe(true);
     }
+  });
+
+  it("DC-K4: a planning reply edits only the week it was asked about", () => {
+    const approved = walkthrough();
+    const asked = (week: string) => ({ ...approved, question: { text: "Which days?", week, action: "next" as const } });
+    const live: Evidence = { ...example, live: true };
+    expect(answerAction(asked(approved.week), live)).toBe("adjust");
+    expect(answerAction(asked("2027-02-15"), live)).toBe("next");
+    // The calendar moved past the week asked about: nothing else is edited.
+    expect(answerAction(asked("2027-02-15"), { ...live, asOf: "2027-02-22" })).toBe("discuss");
+    expect(answerAction(asked("2027-03-08"), live)).toBe("discuss");
+    const drafted = respond(live, approved, "Next week", {
+      message: "Here it is.", followUp: null, proposal: structuredClone(approved.accepted!) }, "next");
+    expect(answerAction({ ...drafted, question: asked(approved.week).question }, live)).toBe("discuss");
+    expect(planningState(drafted, "plan", undefined, live).week).toBe("2027-02-15");
+    expect(planningState(approved, "plan", undefined, live).week).toBe(approved.week);
   });
 
   it("DC-K4: a performance answer belongs to its original week, not a later draft or a return after a gap", async () => {

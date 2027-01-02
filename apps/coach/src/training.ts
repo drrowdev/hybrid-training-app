@@ -867,7 +867,8 @@ export function changeableWorkout(state: Journal, sessionId: string, today: stri
 export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence, mode?: ReviewMode): Journal {
   if (action === "discuss") return state;
   const revise = action === "adjust";
-  const target = action === "next" || (revise && isNextDraft(state, athlete)) ||
+  // Replanning while next week's proposal is open stays on that week.
+  const target = action === "next" || ((revise || action === "plan") && isNextDraft(state, athlete)) ||
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const week = target ? nextWeek(state, athlete) : state.week;
@@ -989,10 +990,12 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
     }
     return "adjust";
   }
+  // A late or mismatched reply is only talk: it never edits a week it wasn't asked about.
+  if (athlete?.live && week < weekOf(athlete.asOf)) return "discuss";
   if (state.pending && week === state.draft?.week) return "adjust";
   if (week === nextWeek(state, athlete)) return "next";
-  if (state.accepted) return "adjust";
-  return action === "plan" ? "plan" : "discuss";
+  if (state.accepted) return week === state.week && !isNextDraft(state, athlete) ? "adjust" : "discuss";
+  return action === "plan" && week === state.week ? "plan" : "discuss";
 }
 
 const canonical = (value: unknown) => JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)

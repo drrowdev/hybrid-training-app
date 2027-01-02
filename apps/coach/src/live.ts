@@ -137,6 +137,12 @@ export function sameWorkoutContext(before: Live, next: Live) {
   return context(before) === context(next);
 }
 
+/** A question already open before an exchange says nothing about its reply. */
+export function askedNow(before: Live, next: Live) {
+  const { question } = next.state;
+  return JSON.stringify(question) === JSON.stringify(before.state.question) ? undefined : question;
+}
+
 export function clarifiedWorkoutText(before: Live, next: Live, original: string) {
   const question = before.state.question;
   const reply = next.state.answers.at(-1);
@@ -236,7 +242,8 @@ export class InterruptedConsultation extends Error {
     }
     if (intent.action === "discuss") return true;
     // Optional feedback stays open across other work and says nothing about this reply.
-    const open = state.question?.performance ? undefined : state.question;
+    const asked = askedNow(before, next);
+    const open = asked?.performance ? undefined : asked;
     if (intent.workout && ((!state.draft && !open) || open?.action === "discuss")) return true;
     const plan = state.draft ?? open;
     // A reply that reprinted the approved week leaves no draft behind.
