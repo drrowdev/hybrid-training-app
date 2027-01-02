@@ -1,4 +1,4 @@
-import { formatSwimDistance, isISODate, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
+import { formatSwimDistance, isISODate, isLoadedStationSlug, isRepMaxMovementSlug, isSystemLoadMovementSlug, SWIM_EFFORTS, swimDistanceLabel, swimSectionLengths, swimWorkoutLengths, type SwimWorkout } from "@hta/domain";
 import { historyWeeks, maxSource, type Evidence, type RecordedSet } from "../../../../coach/src/training";
 import { goalLift, type GoalLift, type Live } from "../../../../coach/src/live";
 import { directEngineKeysForSlug } from "../platform/movement-keys";
@@ -510,7 +510,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
   const reportedCompetitions: { date: string; sport: string; title: string; finishSeconds: number; basis: "stated" }[] = [];
   const lifts = new Map<RecordedSet, GoalLift>();
   const reports = new Map(intake.activityResults.map(r => [r.activityId, r]));
-  for (const source of fusedSessionsWithSources(raw, rules)) {
+  for (const source of fusedSessionsWithSources(raw, rules, { timed: true })) {
     const { day, activity, session } = source;
     if (day > asOf || (activity && isLeftOut(text(activity.sport), text(activity.started_at), rules, timeZone))) continue;
     const modality = !session || !mixed.has(session.id) ? source.modality : activity
@@ -518,34 +518,53 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       : "hyrox";
     // A lift the watch filed under another sport still has its logged sets.
     // Equal doses can be compressed together even when only one is a main set.
-    const main = new Map<string, boolean[]>();
+    const kinds = new Map<string, unknown[]>();
     const exercises = typeof session?.id === "string" ? exercisesOf(raw, session.id, true, (slug, kind) => {
-      const flags = main.get(slug) ?? [];
-      flags.push(kind === "main");
-      main.set(slug, flags);
+      kinds.set(slug, [...kinds.get(slug) ?? [], kind]);
     }) : [];
+    const skippedMain = new Map<string, number>();
+    for (const row of tables.set_logs!) {
+      if (row.session_id !== session?.id || row.skipped !== true || row.set_kind !== "main") continue;
+      const movement = tables.movements!.find((m) => m.id === row.movement_id);
+      const name = movement && scrub(text(movement.display_name) || text(movement.slug));
+      if (name) skippedMain.set(name, (skippedMain.get(name) ?? 0) + 1);
+    }
     const sets = exercises.flatMap(exercise => {
       const keys = directEngineKeysForSlug(exercise.slug);
       const lift = goalLift.options.find(key => keys.includes(key));
-      const flags = main.get(exercise.slug)!;
+      const done = kinds.get(exercise.slug)!;
       let index = 0;
       return exercise.sets.flatMap(({ n, reps, kg, seconds, metres, rpe }) => Array.from({ length: n ?? 1 }, () => {
+        const kind = done[index++];
         const set = {
           exercise: scrub(exerciseNames.get(exercise.slug) || exercise.slug),
           ...(reps !== undefined && { reps }), ...(kg !== undefined && { kg }), ...(seconds !== undefined && { seconds }),
           ...(metres !== undefined && { metres }), ...(rpe !== undefined && { rpe }),
+          ...(kind === "accessory" && { accessory: true as const }),
         };
-        if (flags[index++] && lift && reps && kg && !seconds && !metres) lifts.set(set, lift);
+        if (kind === "main" && lift && reps && kg && !seconds && !metres) lifts.set(set, lift);
         return set;
       }));
     });
+    // Cardio inside a strength or mixed session (a row of 200 m or of 1000 m) is part of it, not more training.
+    const blocks = (modality === "strength" || modality === "hyrox") && session ? tables.cardio_logs!.flatMap(block => {
+      const km = positive(block.distance_km);
+      if (block.session_id !== session.id || !km) return [];
+      const movement = tables.movements!.find((m) => m.id === block.movement_id);
+      // A loaded station's block is already the metres of its sets.
+      if (movement && sets.length && isLoadedStationSlug(text(movement.slug)) &&
+        tables.set_logs!.some(row => row.session_id === session.id && row.movement_id === movement.id)) return [];
+      const seconds = positive(block.duration_sec);
+      return [{ name: scrub((movement && text(movement.display_name)) || text(block.modality) || "cardio"),
+        metres: Math.round(km * 1000), ...(seconds && seconds > 1 && { seconds: Math.round(seconds) }) }];
+    }) : [];
     const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
       : undefined;
     const minutes = Math.round(source.minutes);
     const watch = activity && watchConditions(activity, modality);
-    // Logged sets replace the watch's totals, so the same lifting is never counted twice.
-    const watchStrength = activity && modality === "strength" && !sets.length ? watchStrengthOf(activity) : undefined;
+    // The same lifting as any logged sets, which may be only part of it: never a sum of the two.
+    const watchStrength = activity && modality === "strength" ? watchStrengthOf(activity) : undefined;
     const setting = activity && settingOf(activity);
     const rating = statedEffort(source, marks);
     const effort = rating?.source === "session" && session && ratedSets.has(session.id)
@@ -573,6 +592,8 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ...(setting && { setting }),
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
+      ...(skippedMain.size && { skippedMain: [...skippedMain].map(([exercise, count]) => ({ exercise, sets: count })) }),
+      ...(blocks.length && { blocks: blocks.slice(0, 12) }),
     });
   }
   const history = out.sort((a, b) => a.date.localeCompare(b.date));

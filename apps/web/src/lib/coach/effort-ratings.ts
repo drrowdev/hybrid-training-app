@@ -11,7 +11,9 @@ export function statedEffort(source: FusedSource, marks: readonly StoredEffort[]
   const watch = watchRpeOf(source.activity?.summary);
   if (watch !== null) return { date, basis: "stated", source: "watch", rpe: watch } as const;
   const id = source.activity && activityIdOf(source.activity);
-  const tapped = id && marks.find((mark) => mark.activityId === id && mark.date === date && mark.modality === source.modality);
+  // The newest mark of the activity stands, including one that cleared the rating.
+  const tapped = id ? marks.filter((mark) => mark.activityId === id && mark.date === date && mark.modality === source.modality)
+    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0] : undefined;
   if (tapped && tapped.rpe !== null) return { date, basis: "stated", source: "tapped", rpe: tapped.rpe } as const;
   const value = source.session?.session_rpe;
   const rpe = typeof value === "string" && value.trim() ? Number(value) : value;
@@ -86,9 +88,12 @@ export function effortRatingsOf(raw: Row, marks: readonly StoredEffort[], rules?
   const until = addDaysToYmd(thisWeek, -1);
   const found = new Map<string, RatedSession>();
 
-  // The newest rating of an activity is the one that stands.
+  // The newest rating of an activity is the one that stands, including one that cleared it.
+  const seen = new Set<string>();
   for (const mark of [...marks].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))) {
-    if (mark.rpe === null || mark.date < from || mark.date > until || found.has(mark.activityId)) continue;
+    if (seen.has(mark.activityId)) continue;
+    seen.add(mark.activityId);
+    if (mark.rpe === null || mark.date < from || mark.date > until) continue;
     const modality = rules?.find((rule) => rule.activityId === mark.activityId)?.otherwise ?? mark.modality;
     if (modality !== "run" && modality !== "bike") continue;
     found.set(mark.activityId, { date: mark.date, modality, minutes: Math.round(mark.minutes), rpe: mark.rpe, source: "tapped" });

@@ -599,7 +599,7 @@ describe("head coach live record", () => {
     expect(await readLift()).toMatchObject({ effort: 5 });
   });
 
-  it("carries watch strength counts to the provider only where no working sets were logged", async () => {
+  it("counts watch strength sets in a week only where no working sets were logged", async () => {
     const strength = (id: number, started_at: string, summary: Row) => owned({ garmin_activity_id: id, started_at,
       sport: "strength_training", duration_s: 5400, summary });
     const sent = async (rows: Record<string, Row[]>) => {
@@ -657,6 +657,44 @@ describe("head coach live record", () => {
     const entry = athlete.history.find(s => s.date === "2027-01-06");
     expect(entry).toBeDefined();
     expect(entry?.setting).toBe(setting);
+  });
+
+  it("does not fuse separate recordings into a workout logged live, and the latest effort mark stands", async () => {
+    const rows = tables();
+    rows.set_logs = [];
+    rows.planned_sessions = [];
+    rows.sessions = [owned({ id: "evening", performed_at: "2027-01-05T14:00:00Z", completed_at: "2027-01-05T14:45:00Z", duration_min: 45, session_rpe: 3 })];
+    rows.cardio_logs = [{ id: "c", session_id: "evening", block_index: 0, modality: "run", duration_sec: 2700 }];
+    const morning = owned({ garmin_activity_id: 40, sport: "running", started_at: "2027-01-05T05:00:00Z", duration_s: 3000, summary: { directWorkoutRpe: 90 } });
+    const warmup = owned({ garmin_activity_id: 41, sport: "running", started_at: "2027-01-05T13:50:00Z", duration_s: 360, summary: {} });
+    rows.garmin_activities = [morning, warmup];
+    const runs = async () => (await read(rows).record).athlete.history.filter(s => s.date === "2027-01-05");
+    expect((await runs()).map(s => [s.minutes, s.effort]).sort()).toEqual([[45, 3], [50, 9], [6, undefined]].sort());
+
+    morning.summary = {};
+    const mark = (id: string, at: string, rpe: number | null) => owned({ id, kind: "observation", topic: "effort-rated", recorded_at: at,
+      data: { activityId: "40", date: "2027-01-05", modality: "run", minutes: 50, rpe } });
+    rows.coach_memory = [mark("m1", "2027-01-05T06:00:00Z", 8)];
+    expect((await runs()).find(s => s.minutes === 50)?.effort).toBe(8);
+    rows.coach_memory.push(mark("m2", "2027-01-05T07:00:00Z", null));
+    expect((await runs()).find(s => s.minutes === 50)).not.toHaveProperty("effort");
+  });
+
+  it("keeps watch totals beside partial sets, marks skipped main and accessory work, and keeps measured station blocks", async () => {
+    const rows = tables();
+    rows.planned_sessions = [];
+    rows.movements!.push({ id: "erg", user_id: null, slug: "row-erg", display_name: "Row erg" });
+    rows.set_logs![1] = { ...rows.set_logs![1]!, skipped: true };
+    rows.set_logs!.push({ id: "a1", session_id: "done", movement_id: "squat", reps: 12, weight_kg: 50, set_kind: "accessory" });
+    rows.garmin_activities = [owned({ garmin_activity_id: 50, sport: "strength_training", started_at: "2027-01-05T10:02:00Z",
+      duration_s: 3500, summary: { totalSets: 20 } })];
+    const done = async () => (await read(rows).record).athlete.history.find(s => s.date === "2027-01-05");
+    expect(await done()).toMatchObject({ watchStrength: { totalSets: 20 }, skippedMain: [{ exercise: "Back squat", sets: 1 }],
+      sets: [{ exercise: "Back squat", reps: 12, kg: 50, accessory: true }, { exercise: "Back squat", reps: 5, kg: 100 }] });
+    for (const metres of [200, 1000]) {
+      rows.cardio_logs = [{ id: "c", session_id: "done", movement_id: "erg", block_index: 0, modality: "row", duration_sec: 60, distance_km: metres / 1000 }];
+      expect((await done())?.blocks).toEqual([{ name: "Row erg", metres, seconds: 60 }]);
+    }
   });
 
   it("does not take a warm-up rating as a workout rating when the working sets have no effort", async () => {

@@ -218,7 +218,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
-      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
+      sets: actual?.sets ?? entry?.sets, skippedMain: actual?.skippedMain, blocks: actual?.blocks, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
       setting: actual?.setting,
     };
   });
@@ -260,19 +260,20 @@ function liftSessions(history: TrainingEntry[], exercise: string) {
 
 export function previousSets(athlete: Evidence, date: string, exercise: string) {
   if (!loadableMaxes(athlete.maxes).some(max => max.exercise === exercise)) return;
-  const entries = liftSessions(athlete.history, exercise).filter(s => s.date <= athlete.asOf && s.date < date);
+  // Accessory work of a lift says nothing about where its main sets stand.
+  const working = (s: TrainingEntry) => s.sets?.filter(set => set.exercise === exercise && !("accessory" in set && set.accessory)) ?? [];
+  const entries = athlete.history.filter(s => s.date <= athlete.asOf && s.date < date && working(s).length);
   const latest = entries.reduce((day, s) => s.date > day ? s.date : day, "");
   if (!latest) return;
-  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(s =>
-    s.sets?.filter(set => set.exercise === exercise) ?? []) };
+  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(working) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, statedTime, setting, coachPurpose }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, skippedMain, blocks, mayBeSetSpan, statedTime, setting, coachPurpose }: TrainingEntry) {
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }), ...(statedTime && { statedTime }),
     ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),
-    ...(watchStrength && { watchStrength }) };
+    ...(watchStrength && { watchStrength }), ...(skippedMain && { skippedMain }), ...(blocks && { blocks }) };
 }
 
 /** Keeps a week's summary bounded; the detailed sets are carried with the recent sessions. */
@@ -426,7 +427,7 @@ export function performance(athlete: Evidence, state: Journal, question: string,
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
         mayBeSetSpan: s.mayBeSetSpan,
-        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, setting: s.setting,
+        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, skippedMain: s.skippedMain, blocks: s.blocks, setting: s.setting,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),

@@ -36,10 +36,14 @@ const history = z.object({
     averageWatts: z.number().positive().optional(), ascentM: z.number().nonnegative().optional(),
   }).optional(),
   effort: z.number().optional(), unverifiedLogRpe: z.number().min(0).max(10).optional(),
-  sets: z.array(recordedSet).optional(),
+  sets: z.array(recordedSet.extend({ accessory: z.literal(true).optional() })).optional(),
+  /** Main sets of this session the athlete skipped: not done, and no part of sets. */
+  skippedMain: z.array(z.strictObject({ exercise: text, sets: duration })).optional(),
+  /** Cardio blocks logged inside a strength or mixed session: part of it, not more training. */
+  blocks: z.array(z.strictObject({ name: text, metres: z.number().positive(), seconds: z.number().positive().optional() })).optional(),
   /** From the recording's own activity type. Absent means unknown, not outdoors. */
   setting: z.enum(["indoor", "off-road"]).optional(),
-  /** Totals the watch counted on a strength recording with no logged working sets. Not sets the athlete confirmed. */
+  /** Totals the watch counted on a strength recording. Not sets the athlete confirmed; where sets are listed too, the same lifting. */
   watchStrength: z.strictObject({
     activeSets: duration.optional(), totalSets: duration.optional(), totalReps: duration.optional(),
   }).optional(),
