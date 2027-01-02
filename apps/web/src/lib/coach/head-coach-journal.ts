@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
+import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, dismissQuestion, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, moveWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -143,22 +143,22 @@ export function standingOf(athlete: RecordData["athlete"]) {
     ...absences.map(a => entry("absence", a, a.until)),
     ...limits.map(l => entry("limit", l, l.until ?? null)),
     // An estimate moves with the record. The approval checks hold it to the weekly limit.
-    ...bookings.map(b => entry("booking", b.timeBasis === "estimated" ? { ...b, minutes: null } : b, b.date)),
+    // Bookings are marked so that one after the drafted week can be told from the rest.
+    ...bookings.map(b => entry("booking", b.timeBasis === "estimated" ? { ...b, minutes: null } : b, b.date))
+      .map(e => ({ ...e, hash: `booking:${e.hash}` })),
   ];
 }
 
-/** `ignored` are bookings after the drafted week: adding one doesn't retire the draft. */
-function sameStanding(a: ReturnType<typeof standingOf>, b: ReturnType<typeof standingOf>, today: string,
-  ignored: Set<string>) {
-  const current = (all: typeof a) => all.filter(e => (!e.until || e.until >= today) && !ignored.has(e.hash))
-    .map(e => e.hash).sort();
-  return isDeepStrictEqual(current(a), current(b));
-}
-
-function laterBookings(athlete: RecordData["athlete"], draft: Definition["state"]["draft"]) {
-  const end = draft && sessionDate(draft.week, "Sun");
-  const bookings = end ? athlete.bookings.filter(b => b.date > end) : [];
-  return new Set(standingOf({ ...athlete, goals: [], absences: [], limits: [], bookings }).slice(1).map(e => e.hash));
+/** Bookings after the drafted week `end` don't retire the draft, whether added, changed or removed. */
+function sameStanding(saved: ReturnType<typeof standingOf>, now: ReturnType<typeof standingOf>, today: string,
+  end: string | undefined) {
+  const later = (e: (typeof now)[number]) => !!end && e.hash.startsWith("booking:") && e.until! > end;
+  const bare = (e: (typeof now)[number]) => e.hash.replace("booking:", "");
+  // Standing saved before bookings were marked still lets an added later booking through.
+  const added = new Set(now.filter(later).map(bare));
+  const current = (all: typeof now) => all.filter(e => (!e.until || e.until >= today) && !later(e) && !added.has(bare(e)))
+    .map(bare).sort();
+  return isDeepStrictEqual(current(saved), current(now));
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
@@ -184,7 +184,8 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
     const newResults = !!current.training && current.training !== record.training;
     // Without a fingerprint a changed record can't be told from changed settings.
     const replaced = !!elapsed || !!unstarted || (changed && !!state.pending && (!current.standing ||
-      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf, laterBookings(record.athlete, draft))));
+      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf,
+        draft && sessionDate(draft.week, "Sun"))));
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
   }
   return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
@@ -268,6 +269,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       if (command.reason !== null && active.includes(command.sessionId)) throw new JournalConflict();
       return commit(reportSkip(athlete, state, command.sessionId, command.reason));
     case "feedback": return commit(noteWorkout(athlete, state, command.sessionId, command.feedback));
+    case "move":
+      // A workout with a log started is the log's to finish.
+      if (active.includes(command.sessionId) || record.startedWorkouts?.includes(command.sessionId)) throw new JournalConflict();
+      return commit(moveWorkout(athlete, state, command.sessionId, command.date, command.day));
+    case "dismiss": return commit(dismissQuestion(state, command.question));
     case "forecast": {
       const target = prospectiveWeek(current);
       if (!saved || !target || approvedTrial !== target.binding) throw new CoachingDisabled();

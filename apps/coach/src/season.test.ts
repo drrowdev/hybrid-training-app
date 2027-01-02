@@ -3,7 +3,7 @@ import { consult, context, type Model } from "./head-coach";
 import { WorkoutChangeRejected } from "./proposal-edit";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
-import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
+import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, moveDays, moveWorkout, noteWorkout, planningState, recordResult, refreshRecord,
   remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 
@@ -1083,6 +1083,43 @@ describe("season continuity", () => {
     expect(skipped.accepted?.sessions).toEqual([nextRide]);
     expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-15" })).toBeUndefined();
     expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-07" })).toBeUndefined();
+  });
+
+  it("DC-K4: this week's remaining workout moves without touching next week's draft or approval", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
+    const state = walkthrough();
+    const ride = { ...state.accepted!.sessions[3]!, id: crypto.randomUUID(), day: "Thu" as const };
+    state.available = ["Wed", "Thu", "Sat"];
+    state.regularDays = ["Wed", "Sat"];
+    state.accepted = { ...state.accepted!, sessions: [ride] };
+    const future = { ...state.accepted, sessions: [{ ...ride, id: crypto.randomUUID() }] };
+    const drafted = { ...state, pending: future, draft: { week: "2027-02-15", reason: "Next week", available: ["Thu" as const] } };
+    const approved = reload(decide(drafted, true, athlete));
+
+    for (const [held, kept] of [
+      [drafted, (s: Journal) => [s.pending, s.draft]],
+      [approved, (s: Journal) => [s.accepted, s.week]],
+    ] as const) {
+      const days = moveDays(athlete, held, state.week, ride.id);
+      expect(days).toContain("Sat");
+      expect(days).not.toContain("Mon");
+      const moved = reload(moveWorkout(athlete, held, ride.id, "2027-02-11", "Sat"));
+      const plan = moved.week === state.week ? moved.accepted : moved.archive.at(-1)!.plan;
+      expect(plan?.sessions).toEqual([{ ...ride, day: "Sat" }]);
+      expect(kept(moved)).toEqual(kept(held));
+      expect(moved.messages.at(-1)).toMatchObject({ role: "decision", week: state.week });
+      // The ID and date name one workout of this week.
+      expect(() => moveWorkout(athlete, held, ride.id, "2027-02-18", "Sat")).toThrow();
+      expect(() => moveWorkout(athlete, held, future.sessions[0]!.id, "2027-02-11", "Sat")).toThrow();
+      expect(moveDays(athlete, held, "2027-02-15", future.sessions[0]!.id)).toEqual([]);
+      // Calendar limits hold as they do for any plan.
+      const away = { ...athlete, absences: [{ from: "2027-02-13", until: "2027-02-13" }] };
+      expect(moveDays(away, held, state.week, ride.id)).not.toContain("Sat");
+      expect(moveDays({ ...athlete, asOf: "2027-02-12" }, held, state.week, ride.id)).toEqual([]);
+      expect(moveDays(athlete, reportSkip({ ...athlete, asOf: "2027-02-11" }, held, ride.id, "Away"), state.week, ride.id)).toEqual([]);
+    }
+    // With nothing drafted ahead, the ordinary change of the week is the way.
+    expect(moveDays(athlete, state, state.week, ride.id)).toEqual([]);
   });
 
   it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {

@@ -1443,13 +1443,22 @@ the progression cannot check, or dates past the season, are named.
 **Planning.** Leaving out priority training for an incidental activity needs a
 reason. Step times that cannot fit the workout are refused. Reordering a day is
 a change to approve. Approving a week's plan settles the question that blocked
-it. A first draft survives the Monday it starts. Bookings after the drafted
-week do not retire the draft. A booked swim is counted once.
+it. A first draft survives the Monday it starts. Adding, changing or removing a
+booking after the drafted week does not retire the draft. A booked swim is
+counted once.
+
+**This week beside next week.** With next week drafted or approved, a remaining
+workout of this week can be moved to another allowed day. The athlete makes the
+move; it writes this week's accepted plan only. A question the athlete would
+rather not answer can be dismissed, with no answer recorded, and does not block
+a direct change to a selected workout.
 
 **Bounds.**
 
-- Once next week is approved, this week's remaining workouts can't be adjusted.
-- Changing or removing a later booking still marks a draft stale.
+- With next week drafted or approved, this week's workouts can be moved, not
+  rewritten or replaced. The move is offered in My plan, not on Today's week card.
+- A draft saved before this change is retired once by a changed or removed later
+  booking.
 - A match entered after the fact can still rest on the same day and a similar
   length.
 - A correction more than two statements after a recalled restriction, and older

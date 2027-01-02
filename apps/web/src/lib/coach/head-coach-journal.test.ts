@@ -30,6 +30,25 @@ function fixture() {
 }
 
 describe("profile continuity", () => {
+  it("DC-K4: moves this week's workout beside next week's draft, but not one with an open or started log", async () => {
+    const { store, state, submit } = fixture();
+    const now = { ...record, athlete: { ...record.athlete, asOf: "2027-02-09" } };
+    const open = state.accepted!.sessions.find(s => sessionDate(state.week, s.day) >= now.athlete.asOf)!;
+    open.id = randomUUID();
+    state.draft = { week: "2027-02-15", available: state.available, reason: "Next week" };
+    const day = state.available.find(d => d !== open.day && sessionDate(state.week, d) >= now.athlete.asOf)!;
+    state.accepted!.sessions = [open];
+    const saved = (await store.read())!;
+    await store.replace(saved.version, { ...saved.definition, state });
+    const move: Command = { kind: "move", sessionId: open.id, date: sessionDate(state.week, open.day), day };
+    const send = (data: typeof record) => handleJournal(store, data, submit(move), vi.fn(), Date.now());
+    for (const held of [{ activeWorkouts: [open.id] }, { startedWorkouts: [open.id] }])
+      await expect(send({ ...now, ...held })).rejects.toThrow(JournalConflict);
+    const moved = await send(now);
+    expect(moved.state.accepted?.sessions[0]?.day).toBe(day);
+    expect(moved.state.pending).toEqual(state.pending);
+  });
+
   it("DC-K4: keeps explicit week-day intent across a follow-up but hides it from older strict tabs", async () => {
     const { store, state, submit } = fixture();
     state.pending = null;
@@ -679,6 +698,20 @@ describe("server-owned Head Coach commands", () => {
     const after = sessionDate(state.week, "Sun").replace(/^\d{4}/, y => `${Number(y) + 1}`), within = sessionDate(state.week, "Thu");
     expect(booked(after).state.draft?.stale).toBeUndefined();
     expect(booked(within).state.draft?.stale).toBe(true);
+  });
+
+  it("DC-K4: changing or removing a booking after the drafted week leaves the draft open", async () => {
+    const { store, state } = fixture();
+    const row = (await store.read())!;
+    const next = (date: string) => sessionDate(date, "Sun").replace(/^\d{4}/, y => `${Number(y) + 1}`);
+    const ride = { date: next(state.week), sport: "bike" as const, minutes: 30, title: "Club ride" };
+    const before = liveRecord({ ...example, bookings: [...example.bookings, ride] }, "fixture");
+    const saved = { ...row, definition: { ...row.definition, basis: before.basis, standing: standingOf(before.athlete) } };
+    const after = (bookings: typeof example.bookings) => snapshot(liveRecord({ ...example,
+      bookings: [...example.bookings, ...bookings] }, "fixture"), saved, Date.now()).state.draft?.stale;
+    expect(after([{ ...ride, minutes: 45 }])).toBeUndefined();
+    expect(after([])).toBeUndefined();
+    expect(after([{ ...ride, date: sessionDate(state.week, "Thu") }])).toBe(true);
   });
 
   it("DC-K4: an automatic review cannot claim an outstanding question or a pending decision", async () => {

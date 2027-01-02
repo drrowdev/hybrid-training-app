@@ -947,6 +947,56 @@ export function nextWeek(state: Journal, athlete?: Evidence) {
   return athlete?.live && athlete.asOf >= following ? weekOf(athlete.asOf) : following;
 }
 
+/** This week's approval while next week is drafted or approved, where planning can no longer reach it. */
+function heldWeek(athlete: Evidence, state: Journal) {
+  if (!athlete.live || athlete.limitations.length) return;
+  const week = weekOf(athlete.asOf);
+  const current = state.week === week;
+  if (current && !isNextDraft(state, athlete)) return;
+  const approved = current ? state.accepted && { plan: state.accepted, results: state.results }
+    : state.archive.find(w => w.week === week);
+  if (!approved) return;
+  const { plan, results } = approved;
+  // Only the open week keeps its one-off days. An archived one has the usual days and those it already uses.
+  const available = current ? state.available
+    : [...(state.regularDays ?? state.available), ...plan.sessions.map(s => s.day)];
+  return { ...state, week, accepted: plan, results, available, pending: null, draft: undefined };
+}
+
+/** Days a workout still ahead in that week can be moved to, unchanged. */
+export function moveDays(athlete: Evidence, state: Journal, week: string, sessionId: string) {
+  const view = heldWeek(athlete, state);
+  const item = view?.week === week ? view.accepted.sessions.find(s => s.id === sessionId) : undefined;
+  if (!view || !item || fixedWork(athlete, view, item) || workoutLink(view, item) || completed(view, item)) return [];
+  return days.filter(day => day !== item.day && sessionDate(week, day) >= athlete.asOf &&
+    !(athlete.allowsDoubles === false && view.accepted.sessions.some(s => s !== item && s.day === day && !skipped(view, s))) &&
+    !scheduleConflict(athlete, view, [{ ...item, day }]));
+}
+
+/** An explicit move writes only this week's approval. A later draft or approval stays as it is. */
+export function moveWorkout(athlete: Evidence, state: Journal, sessionId: string, date: string, day: Session["day"]): Journal {
+  const week = weekOf(date);
+  const view = heldWeek(athlete, state);
+  const item = view?.accepted.sessions.find(s => s.id === sessionId);
+  if (!view || !item || sessionDate(view.week, item.day) !== date || !moveDays(athlete, state, week, sessionId).includes(day))
+    throw Error("This workout can no longer be moved there.");
+  const moved = { ...view.accepted, sessions: view.accepted.sessions.map(s => s === item ? { ...s, day } : s).sort(order) };
+  return {
+    ...state,
+    ...(state.week === week ? { accepted: moved }
+      : { archive: state.archive.map(w => w.week === week ? { ...w, plan: moved } : w) }),
+    messages: [...state.messages, { role: "decision", week, text: `Moved ${item.title} to ${day}` }],
+  };
+}
+
+/** Closes a question without recording any answer to it. */
+export function dismissQuestion(state: Journal, question: string): Journal {
+  if (state.question?.text !== question) throw Error("That question is no longer open.");
+  const { week } = state.question;
+  const { question: _, ...rest } = state;
+  return { ...rest, messages: [...state.messages, { role: "decision", week, text: "Question dismissed" }] };
+}
+
 export function isNextDraft(state: Journal, athlete?: Evidence) {
   return !!state.pending && state.draft?.week === nextWeek(state, athlete);
 }

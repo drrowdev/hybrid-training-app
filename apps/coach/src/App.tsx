@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, displacedByProposal, evidence, isNextDraft, journal, labels, nextWeek,
   liftOutcome, linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   relevantGoals, reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, suggestedActions, thisWeeksApproval, total, weekOf, workoutLink,
-  nextCalendarWeek, weekName,
+  nextCalendarWeek, weekName, dismissQuestion, moveDays,
   type Journal, type Result, type ReviewMode, type Session, type SuggestedAction } from "./training";
 import { approvedBlock, prescribedMinutes, previousSets, weekChange, weekReview } from "./recall";
 import { liftDose, loadableMaxes } from "./strength";
@@ -580,8 +580,10 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     detail.querySelector("summary")?.focus();
   };
   const [skipping, setSkipping] = useState<{ week: string; item: Session }>();
+  const [moving, setMoving] = useState<{ week: string; item: Session }>();
   const navigate = (next: Page) => {
     setSkipping(undefined);
+    setMoving(undefined);
     if (next !== "Coach") setFocus(undefined);
     if (next === "Training") setShowSeason(false);
     if (live) live.navigate(next);
@@ -884,6 +886,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   function deferAnswer() {
     if (activeAnswer) setAnswerDraft({ ...activeAnswer, open: false });
   }
+  function dismiss() {
+    const question = state.question?.text;
+    if (!question) return;
+    void change({ kind: "dismiss", question }, live ? undefined : { ...data, state: dismissQuestion(state, question) });
+  }
   const Title = live ? "h2" : "h1";
   const intro = <section className="workout cp-card">
     <Title>{canConsult ? "Plan your first week" : "Training goals"}</Title>
@@ -1004,6 +1011,21 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       <button className="cp-btn primary" disabled={busy}>Save skipped workout</button>
     </div>
   </form>;
+  const movable = moving?.item.id ? moveDays(athlete, state, moving.week, moving.item.id) : [];
+  const moveForm = moving && !!movable.length && <form className="skip-form cp-card" aria-labelledby="move-subject" onSubmit={async event => {
+    event.preventDefault();
+    const day = movable.find(d => d === new FormData(event.currentTarget).get("day"));
+    if (day && await change({ kind: "move", sessionId: moving.item.id!, date: sessionDate(moving.week, moving.item.day), day })) setMoving(undefined);
+  }}>
+    <strong id="move-subject">{moving.item.title} · {moving.item.day} {fullDate(sessionDate(moving.week, moving.item.day))}</strong>
+    <label>Move to<select autoFocus name="day" disabled={busy}>
+      {movable.map(d => <option key={d} value={d}>{d} {fullDate(sessionDate(moving.week, d))}</option>)}
+    </select></label>
+    <div className="line">
+      <button type="button" disabled={busy} onClick={() => setMoving(undefined)}>Cancel</button>
+      <button className="cp-btn primary" disabled={busy}>Move workout</button>
+    </div>
+  </form>;
   function workoutActions(week: string, item: Session, target?: WorkoutTarget, approved = true) {
     if (!live) return;
     const change = target && <button className="cp-btn change-workout" aria-label={`Change workout: ${target.subject}`}
@@ -1023,6 +1045,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           : canOpen && item.id && <live.Link className="cp-btn" aria-label={`View workout: ${subject}`}
               href={`/app/coach/workout/${item.id}?from=${from}`}>View workout</live.Link>}
         {change}
+        {!target && item.id && !live.sync && !live.activeWorkouts?.includes(item.id) && !live.startedWorkouts?.includes(item.id) &&
+          !!moveDays(athlete, state, week, item.id).length && <button className="cp-btn" aria-label={`Move workout: ${subject}`}
+            disabled={busy} onClick={() => { setSkipping(undefined); setMoving({ week, item }); }}>Move workout</button>}
         {canOpen && !busy && !live.sync && !draft && date >= athlete.asOf && !athlete.limitations.length &&
           <live.CopyWorkout buttonClass="cp-btn" subject={subject} text={workoutInstructions(date, item)} />}
         {canConsult && <button aria-label={`Discuss workout: ${subject}`} className={target ? "cp-btn" : undefined}
@@ -1190,7 +1215,9 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         <button onClick={() => { navigate("Coach"); void send("automatic"); }}>Review training</button>}
       {canConsult && state.question && page !== "Coach" && <div className="follow-up" ref={followUp} role="status">
         <strong>{state.question.text}</strong><button disabled={busy} onClick={answerPrompt}>Answer coach</button>
+        <button disabled={busy} onClick={dismiss}>Dismiss</button>
       </div>}
+      {(page === "Today" || page === "Training") && moveForm}
       {live ? page === "Today" && <Progress athlete={athlete} state={state} swims={live.nativeSwims} liftTargets={live.liftTargets} actions={workoutActions} review={review || (current && <button className="cp-btn" onClick={() => navigate("Training")}>View plan</button>)}
         ask={canConsult && !busy ? () => ask("discuss", "How does my recent training compare with my goals? What should I change, and why?") : undefined} />
         : <Activity mode={page === "Today" ? "visible" : "hidden"}><div className="spread">
@@ -1280,7 +1307,8 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {submitted && <p data-role="athlete">{submitted}</p>}
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
           {!focus && canConsult && state.question && !activeAnswer?.open && <div className="follow-up"><strong>{state.question.text}</strong>
-            <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
+            <button disabled={busy} onClick={answerPrompt}>Answer coach</button>
+            <button disabled={busy} onClick={dismiss}>Dismiss</button></div>}
           {!focus && canConsult && suggestion && <button className="cp-btn suggestion" disabled={busy}
             onClick={() => void send("manual", data, suggestion.action)}>{suggestion.action === "plan" ? actionNames.plan
               : `${suggestion.action === "next" ? "Plan" : "Draft changes"} · ${dateRange(targetWeek(suggestion.action), sessionDate(targetWeek(suggestion.action), "Sun"))}`}</button>}
@@ -1349,6 +1377,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           <label>{state.question.text}<textarea autoFocus rows={2} maxLength={1600} value={answer} disabled={busy} onChange={e => setAnswerDraft({ ...activeAnswer, text: e.target.value })} /></label>
           <button type="submit" className="cp-btn primary" disabled={busy || !answer.trim() || !!live && chatAction !== "discuss" && !!chatBlocker}>Send answer</button>
           <button type="button" disabled={busy} onClick={deferAnswer}>Later</button>
+          <button type="button" disabled={busy} onClick={dismiss}>Dismiss</button>
         </form> : <form className="composer cp-card" onKeyDown={submitShortcut} onSubmit={e => { e.preventDefault(); void send(); }}>
           {context && drafts.discuss && <div className="shortcuts"><button type="button" disabled={busy} onClick={() => selectMode("discuss")}>Back to my draft</button></div>}
           {keptWeek && !submitted &&

@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, calendarSports, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { actions, calendarSports, completed, currentDiscussion, days, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
 import { duration, fullDate } from "./record";
 
 export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
@@ -81,10 +81,12 @@ const workoutTarget = z.strictObject({ sessionId: z.uuid(), date: z.iso.date() }
 /** Resolve the same editable prescription on the client and again before
  * claiming the journal. Neither the title nor the weekday is an identity. */
 export function workoutTargets(live: Live) {
-  const { state, athlete } = live;
+  const { athlete } = live;
+  // A question still waiting for an answer doesn't hold back changing one chosen workout.
+  const state = { ...live.state, question: undefined };
   if (!live.canConsult || live.sync || live.reviewing || !live.version || state.draft?.stale ||
     !suggestedActions(athlete, state).includes("adjust")) return [];
-  const target = planningState(state, "adjust", undefined, athlete);
+  const target = planningState(live.state, "adjust", undefined, athlete);
   const plan = target.pending ?? target.accepted;
   if (!plan) return [];
   return editableSessions(athlete, target).flatMap(({ session, ref }) => {
@@ -189,6 +191,8 @@ export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("lift"), sessionId: z.uuid(), exercise: z.string().min(1).max(80),
     done: z.boolean().nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),
+  z.strictObject({ kind: z.literal("move"), sessionId: z.uuid(), date: z.iso.date(), day: z.enum(days) }),
+  z.strictObject({ kind: z.literal("dismiss"), question: z.string().min(1) }),
 ]);
 export type Command = z.infer<typeof command>;
 export const liveRequest = liveSnapshot.pick({ version: true, revision: true }).extend({ command });
