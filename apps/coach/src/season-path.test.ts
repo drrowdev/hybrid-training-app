@@ -393,6 +393,20 @@ it("DC-K4: a target already reached this week isn't reported as out of reach", (
   expect(seasonConflict(short, now, phases)).toMatch(/no longer fits/);
 });
 
+it("DC-K4: a phase with no open week doesn't erase the length reached before it", () => {
+  const record: Evidence = { ...athlete, goals: [{ sport: "bike", date: "2027-05-30", title: "Road race" }],
+    history: [{ date: "2027-02-03", sport: "bike", minutes: 100 }],
+    absences: [{ modality: "bike", from: "2027-02-15", until: "2027-02-28" }] };
+  const now = { ...start(record), week: "2027-02-15" };
+  const bridge = { sport: "bike" as const, maxStepMinutes: 10, easierWeeks: 0, after: "2027-02-14", fromMinutes: 100 };
+  const away = phase("2027-02-28", 110);
+  const back = phase("2027-03-14", 120);
+  const { paths } = seasonBrief(record, now, [{ ...away, outlook: { ...away.outlook, bridge } },
+    { ...back, outlook: { ...back.outlook, bridge: { ...bridge, after: "2027-02-28", fromMinutes: 110 } } }]);
+  expect(paths[1]?.from.value).toBe(100);
+  expect(shortfallLines({ paths: paths.slice(1) } as Parameters<typeof shortfallLines>[0])).toEqual([]);
+});
+
 it("DC-K4: recorded work keeps its share of the weekly limit, and a stated booking length holds", () => {
   const record: Evidence = { ...athlete, live: true, asOf: "2027-03-02", weeklyLimit: 120,
     goals: [{ ...athlete.goals[0]!, date: "2027-04-11" }],

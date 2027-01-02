@@ -183,7 +183,7 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
     const steps = approvedSteps?.includingBookings ?? approvedSteps;
     const reachable = steps?.reachableMinutes;
     if (reachable !== undefined && reachable < row.longestMinutes)
-      short.set(row.sport, Math.min(reachable, steps?.roomMinutes ?? reachable));
+      short.set(row.sport, reachable);
     return [{ sport: row.sport, through: phase.through,
       basis: !previous ? BASELINE_BASIS
         : fallback === undefined ? "phase estimate" : "reachable after an earlier shortfall",

@@ -361,6 +361,11 @@ describe("what a new proposal accounts for", () => {
       return reply;
     });
     expect(carried).toBeUndefined();
+    // The new season replaces the approved one, so it is told when it stops short of an ongoing block.
+    const ongoing: Evidence = { ...example, goals: [...example.goals,
+      { sport: "run", date: null, blockThrough: "2027-12-31", title: "Autumn running" }] };
+    expect((await consult({ ...rebuild, athlete: ongoing }, async () => reply)).message)
+      .toContain("Autumn running: this season ends");
     const replaced = respond(example, draft, rebuild.question, rebuilt, "plan");
     expect(replaced.accepted).toEqual(accepted);
     expect(replaced.pending?.sessions).toEqual([run, ride]);
@@ -750,6 +755,21 @@ describe("athlete constraints", () => {
     });
     await expect(change([5, 15, 5])).rejects.toMatchObject({ code: "step_minutes" });
     expect((await change([4, 15, 6])).proposal?.sessions[0]?.stepMinutes).toEqual([4, 15, 6]);
+  });
+
+  it("DC-K4: rejects a workout whose own stated times cannot fit, with or without step minutes", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    const workout = (minutes: number, steps: string[], stepMinutes?: number[]) =>
+      async () => answer([{ ...run, minutes, steps, ...(stepMinutes && { stepMinutes }) }]);
+    for (const model of [
+      workout(30, ["Warm up · 10 min", "8 x 4 min at threshold", "Cool down · 10 min"]),
+      workout(30, ["Row 25 min", "Run 25 min"]),
+    ]) await expect(consult(request, model)).rejects.toMatchObject({ code: "step_minutes" });
+    const repeated = vi.fn().mockImplementationOnce(workout(40, ["Main set: 5 x 4 min", "Easy jog"], [15, 25]))
+      .mockResolvedValue({ stepMinutes: [15, 25] });
+    await expect(consult(request, repeated)).rejects.toMatchObject({ code: "step_minutes" });
+    await expect(consult(request, workout(30, ["Up to 8 x 4 min", "2-3 x 10 min steady", "Cool down · 5 min"])))
+      .resolves.toMatchObject({ proposal: { sessions: [{ minutes: 30 }] } });
   });
 
   it("regenerates malformed model JSON once, but never retries an interrupted provider call", async () => {

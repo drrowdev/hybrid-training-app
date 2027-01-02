@@ -101,6 +101,13 @@ export function stepFacts(value: unknown) {
   return seconds ? { kind: "timed", seconds } : { kind: "instruction", partsSeconds: durations.slice(0, 6) };
 }
 
+/** The least time a step states for itself: "N x M min" done once through, or one plain elapsed time. */
+export function statedSeconds(line: string) {
+  const repeat = line.normalize("NFKC").match(/(?:^|[:·]\s*)(?:(\d{1,2})\s*[-–]\s*)?(\d{1,2})\s*[x×]\s*(\d{1,4})[\s-]*(min(?:ute)?s?|s(?:ec(?:ond)?s?)?)\b(?!\s*\/)/i);
+  return repeat ? Number(repeat[1] ?? repeat[2]) * Number(repeat[3]) * (repeat[4]!.toLowerCase().startsWith("m") ? 60 : 1)
+    : stepFacts(line).seconds ?? 0;
+}
+
 /** Only replace a known component when every reported issue belongs to it.
  * The path is selected by code, never supplied by the correction. */
 export function componentRepair(output: unknown, error: ProposalError | z.ZodError, components: {

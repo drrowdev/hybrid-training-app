@@ -59,7 +59,7 @@ List all phases in order in milestones, including earlier build-up phases. Each 
 const planning = `Use a short phrase for each phase focus. In one short sentence per field, connect this week's sports, technique, intensity or terrain to the block's length and purpose in progression, and name a specific comparison and how it changes the next decision in reassess. Leave weekdays and counts to the schedule. Don't repeat the message in either field.
 Justify changes by sport against lastEndedWeek and the surrounding weeks. Its logged minutes exclude untimed work; avoid precise comparisons with missing or estimated time. committedMinutes already includes reservations. A rise calls for explanation, not an automatic cut.
 Check doubles and adjacent days across week boundaries, including outside work. Weigh older feedback, statements and answers against newer evidence. Explain how experience with similar combinations informs spacing, order and what to ease. Nearby recordings do not prove a time gap or cause; past responses are not standing rules.
-Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work.
+Fill the week with only the remaining new workouts. For rest, use an empty array like "Mon":[]. NEVER write a rest object or a zero-minute session. Fixed bookings, externally programmed sports and recorded work are already counted. Never replace them or compensate for missed work. If recorded work is why a priority sport gets no more this week, say so in paused; brief incidental activity isn't that.
 reservedForSport is time already held for a fixed weekly commitment. Only work in that sport can use it before drawing on remainingMinutes. Do not invent a day for an undated booking.
 Use recent training and the athlete's preferences. The remainingMinutes are a ceiling, never a target. Group exercises of one workout together, not as individual sessions. Give minutes as whole minutes, never seconds. Use concise steps with reps, rests and relative effort, no invented weights or paces. Include stepMinutes, one duration per step including repeats and rests, totalling the session, when every step is timed in whole minutes, and for every strength or HYROX workout, where you estimate time for warm-up and ramp sets, changeovers and accessories. Otherwise use null. On changes preserve the season and unrelated work unless the evidence calls for a change.
 In intent list one sport per new workout in Monday to Sunday order. Match week exactly. In week and each outlook explain omitted priority sports in paused, otherwise []. For deliberately no training give restReason, otherwise null. Never add work to fill a format.
@@ -362,7 +362,7 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
       }
       // A season kept as it is must still say which approved step no longer fits.
       const shortfalls = preparation && !edits?.selected && proposal?.revision?.scope !== "season" ? shortfallLines(preparation) : [];
-      if (draft && (!state.accepted || proposal?.revision?.scope === "season"))
+      if (draft && (rebuild || !state.accepted || proposal?.revision?.scope === "season"))
         shortfalls.push(...horizonLines(athlete, state, draft.proposal.phases));
       if (draft) {
         if (typeof answer.message === "string")

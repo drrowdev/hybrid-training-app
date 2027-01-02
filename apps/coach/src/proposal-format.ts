@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { ESTIMATED_SET_SECONDS } from "../../../packages/domain/src/strength-evidence";
-import { ProposalError, stepFacts } from "./proposal-repair";
+import { ProposalError, statedSeconds, stepFacts } from "./proposal-repair";
 import { renderObservation, type Figures } from "./proposal-evidence";
 import type { editScope } from "./proposal-edit";
 import { trainingHistory } from "./recall";
@@ -112,28 +112,29 @@ function liftForms(name: string) {
 
 function coverage(athlete: Evidence, state: Journal, available: Set<string>) {
   const external = new Set(outside(athlete, state).map(row => row.sport));
-  const accounted = new Set([...external, ...booked(athlete, state.week).map(row => row.sport),
-    ...observations(athlete, state.week).map(row => row.sport),
+  const reserved = new Set([...external, ...booked(athlete, state.week).map(row => row.sport),
     ...state.results.filter(r => r.minutes > 0).map(r => r.session.sport)]);
+  const accounted = new Set([...reserved, ...observations(athlete, state.week).map(row => row.sport)]);
   const used = committedTime(athlete, state);
   const eligible = new Set([...available].filter(s =>
     athlete.weeklyLimit === null || used.minutes < athlete.weeklyLimit || used.reserved.some(r => r.sport === s && !r.outside)));
   function explain(rows: { sport: string }[], paused: { sport: keyof typeof labels; reason: string }[], rest: string | null,
     from: string, path: PropertyKey[], through?: string) {
     const active = new Set(rows.map(r => r.sport));
-    const covered = through ? external : accounted;
     const excluded = new Set(paused.map(p => p.sport));
     if ((rest && active.size) || paused.length !== excluded.size || paused.some(p => active.has(p.sport)))
       throw new ProposalError("schedule_mismatch", "Do not mark scheduled sports as paused or a training schedule as rest.", path);
     const unavailable = (s?: string) => through && (through < from ||
       athlete.absences.some(a => (!a.modality || a.modality === s) && a.from <= from && a.until >= through));
-    const empty = !active.size && !covered.size && (through ? !unavailable() : eligible.size > 0);
+    const empty = !active.size && !(through ? external : accounted).size && (through ? !unavailable() : eligible.size > 0);
     if (empty && !rest) throw new ProposalError(through ? "empty_phase" : "empty_week",
       "Give a restReason for deliberately leaving all work out, or include the intended training.", path);
     const goals = relevantGoals(athlete.goals, from).filter(g =>
       (!g.startsOn || g.startsOn <= (through ?? addDaysISO(state.week, 6))) &&
       [g.statedPriority, g.eventRecord?.priority].some(p => p === "A" || p === "B"));
+    // Recorded work outside the plan is the model's to weigh, so leaving a priority sport out still needs a reason.
     const priority = new Set(goals.flatMap(goalSports));
+    const covered = through ? external : reserved;
     for (const s of sports) {
       if (!priority.has(s) || active.has(s) || covered.has(s) || excluded.has(s) || rest || (!through && !eligible.has(s))) continue;
       if (unavailable(s)) continue;
@@ -279,7 +280,12 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
           (short.length ? `${short.join("; ")}, before warm-up sets and changeovers.`
             : `it may take about ${Math.ceil((estimate + timed) / 60)} min, before warm-up sets, changeovers and untimed work.`));
       }
-      if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || s.steps.some((item, j) => {
+      const floors = s.steps.map(item => typeof item === "string" ? statedSeconds(item) : 0);
+      const floor = floors.reduce((sum, seconds) => sum + seconds, 0);
+      if (floor > s.minutes * 60)
+        throw new ProposalError("step_minutes",
+          `${day}: the stated times take at least ${Math.ceil(floor / 60)} min. Fit the work to the workout.`, path);
+      if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || floors.some((seconds, j) => seconds > stepMinutes[j]! * 60) || s.steps.some((item, j) => {
         const { seconds } = stepFacts(item);
         return seconds !== undefined && seconds !== stepMinutes[j]! * 60;
       })))
