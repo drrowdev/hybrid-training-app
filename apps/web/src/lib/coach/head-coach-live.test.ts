@@ -105,10 +105,17 @@ describe("live Head Coach provider boundary", () => {
       { action: "plan", state: { ...initial, available: [] } },
       { action: "discuss", state: initial, suggestActions: true },
       { action: "discuss", state: initial, suggestActions: true, suggestGoal: true },
+      { action: "adjust", state, record: liveRecord({ ...example,
+        maxes: [{ exercise: "Épaulé", kg: 100, loadable: true }],
+        // A different set of permitted sports on every day.
+        absences: [[], ["run"], ["bike"], ["swim"], ["strength"], ["hyrox"], ["run", "strength"]].flatMap((away, offset) => {
+          const date = new Date(Date.parse(`${state.week}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+          return away.map(modality => ({ modality: modality as "run", from: date, until: date }));
+        }) }, "synthetic") },
     ];
     send.mockResolvedValue({ status: 400, headers: {}, text: "{}" });
-    for (const [i, test] of cases.entries()) {
-      const record = i % 2 ? loaded : deps.record;
+    for (const [i, { record: own, ...test }] of cases.entries()) {
+      const record = own ?? (i % 2 ? loaded : deps.record);
       await expect(liveConsult({ ...deps, record }, { ...body, revision: record.revision, ...test })).rejects.toMatchObject({ code: "http" });
       const wire = JSON.parse(send.mock.calls[i]![0].body);
       expect(wire.instructions).not.toMatch(/additionalProperties|\$defs|JSON schema|Épaulé/);
@@ -148,6 +155,7 @@ describe("live Head Coach provider boundary", () => {
       }
       visit(schema, 0);
       expect(count).toBeLessThanOrEqual(100);
+      console.log("COUNT", i, count);
       if (test.mode === "automatic") expect(JSON.stringify(schema.properties.decision.enum)).toContain("keep");
       if (i === 1) expect(JSON.stringify(schema).match(/Épaulé/g)).toHaveLength(1);
       if (i === 6) expect(schema.properties).not.toHaveProperty("seasonReview");

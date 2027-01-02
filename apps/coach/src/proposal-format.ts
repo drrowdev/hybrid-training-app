@@ -186,19 +186,23 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
     }));
     return athlete.allowsDoubles === false ? workouts.max(1) : workouts;
   };
-  // Share identical days in the wire schema without changing their allowed sports.
-  const byChoice = new Map<string, ReturnType<typeof workoutsFor>>();
-  const available = new Set<string>();
+  // One workout shape for every day keeps the wire schema within the provider's property limit;
+  // each day's own sports are described there and checked here.
   const slots = days.flatMap(day => {
     const choices = optionsForDay(athlete, state, day);
-    if (!choices.length) return [];
-    for (const s of choices) available.add(s);
-    const key = choices.join();
-    const workouts = byChoice.get(key) ?? workoutsFor(choices);
-    byChoice.set(key, workouts);
-    return [[day, workouts] as const];
+    return choices.length ? [[day, choices] as const] : [];
   });
-  const week = z.strictObject(Object.fromEntries(slots));
+  const available = new Set<string>(slots.flatMap(([, choices]) => choices));
+  const workouts = available.size ? workoutsFor(sports.filter(s => available.has(s))) : undefined;
+  const dayShape = z.strictObject(Object.fromEntries(slots.map(([day]) => [day, workouts!]))).superRefine((value, context) => {
+    for (const [day, choices] of slots) value[day]!.forEach((workout, i) => {
+      if (!choices.includes(workout.sport))
+        context.addIssue({ code: "custom", path: [day, i, "sport"], message: `${day} allows only ${choices.join(", ")}.` });
+    });
+  });
+  const week = new Set(slots.map(([, choices]) => choices.join())).size > 1
+    ? dayShape.describe(`Sports allowed by day: ${slots.map(([day, choices]) => `${day} ${choices.join("/")}`).join("; ")}.`)
+    : dayShape;
   const fields = {
     ...(edits && { changes: edits.changes }),
     progression: plan.shape.block.max(320).describe("Block length and adaptation by sport. No timetable, individual lifts, sets or reps."),
