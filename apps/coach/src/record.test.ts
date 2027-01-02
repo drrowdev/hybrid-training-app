@@ -89,8 +89,9 @@ describe("training record wording", () => {
       const drafted = (next: typeof kept) => ({ ...state, pending: { ...plan, sessions: [next] }, draft });
       expect(proposalIsCurrent(drafted({ ...kept, id: replacement }), athlete)).toBe(false);
       expect(proposalIsCurrent(drafted({ ...kept, day: elsewhere }), athlete)).toBe(true);
-      const live = { state, athlete, canConsult: true, sync: false, reviewing: false, version: "a".repeat(64) };
-      expect(workoutTargets(live as unknown as Live).map(w => w.sessionId)).toEqual([kept.id]);
+      const live: Live = { scope: "a".repeat(64), revision: "b".repeat(64), version: "55555555-5555-4555-8555-555555555555",
+        state, athlete, canConsult: true, sync: false, reviewing: false };
+      expect(workoutTargets(live).map(w => w.sessionId)).toEqual([kept.id]);
     }
   });
 
