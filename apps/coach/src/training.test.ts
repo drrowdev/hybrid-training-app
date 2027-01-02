@@ -899,6 +899,26 @@ describe("athlete constraints", () => {
     expect(() => checkProposal({ ...athlete, allowsDoubles: true }, state, withSessions({ ...run, day: "Tue", sport: "swim" }))).toThrow();
   });
 
+  it("DC-K4: applies a stated time to one log only, lets it be corrected or removed, and tells the planner it was stated", () => {
+    const state = walkthrough();
+    const ride = { date: "2027-02-09", sport: "bike", minutes: null, refs: ["c".repeat(64), "d".repeat(64)] };
+    const live: Evidence = { ...example, live: true, asOf: ride.date, history: [ride], external: [], bookings: [] };
+    const stated = stateTime(live, state, ride.refs[0]!, 35);
+    const split: Evidence = { ...live, history: ride.refs.map(ref => ({ ...ride, refs: [ref] })) };
+    // A statement about one source can't be shared out between the two it became.
+    expect(withTimes(split, stated, false).history.map(s => s.minutes)).toEqual([null, null]);
+
+    const shown = withTimes(live, stated, false);
+    expect(shown.history[0]).toMatchObject({ minutes: 35, statedTime: true });
+    expect(JSON.stringify(context(live, stated))).toContain('"statedTime":true');
+    const corrected = stateTime(shown, stated, ride.refs[0]!, 50);
+    expect(withTimes(live, corrected, false).history[0]!.minutes).toBe(50);
+    const cleared = stateTime(withTimes(live, corrected, false), corrected, ride.refs[0]!, null);
+    expect(withTimes(live, cleared, false).history[0]!.minutes).toBeNull();
+    // A recorded duration is never replaced.
+    expect(() => stateTime({ ...live, history: [{ ...ride, minutes: 20 }] }, state, ride.refs[0]!, null)).toThrow();
+  });
+
   it("DC-D5, DC-K4: keeps discussion available and checks only time that counts against a stated limit", () => {
     const state = walkthrough();
     const athlete: Evidence = { ...example, external: [{ sport: "bike", days: ["Wed"], minutes: null }] };
@@ -933,7 +953,8 @@ describe("athlete constraints", () => {
     expect(total({ ...live, fixedMinutes: { strength: 90 } }, state, { sessions: [] }).unknown).toBe(true);
 
     const planned = state.accepted!.sessions.find(s => s.sport === "strength")!;
-    const matched = { ...state, links: [{ sessionId: planned.id!, refs: log.refs }] };
+    planned.id = "11111111-1111-4111-8111-111111111111";
+    const matched = { ...state, links: [{ sessionId: planned.id, refs: log.refs }] };
     expect(total(live, matched, { sessions: [] })).toMatchObject({ unknown: false, estimated: true });
     expect(withTimes(live, matched, false).history[0]!.minutes).toBeNull();
   });

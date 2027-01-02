@@ -267,8 +267,8 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
     s.sets?.filter(set => set.exercise === exercise) ?? []) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, setting, coachPurpose }: TrainingEntry) {
-  return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }),
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, statedTime, setting, coachPurpose }: TrainingEntry) {
+  return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }), ...(statedTime && { statedTime }),
     ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),

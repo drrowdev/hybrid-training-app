@@ -169,13 +169,15 @@ describe("an open workout log", () => {
     const ref = "d".repeat(64);
     const live = { ...record, athlete: { ...record.athlete, live: true as const,
       history: [{ date: record.athlete.asOf, sport: "strength", minutes: null, refs: [ref] }] } };
-    const send = async (minutes: number) => handleJournal(store, live,
+    const send = async (minutes: number | null) => handleJournal(store, live,
       { version: (await store.read())!.version, revision: live.revision, command: { kind: "time", ref, minutes } }, vi.fn(), Date.now());
     const saved = await send(45);
     expect(saved.athlete.history[0]?.minutes).toBe(45);
     expect(snapshot(live, await store.read(), Date.now()).athlete.history[0]?.minutes).toBe(45);
     expect(browserSnapshot(saved, true, true, true, true).state).not.toHaveProperty("times");
     await expect(send(0)).rejects.toThrow();
+    expect((await send(50)).athlete.history[0]).toMatchObject({ minutes: 50, statedTime: true });
+    expect((await send(null)).athlete.history[0]?.minutes).toBeNull();
   });
 
   it("DC-K4: neither a skip nor another log takes the place of the open one", async () => {

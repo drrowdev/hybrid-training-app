@@ -1,4 +1,4 @@
-import { Activity, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
+import { Activity, Fragment, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, displacedByProposal, evidence, isNextDraft, journal, labels, nextWeek,
   liftOutcome, linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
@@ -488,6 +488,22 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     : chatAction === "next" && !current ? null
     : planningBlocker(athlete, planningState(state, chatAction, activeAnswer?.open ? undefined : selectedDays,
       athlete, activeAnswer?.open ? "answer" : "manual"));
+  function timeForm(ref: string, minutes?: number) {
+    return <form key={ref} className="untimed" onSubmit={e => {
+      e.preventDefault();
+      void change({ kind: "time", ref, minutes: Number(new FormData(e.currentTarget).get("minutes")) });
+    }}>
+      <label>Minutes <input name="minutes" type="number" inputMode="numeric" min={1} max={1440} step={1} required disabled={busy} defaultValue={minutes} /></label>
+      <button disabled={busy}>Save</button>
+      {minutes !== undefined && <button type="button" disabled={busy} onClick={() => void change({ kind: "time", ref, minutes: null })}>Remove</button>}
+    </form>;
+  }
+  function statedTime(work: Saved["athlete"]["history"][number]) {
+    const ref = live && work.statedTime && work.minutes ? work.refs?.[0] : undefined;
+    return ref && <details key={`time-${ref}-${work.minutes}`} className="stated-time">
+      <summary>Edit time</summary>{timeForm(ref, work.minutes!)}
+    </details>;
+  }
   function blockerNotice(issue: NonNullable<typeof blocker>) {
     if (live && issue.section === "health") {
       const unknown = live.profileDetails?.limitationStatus === "unknown";
@@ -504,14 +520,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const ref = live && issue.untimed?.ref;
     return <div className="follow-up" role="status">
       <span>{issue.untimed ? `${sportName(issue.untimed.sport)} · ${issue.untimed.date ? fullDate(issue.untimed.date) : "Planned elsewhere"}. ${issue.message}` : issue.message}</span>
-      {ref ? <form className="untimed" onSubmit={e => {
-        e.preventDefault();
-        const minutes = Number(new FormData(e.currentTarget).get("minutes"));
-        void change({ kind: "time", ref, minutes });
-      }}>
-        <label>Minutes <input name="minutes" type="number" inputMode="numeric" min={1} max={1440} step={1} required disabled={busy} /></label>
-        <button disabled={busy}>Save</button>
-      </form> : <button disabled={busy} onClick={() => live ? live.openProfile(issue.section === "health" ? "details" : "availability") : setProfile(true)}>
+      {ref ? timeForm(ref) : <button disabled={busy} onClick={() => live ? live.openProfile(issue.section === "health" ? "details" : "availability") : setProfile(true)}>
         {issue.section === "health" ? "Review limitations" : "Training schedule"}
       </button>}
     </div>;
@@ -1041,13 +1050,14 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         <div>{!sessions.length && !additional.length && !fixed.length && !native?.length && !removed.length && !elsewhere.length &&
           <span>{pastDay(athlete, week, d) ? "No log" : items.length ? "Rest" : "Nothing planned"}</span>}
           {elsewhere.map(p => <p key={p.sport}>{sportName(p.sport)} · Planned elsewhere</p>)}
-          {[...additional.map((s, i) => ({ at: s.time, node: live ? <div className="log-row" key={`log-${i}`}><strong>{live.SportIcon && <live.SportIcon sport={s.sport} />}{sportName(s.sport)}<small>Logged{s.time && ` · ${s.time}`}</small></strong><span>{observedTime(s)}</span></div>
+          {[...additional.map((s, i) => ({ at: s.time, node: live ? <Fragment key={`log-${i}`}><div className="log-row"><strong>{live.SportIcon && <live.SportIcon sport={s.sport} />}{sportName(s.sport)}<small>Logged{s.time && ` · ${s.time}`}</small></strong><span>{observedTime(s)}</span></div>{statedTime(s)}</Fragment>
             : <p key={`log-${i}`}>{sportName(s.sport)} · {observedTime(s)} · Logged</p> })),
           ...native ? native.map(({ booking: b, actual, item, missed }, i) => ({ at: actual?.time, node: b && <details className="session-review" key={b.id ?? i}>
             <summary><strong>{live?.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}
               {(missed || actual) && <small>{missed ? "Skipped" : `Logged${actual?.time ? ` · ${actual.time}` : ""}`}</small>}</strong>
               <span>{actual ? observedTime(actual) : time(b.minutes, b.timeBasis !== "stated")}</span></summary>
             {actual && <p>{time(b.minutes, b.timeBasis !== "stated")} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
+            {actual && statedTime(actual)}
             {!!b.plannedMain?.length && <p>Main set: {b.plannedMain.map(m => `${m.distance} ${m.effort}`).join(", ")}</p>}
             {b.sport === "swim" && b.id && <div className="workout-actions line"><a className="cp-btn" href={`/app/swim/${b.id}?from=coach`}>View swim</a></div>}
             {item && approved && match(week, item)}
@@ -1072,6 +1082,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               <span>{actual ? observedTime(actual) : time(result?.minutes || s.minutes)}</span>
             </> : title}</summary><Prescription item={s} showMissing={!!live && !!draft}
                 prior={live && !actual && !skipped(state, s) ? { athlete, date: sessionDate(week, s.day) } : undefined} />
+              {actual && statedTime(actual)}
               {workoutActions(week, s, target, approved)}</details>
               : <button key={i} onClick={() => { setDay(d); navigate("Today"); }}>{title}</button>;
           })}</div>
@@ -1199,7 +1210,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <button onClick={() => setDay(workout.session.day)}>Resume</button>
           </div>}
           {unmatchedWorkouts(athlete, state, todayWeek, todayPlan?.sessions ?? []).filter(w => w.date === date).map((w, i) =>
-            <p key={i}>Logged · {sportName(w.sport)} · {observedTime(w)}{w.time && ` · ${w.time}`}</p>)}
+            <Fragment key={i}><p>Logged · {sportName(w.sport)} · {observedTime(w)}{w.time && ` · ${w.time}`}</p>{statedTime(w)}</Fragment>)}
           {external.filter(p => p.days.includes(day)).map(p => <article key={p.sport} className="workout cp-card"><h2>{sportName(p.sport)}</h2><p>Planned elsewhere</p></article>)}
           {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout cp-card">{scheduledWorkout(b)}</article>)}
           {!current && !draft && intro}

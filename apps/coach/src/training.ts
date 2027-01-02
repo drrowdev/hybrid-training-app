@@ -19,6 +19,8 @@ export const recordedSet = set.partial({ reps: true }).extend({
 export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   mayBeSetSpan: z.literal(true).optional(),
+  /** The athlete gave these minutes; the log recorded none. */
+  statedTime: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
   reportedResult: z.strictObject({
     competition: z.boolean(), finishSeconds: z.number().nonnegative().optional(),
@@ -271,25 +273,35 @@ function sharesSource(work: Observation, link: { refs: string[] }) {
 }
 
 /** A log without a duration takes the athlete's stated one. With `estimates`, one they confirmed as a
- * planned workout takes its planned time. Anything else stays unknown. */
+ * planned workout takes its planned time. Either applies only while it names exactly one log: after
+ * sources split or fuse, the time is unknown again. */
 export function withTimes<T extends Evidence>(athlete: T, state: Journal, estimates = true): T {
   if (!athlete.live) return athlete;
-  const planned = [state.accepted, ...state.archive.map(w => w.plan)].flatMap(p => p?.sessions ?? []);
+  const planned = [{ week: state.week, plan: state.accepted }, ...state.archive];
   const history = athlete.history.map(log => {
     if (log.minutes !== null || !log.refs?.length) return log;
-    const stated = state.times?.find(t => sharesSource(log, t));
-    if (stated) return { ...log, minutes: stated.minutes };
+    const [stated, ...others] = state.times?.filter(t => sharesSource(log, t)) ?? [];
+    if (stated) return !others.length && athlete.history.filter(s => sharesSource(s, stated)).length === 1
+      ? { ...log, minutes: stated.minutes, statedTime: true as const } : log;
     const link = estimates && state.links.find(l => sharesSource(log, l));
-    const item = link && planned.find(s => s.id === link.sessionId);
-    return item ? { ...log, minutes: item.minutes, mayBeSetSpan: true as const } : log;
+    if (!link) return log;
+    for (const { week, plan } of planned) {
+      const item = plan?.sessions.find(s => s.id === link.sessionId);
+      if (item && linkedWorkout(athlete, state, week, item) === log)
+        return { ...log, minutes: item.minutes, mayBeSetSpan: true as const };
+    }
+    return log;
   });
   return { ...athlete, history };
 }
 
-export function stateTime(athlete: Evidence, state: Journal, ref: string, minutes: number): Journal {
+/** `null` removes an earlier statement. A recorded duration can't be replaced. */
+export function stateTime(athlete: Evidence, state: Journal, ref: string, minutes: number | null): Journal {
   const log = athlete.live && athlete.history.find(s => s.refs?.includes(ref));
-  if (!log || !log.refs || log.minutes !== null) throw Error("This activity already has a duration or is no longer in your record.");
-  const times = [...(state.times ?? []).filter(t => !sharesSource(log, t)), { refs: log.refs, minutes }];
+  if (!log || !log.refs || (log.minutes !== null && !log.statedTime))
+    throw Error("This activity already has a duration or is no longer in your record.");
+  const times = (state.times ?? []).filter(t => !sharesSource(log, t));
+  if (minutes !== null) times.push({ refs: log.refs, minutes });
   return recheckRecord(athlete, { ...state, times }, false);
 }
 

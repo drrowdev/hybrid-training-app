@@ -36,7 +36,7 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
     return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
-  });
+  }).map(({ statedTime, ...entry }) => version6 && statedTime ? { ...entry, statedTime } : entry);
   const state = { ...current.state };
   if (!version5) {
     if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
@@ -182,7 +182,7 @@ export const command = z.discriminatedUnion("kind", [
     fromMessage: z.number().int().nonnegative().optional(),
     ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
-  z.strictObject({ kind: z.literal("time"), ref: z.string().length(64), minutes: z.int().min(1).max(1440) }),
+  z.strictObject({ kind: z.literal("time"), ref: z.string().length(64), minutes: z.int().min(1).max(1440).nullable() }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
   z.strictObject({ kind: z.literal("lift"), sessionId: z.uuid(), exercise: z.string().min(1).max(80),
     done: z.boolean().nullable() }),
