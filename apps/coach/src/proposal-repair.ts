@@ -90,11 +90,18 @@ export function editIssues(output: unknown, error: z.ZodError) {
 const coordinate = z.object({ through: z.iso.date() });
 const object = (value: unknown): value is Record<PropertyKey, unknown> => typeof value === "object" && value !== null;
 
+const repeatTiming = z.object({ repeats: z.int().positive(), workSeconds: z.int().positive().nullable(),
+  recoverySeconds: z.int().nonnegative(), recoveryAfterLast: z.boolean() });
+
+/** The clocked time of an interval step: only its recoveries when the work is not done to the clock. */
+export const intervalSeconds = ({ repeats, workSeconds, recoverySeconds, recoveryAfterLast }: z.infer<typeof repeatTiming>) =>
+  repeats * (workSeconds ?? 0) + (repeats - (recoveryAfterLast ? 0 : 1)) * recoverySeconds;
+
 export function stepFacts(value: unknown) {
   if (typeof value !== "string") {
-    const repeat = z.object({ repeats: z.int().positive(),     workSeconds: z.int().positive().nullable(), recoverySeconds: z.int().nonnegative() })
-      .safeParse(value).data;
-        if (repeat) return { kind: "interval", partsSeconds: [repeat.workSeconds ?? 0, repeat.recoverySeconds], repeats: repeat.repeats };
+    const repeat = repeatTiming.safeParse(value).data;
+    if (repeat) return { kind: "interval", ...repeat, ...(repeat.workSeconds === null
+      ? { moreThanSeconds: intervalSeconds(repeat) } : { stepMinutes: Math.ceil(intervalSeconds(repeat) / 60) }) };
     const restSeconds = z.object({ restSeconds: z.int().positive() }).safeParse(value).data?.restSeconds;
     return { kind: "lift", restSeconds };
   }

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { ESTIMATED_SET_SECONDS } from "../../../packages/domain/src/strength-evidence";
-import { ProposalError, statedSeconds, stepFacts } from "./proposal-repair";
+import { intervalSeconds, ProposalError, statedSeconds, stepFacts } from "./proposal-repair";
 import { renderObservation, type Figures } from "./proposal-evidence";
 import type { editScope } from "./proposal-edit";
 import { trainingHistory } from "./recall";
@@ -22,8 +22,6 @@ const interval = z.strictObject({
 });
 type Interval = z.infer<typeof interval>;
 const span = (seconds: number) => seconds % 60 ? `${seconds} s` : `${seconds / 60} min`;
-const intervalSeconds = ({ repeats, workSeconds, recoverySeconds, recoveryAfterLast }: Interval) =>
-  repeats * (workSeconds ?? 0) + (repeats - (recoveryAfterLast ? 0 : 1)) * recoverySeconds;
 const intervalStep = ({ repeats, work, workSeconds, recoverySeconds, recoveryAfterLast }: Interval) =>
   `${repeats} × ${workSeconds === null ? "" : `${span(workSeconds)}: `}${work.replace(/[\s.]+$/, "")}.` +
   (recoverySeconds ? ` ${span(recoverySeconds)} recovery ${recoveryAfterLast ? "after every repeat" : "between repeats"}.` : "");
@@ -303,10 +301,13 @@ export function proposalFormat(athlete: Evidence, state: Journal, carry: Plan["p
       }
       const floors = s.steps.map(item => typeof item === "string" ? statedSeconds(item) : "repeats" in item ? intervalSeconds(item) : 0);
       const floor = floors.reduce((sum, seconds) => sum + seconds, 0);
-      if (floor > s.minutes * 60)
-        throw new ProposalError("step_minutes",
-          `${day}: the stated times take at least ${Math.ceil(floor / 60)} min. Fit the work to the workout.`, path);
-      if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || floors.some((seconds, j) => seconds > stepMinutes[j]! * 60) || s.steps.some((item, j) => {
+      // Work without a clock has no known pace, but its recoveries cannot take all the time there is.
+      const unclocked = s.steps.map(item => typeof item !== "string" && "repeats" in item && item.workSeconds === null);
+      const noRoom = (seconds: number, minutes: number, open: boolean) => seconds > minutes * 60 || (open && seconds === minutes * 60);
+      if (noRoom(floor, s.minutes, unclocked.includes(true)))
+        throw new ProposalError("step_minutes", `${day}: the stated times take at least ${Math.ceil(floor / 60)} min` +
+          `${unclocked.includes(true) ? ", besides the work itself" : ""}. Fit the work to the workout.`, path);
+      if (stepMinutes && (!timingsFit(steps, stepMinutes, s.minutes) || floors.some((seconds, j) => noRoom(seconds, stepMinutes[j]!, unclocked[j]!)) || s.steps.some((item, j) => {
         const { seconds } = stepFacts(item);
         if (typeof item !== "string" && "repeats" in item && item.workSeconds !== null)
           return stepMinutes[j] !== Math.ceil(intervalSeconds(item) / 60);

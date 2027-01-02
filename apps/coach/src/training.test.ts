@@ -773,6 +773,17 @@ describe("athlete constraints", () => {
     ]) await expect(consult(request, model)).rejects.toMatchObject({ code: "step_minutes" });
     const counted = await consult(request, workout(30, [10, 12, 8], { ...repeats, workSeconds: null, work: "Hill strides" }));
     expect(counted.proposal?.sessions[0]?.steps[1]).toBe("8 × Hill strides. 90 s recovery between repeats.");
+    // Five 60 s recoveries leave no time in five minutes for repeats that have no clock.
+    const swim = { ...repeats, repeats: 6, workSeconds: null, work: "100 m", recoverySeconds: 60 };
+    for (const model of [workout(15, [5, 5, 5], swim), workout(5, null, swim)])
+      await expect(consult(request, model)).rejects.toMatchObject({ code: "step_minutes" });
+    await expect(consult(request, workout(16, [5, 6, 5], swim))).resolves.toBeDefined();
+    // The correction is told what each interval needs, including whether the last recovery counts.
+    for (const [recoveryAfterLast, minutes] of [[false, 10], [true, 11]] as const) {
+      const model = workout(minutes + 10, [5, 12, 3], { ...repeats, repeats: 5, workSeconds: 72, recoverySeconds: 60, recoveryAfterLast });
+      await expect(consult(request, model)).rejects.toMatchObject({ code: "step_minutes" });
+      expect(model.mock.calls[1]![1]).toContain(`"recoveryAfterLast":${recoveryAfterLast},"stepMinutes":${minutes}`);
+    }
   });
 
   it("requests one correction for timings that do not fit the steps or session", async () => {
