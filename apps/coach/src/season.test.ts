@@ -82,7 +82,10 @@ describe("confirmed training", () => {
     const away = { from: state.week, until: state.week };
     expect(check({ absences: [away] })).toBeNull();
     expect(check({ absences: [away], asOf: state.week })).toBeTruthy();
-    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeNull();
+    // An unconfirmed log leaves the planned session standing; the confirmed one removes it.
+    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeTruthy();
+    const confirmed = { ...state, links: [{ sessionId: first, refs: work.refs }] };
+    expect(remainingConflict({ ...record, asOf: state.week, history: [work], absences: [away] }, confirmed, state.accepted!)).toBeNull();
     expect(check({ limits: [{ modality: "bike", maxMinutes: 84 }] })).toBeTruthy();
     expect(check({ limits: [{ modality: "bike", maxMinutes: 85 }] })).toBeNull();
     expect(check({ limitations: ["Avoid impact"] })).toBeTruthy();
@@ -1786,7 +1789,8 @@ describe("durable recall", () => {
       expect(changed.reviewDue).toBe(true);
       expect(changed.results).toEqual([]);
       expect(context(athlete, changed).remainingMinutes).toBe(337);
-      expect(total(athlete, changed, changed.accepted!).minutes).toBe(178);
+      // The 23 logged minutes count once, and the unconfirmed planned run keeps its 40.
+      expect(total(athlete, changed, changed.accepted!).minutes).toBe(218);
       expect(context(athlete, planningState(changed, "next")).previousWeek?.recordedMinutes).toBe(23);
       expect(reviewAction(changed, { ...athlete, asOf: "2027-02-15" })).toBe("next");
     });

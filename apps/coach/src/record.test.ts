@@ -33,25 +33,27 @@ describe("training record wording", () => {
     });
   });
 
-  it("DC-K4: a short extra log counts once beside the approved session, a covering log stands in for it", () => {
+  it("DC-K4: same-sport logs count beside the approved session until one is confirmed as it", () => {
     const state = { ...walkthrough(), pending: null, draft: undefined };
     const planned = state.accepted!.sessions[0]!;
+    planned.id = "33333333-3333-4333-8333-333333333333";
     const athlete = (history: object[], more: object = {}) =>
       ({ ...example, live: true as const, asOf: state.week, history: history as typeof example.history, ...more });
     const log = (minutes: number | null, ref: string) => ({ date: state.week, sport: planned.sport, minutes, refs: [ref] });
-    const view = (a: ReturnType<typeof athlete>) => ({
-      editable: editableSessions(a, state).some(row => row.session.title === planned.title),
-      addable: optionsForDay(a, state, planned.day),
-      week: weeklyView(a, state, state.week, state.accepted!.sessions).minutes,
-      total: total(a, state, { sessions: state.accepted!.sessions }).minutes,
+    const view = (a: ReturnType<typeof athlete>, s = state) => ({
+      editable: editableSessions(a, s).some(row => row.session.title === planned.title),
+      addable: optionsForDay(a, s, planned.day),
+      week: weeklyView(a, s, s.week, s.accepted!.sessions).minutes,
+      total: total(a, s, { sessions: s.accepted!.sessions }).minutes,
     });
     const before = view(athlete([]));
-    const short = view(athlete([log(12, "a")]));
-    expect(short).toMatchObject({ editable: true, week: before.week + 12, total: before.total + 12 });
-    for (const covering of [[log(planned.minutes, "a")], [log(null, "a")], [log(12, "a"), log(12, "b")]]) {
-      const logged = covering.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
-      expect(view(athlete(covering))).toMatchObject({ editable: false, week: before.week - planned.minutes + logged });
+    // Neither length nor a missing duration says which workout a log was.
+    for (const logs of [[log(12, "a")], [log(planned.minutes, "a")], [log(null, "a")], [log(planned.minutes, "a"), log(12, "b")]]) {
+      const logged = logs.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
+      expect(view(athlete(logs))).toMatchObject({ editable: true, week: before.week + logged, total: before.total + logged });
     }
+    const confirmed = { ...state, links: [{ sessionId: planned.id!, refs: ["a"] }] };
+    expect(view(athlete([log(12, "a")]), confirmed)).toMatchObject({ editable: false, week: before.week - planned.minutes + 12 });
     // With one session a day, extra activity still keeps the approved sport but admits no other.
     expect(view(athlete([log(12, "a")], { allowsDoubles: false })).addable).toEqual([planned.sport]);
   });

@@ -314,19 +314,6 @@ export function matchChoices(athlete: Evidence, state: Journal, week: string, it
     !state.links.some(l => sharesSource(s, l)));
 }
 
-/** A replaceable default: a shorter same-day session is extra activity, not the planned workout. */
-export const COVERING_SHARE = 0.5;
-
-/** Unconfirmed logs that may be the planned workout itself, so that it is not planned or counted twice. */
-export function possibleRecords(athlete: Evidence, state: Journal, week: string, item: Session) {
-  const date = sessionDate(week, item.day);
-  const logs = observations(withTimes(athlete, state), week).filter(s => s.date === date && s.sport === item.sport &&
-    !state.links.some(l => sharesSource(s, l)));
-  const covers = logs.some(s => s.minutes === null || s.mayBeSetSpan) ||
-    logs.reduce((sum, s) => sum + (s.minutes ?? 0), 0) >= item.minutes * COVERING_SHARE;
-  return covers ? logs : [];
-}
-
 function approvedWorkout(athlete: Evidence, state: Journal, sessionId: string) {
   const weeks = [...state.archive, { week: state.week, plan: state.accepted }];
   const week = weeks.find(w => w.plan?.sessions.some(s => s.id === sessionId));
@@ -402,9 +389,8 @@ export function optionsForDay(athlete: Evidence, state: Journal, day: Session["d
   const other = outside(athlete, state);
   const recorded = state.results.filter(r => r.session.day === day);
   if (!state.available.includes(day)) return [];
-  // Extra activity doesn't take an approved workout's place; it still rules out adding one.
-  const kept = new Set(state.accepted?.sessions.filter(s => s.day === day &&
-    !possibleRecords(athlete, state, state.week, s).length).map(s => s.sport));
+  // An unconfirmed log doesn't take an approved workout's place; it still rules out adding one.
+  const kept = new Set(state.accepted?.sessions.filter(s => s.day === day).map(s => s.sport));
   const single = athlete.allowsDoubles === false;
   if (single && ((observed.length && !kept.size) || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
@@ -507,11 +493,10 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
     blockedWeeks(athlete, week, start, through, sorted.map(([monday, maxMinutes]) => ({ week: monday, maxMinutes })))) };
 }
 
-/** Reserve work that is past, reported or possibly logged, without claiming it was completed. */
+/** Reserve work that is past, skipped or confirmed, without claiming it was completed. */
 function fixedWork(athlete: Evidence, state: Journal, s: Session) {
   const date = sessionDate(state.week, s.day);
-  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s) ||
-    possibleRecords(athlete, state, state.week, s).length > 0;
+  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s);
 }
 
 export function editableSessions(athlete: Evidence, state: Journal) {

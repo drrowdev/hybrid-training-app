@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TodayWorkout } from "@/components/today/TodayDashboard";
 import { z } from "zod/v4";
-import { possibleRecords, sameSession, skipped, weekOf, workoutLink } from "../../../../coach/src/training";
+import { sameSession, skipped, weekOf, workoutLink } from "../../../../coach/src/training";
 import { coachStore } from "./coach-store";
 import { approvedSessions, journalStore, JournalConflict, plannerOf, type JournalStore } from "./head-coach-journal";
 import { headOrigin, headPrescription, WorkoutUnavailable } from "./head-coach-prescription";
@@ -66,7 +66,8 @@ export async function startHeadWorkout(own: SupabaseClient, store: JournalStore,
   if (athlete.bookings.some(b => b.date === date && b.sport === item.sport))
     throw new WorkoutUnavailable("booking");
   if (date !== athlete.asOf) throw new WorkoutUnavailable("date");
-  if (possibleRecords({ ...athlete, live: true }, state, weekOf(date), item).length)
+  // Extra activity doesn't replace the workout, but starting it would be a second one that day.
+  if (athlete.allowsDoubles === false && athlete.history.some(s => s.date === date))
     throw new WorkoutUnavailable("recorded");
   const movements = source.tables.training_maxes.flatMap(max => {
     const movement = source.tables.movements.find(m => m.id === max.movement_id);
