@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
@@ -11,12 +11,9 @@ import { goalRequest } from "./head-coach-goals";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
 
 type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[]; activeWorkouts?: readonly string[] };
-/** What the athlete has set or booked, as opposed to what they have done. */
-const planningInputs = evidence.pick({ goals: true, recentEvents: true, weeklyLimit: true, fixedMinutes: true,
-  preferences: true, external: true, absences: true, limits: true, allowsDoubles: true, limitations: true, bookings: true });
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
-  inputs: planningInputs.optional(),
+  standing: z.array(z.strictObject({ until: z.iso.date().nullable(), hash: z.string() })).optional(),
   planner: z.enum(["head", "sxc"]).optional(),
   selection: z.uuid().optional(),
   legacy: z.record(z.uuid(), z.number()).optional(),
@@ -129,23 +126,30 @@ function connectLogs(record: RecordData, current: Definition) {
     if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id)) continue;
     // An automatic match is not feedback: the snapshot rechecks the draft against it.
     if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
-      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft };
+      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft, reviewDue: state.reviewDue };
   }
   return state;
 }
 
-function inputsOf({ asOf: _, live: _live, maxes: _maxes, history: _history, ...inputs }: RecordData["athlete"]) {
-  return inputs;
+/** One hash for each thing the athlete has set or booked, with the last day it applies. */
+export function standingOf(athlete: RecordData["athlete"]) {
+  const { goals, recentEvents, weeklyLimit, fixedMinutes, preferences, external, absences, limits,
+    allowsDoubles, limitations, bookings } = athlete;
+  const entry = (kind: string, item: unknown, until: string | null = null) =>
+    ({ until, hash: createHash("sha256").update(JSON.stringify([kind, item])).digest("hex") });
+  return [
+    entry("settings", { recentEvents, weeklyLimit, fixedMinutes, preferences, external, allowsDoubles, limitations }),
+    ...goals.map(g => entry("goal", g, g.date ?? null)),
+    ...absences.map(a => entry("absence", a, a.until)),
+    ...limits.map(l => entry("limit", l, l.until ?? null)),
+    // An estimate moves with the record. The approval checks hold it to the weekly limit.
+    ...bookings.map(b => entry("booking", b.timeBasis === "estimated" ? { ...b, minutes: null } : b, b.date)),
+  ];
 }
 
-function standing(inputs: z.infer<typeof planningInputs>, today: string): unknown {
-  return JSON.parse(JSON.stringify({ ...inputs,
-    goals: inputs.goals.filter(g => !g.date || g.date >= today),
-    absences: inputs.absences.filter(a => a.until >= today),
-    limits: inputs.limits.filter(l => !l.until || l.until >= today),
-    // An estimate moves with the record. The approval checks hold it to the weekly limit.
-    bookings: inputs.bookings.filter(b => b.date >= today).map(b => b.timeBasis === "estimated" ? { ...b, minutes: null } : b),
-  }));
+function sameStanding(a: ReturnType<typeof standingOf>, b: ReturnType<typeof standingOf>, today: string) {
+  const current = (all: typeof a) => all.filter(e => !e.until || e.until >= today).map(e => e.hash).sort();
+  return isDeepStrictEqual(current(a), current(b));
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
@@ -161,12 +165,15 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
   let state = matched ? expireReminders(matched, record.athlete.asOf) : start(record.athlete);
   const changed = !!current && current.basis !== record.basis && current.basis !== record.legacyBasis;
-  const sync = !current || changed || !!elapsed || !!unstarted || state !== current.state ||
+  // A saved proposal without a fingerprint gets one while its record is known to be unchanged.
+  const unmarked = !!current && !current.standing && current.basis === record.basis && !!state.pending && !draft?.stale;
+  const sync = !current || changed || unmarked || !!elapsed || !!unstarted || state !== current.state ||
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
   if (current && sync) {
     const newResults = !!current.training && current.training !== record.training;
-    const replaced = !!elapsed || !!unstarted || (changed && (!current.inputs ||
-      !isDeepStrictEqual(standing(current.inputs, record.athlete.asOf), standing(inputsOf(record.athlete), record.athlete.asOf))));
+    // Without a fingerprint a changed record can't be told from changed settings.
+    const replaced = !!elapsed || !!unstarted || (changed && !!state.pending && (!current.standing ||
+      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf)));
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
   }
   return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
@@ -210,7 +217,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   const { athlete, state } = current;
   const active = record.activeWorkouts ?? [];
   const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training,
-    inputs: inputsOf(record.athlete), asOf: athlete.asOf };
+    standing: standingOf(record.athlete), asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
     snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
   switch (command.kind) {

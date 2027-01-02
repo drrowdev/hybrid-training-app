@@ -5,7 +5,7 @@ import { example, walkthrough } from "../../../../coach/src/sample";
 import { browserSnapshot, changeWorkout, InterruptedConsultation, liveSnapshot, updateProposal, workoutTargets, type Command } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
 import { answerAction, changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
-import { CoachingDisabled, handleJournal, JournalConflict, snapshot } from "./head-coach-journal";
+import { CoachingDisabled, handleJournal, JournalConflict, snapshot, standingOf } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
 
@@ -15,7 +15,8 @@ function fixture() {
   const state = walkthrough();
   state.pending = state.accepted;
   state.draft = { week: state.week, available: state.available, reason: "Change the plan" };
-  let row = { version: randomUUID() as string, definition: { state, basis: record.basis, training: record.training, asOf: example.asOf } };
+  let row: { version: string; definition: Parameters<Storage["replace"]>[1] } = { version: randomUUID(),
+    definition: { state, basis: record.basis, training: record.training, standing: standingOf(record.athlete), asOf: example.asOf } };
   const store: Storage = {
     async read() { return structuredClone(row); },
     async replace(version, definition) {
@@ -65,17 +66,21 @@ describe("profile continuity", () => {
     const model = vi.fn();
     const send = (data: typeof record, command: Command, version: string | null) =>
       handleJournal(store, data, { version, revision: data.revision, command }, model, Date.now());
-    const { asOf: _, live: _live, maxes: _maxes, history: _history, ...inputs } = record.athlete;
+    // The first load of a proposal saved without a fingerprint records one.
     const saved = (await store.read())!;
-    await store.replace(saved.version, { ...saved.definition, inputs } as typeof saved.definition);
+    delete saved.definition.standing;
+    await store.replace(saved.version, saved.definition);
+    expect(snapshot(record, await store.read(), Date.now()).sync).toBe(true);
     const updated = await send(record, { kind: "sync" }, (await store.read())!.version);
+    expect((await store.read())!.definition.standing).toBeDefined();
     const pending = updated.state.pending;
     expect(updated.state.draft?.stale).toBeUndefined();
     const live = (changes: object) => liveRecord({ ...example, ...changes }, "fixture", true);
-    const older = { date: "2026-11-02", sport: "bike", minutes: 45, refs: ["older"] };
-    for (const history of [[...example.history, older], example.history.map(h => ({ ...h, effort: 9 }))]) {
+    const older = { date: "2023-11-02", sport: "walk", minutes: 45, refs: ["older"] };
+    for (const history of [[...example.history, { ...older, sport: "bike" }], example.history.map(h => ({ ...h, effort: 9 }))]) {
       const view = snapshot(live({ history }), await store.read(), Date.now());
       expect(view.state.draft?.stale).toBeUndefined();
+      expect(view.state.reviewDue).toBeUndefined();
       expect(view.state.pending).toEqual(pending);
     }
     const day = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };

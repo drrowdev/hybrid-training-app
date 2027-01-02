@@ -367,8 +367,9 @@ export function matchWorkout(athlete: Evidence, state: Journal, sessionId: strin
 
 /** A corrected or added log keeps a draft that still passes the checks approval runs (DC-K4). */
 export function recheckRecord(athlete: Evidence, state: Journal, newResults: boolean): Journal {
-  if (!proposalIsCurrent(state, athlete)) return refreshRecord(state, newResults);
-  return newResults ? { ...state, reviewDue: true } : state;
+  if (state.pending && !state.draft?.stale && !proposalIsCurrent(state, athlete)) return refreshRecord(state, newResults);
+  // New history alone is information. reviewReady finds the conflicts and the ended week.
+  return state;
 }
 
 export function refreshRecord(state: Journal, newResults: boolean): Journal {
@@ -736,7 +737,10 @@ function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]
     const on = `${s.day} ${dayMonth(when)}`;
     if (!optionsForDay(athlete, state, s.day).includes(s.sport))
       return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${on}.`);
+    // A day with activity already on it keeps its approved workout as it was, and takes nothing new.
+    if (athlete.allowsDoubles === false && (occupied.has(when) || (observations(athlete, state.week).some(o => o.date === when) &&
+      !state.accepted?.sessions.some(approved => sameSession(approved, s)))))
+      return new ProposalError("double", `Only one workout is allowed on ${on}.`);
     occupied.add(when);
     const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
     if (cap !== null && s.minutes > cap)
@@ -977,6 +981,9 @@ export function reviewReady(state: Journal, athlete: Evidence) {
   if (!state.accepted) return false;
   // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
   if (athlete.live && athlete.asOf < nextWeek(state)) return !canKeepWeek(athlete, state);
+  // Training recorded in the week just ended offers the next one, until it has been talked about.
+  if (athlete.live && athlete.asOf < addDaysISO(nextWeek(state), 7) && observations(athlete, state.week).length &&
+    !state.messages.some(m => m.week === nextWeek(state) && m.action === "next")) return true;
   return !!changedGoals(athlete, state) || !!(athlete.live && progressionConflict(athlete, state, state.accepted.phases));
 }
 

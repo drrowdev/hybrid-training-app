@@ -3,7 +3,7 @@ import { refreshRecord } from "../../../../coach/src/training";
 import { coachStore } from "./coach-store";
 import { goalEditor } from "./head-coach-goal-edit";
 import { goalSnapshot, type GoalRequest } from "./head-coach-goals";
-import { JournalConflict, journalStore, plannerOf, type JournalStore } from "./head-coach-journal";
+import { JournalConflict, journalStore, plannerOf, standingOf, type JournalStore } from "./head-coach-journal";
 import { editLimit, readLimits } from "./head-coach-limit-edit";
 import type { LimitRequest } from "./head-coach-limits";
 import { liveRecord, trainingRef } from "./head-coach-live";
@@ -73,6 +73,7 @@ export async function headCoachProfile(own: SupabaseClient, admin: () => Supabas
     const next = await store.replace(claim.version, {
       ...original, state: refreshRecord(original.state, false),
       basis: original.basis === before.record.basis || original.basis === before.record.legacyBasis ? after.record.basis : original.basis,
+      standing: standingOf(after.record.athlete),
     });
     return after.read(next, updatedAt);
   } catch (cause) {

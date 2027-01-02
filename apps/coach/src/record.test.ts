@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
-import { editableSessions, optionsForDay, total } from "./training";
+import { checkProposal, editableSessions, optionsForDay, total } from "./training";
 import { example, walkthrough } from "./sample";
 import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
@@ -56,6 +56,25 @@ describe("training record wording", () => {
     expect(view(athlete([log(12, "a")]), confirmed)).toMatchObject({ editable: false, week: before.week - planned.minutes + 12 });
     // With one session a day, extra activity still keeps the approved sport but admits no other.
     expect(view(athlete([log(12, "a")], { allowsDoubles: false })).addable).toEqual([planned.sport]);
+  });
+
+  it("DC-K4: with no doubles an occupied day keeps the approved workout and takes no new or revised one", () => {
+    const base = walkthrough();
+    for (const sport of ["run", "bike"] as const) {
+      const { lifts: _, stepMinutes: __, ...first } = base.accepted!.sessions[0]!;
+      const kept = { ...first, sport, id: "33333333-3333-4333-8333-333333333333" };
+      const { loading: ___, ...plan } = base.accepted!;
+      const state = { ...base, pending: null, draft: undefined, accepted: { ...plan, sessions: [kept] } };
+      const check = (next: typeof kept, allowsDoubles: boolean) => () => checkProposal({ ...example, live: true,
+        asOf: state.week, allowsDoubles, external: [], bookings: [], limits: [],
+        history: [{ date: state.week, sport, minutes: 6, refs: ["a"] }] }, state, { ...plan, sessions: [next] });
+      const revised = { ...kept, minutes: kept.minutes + 6, id: "44444444-4444-4444-8444-444444444444" };
+      const elsewhere = { ...revised, day: state.available.find(d => d !== kept.day)! };
+      expect(check(kept, false)).not.toThrow();
+      expect(check(revised, false)).toThrow(/Only one workout/);
+      expect(check(elsewhere, false)).not.toThrow();
+      expect(check(revised, true)).not.toThrow();
+    }
   });
 
   it("keeps distinct doubles, untimed bookings and stated reservations in the same view", () => {

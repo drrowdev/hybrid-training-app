@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canRetryWorkout, changeWorkout, InterruptedConsultation, liveSnapshot, workoutRevision, workoutTargets } from "../../../../../coach/src/live";
+import { standingOf } from "@/lib/coach/head-coach-journal";
 import { liveRecord } from "@/lib/coach/head-coach-live";
 import { example, walkthrough } from "../../../../../coach/src/sample";
 import { start } from "../../../../../coach/src/training";
@@ -238,9 +239,10 @@ describe("Head Coach access", () => {
       state.accepted = null;
       state.draft = { week: state.week, available: state.available, reason: "First week" };
     }
-    const { basis, training, revision } = liveRecord(example, owner, true);
+    const { basis, training, revision, athlete } = liveRecord(example, owner, true);
     const version = crypto.randomUUID();
-    mocks.journal.mockResolvedValue({ version, definition: { planner: "head", state, asOf: example.asOf, basis, training } });
+    mocks.journal.mockResolvedValue({ version, definition: { planner: "head", state, asOf: example.asOf, basis, training,
+      standing: standingOf(athlete) } });
     const sessions: { id: string }[] = [{ id: crypto.randomUUID() }];
     mocks.read.mockResolvedValue({ athlete: example, identity: [], source: { tables: { sessions } } });
     const read = async () => liveSnapshot.parse(await (await getRoute(new Request("https://example.test/api/head-coach",
