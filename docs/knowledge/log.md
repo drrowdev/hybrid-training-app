@@ -8716,5 +8716,13 @@ ADR 0126, DC-K4. Guessed matches respect completion times, later corrections
 travel with recalled restrictions, the season check counts shared time without
 lowering evidence, and drafts keep in-day order and open questions. This week's
 remaining workouts can be moved, changed or removed beside next week's plan,
-later booking changes no longer retire a draft, and a coach question can be
 dismissed. Synthetic checks only.
+
+## [2027-01-02] decision | Head Coach: memory, shared weeks, intervals and uncertain matches
+
+ADR 0126, DC-K4. Corrections and lasting statements are marked by the coach's
+reply rather than found by recency. Rising sports that cannot share the dated
+weeks are warned about, not cut. Intervals can be stated as repetitions, work
+and recovery and are checked against the step. A log and a recording that only
+share a day and a length stay two records unless a watch link is saved, which
+supersedes the guessed matching noted above. Synthetic checks only.

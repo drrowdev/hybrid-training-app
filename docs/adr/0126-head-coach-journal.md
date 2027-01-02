@@ -1428,19 +1428,40 @@ DC-K4. Changes to existing functions; no new stores or model calls.
 
 **Evidence.** A guessed watch/app match does not cross a recorded completion,
 and a Head Coach workout is not guessed to be a recording that was over before
-it was started, so one started after the watch already finished counts beside it
-unless linked. A confirmed link stays. Measured mixed-station work keeps its recorded
-order. A saved max that no longer supports a lift is raised in review before
-Start, and late lift results reconsider a repeat that was waiting on them.
+it was started. In Head Coach matching, the same day and a similar length no
+longer join a log and a recording: both are kept and counted, and the log is
+marked as one that may be that recording. Saved watch links still join them.
+Journal links never do, because a match confirms one record only, so a link
+naming both is left from an automatic merge and must be checked again. Measured
+mixed-station work keeps its recorded order. A saved max that no longer supports
+a lift is raised in review before Start, and late lift results reconsider a
+repeat that was waiting on them.
 
-**Memory.** A recalled restriction carries the statements that followed it.
-Reported free-text goals stay, with the date they were stated. A rebuild with
-next week already proposed leaves out the old block and its criterion.
+**Memory.** The coach's reply says whether the athlete's own message is lasting
+and which earlier statements it replaces; only statements actually sent to the
+model can be named. The marks are kept on journal messages. Lasting statements
+travel however old they are, within the size bound, and current or replaced
+status travels with each statement. Forgetting a correction does not restore
+what it corrected. A replaced chat-pinned line is not sent as an instruction;
+typed preferences are unchanged. Older unmarked statements whose later context
+is missing are shown as uncertain. Reported free-text goals stay, with the date
+they were stated. A rebuild with next week already proposed leaves out the old
+block and its criterion.
 
 **Season.** A partial week does not lower established capacity. Recorded work
 and stated booking lengths use the shared weekly time. A blocked phase limits
 what is reported for that phase, not the evidence carried to the next. Goals
-the progression cannot check, or dates past the season, are named.
+the progression cannot check, or dates past the season, are named. When rising
+sports cannot share the dated weeks, counting days, time and bookings, the
+season says so. It warns and cuts nothing. The loads tried are illustrative,
+steps the season does not state are not assumed, and no schedule is optimised.
+
+**Intervals.** A step may state repetitions, work and recovery, including
+whether the last recovery counts. It is written into the ordinary readable step.
+Timed work must add up to the step and workout; work with no clock, such as
+distance, must leave more time than the recoveries take. All days share one
+workout shape in the model's reply format to stay within the provider's schema
+limits, and each day's permitted sports are checked by the server.
 
 **Planning.** Leaving out priority training for an incidental activity needs a
 reason. Step times that cannot fit the workout are refused. Reordering a day is
@@ -1453,8 +1474,8 @@ counted once.
 workout of this week can be moved, changed or removed, named by its ID and date.
 A move writes the accepted plan directly. A change or removal is a proposal like
 any other and needs approval. While it is open, next week's proposal is set
-aside and returns as it was, or stale if this week's change affects it. An
-approved next week is never altered, and a change left open when its week ends
+aside and returns as it was, or stale if this week's change, or a preference or
+booking changed meanwhile, affects it. An approved next week is never altered, and a change left open when its week ends
 lapses. A question the athlete would rather not answer can be dismissed, with no
 answer recorded, and does not block a direct change to a selected workout.
 
@@ -1465,11 +1486,12 @@ answer recorded, and does not block a direct change to a selected workout.
 - An ordinary chat message, with no workout selected, still goes to next week.
 - A draft saved before this change is retired once by a changed or removed later
   booking.
-- A match entered after the fact can still rest on the same day and a similar
-  length.
-- A correction more than two statements after a recalled restriction, and older
-  than the recent conversation, is not carried.
-- Each sport's season progression is checked on its own.
-- The step-time check reads only a plain time or one `N x M min` set.
+- A workout logged after the fact that the watch also recorded counts twice,
+  labelled, until the extra log is deleted or a watch link is saved. Head Coach
+  has no control that merges the two.
+- Memory depends on the model linking a correction to what it replaces.
+- A proposal held before this change, with no stored draft, is not marked stale.
+- Intervals written only as free text get just the plain time or one
+  `N x M min` check.
 
 Synthetic checks only; the real model was not run.
