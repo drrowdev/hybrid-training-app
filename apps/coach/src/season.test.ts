@@ -4,7 +4,8 @@ import { WorkoutChangeRejected } from "./proposal-edit";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
-  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
+  remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
+import { addDaysISO } from "../../../packages/domain/src/swimming";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const seasonReview = { comparison: "No confirmed change in comparable effort.", path: "Repeat before extending.", decision: "retain" };
@@ -82,7 +83,10 @@ describe("confirmed training", () => {
     const away = { from: state.week, until: state.week };
     expect(check({ absences: [away] })).toBeNull();
     expect(check({ absences: [away], asOf: state.week })).toBeTruthy();
-    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeNull();
+    // An unconfirmed log leaves the planned session standing; the confirmed one removes it.
+    expect(check({ absences: [away], asOf: state.week, history: [work] })).toBeTruthy();
+    const confirmed = { ...state, links: [{ sessionId: first, refs: work.refs }] };
+    expect(remainingConflict({ ...record, asOf: state.week, history: [work], absences: [away] }, confirmed, state.accepted!)).toBeNull();
     expect(check({ limits: [{ modality: "bike", maxMinutes: 84 }] })).toBeTruthy();
     expect(check({ limits: [{ modality: "bike", maxMinutes: 85 }] })).toBeNull();
     expect(check({ limitations: ["Avoid impact"] })).toBeTruthy();
@@ -597,6 +601,22 @@ describe("evidence-backed revisions", () => {
     expect(changed.pending?.phases[0]?.outlook?.sports[0]?.longestMinutes).toBe(30);
     expect(decide(changed, false).accepted?.phases).toEqual([phase]);
   });
+  it("a deliberate manual rebuild starts without the old phases or a retain-or-replace answer", async () => {
+    const state = walkthrough();
+    state.accepted!.phases = [{ through: "2027-04-04", focus: "Old target", rationale: "Steady" }];
+    // The case that carried them: planning after the week has moved on.
+    const athlete = { ...example, live: true as const, asOf: sessionDate(addDaysISO(state.week, 7), "Tue") };
+    const seen = async (mode?: "manual") => {
+      let keys: string[] = [];
+      let required: string[] | undefined;
+      await consult({ athlete, state, action: "plan", question: "Rebuild", mode },
+        async (_, raw, schema) => { keys = Object.keys(JSON.parse(raw)); required = schema.required as string[]; throw Error("seen"); }).catch(() => {});
+      return { carried: keys.includes("approvedPhases"), reviewed: !!required?.includes("seasonReview") };
+    };
+    expect(await seen("manual")).toEqual({ carried: false, reviewed: false });
+    expect(await seen()).toMatchObject({ carried: true });
+  });
+
   it("rejects invented evidence weeks, a missing event, or a block beyond the season", async () => {
     await expect(propose({ ...basis, scope: "block", weeks: ["2026-12-21"] })).rejects.toThrow();
     await expect(propose({ ...basis, scope: "season", milestones: milestones.slice(1) })).rejects.toThrow();
@@ -1786,7 +1806,8 @@ describe("durable recall", () => {
       expect(changed.reviewDue).toBe(true);
       expect(changed.results).toEqual([]);
       expect(context(athlete, changed).remainingMinutes).toBe(337);
-      expect(total(athlete, changed, changed.accepted!).minutes).toBe(178);
+      // The 23 logged minutes count once, and the unconfirmed planned run keeps its 40.
+      expect(total(athlete, changed, changed.accepted!).minutes).toBe(218);
       expect(context(athlete, planningState(changed, "next")).previousWeek?.recordedMinutes).toBe(23);
       expect(reviewAction(changed, { ...athlete, asOf: "2027-02-15" })).toBe("next");
     });

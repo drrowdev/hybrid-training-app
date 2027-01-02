@@ -4,7 +4,7 @@ import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../..
 import { suggestedGoal } from "./goal-suggestion";
 import { namedDates } from "./named-dates";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
-import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
+import { lift, liftDone, liftShort, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
 const text = z.string().trim().min(1);
@@ -19,6 +19,8 @@ export const recordedSet = set.partial({ reps: true }).extend({
 export type RecordedSet = z.infer<typeof recordedSet>;
 const history = z.object({
   mayBeSetSpan: z.literal(true).optional(),
+  /** The athlete gave these minutes; the log recorded none. */
+  statedTime: z.literal(true).optional(),
   date, sport: text, minutes: z.number().positive().nullable(), metres: z.number().nonnegative().optional(),
   reportedResult: z.strictObject({
     competition: z.boolean(), finishSeconds: z.number().nonnegative().optional(),
@@ -183,6 +185,10 @@ export const journal = z.strictObject({
   reviewDue: z.boolean().optional(),
   skips: z.array(skippedWorkout).optional(),
   links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1), feedback: result.shape.feedback.optional() })).default([]),
+  /** Durations the athlete has given for logs recorded without one. */
+  times: z.array(z.strictObject({ refs: z.array(text).min(1), minutes: z.int().min(1).max(1440) })).optional(),
+  /** Whether a prescribed lift was done, for a workout whose record holds no sets of it. */
+  liftChecks: z.array(z.strictObject({ sessionId: z.uuid(), exercise: text, done: z.boolean() })).optional(),
 });
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
@@ -262,8 +268,41 @@ export function observations(athlete: Evidence, week: string) {
 }
 
 type Observation = Evidence["history"][number];
-function sharesSource(work: Observation, link: Journal["links"][number]) {
+function sharesSource(work: Observation, link: { refs: string[] }) {
   return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
+}
+
+/** A log without a duration takes the athlete's stated one. With `estimates`, one they confirmed as a
+ * planned workout takes its planned time. Either applies only while it names exactly one log: after
+ * sources split or fuse, the time is unknown again. */
+export function withTimes<T extends Evidence>(athlete: T, state: Journal, estimates = true): T {
+  if (!athlete.live) return athlete;
+  const planned = [{ week: state.week, plan: state.accepted }, ...state.archive];
+  const history = athlete.history.map(log => {
+    if (log.minutes !== null || !log.refs?.length) return log;
+    const [stated, ...others] = state.times?.filter(t => sharesSource(log, t)) ?? [];
+    if (stated) return !others.length && athlete.history.filter(s => sharesSource(s, stated)).length === 1
+      ? { ...log, minutes: stated.minutes, statedTime: true as const } : log;
+    const link = estimates && state.links.find(l => sharesSource(log, l));
+    if (!link) return log;
+    for (const { week, plan } of planned) {
+      const item = plan?.sessions.find(s => s.id === link.sessionId);
+      if (item && linkedWorkout(athlete, state, week, item) === log)
+        return { ...log, minutes: item.minutes, mayBeSetSpan: true as const };
+    }
+    return log;
+  });
+  return { ...athlete, history };
+}
+
+/** `null` removes an earlier statement. A recorded duration can't be replaced. */
+export function stateTime(athlete: Evidence, state: Journal, ref: string, minutes: number | null): Journal {
+  const log = athlete.live && athlete.history.find(s => s.refs?.includes(ref));
+  if (!log || !log.refs || (log.minutes !== null && !log.statedTime))
+    throw Error("This activity already has a duration or is no longer in your record.");
+  const times = (state.times ?? []).filter(t => !sharesSource(log, t));
+  if (minutes !== null) times.push({ refs: log.refs, minutes });
+  return recheckRecord(athlete, { ...state, times }, false);
 }
 
 export function workoutLink(state: Journal, item: Session) {
@@ -338,6 +377,13 @@ export function matchWorkout(athlete: Evidence, state: Journal, sessionId: strin
   return { ...refreshRecord(state, true), links };
 }
 
+/** A corrected or added log keeps a draft that still passes the checks approval runs (DC-K4). */
+export function recheckRecord(athlete: Evidence, state: Journal, newResults: boolean): Journal {
+  if (state.pending && !state.draft?.stale && !proposalIsCurrent(state, athlete)) return refreshRecord(state, newResults);
+  // New history alone is information. reviewReady finds the conflicts and the ended week.
+  return state;
+}
+
 export function refreshRecord(state: Journal, newResults: boolean): Journal {
   if (!state.pending || state.draft?.stale) return newResults ? { ...state, reviewDue: true } : state;
   const draft = state.draft ?? { week: state.week, available: state.available, reason: "Earlier proposal" };
@@ -348,19 +394,33 @@ export function pastDay(athlete: Evidence, week: string, day: Session["day"]) {
   return !!athlete.live && sessionDate(week, day) < athlete.asOf;
 }
 
-export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
+/** Sports the calendar leaves open on a day, before counting what was logged there.
+ * A planned workout in one of them can still be changed or moved. */
+export function calendarSports(athlete: Evidence, state: Journal, day: Session["day"]) {
   const date = sessionDate(state.week, day);
   if (pastDay(athlete, state.week, day)) return [];
-  const observed = observations(athlete, state.week).filter(s => s.date === date);
   const held = athlete.bookings.filter(b => b.date === date);
   const other = outside(athlete, state);
   const recorded = state.results.filter(r => r.session.day === day);
   if (!state.available.includes(day)) return [];
-  if (athlete.allowsDoubles === false && (observed.length || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
+  if (athlete.allowsDoubles === false && (held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
     !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && (skipped(state, s) || linkedWorkout(athlete, state, state.week, s))) &&
-    !observed.some(s => s.sport === sport) && !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
+    !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
+}
+
+/** Sports that can take a workout on a day. With no doubles, logged activity fills the day.
+ * Otherwise a log rules out adding its sport, but not changing a workout already planned. */
+export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
+  const date = sessionDate(state.week, day);
+  const observed = observations(athlete, state.week).filter(s => s.date === date);
+  const open = calendarSports(athlete, state, day);
+  if (!observed.length) return open;
+  if (athlete.allowsDoubles === false) return [];
+  const drafted = !state.draft || state.draft.week === state.week ? state.pending?.sessions ?? [] : [];
+  const planned = new Set([...state.accepted?.sessions ?? [], ...drafted].filter(s => s.day === day).map(s => s.sport));
+  return open.filter(sport => planned.has(sport) || !observed.some(s => s.sport === sport));
 }
 
 export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], results: Result[]) {
@@ -456,38 +516,37 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
     blockedWeeks(athlete, week, start, through, sorted.map(([monday, maxMinutes]) => ({ week: monday, maxMinutes })))) };
 }
 
-/** Reserve same-sport observations without claiming they completed the prescription. */
-function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evidence["history"]) {
+/** Reserve work that is past, skipped or confirmed, without claiming it was completed. */
+function fixedWork(athlete: Evidence, state: Journal, s: Session) {
   const date = sessionDate(state.week, s.day);
-  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s) ||
-    observed.some(r => r.date === date && r.sport === s.sport);
+  return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s);
 }
 
 export function editableSessions(athlete: Evidence, state: Journal) {
   const source = state.pending ?? state.accepted;
-  const observed = observations(athlete, state.week);
   return source?.sessions.flatMap((session, index) => {
-    if (athlete.live ? fixedWork(athlete, state, session, observed) : completed(state, session)) return [];
+    if (athlete.live ? fixedWork(athlete, state, session) : completed(state, session)) return [];
     return [{ ref: `S${index + 1}`, session }];
   }) ?? [];
 }
 
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
-  const observed = observations(athlete, state.week);
+  const observed = observations(withTimes(athlete, state), state.week);
   const held = [...booked(athlete, state.week), ...observed];
   const external = outside(athlete, state);
   const accounted = new Map<string, number>();
   for (const s of held) accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (s.minutes ?? 0));
   for (const s of draft.sessions) {
-    if (athlete.live && fixedWork(athlete, state, s, observed)) continue;
+    if (athlete.live && fixedWork(athlete, state, s)) continue;
     accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
   }
   const { minutes, reserved } = weeklyTime(accounted, external, athlete.fixedMinutes);
   const logged = loggedMinutes(athlete, observed, state.results);
   const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
+  const ref = untimed && "refs" in untimed ? untimed.refs?.[0] : undefined;
   return {
     minutes, aboveLimit: athlete.weeklyLimit !== null && minutes > athlete.weeklyLimit,
-    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined, ...(ref && { ref }) },
     reserved,
     logged, estimated: observed.some(s => s.mayBeSetSpan) || booked(athlete, state.week).some(b => b.timeBasis === "estimated"),
     overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
@@ -641,20 +700,52 @@ export function liftProgress(athlete: Evidence, state: Journal, exercise: string
   if (!last?.plan.loading) return { week: 1, consecutiveLighter, basis: "initial" as const };
   const { plan, week: lastPlannedWeek, results } = last;
   const { week, recovery } = positionFor(last.plan.loading, exercise);
-  const exposures = plan.sessions.flatMap(item => {
-    const prescribed = item.lifts?.find(l => l.exercise === exercise);
-    const logged = results.find(r => r.minutes > 0 && sameSession(r.session, item));
-    return prescribed ? [{ item, prescribed, logged }] : [];
-  });
-  const trained = !recovery && exposures.every(({ item, prescribed, logged }) => {
-    const linked = linkedWorkout(athlete, state, lastPlannedWeek, item);
-    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(lastPlannedWeek, o.item.day) === linked.date);
-    return [logged, copy ? undefined : linked].some(r => r && liftDone(prescribed, r.sets ?? []));
-  });
+  const prescribed = plan.sessions.filter(item => item.lifts?.some(l => l.exercise === exercise));
+  const answers = prescribed.map(item => liftOutcome(athlete, state, { week: lastPlannedWeek, plan, results }, item, exercise));
+  const outcomes = answers.map(a => a.outcome);
+  const trained = !recovery && outcomes.every(o => o === "done");
   return {
     week: trained ? week % 6 + 1 : week, previousStep: week, previousKind, consecutiveLighter, lastPlannedWeek,
-    basis: recovery ? "lighter" as const : trained ? "completed" as const : "not_confirmed" as const,
+    basis: recovery ? "lighter" as const
+      : trained ? answers.some(a => a.stated) ? "athlete_stated" as const : "completed" as const
+      : outcomes.includes("missed") ? "missed" as const : "not_confirmed" as const,
   };
+}
+
+type PlannedWeek = { week: string; plan: Plan; results: Result[] };
+
+/** Recorded sets decide when they show the work done or short of it. Missing rows show neither, so then a
+ * reported skip or the athlete's own answer does; otherwise the lift stays unknown. Nothing here infers sets. */
+export function liftOutcome(athlete: Evidence, state: Journal, { week, plan, results }: PlannedWeek, item: Session, exercise: string) {
+  const prescribed = item.lifts!.find(l => l.exercise === exercise)!;
+  const logged = (other: Session) => results.find(r => r.minutes > 0 && sameSession(r.session, other));
+  const linked = linkedWorkout(athlete, state, week, item);
+  const copy = linked && plan.sessions.some(other => other !== item && other.lifts?.some(l => l.exercise === exercise) &&
+    logged(other) && sessionDate(week, other.day) === linked.date);
+  const records = [logged(item), copy ? undefined : linked].flatMap(r => {
+    const sets = r?.sets?.filter(s => s.exercise === exercise);
+    return sets?.length ? [sets] : [];
+  });
+  const recorded = records.some(sets => liftDone(prescribed, sets)) ? "done" as const
+    : records.some(sets => liftShort(prescribed, sets)) ? "missed" as const : undefined;
+  const skip = !recorded && skipped(state, item);
+  const answered = state.liftChecks?.find(c => c.sessionId === item.id && c.exercise === exercise)?.done;
+  return {
+    outcome: recorded ?? (skip ? "missed" : answered === undefined ? "unknown" : answered ? "done" : "missed"),
+    /** The athlete may answer only where no record or skip already has. */
+    open: !recorded && !skip, answered, stated: !recorded && !skip && answered === true,
+  };
+}
+
+export function confirmLift(athlete: Evidence, state: Journal, sessionId: string, exercise: string, done: boolean | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  const held = week === state.week ? { plan: state.accepted!, results: state.results } : state.archive.find(w => w.week === week)!;
+  if (sessionDate(week, item.day) > athlete.asOf || !item.lifts?.some(l => l.exercise === exercise) ||
+    !liftOutcome(athlete, state, { ...held, week }, item, exercise).open)
+    throw Error("This lift can no longer be confirmed.");
+  const liftChecks = (state.liftChecks ?? []).filter(c => c.sessionId !== sessionId || c.exercise !== exercise);
+  if (done !== null) liftChecks.push({ sessionId, exercise, done });
+  return recheckRecord(athlete, { ...state, liftChecks }, false);
 }
 
 export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
@@ -663,14 +754,19 @@ export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: 
 
 const dayMonth = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 
-function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
+/** `keeping` lets an approved workout stay as it is on a day that has since been filled. */
+function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[], keeping = false) {
+  const single = athlete.allowsDoubles === false;
   const occupied = new Set<string>();
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
     const on = `${s.day} ${dayMonth(when)}`;
-    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
+    const filled = single && observations(athlete, state.week).some(o => o.date === when);
+    const kept = keeping && filled && state.accepted?.sessions.some(a => a.id === s.id && sameSession(a, s));
+    if (single && (occupied.has(when) || (filled && !kept)))
+      return new ProposalError("double", `Only one workout is allowed on ${on}.`);
+    if (!(kept ? calendarSports : optionsForDay)(athlete, state, s.day).includes(s.sport))
       return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
-    if (athlete.allowsDoubles === false && occupied.has(when)) return new ProposalError("double", `Only one workout is allowed on ${on}.`);
     occupied.add(when);
     const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
     if (cap !== null && s.minutes > cap)
@@ -684,8 +780,7 @@ function overLimit(time: ReturnType<typeof total>, athlete: Evidence, week?: str
 }
 
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
-  const observed = observations(athlete, state.week);
-  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
+  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s) : !completed(state, s));
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
@@ -701,7 +796,7 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
 }
 
 export class PlanningBlocked extends Error {
-  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined },
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined; ref?: string },
     readonly section: "availability" | "health" = "availability") {
     super(message);
   }
@@ -746,10 +841,9 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (revision.weeks.some(week => !recorded.has(week))) throw new ProposalError("revision_evidence", "The proposed change cites a week without recorded training or a reported skip.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw new ProposalError("block_dates", "The block must fall within the proposed season.");
   }
-  const observed = observations(athlete, state.week);
-  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s, observed))
+  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s))
     : state.results.map(r => r.session);
-  const conflict = scheduleConflict(athlete, state, candidate.sessions);
+  const conflict = scheduleConflict(athlete, state, candidate.sessions, true);
   if (conflict) throw conflict;
   const seen = new Set<string>();
   for (const s of candidate.sessions) {
@@ -820,7 +914,8 @@ export function changeableWorkout(state: Journal, sessionId: string, today: stri
 export function planningState(state: Journal, action: Action, available?: Journal["available"], athlete?: Evidence, mode?: ReviewMode): Journal {
   if (action === "discuss") return state;
   const revise = action === "adjust";
-  const target = action === "next" || (revise && isNextDraft(state, athlete)) ||
+  // Replanning while next week's proposal is open stays on that week.
+  const target = action === "next" || ((revise || action === "plan") && isNextDraft(state, athlete)) ||
     (athlete?.live && state.accepted && nextWeek(state) <= athlete.asOf);
   const regularDays = state.regularDays ?? state.available;
   const week = target ? nextWeek(state, athlete) : state.week;
@@ -840,16 +935,26 @@ export function planningState(state: Journal, action: Action, available?: Journa
   };
 }
 
+/** The question asked in place of a plan, which holds that week's planning. Optional feedback,
+ * chat follow-ups and questions about a week that has passed hold nothing back. */
+export function awaitedAnswer(state: Journal, athlete?: Evidence) {
+  const question = state.question;
+  if (!question || question.performance || question.action === "discuss" ||
+    (athlete?.live && question.week < weekOf(athlete.asOf))) return;
+  return question;
+}
+
 /** A suggestion may revise a pending draft, never start another plan over it. */
 export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAction[] {
-  if (state.question) return [];
+  const awaited = awaitedAnswer(state, athlete);
   if (state.pending && state.draft?.week !== state.week && !(state.accepted && isNextDraft(state, athlete))) return [];
   const elapsed = athlete.live && nextWeek(state) <= athlete.asOf;
   const choices: SuggestedAction[] = state.pending ? ["adjust"]
     : !state.accepted ? ["plan"] : elapsed ? ["next"] : ["plan", "adjust", "next"];
   return choices.filter(action => {
     const target = planningState(state, action, undefined, athlete);
-    return (!state.pending || state.draft?.week === target.week) && !planningBlocker(athlete, target);
+    return awaited?.week !== target.week && (!state.pending || state.draft?.week === target.week) &&
+      !planningBlocker(athlete, target);
   });
 }
 
@@ -897,11 +1002,14 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 }
 
 export function reviewReady(state: Journal, athlete: Evidence) {
-  if ((state.question && !state.question.performance) || state.pending) return false;
+  if (awaitedAnswer(state, athlete) || state.pending) return false;
   if (state.reviewDue) return true;
   if (!state.accepted) return false;
   // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
   if (athlete.live && athlete.asOf < nextWeek(state)) return !canKeepWeek(athlete, state);
+  // Training recorded in the week just ended offers the next one, until it has been talked about.
+  if (athlete.live && athlete.asOf < addDaysISO(nextWeek(state), 7) && observations(athlete, state.week).length &&
+    !state.messages.some(m => m.week === nextWeek(state) && m.action === "next")) return true;
   return !!changedGoals(athlete, state) || !!(athlete.live && progressionConflict(athlete, state, state.accepted.phases));
 }
 
@@ -932,10 +1040,12 @@ export function answerAction(state: Journal, athlete?: Evidence): Action {
     }
     return "adjust";
   }
+  // A late or mismatched reply is only talk: it never edits a week it wasn't asked about.
+  if (athlete?.live && week < weekOf(athlete.asOf)) return "discuss";
   if (state.pending && week === state.draft?.week) return "adjust";
   if (week === nextWeek(state, athlete)) return "next";
-  if (state.accepted) return "adjust";
-  return action === "plan" ? "plan" : "discuss";
+  if (state.accepted) return week === state.week && !isNextDraft(state, athlete) ? "adjust" : "discuss";
+  return action === "plan" && week === state.week ? "plan" : "discuss";
 }
 
 const canonical = (value: unknown) => JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -981,8 +1091,9 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     next.answers = [...state.answers, { text: prompt, week, action: asked, ...(performance && { performance }), answer: text.parse(question) }];
     delete next.question;
   }
-  // A new prerequisite takes precedence over an optional investigation.
-  if (response.followUp && (!next.question || (next.question.performance && action !== "discuss"))) {
+  // A new question replaces an optional one, but chat alone doesn't drop open performance feedback.
+  if (response.followUp && (!next.question ||
+    (!awaitedAnswer(next, athlete) && (action !== "discuss" || !next.question.performance)))) {
     next.question = { text: response.followUp, week: target.week, action, ...(response.performance && { performance: response.performance }) };
   }
   if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {

@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, suggestedActions, total, type Evidence, type Journal, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, planningState, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -322,8 +322,55 @@ describe("what a new proposal accounts for", () => {
       await expect(consult(next, async () => work)).rejects.toMatchObject({ code: "open_question" });
     }
     await expect(consult(request, async () => work, "one-shot")).rejects.toThrow();
-    await expect(consult(request, async () => ({ ...response(run), followUp }))).rejects.toMatchObject({ code: "open_question" });
+    // Optional feedback leaves that sport in the plan.
+    expect((await consult(request, async () => ({ ...response(run), followUp }))).proposal?.sessions).toEqual([run]);
     await expect(consult(request, async () => ({ ...work, followUp: { ...followUp, date: request.state.week } }))).rejects.toMatchObject({ code: "open_question" });
+  });
+
+  it("DC-K4: only a question asked instead of a plan holds back suggestions and reviews", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
+    const approved = { ...walkthrough(), reviewDue: true };
+    approved.week = "2027-02-08";
+    const asked = (question: Journal["question"]) => ({ ...approved, question });
+    const prerequisite = { text: "Are you travelling?", week: approved.week, action: "adjust" as const };
+    const optional = [
+      undefined,
+      { text: "How did the run go?", week: approved.week, action: "plan" as const, performance: { date: "2027-02-04", sport: "run" as const } },
+      { text: "Which pool was that?", week: approved.week, action: "discuss" as const },
+      { ...prerequisite, week: "2027-02-01" },
+    ];
+    // The week still to be planned stays available.
+    expect(suggestedActions(athlete, asked(prerequisite))).toEqual(["next"]);
+    expect(reviewReady(asked(prerequisite), athlete)).toBe(false);
+    for (const question of optional) {
+      expect(suggestedActions(athlete, asked(question))).toEqual(suggestedActions(athlete, approved));
+      expect(reviewReady(asked(question), athlete)).toBe(true);
+    }
+    expect(suggestedActions(athlete, approved)).not.toEqual([]);
+  });
+
+  it("rebuilds the season over an open draft without declining it, while a change still reviews the approved phases", async () => {
+    const approved = walkthrough();
+    const draft = respond(example, approved, "Move it", { message: "Draft", proposal: withSessions(run) }, "adjust");
+    const accepted = structuredClone(draft.accepted);
+    const rebuild = { ...request, state: draft, action: "plan" as const, question: "Rebuild my season." };
+    let carried: unknown;
+    const reply = { ...answer([run, ride], draft.available), followUp: null };
+    const rebuilt = await consult(rebuild, async (_, data) => {
+      carried = JSON.parse(data).approvedPhases;
+      return reply;
+    });
+    expect(carried).toBeUndefined();
+    const replaced = respond(example, draft, rebuild.question, rebuilt, "plan");
+    expect(replaced.accepted).toEqual(accepted);
+    expect(replaced.pending?.sessions).toEqual([run, ride]);
+    expect(replaced.decisions.at(-1)?.outcome).toBe("superseded");
+    // The same reply cannot stand in for a change to the draft, which has to account for the approved phases.
+    await expect(consult({ ...rebuild, action: "adjust" }, async (_, data) => {
+      carried = JSON.parse(data).approvedPhases;
+      return reply;
+    })).rejects.toThrow();
+    expect(carried).toHaveLength(accepted!.phases.length);
   });
 
   const live: Evidence = { ...example, live: true };
@@ -415,6 +462,22 @@ describe("what a new proposal accounts for", () => {
       expect(answered.answers.at(-1)?.performance).toEqual(aboutRun);
       expect(reviewReady(answered, updated)).toBe(true);
     }
+  });
+
+  it("DC-K4: a planning reply edits only the week it was asked about", () => {
+    const approved = walkthrough();
+    const asked = (week: string) => ({ ...approved, question: { text: "Which days?", week, action: "next" as const } });
+    const live: Evidence = { ...example, live: true };
+    expect(answerAction(asked(approved.week), live)).toBe("adjust");
+    expect(answerAction(asked("2027-02-15"), live)).toBe("next");
+    // The calendar moved past the week asked about: nothing else is edited.
+    expect(answerAction(asked("2027-02-15"), { ...live, asOf: "2027-02-22" })).toBe("discuss");
+    expect(answerAction(asked("2027-03-08"), live)).toBe("discuss");
+    const drafted = respond(live, approved, "Next week", {
+      message: "Here it is.", followUp: null, proposal: structuredClone(approved.accepted!) }, "next");
+    expect(answerAction({ ...drafted, question: asked(approved.week).question }, live)).toBe("discuss");
+    expect(planningState(drafted, "plan", undefined, live).week).toBe("2027-02-15");
+    expect(planningState(approved, "plan", undefined, live).week).toBe(approved.week);
   });
 
   it("DC-K4: a performance answer belongs to its original week, not a later draft or a return after a gap", async () => {
@@ -836,6 +899,26 @@ describe("athlete constraints", () => {
     expect(() => checkProposal({ ...athlete, allowsDoubles: true }, state, withSessions({ ...run, day: "Tue", sport: "swim" }))).toThrow();
   });
 
+  it("DC-K4: applies a stated time to one log only, lets it be corrected or removed, and tells the planner it was stated", () => {
+    const state = walkthrough();
+    const ride = { date: "2027-02-09", sport: "bike", minutes: null, refs: ["c".repeat(64), "d".repeat(64)] };
+    const live: Evidence = { ...example, live: true, asOf: ride.date, history: [ride], external: [], bookings: [] };
+    const stated = stateTime(live, state, ride.refs[0]!, 35);
+    const split: Evidence = { ...live, history: ride.refs.map(ref => ({ ...ride, refs: [ref] })) };
+    // A statement about one source can't be shared out between the two it became.
+    expect(withTimes(split, stated, false).history.map(s => s.minutes)).toEqual([null, null]);
+
+    const shown = withTimes(live, stated, false);
+    expect(shown.history[0]).toMatchObject({ minutes: 35, statedTime: true });
+    expect(JSON.stringify(context(live, stated))).toContain('"statedTime":true');
+    const corrected = stateTime(shown, stated, ride.refs[0]!, 50);
+    expect(withTimes(live, corrected, false).history[0]!.minutes).toBe(50);
+    const cleared = stateTime(withTimes(live, corrected, false), corrected, ride.refs[0]!, null);
+    expect(withTimes(live, cleared, false).history[0]!.minutes).toBeNull();
+    // A recorded duration is never replaced.
+    expect(() => stateTime({ ...live, history: [{ ...ride, minutes: 20 }] }, state, ride.refs[0]!, null)).toThrow();
+  });
+
   it("DC-D5, DC-K4: keeps discussion available and checks only time that counts against a stated limit", () => {
     const state = walkthrough();
     const athlete: Evidence = { ...example, external: [{ sport: "bike", days: ["Wed"], minutes: null }] };
@@ -848,6 +931,32 @@ describe("athlete constraints", () => {
     const unknownLog = { date: "2027-02-09", sport: "strength", minutes: null };
     const live: Evidence = { ...example, live: true, asOf: unknownLog.date, history: [unknownLog] };
     expect(reviewBlocker(state, live)?.untimed).toEqual({ sport: unknownLog.sport, date: unknownLog.date });
+  });
+
+  it("DC-K4: counts a stated or confirmed-match duration and never guesses otherwise", () => {
+    const state = walkthrough();
+    const log = { date: "2027-02-09", sport: "strength", minutes: null, refs: ["a".repeat(64)] };
+    const live: Evidence = { ...example, live: true, asOf: log.date, history: [log], external: [], bookings: [] };
+    const blocked = reviewBlocker(state, live);
+    expect(blocked?.untimed).toEqual({ sport: "strength", date: log.date, ref: log.refs[0] });
+    const before = total(live, state, { sessions: [] });
+
+    const stated = stateTime(live, state, log.refs[0]!, 35);
+    expect(total(live, stated, { sessions: [] }).minutes).toBe(before.minutes + 35);
+    expect(reviewBlocker(stated, live)?.untimed).toBeUndefined();
+    expect(() => stateTime({ ...live, history: [{ ...log, minutes: 20 }] }, state, log.refs[0]!, 35)).toThrow();
+    // Another log's duration does not answer this one.
+    const other = { ...stated, times: [{ refs: ["b".repeat(64)], minutes: 35 }] };
+    expect(reviewBlocker(other, live)?.untimed?.sport).toBe("strength");
+
+    // A held commitment is not a duration for this log.
+    expect(total({ ...live, fixedMinutes: { strength: 90 } }, state, { sessions: [] }).unknown).toBe(true);
+
+    const planned = state.accepted!.sessions.find(s => s.sport === "strength")!;
+    planned.id = "11111111-1111-4111-8111-111111111111";
+    const matched = { ...state, links: [{ sessionId: planned.id, refs: log.refs }] };
+    expect(total(live, matched, { sessions: [] })).toMatchObject({ unknown: false, estimated: true });
+    expect(withTimes(live, matched, false).history[0]!.minutes).toBeNull();
   });
 
   it("DC-D5: does not generate a prescription with an unresolved restriction or unknown reserved time", async () => {

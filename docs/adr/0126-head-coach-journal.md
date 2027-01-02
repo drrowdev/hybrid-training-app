@@ -1368,3 +1368,56 @@ or duration beyond a single stated time.
 
 A weekly watch total covering only some of its sessions says how many
 (`setsFrom`, `repsFrom`). A zero or invalid watch count is treated as missing.
+
+## 2027-01-02: programming without prompting, and keeping approved work
+
+DC-K4, DC-D5. Replaces the earlier behaviour where the two differ.
+
+**Autonomy.** Planning, review and chat do not ask for effort or intent as a
+matter of routine and do not presume fatigue. Programming follows the phase,
+what the athlete said and same-sport evidence; effort supports a decision and
+never holds or cuts on its own. An unknown intent is acceptable. An optional
+question does not withhold its sport from a proposal or block other suggestions,
+changes or reviews. A reply to a question that has expired or does not match is
+discussion only. A manual new plan can rebuild the season from the record while
+a draft is open; it carries no old phases and keeps bookings, history and limits.
+
+**Record freshness.** A changed record alone does not retire a draft or raise a
+review on an accepted week. Changes to goals, limits, limitations, schedule,
+bookings, dates, prescription, loads or started logs still do. A draft keeps a
+hash of the standing inputs, not a copy of them. A draft saved without one whose
+record has already changed needs an update, because the difference can't be
+told. Older code rejects a journal carrying the new `standing` or `times` fields.
+
+**Matching.** Time or distance never identifies a workout. An unlinked log
+counts once beside the plan and does not block starting or editing approved
+work. Only a confirmed or native link reserves it. Which sports the calendar
+leaves open on a day is separate from which can be placed there. Where doubles
+are explicitly off, a day with recorded activity can take nothing: its approved
+workout stays visible, counted and movable, is flagged as a conflict and can
+only be left exactly as it is. A copy under a new identity is new work. Where
+doubles are not ruled out, a log rules out adding its sport but not keeping or
+changing a workout of that sport already approved or drafted there.
+
+**Missing time.** A duration is asked for only when an explicit limit needs it.
+A stated or uniquely linked time is used for one log, stays marked as stated or
+estimated and can be corrected or cleared. An unknown time under a cap stays
+unknown and keeps the guard.
+
+**Season baseline.** The starting point is the longest timed session in a
+representative week among the last three recorded weeks within six
+(`BASELINE_WEEKS`, `BASELINE_SPAN_WEEKS`). Of two, the longer is used, and a
+shorter latest week is stated beside it. Older peaks across a gap are not used.
+
+**Lifting evidence.** Success, unknown and missed are separate. A set is missed
+only on contrary detail: fewer reps or less weight once the prescribed weight
+was reached, or every set lighter when all are known. Missing rows are unknown
+and the athlete may mark the prescribed work done, which is reported as their
+statement, not as recorded sets. No sets are inferred.
+
+**Comparisons.** Distances within 5% and ascent within 5 m/km count as similar
+(`SIMILAR_DISTANCE`, `SIMILAR_ASCENT_M_PER_KM`). These are reading assumptions.
+Different settings, pool lengths or intervals are not compared, and a missing or
+different effort or ascent is named.
+
+Synthetic checks only; the real model was not run.

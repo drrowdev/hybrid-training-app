@@ -50,6 +50,16 @@ export function liftDone(item: Lift, sets: { exercise: string; reps?: number | u
     s.kg !== undefined && s.kg >= item.kg).length >= item.setsMin;
 }
 
+/** Recorded work that contradicts the prescription: fewer reps or less weight from the first set at the
+ * prescribed weight on, or only lighter sets. Lighter sets before it are warm-ups; too few rows are not
+ * evidence either way. */
+export function liftShort(item: Lift, sets: { exercise: string; reps?: number | undefined; kg?: number | undefined }[]) {
+  const own = sets.filter(s => s.exercise === item.exercise);
+  const first = own.findIndex(s => s.kg !== undefined && s.kg >= item.kg);
+  return first < 0 ? own.length > 0 && own.every(s => s.kg !== undefined && s.reps !== undefined)
+    : own.slice(first).some(s => s.kg !== undefined && s.kg < item.kg || s.reps !== undefined && s.reps < item.repsMin);
+}
+
 export function prescribeLifts(maxes: Max[], names: string[], loading: Loading): Lift[] {
   const available = loadableMaxes(maxes);
   return [...new Set(names)].map(name => {

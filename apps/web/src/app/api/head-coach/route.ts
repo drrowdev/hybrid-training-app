@@ -44,7 +44,8 @@ async function handle(request: Request, write: boolean) {
     if (input && input.version !== saved?.version) throw new JournalConflict();
     const capture = await readHeadCoachRecord(own, user.id, state.intake, new Date());
     const { athlete, identity } = capture;
-    const version5 = request.headers.get("X-Head-Coach") === "5";
+    const version6 = request.headers.get("X-Head-Coach") === "6";
+    const version5 = version6 || request.headers.get("X-Head-Coach") === "5";
     const version4 = version5 || request.headers.get("X-Head-Coach") === "4";
     const ids = (rows: typeof capture.source.tables.sessions) => rows.flatMap(s => typeof s.id === "string" ? [s.id] : []);
     // Open logs guard every request's commands, whatever the tab's version; only version 4 tabs are sent them.
@@ -54,7 +55,7 @@ async function handle(request: Request, write: boolean) {
     const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
-      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4, version5));
+      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4, version5, version6));
     if (!input) return view(snapshot(record, saved, Date.now()));
     if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {

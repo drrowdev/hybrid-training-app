@@ -8700,3 +8700,12 @@ marked. Synthetic checks only.
 ADR 0126. A new plan ignores unaccepted advice with a draft open, blocked weeks
 are not counted as easier weeks, indoor rides and runs stay out of event-time
 arithmetic and a short lift step is stated. Synthetic checks only.
+
+## [2027-01-02] fix | Head Coach: nine audit findings
+
+ADR 0126, DC-K4, DC-D5. No routine effort questions; optional questions block
+nothing; a season can be rebuilt on request; record changes alone don't retire
+drafts; duration no longer matches a workout; missing time is asked only when a
+limit needs it; sparse baselines stay qualified; partial lift logs are unknown;
+comparisons work without exact distance, ascent or effort. Synthetic checks
+only; Linux and Postgres verification and owner UI approval remain open.

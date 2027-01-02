@@ -66,7 +66,8 @@ export async function startHeadWorkout(own: SupabaseClient, store: JournalStore,
   if (athlete.bookings.some(b => b.date === date && b.sport === item.sport))
     throw new WorkoutUnavailable("booking");
   if (date !== athlete.asOf) throw new WorkoutUnavailable("date");
-  if (athlete.history.some(s => s.date === date && s.sport === item.sport))
+  // Extra activity doesn't replace the workout, but starting it would be a second one that day.
+  if (athlete.allowsDoubles === false && athlete.history.some(s => s.date === date))
     throw new WorkoutUnavailable("recorded");
   const movements = source.tables.training_maxes.flatMap(max => {
     const movement = source.tables.movements.find(m => m.id === max.movement_id);

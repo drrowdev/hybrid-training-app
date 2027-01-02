@@ -10,6 +10,7 @@ import { approvedMargin, blockedWeeks, bridgeTerms, historyWeeks, labels, openin
 type Sport = keyof typeof labels;
 
 export const SEASON_GUIDANCE = `Use preparation as a stress test, not a schedule. Compare dated practice with each event's demands, time left and competing goals. Address the weakest leg and what gives way if a build is lost. Check terrain, pool vs open water, or station transitions where relevant. No catch-up or readiness verdict.
+comparisonStart assumes the longest session of a recent representative week; lastRecordedWeek and recentLongest are the records. A short latest week is not lost capacity, and neither is a current limit: weigh each session's purpose and any gap, and say when the start is uncertain.
 atRecordedPace is arithmetic from one recording, not a prediction or training target. Its setting "not stated" is not proof of outdoors, and indoor or virtual rides and runs are left out. Course, surface, stops, supplies and cutoffs are unknown unless stated. weeklyLimit covers training weeks, not event time. Estimates and reachable minutes are not recorded work.
 spareWeeksIfBlockedWeeksWereEasier is optimistic: not being able to train is not evidence of recovery or a taper. Rely on it only if the athlete's account shows the week was or will be easy.
 afterEvent and beforeEvent mark open weeks beside an event. Decide which go to recovery, repeating a load or taper, and count them in easierWeeks.
@@ -19,17 +20,39 @@ For a specific step size or easier weeks as a sport's longest session increases 
 
 export const bridge = bridgeTerms.nullable().optional().describe("Increase in the longest outing using open weeks outside events. Easier, recovery, repeated and taper weeks add no increase. Null for strength.");
 
-/** The longest timed outing in the last recorded week of each sport. Lifting isn't measured by minutes. */
+/** Assumptions, not measures of capacity: how many recorded weeks speak for a sport's usual long outing,
+ * and how old a week may be beside the latest one before a gap makes it history. */
+export const BASELINE_WEEKS = 3;
+export const BASELINE_SPAN_WEEKS = 6;
+const BASELINE_BASIS = "longest timed session in a representative recent week";
+
+type Outing = { week: string; value: number };
+
+/** Where each sport's longest session starts from: the last recorded week, unless the middle of the last
+ * few recorded weeks was longer, so one short week doesn't stand for a sustained change. With only two,
+ * neither outweighs the other and the longer stays the comparison. Lifting isn't measured by minutes. */
 function recordedLongest(athlete: Evidence, state: Journal) {
   const from = addDaysISO(state.week, -7 * historyWeeks);
-  const longest = new Map<string, { week: string; value: number }>();
+  const bySport = new Map<string, Map<string, number>>();
   for (const s of trainingHistory(athlete, state)) {
     if (s.sport === "strength" || !s.minutes || s.mayBeSetSpan || s.date < from || s.date >= state.week || s.date > athlete.asOf) continue;
+    const weeks = bySport.get(s.sport) ?? new Map<string, number>();
     const week = weekOf(s.date);
-    const prior = longest.get(s.sport);
-    if (!prior || prior.week < week || s.minutes > prior.value) longest.set(s.sport, { week, value: s.minutes });
+    bySport.set(s.sport, weeks.set(week, Math.max(weeks.get(week) ?? 0, s.minutes)));
   }
-  return longest;
+  return new Map([...bySport].map(([sport, weeks]) => {
+    const dated: Outing[] = [...weeks].map(([week, value]) => ({ week, value })).sort((a, b) => b.week.localeCompare(a.week));
+    const latest = dated[0]!;
+    const recent = dated.filter(row => row.week >= addDaysISO(latest.week, -7 * BASELINE_SPAN_WEEKS)).slice(0, BASELINE_WEEKS);
+    const middle = recent.toSorted((a, b) => b.value - a.value || b.week.localeCompare(a.week))[Math.floor((recent.length - 1) / 2)]!;
+    return [sport, { baseline: middle.value > latest.value ? middle : latest, latest, recent }] as const;
+  }));
+}
+
+/** Says so wherever a start other than the latest recorded week is shown. */
+function latestShorter(recorded: ReturnType<ReturnType<typeof recordedLongest>["get"]>) {
+  return recorded && recorded.latest.week !== recorded.baseline.week
+    ? ` The latest recorded week, ${fullDate(recorded.latest.week)}, reached ${recorded.latest.value} min.` : "";
 }
 
 /** Test only the coach's own explicit arithmetic, never a preferred rate of progression. */
@@ -37,8 +60,9 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   outlook: Outlook, index: number, athlete: Evidence, state: Journal) {
   if (!value) return;
   const { sport, maxStepMinutes, easierWeeks } = value;
+  const recorded = previous ? undefined : recordedLongest(athlete, state).get(sport);
   const from = previous ? previous.outlook?.sports.find(row => row.sport === sport)?.longestMinutes
-    : recordedLongest(athlete, state).get(sport)?.value;
+    : recorded?.baseline.value;
   const to = outlook.sports.find(row => row.sport === sport)?.longestMinutes;
   const path = ["proposal", "milestones", index, "outlook"];
   if (sport === "strength" || !from || !to || to <= from)
@@ -64,7 +88,7 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   }, undefined) : undefined;
   return { terms: { ...value, after, fromMinutes: from },
     summary: `${labels[sport]}: from ${from} to ${to} min in steps of up to ${maxStepMinutes} min${easierWeeks ? `, with ${easierWeeks} easier ${easierWeeks === 1 ? "week" : "weeks"}` : ""}.${
-      afterLoss === undefined ? "" : ` No week to spare: losing one leaves about ${afterLoss} min.`}` };
+      afterLoss === undefined ? "" : ` No week to spare: losing one leaves about ${afterLoss} min.`}${latestShorter(recorded)}` };
 }
 
 /** Even steps are a comparison only. Never turn a missed week into catch-up work. */
@@ -118,7 +142,9 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
             setting: paced.setting ?? "not stated" } }),
         ...(sport !== "strength" && {
           longest: longest ? { date: longest.date, minutes: longest.minutes, effort: longest.effort } : null,
-          lastRecordedWeek: recorded.get(sport) ?? null,
+          lastRecordedWeek: recorded.get(sport)?.latest ?? null,
+          comparisonStart: recorded.get(sport)?.baseline ?? null,
+          recentLongest: recorded.get(sport)?.recent ?? [],
         }),
       }];
     });
@@ -131,7 +157,7 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
     const prior = previous?.outlook?.sports.find(s => s.sport === row.sport);
     const fallback = short.get(row.sport);
     const baseline = previous ? prior && { week: weekOf(previous.through), value: fallback ?? prior.longestMinutes }
-      : recorded.get(row.sport);
+      : recorded.get(row.sport)?.baseline;
     short.delete(row.sport);
     if (!baseline || baseline.value >= row.longestMinutes) return [];
     const weeks = open(row.sport, previous ? addDaysISO(baseline.week, 7) : state.week, phase.through);
@@ -142,9 +168,9 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
     const reachable = (approvedSteps?.includingBookings ?? approvedSteps)?.reachableMinutes;
     if (reachable !== undefined && reachable < row.longestMinutes) short.set(row.sport, reachable);
     return [{ sport: row.sport, through: phase.through,
-      basis: !previous ? "longest timed session in last recorded week"
+      basis: !previous ? BASELINE_BASIS
         : fallback === undefined ? "phase estimate" : "reachable after an earlier shortfall",
-      ...(previous && { lastRecordedWeek: recorded.get(row.sport) ?? null }),
+      lastRecordedWeek: recorded.get(row.sport)?.latest ?? null,
       ...(approvedSteps && { approvedSteps }),
       ...(row.sport === "bike" && { supportingMinutes: row.minutes - row.longestMinutes }),
       ...stressTest(weeks.map(w => w.week), baseline, row.longestMinutes) }];
@@ -158,8 +184,10 @@ export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
   return paths.flatMap(p => {
     const steps = p.approvedSteps?.includingBookings ?? p.approvedSteps;
     if (steps?.reachableMinutes === undefined || steps.reachableMinutes >= p.toMinutes) return [];
-    const basis = p.basis === "longest timed session in last recorded week"
-      ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
-    return [`${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min. From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.`];
+    const recorded = p.basis === BASELINE_BASIS;
+    const basis = recorded ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
+    const shorter = recorded && p.lastRecordedWeek
+      ? latestShorter({ baseline: p.from, latest: p.lastRecordedWeek, recent: [] }) : "";
+    return [`${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min. From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.${shorter}`];
   });
 }

@@ -126,6 +126,11 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .match { margin-block: 8px; }
 .match summary { color: var(--cp-accent); }
 .match button { width: 100%; text-align: left; border-bottom: 1px solid var(--cp-border); }
+.lift-checks { margin-block: 8px; }
+.lift-checks summary { color: var(--cp-accent); }
+.lift-checks .line > span { color: var(--cp-text); text-align: left; flex-shrink: 1; }
+.lift-checks .line > div { display: flex; gap: 8px; }
+.lift-checks [aria-pressed=true] { background: var(--cp-accent-soft); border-color: var(--cp-accent); color: var(--cp-accent); }
 aside .line { margin-bottom: 12px; }
 .focus { margin: 8px 0 16px; }
 .timeline { list-style: none; padding: 0; margin: 12px 0; }
@@ -155,6 +160,11 @@ summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .trial { margin: 0 0 12px; color: var(--cp-text-muted); font-size: .875rem; }
 .follow-up { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; background: var(--cp-accent-soft); }
 .follow-up button { flex: none; }
+.untimed { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.untimed label { display: flex; align-items: center; gap: 8px; margin: 0; }
+.untimed input { width: 5.5em; min-height: 44px; margin: 0; font-size: 16px; }
+:is(.follow-up, .stated-time) .untimed button { min-height: 44px; margin: 0; padding: 0 16px; border: 1px solid var(--cp-accent); border-radius: 8px; }
+.stated-time summary { color: var(--cp-accent); font-size: .875rem; }
 .workout a:not(.cp-btn) { color: var(--cp-accent); padding: 10px 12px; text-underline-offset: 4px; }
 .workout h2 a, .row a:not(.cp-btn) {
   display: inline-block; color: var(--cp-text); padding: 10px 0; min-height: 44px;

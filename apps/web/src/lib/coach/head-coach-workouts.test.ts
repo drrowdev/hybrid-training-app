@@ -147,6 +147,23 @@ describe("planner selection and native training", () => {
     expect(await headWorkouts(client, user, today)).toMatchObject([{ done: true, href: `/app/sessions/${id}` }]);
   });
 
+  it("DC-K4: another log of the same sport doesn't stop the approved workout, unless doubles are ruled out", async () => {
+    // Long enough to cover the plan: duration alone never identifies the workout.
+    for (const [noDoubles, minutes] of [[false, 45], [false, null], [true, 10]] as const) {
+      const { approve, begin, tables } = setup();
+      await approve();
+      const reported = { ...intake, sameDayTraining: { provenance: "reported", allowsTwoADays: false } };
+      if (noDoubles) tables.coach_state![0]!.intake = reported;
+      const extra = randomUUID();
+      tables.sessions!.push({ id: extra, user_id: user, title: "Extra", deleted_at: null, prescription: {},
+        performed_at: "2027-01-03T22:05:00Z", completed_at: now.toISOString(), duration_min: minutes });
+      tables.set_logs!.push({ session_id: extra, movement_id: movement, movement: tables.movements![0], reps: 5, weight_kg: 40, set_kind: "main" });
+      if (noDoubles) await expect(begin()).rejects.toMatchObject({ code: "recorded" });
+      else expect(await begin()).toBe(id);
+      expect(tables.sessions).toHaveLength(noDoubles ? 1 : 2);
+    }
+  });
+
   it("DC-D5: refuses limited, skipped, linked and inactive work before inserting", async () => {
     const { approve, begin, store, tables } = setup();
     const saved = await approve();

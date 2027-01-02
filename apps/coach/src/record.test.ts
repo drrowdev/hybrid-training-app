@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
+import { checkProposal, decide, editableSessions, optionsForDay, proposalIsCurrent, recheckRecord, remainingConflict, total } from "./training";
+import { workoutTargets, type Live } from "./live";
 import { example, walkthrough } from "./sample";
 import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
@@ -30,6 +32,85 @@ describe("training record wording", () => {
     expect(weeklyView(athlete, state, state.week, [run, other], [completed])).toMatchObject({
       completed: 1, extra: [extra], minutes: 122, entries: [{ item: other }, { item: run }, { booking: athlete.bookings[0] }],
     });
+  });
+
+  it("DC-K4: same-sport logs count beside the approved session until one is confirmed as it", () => {
+    const state = { ...walkthrough(), pending: null, draft: undefined };
+    const planned = state.accepted!.sessions[0]!;
+    planned.id = "33333333-3333-4333-8333-333333333333";
+    const athlete = (history: object[], more: object = {}) =>
+      ({ ...example, live: true as const, asOf: state.week, history: history as typeof example.history, ...more });
+    const log = (minutes: number | null, ref: string) => ({ date: state.week, sport: planned.sport, minutes, refs: [ref] });
+    const view = (a: ReturnType<typeof athlete>, s = state) => ({
+      editable: editableSessions(a, s).some(row => row.session.title === planned.title),
+      addable: optionsForDay(a, s, planned.day),
+      week: weeklyView(a, s, s.week, s.accepted!.sessions).minutes,
+      total: total(a, s, { sessions: s.accepted!.sessions }).minutes,
+    });
+    const before = view(athlete([]));
+    // Neither length nor a missing duration says which workout a log was.
+    for (const logs of [[log(12, "a")], [log(planned.minutes, "a")], [log(null, "a")], [log(planned.minutes, "a"), log(12, "b")]]) {
+      const logged = logs.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
+      expect(view(athlete(logs))).toMatchObject({ editable: true, week: before.week + logged, total: before.total + logged });
+    }
+    const confirmed = { ...state, links: [{ sessionId: planned.id!, refs: ["a"] }] };
+    expect(view(athlete([log(12, "a")]), confirmed)).toMatchObject({ editable: false, week: before.week - planned.minutes + 12 });
+    // With one session a day, the log fills the day; the approved workout still counts.
+    expect(view(athlete([log(12, "a")], { allowsDoubles: false }))).toMatchObject(
+      { addable: [], editable: true, week: before.week + 12, total: before.total + 12 });
+  });
+
+  function occupiedDay(sport: "run" | "bike", allowsDoubles: boolean) {
+    const base = walkthrough();
+    const { lifts: _, stepMinutes: __, ...first } = base.accepted!.sessions[0]!;
+    const kept = { ...first, sport, id: "33333333-3333-4333-8333-333333333333" };
+    const { loading: ___, ...plan } = base.accepted!;
+    const state = { ...base, pending: null, draft: undefined, accepted: { ...plan, sessions: [kept] } };
+    const athlete = { ...example, live: true as const, asOf: state.week, allowsDoubles, external: [], bookings: [],
+      limits: [], history: [{ date: state.week, sport, minutes: 6, refs: ["a"] }] };
+    return { athlete, state, plan, kept, elsewhere: state.available.find(d => d !== kept.day)!,
+      draft: { week: state.week, available: state.available, reason: "Update" } };
+  }
+  const replacement = "44444444-4444-4444-8444-444444444444";
+
+  it("DC-K4: with no doubles an occupied day takes no new or revised workout", () => {
+    for (const sport of ["run", "bike"] as const) {
+      const { athlete, state, plan, kept, elsewhere, draft } = occupiedDay(sport, false);
+      const check = (next: typeof kept) => () => checkProposal(athlete, state, { ...plan, sessions: [next] });
+      expect(optionsForDay(athlete, state, kept.day)).toEqual([]);
+      // The approval stands and is flagged; a copy of it under another ID is new work.
+      expect(remainingConflict(athlete, state, state.accepted)).toMatch(/Only one workout/);
+      expect(weeklyView(athlete, state, state.week, state.accepted.sessions).entries).toHaveLength(1);
+      expect(total(athlete, state, state.accepted).minutes).toBe(kept.minutes + 6);
+      expect(check(kept)).not.toThrow();
+      expect(check({ ...kept, id: replacement })).toThrow(/Only one workout/);
+      expect(check({ ...kept, minutes: kept.minutes + 6 })).toThrow(/Only one workout/);
+      expect(check({ ...kept, day: elsewhere })).not.toThrow();
+      const drafted = (next: typeof kept) => ({ ...state, pending: { ...plan, sessions: [next] }, draft });
+      expect(proposalIsCurrent(drafted({ ...kept, id: replacement }), athlete)).toBe(false);
+      expect(proposalIsCurrent(drafted({ ...kept, day: elsewhere }), athlete)).toBe(true);
+      const live: Live = { scope: "a".repeat(64), revision: "b".repeat(64), version: "55555555-5555-4555-8555-555555555555",
+        state, athlete, canConsult: true, sync: false, reviewing: false };
+      expect(workoutTargets(live).map(w => w.sessionId)).toEqual([kept.id]);
+    }
+  });
+
+  it("DC-K4: with doubles an unlinked log leaves a drafted workout approvable and editable, and adds none", () => {
+    for (const sport of ["run", "bike"] as const) {
+      const { athlete, state, plan, kept, draft } = occupiedDay(sport, true);
+      const other = { ...kept, sport: "swim" as const, day: "Sat" as const, id: replacement };
+      const approved = { ...state, accepted: { ...plan, sessions: [other] } };
+      const drafted = { ...approved, pending: { ...plan, sessions: [kept, other] }, draft };
+      expect(proposalIsCurrent(drafted, athlete)).toBe(true);
+      expect(decide(recheckRecord(athlete, drafted, true), true, athlete).accepted?.sessions).toHaveLength(2);
+      expect(() => checkProposal(athlete, drafted, { ...plan, sessions: [{ ...kept, minutes: kept.minutes + 6 }, other] }))
+        .not.toThrow();
+      expect(optionsForDay(athlete, approved, kept.day)).not.toContain(sport);
+      const linked = { ...drafted, links: [{ sessionId: kept.id, refs: ["a"] }] };
+      expect(editableSessions(athlete, linked).map(r => r.session.id)).toEqual([other.id]);
+      const booked = { ...athlete, bookings: [{ date: state.week, sport, title: "Held", minutes: 30 }] };
+      expect(proposalIsCurrent(drafted, booked)).toBe(false);
+    }
   });
 
   it("keeps distinct doubles, untimed bookings and stated reservations in the same view", () => {
@@ -94,15 +175,31 @@ describe("training record wording", () => {
     expect(timeline[1]).toMatchObject({ from: "2027-03-08", featured: false, goals: [example.goals[0]] });
   });
 
-  it("compares equal distance and effort, not estimates, mismatched climbs or inferred effort", () => {
+  it("DC-K4: compares similar distances and names every difference instead of assuming equal effort", () => {
     const run = { sport: "run", date: "2027-02-01", minutes: 27, metres: 5000, effort: 5, watch: { ascentM: 40 } };
     const next = { ...run, date: "2027-02-07", minutes: 26 };
-    expect(progressComparison([run, next], goal, "run")?.basis).toEqual([
+    const read = (change: object) => progressComparison([run, { ...next, ...change }], goal, "run");
+    expect(read({})?.basis).toEqual([
       "1 Feb 2027 · 27:00 · Effort 5/10 · 40 m ascent", "7 Feb 2027 · 26:00 · Effort 5/10 · 40 m ascent",
     ]);
-    for (const change of [{ metres: 4900 }, { effort: 4 }, { effort: undefined, unverifiedLogRpe: 5 },
-      { watch: { ascentM: 90 } }, { mayBeSetSpan: true as const }])
-      expect(progressComparison([run, { ...next, ...change }], goal, "run")).toBeUndefined();
+    expect(read({})?.change).toBe("1 min faster at the same effort (5/10)");
+    for (const change of [{ effort: 4 }, { effort: undefined, unverifiedLogRpe: 5 }]) {
+      expect(read(change)?.change).toMatch(/faster.*effort/i);
+      expect(read(change)?.change).not.toContain("same effort");
+    }
+    expect(read({ metres: 4900 })?.change).toMatch(/s\/km faster/);
+    // Held out: a hillier course is shown without calling it faster or slower.
+    expect(read({ watch: { ascentM: 90 } })?.change).toBe("Different ascent");
+    for (const change of [{ metres: 6000 }, { mayBeSetSpan: true as const }, { setting: "indoor" as const },
+      { watch: { ascentM: 40, intervals: { repeats: 5, workMetres: 1000 } } }])
+      expect(read(change)).toBeUndefined();
+  });
+
+  it("DC-K4: sets outings without a distance side by side by length only", () => {
+    const ride = { sport: "bike", date: "2027-02-01", minutes: 60 };
+    const longer = { ...ride, date: "2027-02-07", minutes: 75 };
+    expect(progressComparison([ride, longer], goal, "bike")?.change).toBe("15 min longer than before");
+    expect(progressComparison([ride, { ...longer, setting: "indoor" as const }], goal, "bike")).toBeUndefined();
   });
 
   it("uses only moving time at the same pool length, including triathlon practice", () => {

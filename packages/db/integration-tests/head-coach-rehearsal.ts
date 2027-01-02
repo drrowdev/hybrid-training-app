@@ -9,7 +9,7 @@ import { coachStore } from "../../../apps/web/src/lib/coach/coach-store";
 import { replyStore } from "../../../apps/web/src/lib/coach/reply-store";
 import { context } from "../../../apps/coach/src/head-coach";
 import type { Command, Live } from "../../../apps/coach/src/live";
-import { days, planningState } from "../../../apps/coach/src/training";
+import { days, planningState, reviewReady } from "../../../apps/coach/src/training";
 
 /** Requires a disposable local cluster. No real account, credentials, API calls or existing databases. */
 export async function rehearseHeadCoach(url: string, directory: string) {
@@ -97,20 +97,31 @@ export async function rehearseHeadCoach(url: string, directory: string) {
     record = await load("2027-01-04");
     const observed = await reopen();
     assert.deepEqual(observed.athlete.history[0]?.watch?.intervals, { repeats: 4, workSeconds: 720, recoverySeconds: 240 });
-    assert(observed.state.reviewDue);
-    assert.equal(observed.state.links.length, 0);
-    const ref = observed.athlete.history[0]!.refs![0]!;
+    // An unlinked log is information: it is saved without a review, a replacement or a provider call.
+    const synced = await submit(observed, { kind: "sync" });
+    assert.equal(synced.sync, false);
+    assert.equal(synced.state.reviewDue, undefined);
+    assert.equal(reviewReady(synced.state, synced.athlete), false);
+    assert.deepEqual(synced.state.accepted, accepted.state.accepted);
+    assert.equal(synced.state.pending, null);
+    assert.equal(synced.state.links.length, 0);
+    await assert.rejects(submit(synced, { kind: "consult", action: "adjust", mode: "automatic", question: "Review results",
+      available: [...days] }), JournalConflict);
+    assert.equal(requests, 1);
+    const ref = synced.athlete.history[0]!.refs![0]!;
     const sessionId = accepted.state.accepted!.sessions[0]!.id!;
-    const skipped = await submit(observed, { kind: "skip", sessionId, reason: "Changed plans" });
+    const skipped = await submit(synced, { kind: "skip", sessionId, reason: "Changed plans" });
     assert.deepEqual((await reopen()).state.skips, [{ sessionId, reason: "Changed plans" }]);
     assert.equal(skipped.state.results.length, 0);
     assert.equal(requests, 1);
-    await assert.rejects(submit(observed, { kind: "match", sessionId, ref }), JournalConflict);
+    await assert.rejects(submit(synced, { kind: "match", sessionId, ref }), JournalConflict);
     const undone = await submit(skipped, { kind: "skip", sessionId, reason: null });
     const matched = await submit(undone, { kind: "match", sessionId, ref });
     const note = { kind: "feedback", sessionId, feedback: "Stopped to catch the train" } as const;
     const noted = await submit(matched, note);
     assert.equal((await reopen()).state.links[0]?.feedback, note.feedback);
+    assert.equal(noted.state.reviewDue, true);
+    assert(reviewReady(noted.state, noted.athlete));
     await assert.rejects(submit(matched, { ...note, feedback: null }), JournalConflict);
     const prompt: Command = { kind: "consult", action: "adjust", mode: "automatic", question: "Review results", available: [...days] };
     const pair = await Promise.allSettled([0, 1].map(() => submit(noted, prompt, {

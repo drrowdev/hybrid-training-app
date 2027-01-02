@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, optionsForDay, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { actions, calendarSports, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
 import { duration, fullDate } from "./record";
 
 export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
@@ -30,16 +30,21 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false, version5 = false): Live {
+export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false, version5 = false,
+  version6 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
     return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
-  });
+  }).map(({ statedTime, ...entry }) => version6 && statedTime ? { ...entry, statedTime } : entry);
   const state = { ...current.state };
   if (!version5) {
     if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
     if (state.question) { state.question = { ...state.question }; delete state.question.daysEdited; }
+  }
+  if (!version6) {
+    delete state.times;
+    delete state.liftChecks;
   }
   if (!version2) {
     delete state.reminderExpiry;
@@ -83,7 +88,7 @@ export function workoutTargets(live: Live) {
   return editableSessions(athlete, target).flatMap(({ session, ref }) => {
     const { id, day, sport, title, minutes } = session;
     if (!id || live.startedWorkouts?.includes(id) || workoutLink(state, session) || completed(target, session) ||
-      !optionsForDay(athlete, target, day).includes(sport) || plan.sessions.filter(s => s.id === id).length !== 1) return [];
+      !calendarSports(athlete, target, day).includes(sport) || plan.sessions.filter(s => s.id === id).length !== 1) return [];
     const date = sessionDate(target.week, day);
     const subject = `${title} · ${day} ${fullDate(date)} · ${duration(minutes)}`;
     const prefix = `Change ${title} (${labels[sport]}, ${day} ${fullDate(date)}, ${duration(minutes)}): `;
@@ -135,6 +140,12 @@ export function sameWorkoutContext(before: Live, next: Live) {
   return context(before) === context(next);
 }
 
+/** A question already open before an exchange says nothing about its reply. */
+export function askedNow(before: Live, next: Live) {
+  const { question } = next.state;
+  return JSON.stringify(question) === JSON.stringify(before.state.question) ? undefined : question;
+}
+
 export function clarifiedWorkoutText(before: Live, next: Live, original: string) {
   const question = before.state.question;
   const reply = next.state.answers.at(-1);
@@ -171,7 +182,10 @@ export const command = z.discriminatedUnion("kind", [
     fromMessage: z.number().int().nonnegative().optional(),
     ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
+  z.strictObject({ kind: z.literal("time"), ref: z.string().length(64), minutes: z.int().min(1).max(1440).nullable() }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
+  z.strictObject({ kind: z.literal("lift"), sessionId: z.uuid(), exercise: z.string().min(1).max(80),
+    done: z.boolean().nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),
 ]);
 export type Command = z.infer<typeof command>;
@@ -232,8 +246,11 @@ export class InterruptedConsultation extends Error {
         answer?.text === asked.text && answer.week === asked.week && answer.action === asked.action && answer.answer === sent?.text;
     }
     if (intent.action === "discuss") return true;
-    if (intent.workout && ((!state.draft && !state.question) || state.question?.action === "discuss")) return true;
-    const plan = state.draft ?? state.question;
+    // Optional feedback stays open across other work and says nothing about this reply.
+    const asked = askedNow(before, next);
+    const open = asked?.performance ? undefined : asked;
+    if (intent.workout && ((!state.draft && !open) || open?.action === "discuss")) return true;
+    const plan = state.draft ?? open;
     // A reply that reprinted the approved week leaves no draft behind.
     if (!plan) return !state.pending && state.week === target.week &&
       JSON.stringify(target.available) === JSON.stringify(state.available) &&

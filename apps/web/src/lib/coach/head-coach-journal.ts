@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { changePreferences, currentDiscussion, decide, displacedByProposal, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -12,6 +13,7 @@ import { forecastBinding, trialBinding } from "./head-coach-trial";
 type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[]; activeWorkouts?: readonly string[] };
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
+  standing: z.array(z.strictObject({ until: z.iso.date().nullable(), hash: z.string() })).optional(),
   planner: z.enum(["head", "sxc"]).optional(),
   selection: z.uuid().optional(),
   legacy: z.record(z.uuid(), z.number()).optional(),
@@ -122,10 +124,32 @@ function connectLogs(record: RecordData, current: Definition) {
   for (const { week, item, id } of approvedSessions(state)) {
     const ref = record.logRef(id);
     if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id)) continue;
+    // An automatic match is not feedback: the snapshot rechecks the draft against it.
     if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
-      state = matchWorkout(record.athlete, state, id, ref);
+      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft, reviewDue: state.reviewDue };
   }
   return state;
+}
+
+/** One hash for each thing the athlete has set or booked, with the last day it applies. */
+export function standingOf(athlete: RecordData["athlete"]) {
+  const { goals, recentEvents, weeklyLimit, fixedMinutes, preferences, external, absences, limits,
+    allowsDoubles, limitations, bookings } = athlete;
+  const entry = (kind: string, item: unknown, until: string | null = null) =>
+    ({ until, hash: createHash("sha256").update(JSON.stringify([kind, item])).digest("hex") });
+  return [
+    entry("settings", { recentEvents, weeklyLimit, fixedMinutes, preferences, external, allowsDoubles, limitations }),
+    ...goals.map(g => entry("goal", g, g.date ?? null)),
+    ...absences.map(a => entry("absence", a, a.until)),
+    ...limits.map(l => entry("limit", l, l.until ?? null)),
+    // An estimate moves with the record. The approval checks hold it to the weekly limit.
+    ...bookings.map(b => entry("booking", b.timeBasis === "estimated" ? { ...b, minutes: null } : b, b.date)),
+  ];
+}
+
+function sameStanding(a: ReturnType<typeof standingOf>, b: ReturnType<typeof standingOf>, today: string) {
+  const current = (all: typeof a) => all.filter(e => !e.until || e.until >= today).map(e => e.hash).sort();
+  return isDeepStrictEqual(current(a), current(b));
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
@@ -140,10 +164,19 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   }));
   const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
   let state = matched ? expireReminders(matched, record.athlete.asOf) : start(record.athlete);
-  const sync = !current || (current.basis !== record.basis && current.basis !== record.legacyBasis) || !!elapsed || !!unstarted || state !== current.state ||
+  const changed = !!current && current.basis !== record.basis && current.basis !== record.legacyBasis;
+  // A saved proposal without a fingerprint gets one while its record is known to be unchanged.
+  const unmarked = !!current && !current.standing && current.basis === record.basis && !!state.pending && !draft?.stale;
+  const sync = !current || changed || unmarked || !!elapsed || !!unstarted || state !== current.state ||
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
-  if (current && sync) state = refreshRecord(state, !!current.training && current.training !== record.training);
-  return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
+  if (current && sync) {
+    const newResults = !!current.training && current.training !== record.training;
+    // Without a fingerprint a changed record can't be told from changed settings.
+    const replaced = !!elapsed || !!unstarted || (changed && !!state.pending && (!current.standing ||
+      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf)));
+    state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
+  }
+  return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
       (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
     // Includes a workout the draft removes, and one left open in an earlier week.
@@ -183,7 +216,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
   const { athlete, state } = current;
   const active = record.activeWorkouts ?? [];
-  const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training, asOf: athlete.asOf };
+  const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training,
+    standing: standingOf(record.athlete), asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
     snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
   switch (command.kind) {
@@ -215,6 +249,10 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       content.detached = detached;
       return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     }
+    case "time": return commit(stateTime(athlete, state, command.ref, command.minutes));
+    case "lift":
+      if (command.done !== null && active.includes(command.sessionId)) throw new JournalConflict();
+      return commit(confirmLift(athlete, state, command.sessionId, command.exercise, command.done));
     case "skip":
       if (command.reason !== null && active.includes(command.sessionId)) throw new JournalConflict();
       return commit(reportSkip(athlete, state, command.sessionId, command.reason));
@@ -270,10 +308,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion, intent.daysEdited);
         if (answer.proposal && repeatsApproval(athlete, state, next)) next = { ...next, pending: null, draft: undefined };
         // A clarification is not permission to replan the week on the next turn.
-        if (intent.workout && next.question) next.question = { ...next.question, action: "discuss" };
+        if (intent.workout && answer.followUp && next.question?.text === answer.followUp)
+          next.question = { ...next.question, action: "discuss" };
         if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
           suggestion = answer.suggestedAction;
-        if (intent.suggestGoal && !next.question && !suggestion && answer.suggestedGoal &&
+        if (intent.suggestGoal && !awaitedAnswer(next, athlete) && !suggestion && answer.suggestedGoal &&
           goalRequest.shape.change.safeParse({ action: "create", fields: answer.suggestedGoal }).success)
           goal = answer.suggestedGoal;
         if (answer.proposal && intent.workout) {
