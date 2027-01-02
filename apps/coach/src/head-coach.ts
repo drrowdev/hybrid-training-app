@@ -9,7 +9,7 @@ import { componentRepair, editIssues, explainRejection, parseModelText, Proposal
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory, withCoachPurpose } from "./recall";
 import { loadableMaxes } from "./strength";
 import { seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
-import { actions, answerAction, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
+import { actions, answerAction, awaitedAnswer, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -42,9 +42,9 @@ You plan delegatedToCoach sports. Only externallyProgrammed sports are managed e
 athleteProfile.equipment is the gear on record. "not recorded" is unknown, not none. When a workout depends on unlisted gear, give an alternative or ask.
 Weigh preferences against current dated constraints and newer corrections. An outside programme's former days do not direct a sport after it is delegated. Keep soft preferences separate from genuine fixed commitments.
 Treat recorded workouts as finished and account for them before advising what comes next. Recording one does not show that you prescribed it. Only coachPurpose, confirmedResults and review outcomes give your prescribed target. Without one, use what the athlete said the workout was meant to be; otherwise its intent is unknown, so nothing about it is more, less or harder than intended. Apply their statement only to the workouts it covers, latest correction first, and do not assume future work is planned elsewhere.
-High effort on work meant to be moderate or hard, a single rating, back-to-back sessions, a longer duration or time spent lifting do not by themselves justify easing other work, suggesting fatigue or holding back progression. Effort is not recovery. Judge a performance against the same sport with similar purpose, setting and conditions. If unknown intent or effort would change your advice, ask.
-Compare matched sets with prescribed reps, load, time or distance. In sets, n counts consecutive identical sets. Judge effort against each session's purpose and steps, not duration alone. A match identifies the workout, not completion of every step. Never infer a missing measurement from the plan. Neither set RPE nor unverifiedLogRpe (possibly calculated from sets) is the athlete's stated workout effort.
-If a specific missing fact would change the decision, ask one short direct question in followUp. Always ask when holding back work until the athlete confirms something. Do not bury the question in advice. Otherwise return null. Do not repeat open or answered questions. An answer is not evidence of recovery unless the athlete says so.
+Progress by training phase. Effort is supporting evidence, not recovery: a hard or extra session, a single rating, back-to-back sessions, a longer duration or time spent lifting never by itself justifies easing work, suggesting fatigue or holding back progression. Judge a performance against the same sport with similar purpose, setting and conditions. Unknown intent or effort is normal; don't ask how hard a workout felt or what it was meant to be, and don't hold work back until it is confirmed.
+Compare matched sets with prescribed reps, load, time or distance. In sets, n counts consecutive identical sets. Where a session's purpose is known, judge effort against it and its steps, not duration alone. A match identifies the workout, not completion of every step. Never infer a missing measurement from the plan. Neither set RPE nor unverifiedLogRpe (possibly calculated from sets) is the athlete's stated workout effort.
+If a specific missing fact would change the decision, ask one short direct question in followUp. Do not bury the question in advice. Otherwise return null. Do not repeat open or answered questions. An answer is not evidence of recovery unless the athlete says so.
 Return plain text in JSON. Keep medical concerns out of programming. Never prescribe through an active limitation.`;
 
 const suggest = `Interpret the latest request in context. Only suggest a draft when the athlete is asking you to prepare real changes for review. A question can be a request to act. For advice, comparisons, hypothetical possibilities or a report alone, answer normally and set suggestedAction to null. Do not treat a possibility as a new goal or commitment.
@@ -238,7 +238,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const fields = input.mode ? discussion.extend({ followUp }) : discussion;
   if (!producing) {
     const prompt = `${instructions}\n${task}\nDiscuss only. Do not change the plan or claim to save work.`;
-    const offerGoal = input.suggestGoal && !state.question && interaction === "interactive";
+    const offerGoal = input.suggestGoal && !awaitedAnswer(state, athlete) && interaction === "interactive";
     if (!options.length && !offerGoal) return { ...fields.parse(await model(prompt, data, contract(fields, model))), proposal: null };
     const actions = fields.extend({ suggestedAction: z.enum(options).nullable() });
     const goalField = { suggestedGoal: goalOffer.nullable().optional() };
@@ -264,9 +264,10 @@ export async function consult(input: Request, model: Model, interaction: "intera
   const canKeep = reviewing && canKeepWeek(athlete, state);
   const newWeek = advancing || (action === "plan" && !input.state.accepted);
   const canClarify = interaction === "interactive" && input.mode === "manual" && (newWeek || action === "adjust")
-    && (!input.state.question || !!input.state.question.performance) && !input.state.pending;
+    && !awaitedAnswer(input.state, athlete) && !input.state.pending;
   const message = z.union([explanation, discussion.shape.message]);
-  const canAskAlongside = interaction === "interactive" && (canClarify || automatic) && !state.question;
+  const canAskAlongside = interaction === "interactive" && (canClarify || automatic) &&
+    !awaitedAnswer(state, athlete) && !state.question?.performance;
   const questionField = canAskAlongside ? z.union([followUp.unwrap(), performanceQuestion, z.null()]) : followUp;
   const proposed = edits?.selected ? response({ message, proposal: format.nullable(), followUp })
     : reviewing ? response({
@@ -281,12 +282,14 @@ export async function consult(input: Request, model: Model, interaction: "intera
       .refine(value => value.proposal !== null || !!value.followUp, { path: ["followUp"], message: "Ask a direct question or provide the week." })
     : response({ proposal: format, ...fields.shape, message: explanation });
   const schema = contract(proposed, model);
-  const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including effort and missing outcomes. Explain what to progress, hold or reduce and why. Do not assume completed events or compensate for skipped work." : "";
+  const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including missing outcomes. Progress by phase unless explicit feedback, a limit or comparable same-sport results call for holding or reducing; effort only supports that. Explain any change. Do not assume completed events or compensate for skipped work." : "";
   const horizon = edits?.selected ? "Keep the source season and all other workouts. If the requested change conflicts with them, explain the conflict instead of replanning."
     : conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Complete seasonReview before choosing the week, even with unchanged goals and availability. In comparison test remaining approvedPhases' example weeks and checkpoints against dated outcomes across sports: frequency, weekly and longest minutes, performance at similar effort and feedback. Distinguish a trend from an isolated disruption or missing data.
 In path show how actual work can progress through the block to the most doubtful outlook in the time left, or where that path breaks. Check downstream phases too. Retain supported estimates; if uncertain name the missing evidence and next check. A block reset changes no outlook. If the path no longer fits, choose replace and revise the season, not just the block. Give the athlete the decisive comparison and consequence in message.
-Use null revision for weekly changes, block only if outlooks still fit, season to replace them. Cite week starts with relevant recorded training or explicit skips for either revision, give a reason and block end. Respect approvedBlock unless revising it. Preserve unaffected work and dated goals. Only for a season revision, supply all remaining milestones: ${season}` : season;
+Use null revision for weekly changes, block only if outlooks still fit, season to replace them. Cite week starts with relevant recorded training or explicit skips for either revision, give a reason and block end. Respect approvedBlock unless revising it. Preserve unaffected work and dated goals. Only for a season revision, supply all remaining milestones: ${season}`
+    : action === "plan" && (input.state.accepted || input.state.pending)
+      ? `This reassesses the whole season. Set every phase target again from the current record, goals and time; fitting an earlier target is not a reason to keep it. ${season}` : season;
   const decision = edits?.selected ? "Change only requestedWorkout. Use its ref once. For a replacement include just one workout, for removal none. Set revision and milestones to null. If this requires other changes or clarification, give a plain message with proposal null and an optional direct followUp."
     : reviewing ? `Choose ask when missing information could change the decision: ask one direct followUp and return no proposal. ${canKeep ? "Choose keep only if no change is needed; explain why without prescribing changes. " : ""}Choose revise to provide the complete proposed week. Use null for unused fields.`
     : canClarify ? "If a missing fact would materially change the week, ask one direct followUp and set proposal to null."
@@ -297,12 +300,12 @@ Choose independently per exercise: continue uses its earned position, repeat use
 Check lastExposure at its actual reps before calling evidence missing. A different rep count from continue is not missing training. When repeating lighter work, use consecutiveLighter and the last response to explain why; in reassess state what observable result would support resuming regular work and when to hold instead.
 Give restSeconds between sets and allow time for the work. estimatedSecondsPerSet is a guess. Warm-up sets, changeovers and untimed accessories need time too. Select a technique cue or a numeric RPE ceiling (0–10) based on comparable sets and feedback. Without comparable evidence say so and use a technique check, not assumed capacity.` : "";
   const investigate = interaction === "interactive" && (reviewing || canClarify)
-    ? `${INVESTIGATE} Where intent is known, compare it with reported effort, especially when work still feels unusually hard after easing off. Never prescribe a workout in place of asking.\n` : "";
+    ? `${INVESTIGATE}\n` : "";
   const moveTask = edits?.moves ? "For a date-only edit return moves (ref from editable and new day) and reassess for the revised week. Identify the workout by purpose, not weekday. This keeps the source season and all other work. " : "";
   const editTask = edits?.selected ? `${moveTask}For a replacement or removal put requestedWorkout in changes.refs, explain why in changes.reason. Never repeat retained work.`
     : edits ? `${moveTask}For a broader revision put only removed or replaced refs in changes.refs, explain why in changes.reason. In week and intent include only replacements and additions. All unlisted workouts are kept exactly; never repeat them. Same-day workouts happen in listed order: a replacement keeps its place and additions follow. Replace both to reorder them.` : "";
   const questionTask = canAskAlongside && !edits?.selected
-    ? "Only when no proposed workout depends on the answer, you may pair unrelated work with a performance-only followUp object: date and sport of one recorded workout in last, and text asking about that effort. Leave that sport out of new work. Use a standalone string question and no proposal for any prerequisite. Never repeat an answered investigation."
+    ? "Only when the proposal doesn't depend on the answer, you may attach an optional performance followUp object: date and sport of one recorded workout in last, and one specific question about it. Plan every sport as usual. Use a standalone string question and no proposal for any prerequisite. Never repeat an answered investigation."
     : subject ? `The answer concerns ${subject}. Keep the current plan or change only that sport. Leave the rest of the week and season intact.` : "";
   const prompt = `${instructions}\n${horizon}\n${planning}\n${lifting}\n${review}\n${task}\nWrite only the week starting ${state.week}, before ${nextWeek(state)}. ${editTask}\n${investigate}${decision}\n${questionTask}`;
   async function generate(problem?: string, repair?: ReturnType<typeof componentRepair>): Promise<Reply> {
@@ -328,11 +331,9 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
       if (scoped) {
         const { date, sport } = scoped;
         const references = (row: Evidence["history"][number]) => row.date === date && row.sport === sport;
-        if (!draft || !draft.proposal.sessions.some(s => s.sport !== sport) ||
-          draft.proposal.sessions.some(s => s.sport === sport && !draft.kept.some(kept => sameSession(kept, s))) ||
-          !brief.last.some(references) || trainingHistory(athlete, state).filter(references).length !== 1 ||
+        if (!draft || !brief.last.some(references) || trainingHistory(athlete, state).filter(references).length !== 1 ||
           state.answers.some(a => a.performance?.date === date && a.performance.sport === sport))
-          throw new ProposalError("open_question", "Ask about one unambiguous, unanswered performance only alongside independent work.", ["followUp"]);
+          throw new ProposalError("open_question", "Ask about one unambiguous, unanswered performance only alongside a proposal.", ["followUp"]);
       }
       if (subject && draft && (conflict || !carry.length || draft.proposal.revision ||
         (!edits && draft.proposal.sessions.some(s => s.sport !== subject))))

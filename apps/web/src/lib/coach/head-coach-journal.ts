@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { changePreferences, currentDiscussion, decide, displacedByProposal, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -270,10 +270,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
         next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion, intent.daysEdited);
         if (answer.proposal && repeatsApproval(athlete, state, next)) next = { ...next, pending: null, draft: undefined };
         // A clarification is not permission to replan the week on the next turn.
-        if (intent.workout && next.question) next.question = { ...next.question, action: "discuss" };
+        if (intent.workout && answer.followUp && next.question?.text === answer.followUp)
+          next.question = { ...next.question, action: "discuss" };
         if (intent.suggestActions && answer.suggestedAction && suggestedActions(athlete, next).includes(answer.suggestedAction))
           suggestion = answer.suggestedAction;
-        if (intent.suggestGoal && !next.question && !suggestion && answer.suggestedGoal &&
+        if (intent.suggestGoal && !awaitedAnswer(next, athlete) && !suggestion && answer.suggestedGoal &&
           goalRequest.shape.change.safeParse({ action: "create", fields: answer.suggestedGoal }).success)
           goal = answer.suggestedGoal;
         if (answer.proposal && intent.workout) {

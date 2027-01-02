@@ -212,15 +212,18 @@ describe("live Head Coach provider boundary", () => {
       return JSON.parse(send.mock.calls.at(-1)![0].body).text.format.schema.properties;
     };
     expect(await ask(liveRecord({ ...example, limitations: ["Active"] }, "synthetic"))).not.toHaveProperty("suggestedAction");
-    expect(await ask(deps.record, { ...body.state, question: { action: "adjust", week: body.state.week, text: "Which race?" } }))
-      .not.toHaveProperty("suggestedAction");
     const partial = liveRecord({ ...example, bookings: [booking] }, "synthetic");
-    send.mockResolvedValueOnce({ status: 200, headers: {}, text: JSON.stringify({
+    const quiet = { status: 200, headers: {}, text: JSON.stringify({
       status: "completed", usage: { input_tokens: 1000, output_tokens: 500 },
       output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
         message: "That workout is booked.", followUp: null, suggestedAction: null,
       }) }] }],
-    }) });
+    }) };
+    // A question asked in place of this week's plan leaves next week open.
+    send.mockResolvedValueOnce(quiet);
+    expect((await ask(deps.record, { ...body.state, question: { action: "adjust", week: body.state.week, text: "Which race?" } }))
+      .suggestedAction.anyOf[0].enum).toEqual(["next"]);
+    send.mockResolvedValueOnce(quiet);
     expect((await ask(partial)).suggestedAction.anyOf[0].enum).toEqual(["plan", "adjust"]);
     expect(send).toHaveBeenCalledTimes(3);
   });

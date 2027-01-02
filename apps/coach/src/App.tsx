@@ -60,6 +60,7 @@ function loggedTime(review: ReturnType<typeof weekReview>) {
   return review.recordedMinutes ? `${logged} + ${review.untimed} untimed` : time(null);
 }
 const requestPlan = "Plan my season and the first week of workouts.";
+const requestRebuild = "Rebuild my season from my current goals, availability and training.";
 const lines = (value: string) => value.split("\n").map(r => r.trim()).filter(Boolean);
 
 function submitShortcut(event: KeyboardEvent<HTMLFormElement>) {
@@ -354,7 +355,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     workoutDraftKey(t) === workoutDraftKey(source.workout));
   const eligible = focus && currentTarget(focus);
   const focused = focus && live && focus.key === binding(live) ? eligible : undefined;
-  const resume = continuation && live && continuation.key === binding(live) && !state.question && currentTarget(continuation);
+  const resume = continuation && live && continuation.key === binding(live) && (!state.question || !!state.question.performance) && currentTarget(continuation);
   const latestChange = live && revision?.key === binding(live) ? revision.change : undefined;
   const earlierProposal = live && state.pending && !continuation?.recheck && continuation?.key === binding(live);
   const focusedText = focus ? workoutDrafts[workoutDraftKey(focus.workout)] ?? "" : "";
@@ -1125,9 +1126,13 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
   }}>Decline</button>;
   const inProgressNotice = live && inProgress && <p role="status">{inProgress.title} is in progress. Finish it before accepting, or decline.{" "}
     <live.Link className="cp-btn" href={`/app/coach/workout/${inProgress.id}?from=training`}>Open workout</live.Link></p>;
+  // Update and Request changes keep what still fits; this asks for the season to be planned again.
+  const rebuild = live && canConsult && !healthPause && <button className="cp-btn" disabled={busy}
+    onClick={() => ask("plan", requestRebuild)}>Rebuild season</button>;
   const season = live && plan && <>
     <Season plan={plan} athlete={athlete} preview={preview} timeline={timeline} review={combined} edit={() => live.openProfile("goals")} />
     {!combined && canConsult && <button disabled={busy} onClick={() => ask("discuss", "What should I look for at my next review?")}>Discuss review</button>}
+    {!combined && rebuild}
   </>;
   if (live?.profile) return <Activity mode={live.disconnected ? "hidden" : "visible"}><div className="head-coach">{live.profile}</div></Activity>;
   return <Activity mode={live?.disconnected ? "hidden" : "visible"}>
@@ -1239,7 +1244,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           {busy && <p role="status">{canConsult ? "Reviewing training…" : "Saving…"}</p>}
           {!focus && canConsult && state.question && !activeAnswer?.open && <div className="follow-up"><strong>{state.question.text}</strong>
             <button disabled={busy} onClick={answerPrompt}>Answer coach</button></div>}
-          {!focus && canConsult && suggestion && !state.question && <button className="cp-btn suggestion" disabled={busy}
+          {!focus && canConsult && suggestion && <button className="cp-btn suggestion" disabled={busy}
             onClick={() => void send("manual", data, suggestion.action)}>{suggestion.action === "plan" ? actionNames.plan
               : `${suggestion.action === "next" ? "Plan" : "Draft changes"} · ${dateRange(targetWeek(suggestion.action), sessionDate(targetWeek(suggestion.action), "Sun"))}`}</button>}
           <div ref={conversationEnd} />
@@ -1387,7 +1392,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
               {latestChange && <RevisedWorkout revision={latestChange} />}
               {decision}
               {combined && <div className="review-return"><ReviewLink to="review-season">Back to phases ↑</ReviewLink>
-                <button onClick={() => live.openProfile("goals")}>Edit goals</button></div>}
+                <button onClick={() => live.openProfile("goals")}>Edit goals</button>{rebuild}</div>}
             </div>
             {!draft && !showSeason && <>
               <div className="plan-actions">{requestChanges}

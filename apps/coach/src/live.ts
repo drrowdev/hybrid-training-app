@@ -232,8 +232,10 @@ export class InterruptedConsultation extends Error {
         answer?.text === asked.text && answer.week === asked.week && answer.action === asked.action && answer.answer === sent?.text;
     }
     if (intent.action === "discuss") return true;
-    if (intent.workout && ((!state.draft && !state.question) || state.question?.action === "discuss")) return true;
-    const plan = state.draft ?? state.question;
+    // Optional feedback stays open across other work and says nothing about this reply.
+    const open = state.question?.performance ? undefined : state.question;
+    if (intent.workout && ((!state.draft && !open) || open?.action === "discuss")) return true;
+    const plan = state.draft ?? open;
     // A reply that reprinted the approved week leaves no draft behind.
     if (!plan) return !state.pending && state.week === target.week &&
       JSON.stringify(target.available) === JSON.stringify(state.available) &&

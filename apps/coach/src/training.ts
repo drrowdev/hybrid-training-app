@@ -840,16 +840,26 @@ export function planningState(state: Journal, action: Action, available?: Journa
   };
 }
 
+/** The question asked in place of a plan, which holds that week's planning. Optional feedback,
+ * chat follow-ups and questions about a week that has passed hold nothing back. */
+export function awaitedAnswer(state: Journal, athlete?: Evidence) {
+  const question = state.question;
+  if (!question || question.performance || question.action === "discuss" ||
+    (athlete?.live && question.week < weekOf(athlete.asOf))) return;
+  return question;
+}
+
 /** A suggestion may revise a pending draft, never start another plan over it. */
 export function suggestedActions(athlete: Evidence, state: Journal): SuggestedAction[] {
-  if (state.question) return [];
+  const awaited = awaitedAnswer(state, athlete);
   if (state.pending && state.draft?.week !== state.week && !(state.accepted && isNextDraft(state, athlete))) return [];
   const elapsed = athlete.live && nextWeek(state) <= athlete.asOf;
   const choices: SuggestedAction[] = state.pending ? ["adjust"]
     : !state.accepted ? ["plan"] : elapsed ? ["next"] : ["plan", "adjust", "next"];
   return choices.filter(action => {
     const target = planningState(state, action, undefined, athlete);
-    return (!state.pending || state.draft?.week === target.week) && !planningBlocker(athlete, target);
+    return awaited?.week !== target.week && (!state.pending || state.draft?.week === target.week) &&
+      !planningBlocker(athlete, target);
   });
 }
 
@@ -897,7 +907,7 @@ export function reviewAction(state: Journal, athlete?: Evidence): Action {
 }
 
 export function reviewReady(state: Journal, athlete: Evidence) {
-  if ((state.question && !state.question.performance) || state.pending) return false;
+  if (awaitedAnswer(state, athlete) || state.pending) return false;
   if (state.reviewDue) return true;
   if (!state.accepted) return false;
   // Offer a review, not an automatic consultation. Don't try to repair an elapsed week.
@@ -981,8 +991,9 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
     next.answers = [...state.answers, { text: prompt, week, action: asked, ...(performance && { performance }), answer: text.parse(question) }];
     delete next.question;
   }
-  // A new prerequisite takes precedence over an optional investigation.
-  if (response.followUp && (!next.question || (next.question.performance && action !== "discuss"))) {
+  // A new question replaces an optional one, but chat alone doesn't drop open performance feedback.
+  if (response.followUp && (!next.question ||
+    (!awaitedAnswer(next, athlete) && (action !== "discuss" || !next.question.performance)))) {
     next.question = { text: response.followUp, week: target.week, action, ...(response.performance && { performance: response.performance }) };
   }
   if (next.question?.week === target.week && next.question.action !== "discuss" && action !== "discuss") {

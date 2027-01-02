@@ -322,8 +322,55 @@ describe("what a new proposal accounts for", () => {
       await expect(consult(next, async () => work)).rejects.toMatchObject({ code: "open_question" });
     }
     await expect(consult(request, async () => work, "one-shot")).rejects.toThrow();
-    await expect(consult(request, async () => ({ ...response(run), followUp }))).rejects.toMatchObject({ code: "open_question" });
+    // Optional feedback leaves that sport in the plan.
+    expect((await consult(request, async () => ({ ...response(run), followUp }))).proposal?.sessions).toEqual([run]);
     await expect(consult(request, async () => ({ ...work, followUp: { ...followUp, date: request.state.week } }))).rejects.toMatchObject({ code: "open_question" });
+  });
+
+  it("DC-K4: only a question asked instead of a plan holds back suggestions and reviews", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
+    const approved = { ...walkthrough(), reviewDue: true };
+    approved.week = "2027-02-08";
+    const asked = (question: Journal["question"]) => ({ ...approved, question });
+    const prerequisite = { text: "Are you travelling?", week: approved.week, action: "adjust" as const };
+    const optional = [
+      undefined,
+      { text: "How did the run go?", week: approved.week, action: "plan" as const, performance: { date: "2027-02-04", sport: "run" as const } },
+      { text: "Which pool was that?", week: approved.week, action: "discuss" as const },
+      { ...prerequisite, week: "2027-02-01" },
+    ];
+    // The week still to be planned stays available.
+    expect(suggestedActions(athlete, asked(prerequisite))).toEqual(["next"]);
+    expect(reviewReady(asked(prerequisite), athlete)).toBe(false);
+    for (const question of optional) {
+      expect(suggestedActions(athlete, asked(question))).toEqual(suggestedActions(athlete, approved));
+      expect(reviewReady(asked(question), athlete)).toBe(true);
+    }
+    expect(suggestedActions(athlete, approved)).not.toEqual([]);
+  });
+
+  it("rebuilds the season over an open draft without declining it, while a change still reviews the approved phases", async () => {
+    const approved = walkthrough();
+    const draft = respond(example, approved, "Move it", { message: "Draft", proposal: withSessions(run) }, "adjust");
+    const accepted = structuredClone(draft.accepted);
+    const rebuild = { ...request, state: draft, action: "plan" as const, question: "Rebuild my season." };
+    let carried: unknown;
+    const reply = { ...answer([run, ride], draft.available), followUp: null };
+    const rebuilt = await consult(rebuild, async (_, data) => {
+      carried = JSON.parse(data).approvedPhases;
+      return reply;
+    });
+    expect(carried).toBeUndefined();
+    const replaced = respond(example, draft, rebuild.question, rebuilt, "plan");
+    expect(replaced.accepted).toEqual(accepted);
+    expect(replaced.pending?.sessions).toEqual([run, ride]);
+    expect(replaced.decisions.at(-1)?.outcome).toBe("superseded");
+    // The same reply cannot stand in for a change to the draft, which has to account for the approved phases.
+    await expect(consult({ ...rebuild, action: "adjust" }, async (_, data) => {
+      carried = JSON.parse(data).approvedPhases;
+      return reply;
+    })).rejects.toThrow();
+    expect(carried).toHaveLength(accepted!.phases.length);
   });
 
   const live: Evidence = { ...example, live: true };
