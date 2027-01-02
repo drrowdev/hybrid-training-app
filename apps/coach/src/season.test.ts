@@ -1508,6 +1508,7 @@ describe("durable recall", () => {
       { text: lifted, statement: `s${current}` },
     ]);
     expect(brief.carriedStatements![1]).not.toHaveProperty("replacedBy");
+    expect(brief.carriedStatements!.map(m => m.status)).toEqual(["replaced", "current"]);
 
     // Forgetting the correction must not make the restriction current again.
     const forgotten = rememberMessage(rememberMessage(state, current, true), current, false);
@@ -1519,6 +1520,37 @@ describe("durable recall", () => {
       athlete: example } as never);
     expect(JSON.stringify(shown.state.messages)).not.toMatch(/"lasting"|"replaces"/);
     expect(shown.state.messages).toHaveLength(state.messages.length);
+  });
+
+  it("DC-K4 held out: a statement keeps its status when recalled, and an unsent reference replaces nothing", async () => {
+    const rule = "No trail running on weekdays.";
+    const passing = "Trail running felt odd on Sunday.";
+    const chat = (state: Journal, line: string, memory?: { lasting?: true; replaces?: number[] }) =>
+      respond(example, state, line, { message: "Noted", proposal: null, ...(memory && { memory }) });
+    let state = chat(walkthrough(), "My old flat had no shower.");
+    const unsent = state.messages.findIndex(m => m.role === "athlete");
+    state = chat(state, rule, { lasting: true });
+    state = chat(state, passing);
+    for (let i = 0; i < 80; i++) state = chat(state, `Swim note ${i}`);
+    const ask = context(example, reload(state), "Can I go trail running on Tuesday?");
+    expect(ask.historicalStatements).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: rule, status: "current" }),
+      expect.objectContaining({ text: passing, status: "historical" }),
+    ]));
+
+    const reply = await consult({ athlete: example, state, question: "Swam today.", action: "discuss" }, async (_, raw) => {
+      expect(raw).not.toContain(`"s${unsent}"`);
+      return { message: "Good", followUp: null, memory: { lasting: false, replaces: [`s${unsent}`] } };
+    });
+    expect(reply.memory).toBeUndefined();
+
+    // A long chain of corrections brings only its ends.
+    let chain = chat(walkthrough(), "Rides start at 6.", { lasting: true });
+    for (let i = 7; i < 200; i++) chain = chat(chain, `Rides start at ${i}.`,
+      { replaces: [chain.messages.findLastIndex(m => m.role === "athlete")] });
+    for (let i = 0; i < 80; i++) chain = chat(chain, `Swim note ${i}`);
+    expect(context(example, reload(chain), "Plan my week").carriedStatements!.map(m => m.text))
+      .toEqual(["Rides start at 198.", "Rides start at 199."]);
   });
 
   it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {

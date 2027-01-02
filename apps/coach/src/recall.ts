@@ -131,8 +131,16 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     const m = state.messages[i];
     return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
   };
+  // A correction always comes later, so one pass from the newest settles every chain.
   // Forgetting a correction doesn't bring back what it corrected.
-  const omitted = (i: number): boolean => forgotten(i) || (replacedBy.has(i) && omitted(replacedBy.get(i)!));
+  const gone = new Set<number>();
+  const latestWord = new Map<number, number>();
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const next = replacedBy.get(i);
+    if (next !== undefined) latestWord.set(i, latestWord.get(next) ?? next);
+    if (forgotten(i) || (next !== undefined && gone.has(next))) gone.add(i);
+  }
+  const omitted = (i: number) => gone.has(i);
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
     // A confirmed request has two replies to the same athlete line: discussion, then proposal.
@@ -164,7 +172,7 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     const reply = state.messages[i + 1];
     if (reply?.role !== "coach" || reply.withdrawn) return [];
     const matches = state.decisions.filter(d => d.week === m.week && d.reason === reply.text);
-    return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
+    return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ i, week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
   // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
   const decisions = state.decisions.filter(d => fresh ? d.outcome === "accepted" : d.outcome !== "superseded").map(d =>
@@ -181,17 +189,25 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
   const historicalAnswers = recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`);
 
-  // Each statement keeps its position, so a reply can say which ones it replaces.
-  const label = (i: number) => ({ statement: `s${i}`, ...(replacedBy.has(i) && { replacedBy: `s${replacedBy.get(i)}` }) });
-  const statement = (m: Journal["messages"][number]) => {
+  // Each statement keeps its position, so a reply can say which ones it replaces. Its status travels
+  // with it wherever it is shown; only the latest exchanges can go without one.
+  const label = (i: number, latest = false) => {
+    const status = replacedBy.has(i) ? "replaced" : lasting.has(i) ? "current" : latest ? undefined : "historical";
+    return { statement: `s${i}`, ...(status && { status }),
+      ...(replacedBy.has(i) && { replacedBy: `s${latestWord.get(i)}` }) };
+  };
+  const statement = (m: Journal["messages"][number], latest = false) => {
     const { lasting: _, replaces: __, ...said } = m;
-    return said.role === "athlete" ? { ...said, ...label(state.messages.indexOf(m)) } : said;
+    return said.role === "athlete" ? { ...said, ...label(state.messages.indexOf(m), latest) } : said;
   };
   const indexOfAnswer = (a: Journal["answers"][number]) => keys.lastIndexOf(answerLine(a.week, a.text, a.answer));
-  const answered = (rows: Journal["answers"]) => rows.flatMap(a => {
-    const i = indexOfAnswer(a);
-    return i < 0 ? [a] : omitted(i) ? [] : [{ ...a, ...label(i) }];
-  });
+  const latestShown = new Set(recent.map(m => state.messages.indexOf(m)));
+  const answered = (rows: Journal["answers"]) =>
+    rows.flatMap((a): (Journal["answers"][number] & { status?: string; statement?: string; replacedBy?: string })[] => {
+      const i = indexOfAnswer(a);
+      return i < 0 ? [{ ...a, status: "historical" }]
+        : omitted(i) ? [] : [{ ...a, ...label(i, latestShown.has(i)) }];
+    });
   // Messages shown elsewhere in the brief, and what links them to a current or replaced statement.
   const shown = new Set([...recent, ...historicalStatements, ...earlierConversation].map(m => state.messages.indexOf(m)));
   const carried = new Set<number>();
@@ -201,21 +217,20 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     if ((lastingCharacters += keys[i]!.length) > LASTING_CHARACTERS) break;
     carried.add(i);
   }
-  const linked = [...shown, ...carried, ...[...recentAnswers, ...historicalAnswers].map(indexOfAnswer)];
-  for (const i of linked) for (const j of [replacedBy.get(i), ...replaces.get(i) ?? []]) {
-    if (j === undefined || omitted(j) || linked.includes(j)) continue;
-    linked.push(j);
-    carried.add(j);
-  }
+  // One step each way: the latest word on what is shown, and what a shown correction last replaced.
+  // Long chains are never walked into the brief.
+  for (const i of [...shown, ...carried, ...[...recentAnswers, ...historicalAnswers].map(indexOfAnswer)])
+    for (const j of [latestWord.get(i), replaces.get(i)?.at(-1)])
+      if (j !== undefined && !omitted(j)) carried.add(j);
   const carriedStatements = [...carried].filter(i => !shown.has(i)).sort((a, b) => a - b)
     .map(i => ({ week: state.messages[i]!.week, text: keys[i]!, ...label(i) }));
   return {
-    conversation: recent.map(statement),
-    planningNotes,
+    conversation: recent.map(m => statement(m, true)),
+    planningNotes: planningNotes.map(({ i, ...note }) => ({ ...note, ...label(i, latestShown.has(i)) })),
     recentAnswers: answered(recentAnswers),
     historicalAnswers: answered(historicalAnswers),
-    historicalStatements: historicalStatements.map(statement),
-    ...(earlierConversation.length > 0 && { earlierConversation: earlierConversation.map(statement) }),
+    historicalStatements: historicalStatements.map(m => statement(m)),
+    ...(earlierConversation.length > 0 && { earlierConversation: earlierConversation.map(m => statement(m)) }),
     ...(carriedStatements.length > 0 && { carriedStatements }),
     ...(olderDecisions.length > 0 && { earlierAcceptedDecisions: olderDecisions.map(d => ({
       week: d.week, reason: d.reason,
