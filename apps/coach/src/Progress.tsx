@@ -3,7 +3,7 @@ import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { clock } from "./execution";
 import { goalSports, trainingHistory, weeklyPerformance } from "./recall";
 import { byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalDistance, goalTitle, setDetails, sportName, stamp, weeklyView, type NativeSwim } from "./record";
-import { currentReview, goalPractice, liftIndex, liftNames, liftPractice, targetLifts } from "./progress-comparison";
+import { currentReview, goalPractice, liftIndex, liftNames, liftPractice, nearDistance, targetLifts } from "./progress-comparison";
 import type { Live } from "./live";
 import { historyWeeks, relevantGoals, weekOf, type Evidence, type Journal, type Session } from "./training";
 
@@ -39,7 +39,8 @@ function Result({ practice, shared, missing }: {
   const set = sets?.[0];
   return <>
     <p>{set ? setDetails(set) : workoutResult(row)}</p>
-    <small>{target && row.metres === target ? "At goal distance" : "Latest"} · {fullDate(row.date)}</small>
+    <small>{target && row.metres && nearDistance(row.metres, target)
+      ? row.metres === target ? "At goal distance" : "Near goal distance" : "Latest"} · {fullDate(row.date)}</small>
     {sets && sets.length > 1 && <details><summary>Other sets</summary>
       {sets.slice(1).map((other, i) => <p key={i}>{setDetails(other)}</p>)}
     </details>}

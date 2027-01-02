@@ -185,6 +185,8 @@ export const journal = z.strictObject({
   links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1), feedback: result.shape.feedback.optional() })).default([]),
   /** Durations the athlete has given for logs recorded without one. */
   times: z.array(z.strictObject({ refs: z.array(text).min(1), minutes: z.int().min(1).max(1440) })).optional(),
+  /** Whether a prescribed lift was done, for a workout whose record holds no sets of it. */
+  liftChecks: z.array(z.strictObject({ sessionId: z.uuid(), exercise: text, done: z.boolean() })).optional(),
 });
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
@@ -690,20 +692,50 @@ export function liftProgress(athlete: Evidence, state: Journal, exercise: string
   if (!last?.plan.loading) return { week: 1, consecutiveLighter, basis: "initial" as const };
   const { plan, week: lastPlannedWeek, results } = last;
   const { week, recovery } = positionFor(last.plan.loading, exercise);
-  const exposures = plan.sessions.flatMap(item => {
-    const prescribed = item.lifts?.find(l => l.exercise === exercise);
-    const logged = results.find(r => r.minutes > 0 && sameSession(r.session, item));
-    return prescribed ? [{ item, prescribed, logged }] : [];
-  });
-  const trained = !recovery && exposures.every(({ item, prescribed, logged }) => {
-    const linked = linkedWorkout(athlete, state, lastPlannedWeek, item);
-    const copy = linked && exposures.some(o => o.item !== item && o.logged && sessionDate(lastPlannedWeek, o.item.day) === linked.date);
-    return [logged, copy ? undefined : linked].some(r => r && liftDone(prescribed, r.sets ?? []));
-  });
+  const prescribed = plan.sessions.filter(item => item.lifts?.some(l => l.exercise === exercise));
+  const outcomes = prescribed.map(item => liftOutcome(athlete, state, { week: lastPlannedWeek, plan, results }, item, exercise).outcome);
+  const trained = !recovery && outcomes.every(o => o === "done");
   return {
     week: trained ? week % 6 + 1 : week, previousStep: week, previousKind, consecutiveLighter, lastPlannedWeek,
-    basis: recovery ? "lighter" as const : trained ? "completed" as const : "not_confirmed" as const,
+    basis: recovery ? "lighter" as const : trained ? "completed" as const
+      : outcomes.includes("missed") ? "missed" as const : "not_confirmed" as const,
   };
+}
+
+type PlannedWeek = { week: string; plan: Plan; results: Result[] };
+
+/** Recorded sets decide. Without a full record of them, a reported skip or the athlete's own answer does;
+ * otherwise the lift stays unknown. Nothing here infers sets. */
+export function liftOutcome(athlete: Evidence, state: Journal, { week, plan, results }: PlannedWeek, item: Session, exercise: string) {
+  const prescribed = item.lifts!.find(l => l.exercise === exercise)!;
+  const logged = (other: Session) => results.find(r => r.minutes > 0 && sameSession(r.session, other));
+  const linked = linkedWorkout(athlete, state, week, item);
+  const copy = linked && plan.sessions.some(other => other !== item && other.lifts?.some(l => l.exercise === exercise) &&
+    logged(other) && sessionDate(week, other.day) === linked.date);
+  const records = [logged(item), copy ? undefined : linked].flatMap(r => {
+    const sets = r?.sets?.filter(s => s.exercise === exercise);
+    return sets?.length ? [sets] : [];
+  });
+  const recorded = records.some(sets => liftDone(prescribed, sets)) ? "done" as const
+    : records.some(sets => sets.every(s => s.reps !== undefined && s.kg !== undefined)) ? "missed" as const : undefined;
+  const skip = !recorded && skipped(state, item);
+  const answered = state.liftChecks?.find(c => c.sessionId === item.id && c.exercise === exercise)?.done;
+  return {
+    outcome: recorded ?? (skip ? "missed" : answered === undefined ? "unknown" : answered ? "done" : "missed"),
+    /** The athlete may answer only where no record or skip already has. */
+    open: !recorded && !skip, answered,
+  };
+}
+
+export function confirmLift(athlete: Evidence, state: Journal, sessionId: string, exercise: string, done: boolean | null): Journal {
+  const { week, item } = approvedWorkout(athlete, state, sessionId);
+  const held = week === state.week ? { plan: state.accepted!, results: state.results } : state.archive.find(w => w.week === week)!;
+  if (sessionDate(week, item.day) > athlete.asOf || !item.lifts?.some(l => l.exercise === exercise) ||
+    !liftOutcome(athlete, state, { ...held, week }, item, exercise).open)
+    throw Error("This lift can no longer be confirmed.");
+  const liftChecks = (state.liftChecks ?? []).filter(c => c.sessionId !== sessionId || c.exercise !== exercise);
+  if (done !== null) liftChecks.push({ sessionId, exercise, done });
+  return recheckRecord(athlete, { ...state, liftChecks }, false);
 }
 
 export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {

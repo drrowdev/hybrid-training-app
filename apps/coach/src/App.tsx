@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { answerAction, booked, canReportSkip, changedGoals, changePreferences, completed, days, decide, displacedByProposal, evidence, isNextDraft, journal, labels, nextWeek,
-  linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
+  liftOutcome, linkedWorkout, matchChoices, observations, openTrainingFile, outside, pastDay, planningBlocker, planningState, proposalIsCurrent, recordResult, remainingConflict, rememberMessage, reminderLines, reply, respond,
   relevantGoals, reviewAction, reviewBlocker, reviewReady, seasonConflict, sessionDate, skipped, suggestedActions, thisWeeksApproval, total, weekOf, workoutLink,
   nextCalendarWeek, weekName,
   type Journal, type Result, type ReviewMode, type Session, type SuggestedAction } from "./training";
@@ -910,6 +910,23 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     const note = (feedback: string | null) => {
       void change({ kind: "feedback", sessionId, feedback });
     };
+    // Asked only where no record of the sets settles it; answering is optional.
+    const held = week === state.week ? { week, plan: state.accepted, results: state.results } : state.archive.find(w => w.week === week);
+    const unsettled = !held?.plan || sessionDate(week, item.day) > athlete.asOf || live.activeWorkouts?.includes(sessionId) ? []
+      : (item.lifts ?? []).flatMap(({ exercise }) => {
+        const { open, answered } = liftOutcome(athlete, state, { ...held, plan: held.plan! }, item, exercise);
+        return open ? [{ exercise, answered }] : [];
+      });
+    const lifts = unsettled.length > 0 && <details className="lift-checks">
+      <summary>Lifts completed as planned?</summary>
+      {unsettled.map(({ exercise, answered }) => <div className="line" role="group" aria-label={exercise} key={exercise}>
+        <span>{exercise}</span>
+        <div>{([["Done", true], ["Not done", false]] as const).map(([label, done]) =>
+          <button key={label} type="button" className="cp-btn" aria-pressed={answered === done} disabled={busy}
+            onClick={() => void change({ kind: "lift", sessionId, exercise, done: answered === done ? null : done })}>{label}</button>)}
+        </div>
+      </div>)}
+    </details>;
     if (linked) return <div className="matched">
       <div className="line">
         <span>{actual ? `Logged · ${stamp(actual.date)}${actual.time ? ` · ${actual.time}` : ""}` : "Check the linked workout"}</span>
@@ -922,6 +939,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         {actual.sets?.map((set, i) => <p key={i}><strong>{set.exercise}</strong> · {setDetails(set)}</p>)}
       </details> : comparisonText && <p>{comparisonText}</p>)}
       {linked.feedback && <p>{linked.feedback}</p>}
+      {lifts}
       {actual && <WorkoutNote key={JSON.stringify([sessionId, linked.refs, linked.feedback])} saved={linked.feedback} busy={busy} save={note} />}
     </div>;
     const mark = (reason: string | null) => {
@@ -934,7 +952,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
     </div>;
     // An open log is the record of this workout until it is finished or removed.
     if (live.activeWorkouts?.includes(sessionId)) return null;
-    return <>{choices.length > 0 && <details className="match"><summary>Link a logged workout</summary>
+    return <>{lifts}{choices.length > 0 && <details className="match"><summary>Link a logged workout</summary>
       {choices.map((work, index) => {
         const ref = work.refs?.[0];
         return ref && <button key={ref} disabled={busy} onClick={() => confirmMatch(ref)}>

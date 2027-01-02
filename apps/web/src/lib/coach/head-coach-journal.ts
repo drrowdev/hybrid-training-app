@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
+import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -243,6 +243,9 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     }
     case "time": return commit(stateTime(athlete, state, command.ref, command.minutes));
+    case "lift":
+      if (command.done !== null && active.includes(command.sessionId)) throw new JournalConflict();
+      return commit(confirmLift(athlete, state, command.sessionId, command.exercise, command.done));
     case "skip":
       if (command.reason !== null && active.includes(command.sessionId)) throw new JournalConflict();
       return commit(reportSkip(athlete, state, command.sessionId, command.reason));

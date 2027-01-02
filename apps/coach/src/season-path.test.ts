@@ -182,7 +182,7 @@ it("DC-K4 held out: later targets follow a missed step; improving, declining and
   { ...state, week: "2027-02-22" }, phases).paths;
   const improving = paths(90);
   expect(improving.map(p => [p.basis, p.from.value])).toEqual([
-    ["longest timed session in last recorded week", 90], ["phase estimate", 100]]);
+    ["longest timed session in a representative recent week", 90], ["phase estimate", 100]]);
   expect(improving[1]).toMatchObject({ lastRecordedWeek: { week: "2027-02-15", value: 90 } });
   const declining = paths(40);
   expect(declining[0]?.approvedSteps).toMatchObject({ spareWeeks: -5, reachableMinutes: 50 });
@@ -207,6 +207,20 @@ it("DC-K4: a first-phase progression is checked from recorded work and says when
   expect(tight.proposal?.phases[0]?.rationale).toContain("105 min");
   expect(tight.proposal?.phases[0]?.outlook?.bridge).toMatchObject({ after: "2027-02-07", fromMinutes: 90 });
   expect((await consult(input, async () => draft(0))).proposal?.phases[0]?.rationale).not.toContain("105 min");
+});
+
+it("DC-K4: one short week doesn't become the start of a progression; a sustained change does", () => {
+  const through = "2027-03-14";
+  const now = { ...state, week: "2027-02-22" };
+  const start = (...weeks: [string, number][]) => seasonBrief({ ...athlete, asOf: "2027-02-22",
+    history: weeks.map(([date, minutes]) => ({ date, sport: "bike" as const, minutes })) }, now, [phase(through, 150)]).paths[0]?.from;
+  const established: [string, number][] = [["2027-02-03", 120], ["2027-02-10", 125]];
+  expect(start(...established, ["2027-02-17", 25])).toEqual({ week: "2027-02-01", value: 120 });
+  expect(start(...established, ["2027-02-17", 135])).toEqual({ week: "2027-02-15", value: 135 });
+  expect(start(["2027-02-03", 120], ["2027-02-10", 40], ["2027-02-17", 45])).toEqual({ week: "2027-02-15", value: 45 });
+  // Held out: an old long outing across a gap, and one outside the window, are history rather than a start.
+  expect(start(["2026-12-23", 140], ["2026-12-30", 140], ["2027-02-17", 50])).toEqual({ week: "2027-02-15", value: 50 });
+  expect(start(["2026-09-02", 200], ["2027-02-17", 50])).toEqual({ week: "2027-02-15", value: 50 });
 });
 
 it("DC-K4: lifting minutes aren't a load path, and distance arithmetic carries its source", () => {

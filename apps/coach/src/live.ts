@@ -42,7 +42,10 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
     if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
     if (state.question) { state.question = { ...state.question }; delete state.question.daysEdited; }
   }
-  if (!version6) delete state.times;
+  if (!version6) {
+    delete state.times;
+    delete state.liftChecks;
+  }
   if (!version2) {
     delete state.reminderExpiry;
     // A strict older tab must not present obsolete work as ready to accept.
@@ -181,6 +184,8 @@ export const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
   z.strictObject({ kind: z.literal("time"), ref: z.string().length(64), minutes: z.int().min(1).max(1440) }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
+  z.strictObject({ kind: z.literal("lift"), sessionId: z.uuid(), exercise: z.string().min(1).max(80),
+    done: z.boolean().nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),
 ]);
 export type Command = z.infer<typeof command>;

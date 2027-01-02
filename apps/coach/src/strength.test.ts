@@ -5,7 +5,7 @@ import { recordedFigures } from "./proposal-evidence";
 import { workoutInstructions, workoutSteps } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { positions, prescribeLifts } from "./strength";
-import { decide, journal, planningState, proposalIsCurrent, recordResult, reply as browserReply, respond, sessionDate, start, type Evidence, type Journal, type Session } from "./training";
+import { confirmLift, decide, journal, planningState, proposalIsCurrent, recordResult, reply as browserReply, reportSkip, respond, sessionDate, start, type Evidence, type Journal, type Session } from "./training";
 
 const athlete: Evidence = { ...example, maxes: [
   { exercise: "Back squat", kg: 142.5, loadable: true },
@@ -686,6 +686,35 @@ describe("main lift loading", () => {
     expect((await following(asPrescribed(week))).accepted?.sessions[0]?.lifts?.map(l => l.percent)).toEqual([80, 80]);
   });
 
+  it("DC-K4: separates recorded work, missed work and an unknown the athlete may settle", async () => {
+    const approved = await first();
+    const id = approved.accepted!.sessions[0]!.id!;
+    const data = { ...athlete, live: true as const, asOf: sessionDate(approved.week, "Sun") };
+    const read = (state: Journal) => {
+      const { week, basis } = context(data, planningState(state, "next")).strengthChoices!.comparisons[0]!;
+      return { week, basis };
+    };
+    const bare = train(approved, 40, [{ exercise: "Back squat", reps: 5 } as ReturnType<typeof asPrescribed>[number]]);
+    expect(read(bare)).toEqual({ week: 1, basis: "not_confirmed" });
+    const confirmed = confirmLift(data, bare, id, "Back squat", true);
+    expect(read(confirmed)).toEqual({ week: 2, basis: "completed" });
+    expect(confirmed.results).toEqual(bare.results);
+    expect(read(reload(confirmLift(data, confirmed, id, "Back squat", false)))).toEqual({ week: 1, basis: "missed" });
+    expect(read(confirmLift(data, confirmed, id, "Back squat", null))).toEqual({ week: 1, basis: "not_confirmed" });
+    // No log at all: the answer alone is enough, and a reported skip counts against it.
+    expect(read(confirmLift(data, approved, id, "Back squat", true))).toEqual({ week: 2, basis: "completed" });
+    const skipped = reportSkip(data, confirmLift(data, approved, id, "Back squat", true), id, "Away");
+    expect(read(skipped)).toEqual({ week: 1, basis: "missed" });
+    expect(() => confirmLift(data, skipped, id, "Back squat", true)).toThrow("can no longer be confirmed");
+    // Recorded sets decide either way, so there is nothing to confirm.
+    const short = train(approved, 40, asPrescribed(approved).slice(0, 1));
+    expect(read(short)).toEqual({ week: 1, basis: "missed" });
+    for (const state of [short, train(approved)])
+      expect(() => confirmLift(data, state, id, "Back squat", true)).toThrow("can no longer be confirmed");
+    expect(() => confirmLift(data, approved, id, "Bench press", true)).toThrow();
+    expect(() => confirmLift({ ...data, asOf: sessionDate(approved.week, "Mon") }, approved, id, "Back squat", true)).toThrow();
+  });
+
   it("DC-K4: selects different steps by lift and compares only matching reps and set effort", async () => {
     const data: Evidence = { ...athlete, maxes: [...athlete.maxes, { exercise: "Bench press", kg: 100, loadable: true }],
       history: [
@@ -784,7 +813,11 @@ describe("main lift loading", () => {
     expect(observed).not.toHaveProperty("previous");
     expect(observed.lastExposure?.comparison).not.toHaveProperty("plannedMinusLoggedKgAtSameReps");
     expect(read(recorded(lighter, 8)).lastExposure?.comparison?.changeKgAtSameRepsAndEffort).toBe(2.5);
-    expect(read(recorded(lighter)).lastExposure?.comparison).not.toHaveProperty("previous");
+    const unrated = read(recorded(lighter)).lastExposure?.comparison;
+    expect(unrated).not.toHaveProperty("previous");
+    expect(unrated).not.toHaveProperty("changeKgAtSameRepsAndEffort");
+    // DC-K4: the load change is still readable, with the effort marked unknown rather than equal.
+    expect(unrated).toMatchObject({ previousAtSameReps: { kg: 90 }, changeKgAtSameReps: 2.5, effortComparison: "unknown" });
     const again = await following(recorded(lighter, 7), true);
     expect(again.decisions.at(-1)?.reason).toContain("2 consecutive prescriptions");
     const repeated = read(recorded(again, 7));

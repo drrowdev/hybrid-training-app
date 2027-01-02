@@ -118,15 +118,31 @@ describe("training record wording", () => {
     expect(timeline[1]).toMatchObject({ from: "2027-03-08", featured: false, goals: [example.goals[0]] });
   });
 
-  it("compares equal distance and effort, not estimates, mismatched climbs or inferred effort", () => {
+  it("DC-K4: compares similar distances and names every difference instead of assuming equal effort", () => {
     const run = { sport: "run", date: "2027-02-01", minutes: 27, metres: 5000, effort: 5, watch: { ascentM: 40 } };
     const next = { ...run, date: "2027-02-07", minutes: 26 };
-    expect(progressComparison([run, next], goal, "run")?.basis).toEqual([
+    const read = (change: object) => progressComparison([run, { ...next, ...change }], goal, "run");
+    expect(read({})?.basis).toEqual([
       "1 Feb 2027 · 27:00 · Effort 5/10 · 40 m ascent", "7 Feb 2027 · 26:00 · Effort 5/10 · 40 m ascent",
     ]);
-    for (const change of [{ metres: 4900 }, { effort: 4 }, { effort: undefined, unverifiedLogRpe: 5 },
-      { watch: { ascentM: 90 } }, { mayBeSetSpan: true as const }])
-      expect(progressComparison([run, { ...next, ...change }], goal, "run")).toBeUndefined();
+    expect(read({})?.change).toBe("1 min faster at the same effort (5/10)");
+    for (const change of [{ effort: 4 }, { effort: undefined, unverifiedLogRpe: 5 }]) {
+      expect(read(change)?.change).toMatch(/faster.*effort/i);
+      expect(read(change)?.change).not.toContain("same effort");
+    }
+    expect(read({ metres: 4900 })?.change).toMatch(/s\/km faster/);
+    // Held out: a hillier course is shown without calling it faster or slower.
+    expect(read({ watch: { ascentM: 90 } })?.change).toBe("Different ascent");
+    for (const change of [{ metres: 6000 }, { mayBeSetSpan: true as const }, { setting: "indoor" as const },
+      { watch: { ascentM: 40, intervals: { repeats: 5, workMetres: 1000 } } }])
+      expect(read(change)).toBeUndefined();
+  });
+
+  it("DC-K4: sets outings without a distance side by side by length only", () => {
+    const ride = { sport: "bike", date: "2027-02-01", minutes: 60 };
+    const longer = { ...ride, date: "2027-02-07", minutes: 75 };
+    expect(progressComparison([ride, longer], goal, "bike")?.change).toBe("15 min longer than before");
+    expect(progressComparison([ride, { ...longer, setting: "indoor" as const }], goal, "bike")).toBeUndefined();
   });
 
   it("uses only moving time at the same pool length, including triathlon practice", () => {

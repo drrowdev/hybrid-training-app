@@ -43,6 +43,7 @@ export function liftDecisions() {
       : choice === "repeat" && progress.basis === "completed" ? "Repeat the completed step"
       : progress.basis === "completed" ? `Wave step ${progress.week} after completing the prescribed work`
       : progress.basis === "not_confirmed" ? "Repeat because completion was not confirmed"
+      : progress.basis === "missed" ? "Repeat because the prescribed work wasn’t completed"
       : progress.basis === "lighter" ? "Resume after lighter work"
       : progress.basis === "approved" ? "Use this week’s working step" : "Start with submaximal work";
     const group = groups.get(reason) ?? new Map<string, string>();

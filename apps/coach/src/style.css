@@ -126,6 +126,11 @@ dialog a { display: inline-block; color: var(--cp-accent); padding: 10px 0; text
 .match { margin-block: 8px; }
 .match summary { color: var(--cp-accent); }
 .match button { width: 100%; text-align: left; border-bottom: 1px solid var(--cp-border); }
+.lift-checks { margin-block: 8px; }
+.lift-checks summary { color: var(--cp-accent); }
+.lift-checks .line > span { color: var(--cp-text); text-align: left; flex-shrink: 1; }
+.lift-checks .line > div { display: flex; gap: 8px; }
+.lift-checks [aria-pressed=true] { background: var(--cp-accent-soft); border-color: var(--cp-accent); color: var(--cp-accent); }
 aside .line { margin-bottom: 12px; }
 .focus { margin: 8px 0 16px; }
 .timeline { list-style: none; padding: 0; margin: 12px 0; }
