@@ -713,6 +713,21 @@ describe("head coach live record", () => {
     }
   });
 
+  it("DC-K4: does not give a Head Coach workout a recording that was over before it was started", async () => {
+    const rows = tables();
+    rows.set_logs = [];
+    rows.planned_sessions = [];
+    rows.cardio_logs = [{ id: "c", session_id: "coach", block_index: 0, modality: "bike", duration_sec: 2700, rpe: 3 }];
+    rows.garmin_activities = [owned({ garmin_activity_id: 70, sport: "cycling", started_at: "2027-01-05T05:00:00Z", duration_s: 3000, summary: {} })];
+    const minutes = async () => (await read(rows).record).athlete.history.filter(s => s.date === "2027-01-05").map(s => s.minutes).sort();
+    // Finished on time, left open, and with no length saved.
+    for (const [completed, length] of [["15:45", 45], ["18:45", 45], ["18:45", null]] as const) {
+      rows.sessions = [owned({ id: "coach", performed_at: "2027-01-05T15:00:00Z", completed_at: `2027-01-05T${completed}:00Z`,
+        duration_min: length, session_rpe: 3, prescription: { meta: { headCoach: { item: { sport: "bike" } } } } })];
+      expect(await minutes(), `${completed} ${length}`).toEqual([45, 50]);
+    }
+  });
+
   it("keeps every recorded station of a mixed workout in block order", async () => {
     const rows = tables();
     rows.planned_sessions = [];

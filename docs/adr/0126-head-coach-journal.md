@@ -1427,7 +1427,9 @@ Synthetic checks only; the real model was not run.
 DC-K4. Changes to existing functions; no new stores or model calls.
 
 **Evidence.** A guessed watch/app match does not cross a recorded completion,
-and a confirmed link stays. Measured mixed-station work keeps its recorded
+and a Head Coach workout is not guessed to be a recording that was over before
+it was started, so one started after the watch already finished counts beside it
+unless linked. A confirmed link stays. Measured mixed-station work keeps its recorded
 order. A saved max that no longer supports a lift is raised in review before
 Start, and late lift results reconsider a repeat that was waiting on them.
 

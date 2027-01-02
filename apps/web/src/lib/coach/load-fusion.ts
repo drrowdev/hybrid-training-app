@@ -190,6 +190,10 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     const span = (completed - start) / 60_000;
     const began = Date.parse(text(activity, "started_at")!);
     if (span > 0 && began >= completed) return true;
+    // A Head Coach workout's start is when it was started in the app: a recording already over by then is not it.
+    const meta = isRow(session.prescription) ? session.prescription.meta : undefined;
+    const head = session.headSport ?? (isRow(meta) && isRow(meta.headCoach) && isRow(meta.headCoach.item) ? meta.headCoach.item.sport : null);
+    if (head && began + num(activity, "duration_s")! * 1000 <= start) return true;
     if (minutes === null || minutes <= 0 || !(span >= minutes / 2 && span <= minutes * 2 + SAME_SESSION_MINUTES)) return false;
     const [own, theirs] = [minutes * 60_000, num(activity, "duration_s")! * 1000];
     return Math.min(start + own, began + theirs) - Math.max(start, began) < OVERLAP_SAME_SESSION * Math.min(own, theirs);
