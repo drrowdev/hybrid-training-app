@@ -8,7 +8,7 @@ import { goalOffer, statedGoal } from "./goal-suggestion";
 import { componentRepair, editIssues, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory, withCoachPurpose } from "./recall";
 import { loadableMaxes } from "./strength";
-import { crowdedLines, horizonLines, seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
+import { crowdedLines, horizonLines, seasonBrief, SEASON_GUIDANCE, shortfallLines, shortSports } from "./season-path";
 import { actions, answerAction, awaitedAnswer, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, withTimes, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
@@ -388,7 +388,8 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
       if (draft && (rebuild || !state.accepted || proposal?.revision?.scope === "season"))
         shortfalls.push(...horizonLines(athlete, state, draft.proposal.phases));
       // New phases are checked as proposed, otherwise the approved ones.
-      if (preparation && !edits?.selected) shortfalls.push(...crowdedLines(athlete, state, draft?.proposal.phases ?? carry));
+      if (preparation && !edits?.selected)
+        shortfalls.push(...crowdedLines(athlete, state, draft?.proposal.phases ?? carry, shortSports(preparation.paths)));
       if (draft) {
         if (typeof answer.message === "string")
           throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);

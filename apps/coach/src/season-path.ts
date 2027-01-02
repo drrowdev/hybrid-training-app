@@ -195,16 +195,27 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
   }));
   // No date or block end ahead, or no sport the app schedules: nothing here checks these.
   const unchecked = goals.flatMap((_, goalIndex) => events.some(e => e.goalIndex === goalIndex) ? [] : [goalIndex]);
-  const crowded = crowdedLines(athlete, state, carry);
-  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Events and paths count each sport alone; crowded lists phases whose example week doesn't fit together. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
+  const crowded = crowdedLines(athlete, state, carry, shortSports(paths));
+  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Events and paths count each sport alone; crowded lists phases whose example week or build weeks don't fit together. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
     recentSince: from, events, paths, ...(unchecked.length && { unchecked }), ...(crowded.length && { crowded }) };
 }
 
-/** The app's own statement of an approved step that no longer fits. It warns; the estimate stays (DC-K4). */
-export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
+type Paths = ReturnType<typeof seasonBrief>["paths"];
+
+function shortfalls(paths: Paths) {
   return paths.flatMap(p => {
     const steps = p.approvedSteps?.includingBookings ?? p.approvedSteps;
-    if (steps?.reachableMinutes === undefined || steps.reachableMinutes >= p.toMinutes) return [];
+    return steps?.reachableMinutes === undefined || steps.reachableMinutes >= p.toMinutes
+      ? [] : [{ p, steps, reachable: steps.reachableMinutes }];
+  });
+}
+
+/** Phase and sport pairs the step warning already covers. */
+export const shortSports = (paths: Paths) => new Set(shortfalls(paths).map(({ p }) => `${p.sport}:${p.through}`));
+
+/** The app's own statement of an approved step that no longer fits. It warns; the estimate stays (DC-K4). */
+export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
+  return shortfalls(paths).map(({ p, steps, reachable }) => {
     const recorded = p.basis === BASELINE_BASIS;
     const basis = recorded ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
     const shorter = recorded && p.lastRecordedWeek
@@ -212,8 +223,8 @@ export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
     const lead = `${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min.`;
     // A past length is no promise when the weeks ahead have less room than it took.
     if (steps.roomMinutes !== null && steps.roomMinutes < p.from.value)
-      return [`${lead} ${steps.roomMinutes ? `No open week before then has room for more than ${steps.roomMinutes} min.` : "No open week is left before then."}`];
-    return [`${lead} From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.${shorter}`];
+      return `${lead} ${steps.roomMinutes ? `No open week before then has room for more than ${steps.roomMinutes} min.` : "No open week is left before then."}`;
+    return `${lead} From ${p.from.value} min ${basis}, about ${reachable} min fits.${shorter}`;
   });
 }
 
@@ -226,19 +237,38 @@ export function horizonLines(athlete: Evidence, state: Journal, phases: Plan["ph
 }
 
 /** Each sport may reach its phase length alone while no dated week can hold them together. Warn with
- * what is short; one week that holds the whole example is enough (DC-K4). */
-export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
+ * what is short; one week that holds the whole example is enough (DC-K4). A stated build also needs a
+ * week for each of its rises beside the other sports as they start. */
+export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["phases"], reported: ReadonlySet<string> = new Set()) {
   const single = athlete.allowsDoubles === false;
   const external = outside(athlete, state);
+  const recorded = recordedLongest(athlete, state);
   // A week partly gone can't show whether a whole week would fit.
   let start = athlete.live && athlete.asOf > state.week ? addDaysISO(state.week, 7) : state.week;
-  return phases.flatMap(phase => {
+  return phases.flatMap((phase, index) => {
     if (phase.through < start) return [];
     const from = start;
     start = addDaysISO(phase.through, 1);
     const rows = phase.outlook?.sports.filter(row => row.sessions && !external.some(p => p.sport === row.sport)) ?? [];
-    if (rows.length < 2 || daysBetweenISO(state.week, phase.through) >= 7 * analysisWeeks) return [];
-    const weeks: { spare: number; free: number; needed: number; days: boolean; alone: boolean[] }[] = [];
+    if (!rows.length || daysBetweenISO(state.week, phase.through) >= 7 * analysisWeeks) return [];
+
+    // Lower bounds for a build week: the stated sport one step up, the others no bigger than they start.
+    const previous = phases[index - 1]?.outlook?.sports;
+    const terms = phase.outlook?.bridge;
+    const built = rows.find(row => row.sport === terms?.sport);
+    const length = built && terms ? Math.max(terms.fromMinutes, recorded.get(built.sport)?.baseline.value ?? 0) : 0;
+    const rises = built && terms ? Math.ceil(Math.max(0, built.longestMinutes - length) / terms.maxStepMinutes) : 0;
+    const starting = !rises ? [] : rows.flatMap((row): ExampleRow[] => {
+      const before = previous ? previous.find(r => r.sport === row.sport) : row;
+      if (!before?.sessions) return [];
+      const longest = row === built ? Math.min(row.longestMinutes, length + terms!.maxStepMinutes)
+        : Math.min(row.longestMinutes, before.longestMinutes, previous ? Infinity : recorded.get(row.sport)?.baseline.value ?? Infinity);
+      const sessions = Math.min(row.sessions, before.sessions);
+      const minutes = Math.max(longest, Math.min(row.minutes, before.minutes) - (row === built ? before.longestMinutes - longest : 0));
+      return [{ ...row, sessions, minutes: Math.max(sessions, Math.min(minutes, sessions * longest)), longestMinutes: longest }];
+    });
+
+    const weeks: { spare: number; free: number; needed: number; days: boolean; alone: boolean[]; build: boolean[] }[] = [];
     for (let week = weekOf(from); week <= phase.through; week = addDaysISO(week, 7)) {
       if (rows.some(row => eventWeeks(athlete, row.sport).has(week))) continue;
       const target = week === state.week ? state :
@@ -248,39 +278,73 @@ export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["ph
         return date >= from && date <= phase.through && optionsForDay(athlete, target, day).length > 0;
       });
       const held = booked(athlete, week);
-      const accounted = new Map<string, number>(rows.map(row => [row.sport, row.minutes]));
-      for (const sport of new Set(held.map(b => b.sport))) {
-        const minutes = held.filter(b => b.sport === sport).reduce((sum, b) => sum + (b.minutes ?? 0), 0);
-        accounted.set(sport, Math.max(accounted.get(sport) ?? 0, minutes));
-      }
-      const example = rows.reduce((sum, row) => sum + row.minutes, 0);
-      const spare = athlete.weeklyLimit === null ? Infinity
-        : athlete.weeklyLimit - (weeklyTime(accounted, external, athlete.fixedMinutes).minutes - example);
-      // A booking stands for one workout of its sport; a stated shorter length can't stand for the long one.
-      const remaining = rows.flatMap(row => {
-        const mine = held.filter(b => b.sport === row.sport);
-        const sessions = row.sessions - mine.length;
-        if (sessions <= 0) return [];
-        const covered = mine.some(b => b.timeBasis !== "stated" || (b.minutes ?? 0) >= row.longestMinutes);
-        const minutes = Math.max(sessions, row.minutes - mine.reduce((sum, b) => sum + (b.minutes ?? 0), 0));
-        return [{ ...row, sessions, minutes, longestMinutes: covered ? Math.ceil(minutes / sessions) : row.longestMinutes }];
-      });
+      // A booking stands for one workout of its sport. A stated length can't stand for a longer one,
+      // and the time it doesn't cover still needs a day.
+      const around = (some: ExampleRow[]) => {
+        const accounted = new Map<string, number>(some.map(row => [row.sport, row.minutes]));
+        for (const sport of new Set(held.map(b => b.sport))) {
+          const minutes = held.filter(b => b.sport === sport).reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+          accounted.set(sport, Math.max(accounted.get(sport) ?? 0, minutes));
+        }
+        const remaining = some.flatMap(row => {
+          const mine = held.filter(b => b.sport === row.sport);
+          if (!mine.length) return [row];
+          const taken = mine.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+          const stated = mine.every(b => b.timeBasis === "stated");
+          const covered = mine.some(b => b.timeBasis !== "stated" || (b.minutes ?? 0) >= row.longestMinutes);
+          const owed = !covered || (stated && taken < row.minutes);
+          let sessions = Math.max(row.sessions - mine.length, owed ? 1 : 0);
+          if (!sessions) return [];
+          const minutes = Math.max(sessions, row.minutes - taken, covered ? 0 : row.longestMinutes);
+          if (!covered) sessions = Math.max(sessions, Math.ceil(minutes / row.longestMinutes));
+          accounted.set(row.sport, Math.max(accounted.get(row.sport)!, taken + (owed ? minutes : 0)));
+          return [{ ...row, sessions, minutes, longestMinutes: covered ? Math.ceil(minutes / sessions) : row.longestMinutes }];
+        });
+        const total = some.reduce((sum, row) => sum + row.minutes, 0);
+        const spare = athlete.weeklyLimit === null ? Infinity
+          : athlete.weeklyLimit - (weeklyTime(accounted, external, athlete.fixedMinutes).minutes - total);
+        return { remaining, total, spare };
+      };
       const fits = (some: ExampleRow[]) => placeable(some, open, (row, day) =>
         optionsForDay(athlete, target, day).includes(row.sport)
           ? Math.floor(sessionLimitOn(athlete.limits, row.sport, day, sessionDate(week, day)) ?? Infinity) : 0, single);
-      weeks.push({ spare, free: open.length, needed: remaining.reduce((sum, row) => sum + row.sessions, 0),
-        days: fits(remaining), alone: rows.map(row => fits(remaining.filter(r => r.sport === row.sport))) });
+      const holds = (some: ExampleRow[]) => {
+        const { remaining, total, spare } = around(some);
+        return total <= spare && fits(remaining);
+      };
+      const whole = around(rows);
+      weeks.push({ spare: whole.spare, free: open.length, needed: whole.remaining.reduce((sum, row) => sum + row.sessions, 0),
+        days: fits(whole.remaining), alone: rows.map(row => holds([row])),
+        build: starting.length > 1 ? [holds(starting.filter(r => r.sport === built!.sport)), holds(starting)] : [] });
     }
+    if (!weeks.length) return [];
+    const through = fullDate(phase.through);
+    // A sport that never fits by itself is named alone, unless its approved step already says so.
+    const never = rows.filter((_, i) => !weeks.some(w => w.alone[i]));
+    if (never.length) return never.filter(row => !reported.has(`${row.sport}:${phase.through}`))
+      .map(row => `${labels[row.sport]}: the example week through ${through} doesn't fit around your days, limits and other training.`);
+    if (rows.length < 2) return [];
+    const lines: string[] = [];
     const minutes = rows.reduce((sum, row) => sum + row.minutes, 0);
-    if (!weeks.length || weeks.some(w => w.days && minutes <= w.spare)) return [];
-    // A sport that never fits by itself is reported by its own checks.
-    if (rows.some((row, i) => !weeks.some(w => w.alone[i] && row.minutes <= w.spare))) return [];
-    const spare = Math.max(...weeks.map(w => w.spare));
-    const reason = spare < minutes
-      ? `It needs ${minutes} min; the ${athlete.weeklyLimit}-minute weekly limit leaves at most ${Math.max(0, spare)} min beside booked and other training.`
-      : single && weeks.every(w => w.needed > w.free)
-        ? `It needs ${Math.min(...weeks.map(w => w.needed))} separate days; no week before then has that many free.`
-        : "No week before then has both the time and the days for it.";
-    return [`${rows.map(row => labels[row.sport]).join(" and ")}: the example week through ${fullDate(phase.through)} doesn't fit together. ${reason}`];
+    const names = rows.map(row => labels[row.sport]).join(" and ");
+    if (!weeks.some(w => w.days && minutes <= w.spare)) {
+      const spare = Math.max(...weeks.map(w => w.spare));
+      const reason = spare < minutes
+        ? `It needs ${minutes} min; the ${athlete.weeklyLimit}-minute weekly limit leaves at most ${Math.max(0, spare)} min beside booked and other training.`
+        : single && weeks.every(w => w.needed > w.free)
+          ? `It needs ${Math.min(...weeks.map(w => w.needed))} separate days; no week before then has that many free.`
+          : "No week before then has both the time and the days for it.";
+      lines.push(`${names}: the example week through ${through} doesn't fit together. ${reason}`);
+    }
+    const alone = weeks.filter(w => w.build[0]).length;
+    const together = weeks.filter(w => w.build[1]).length;
+    if (starting.length > 1 && alone >= rises && together < rises) {
+      const unstated = rows.filter(row => row !== built
+        && row.longestMinutes > (previous?.find(r => r.sport === row.sport)?.longestMinutes
+          ?? recorded.get(row.sport)?.baseline.value ?? Infinity));
+      lines.push(`${names}: ${together || "no"} ${together === 1 ? "week" : "weeks"} through ${through} can hold them together, and the ${labels[built!.sport]} steps need ${rises}.${
+        unstated.length ? ` ${unstated.map(row => labels[row.sport]).join(" and ")} has no stated steps, so that rise is unchecked.` : ""}`);
+    }
+    return lines;
   });
 }

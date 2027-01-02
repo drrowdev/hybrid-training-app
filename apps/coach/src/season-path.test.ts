@@ -69,7 +69,39 @@ it("DC-K4: warn when each sport fits alone but no week holds them together", () 
   expect(crowdedLines({ ...away("2027-02-18", "2027-02-25"), allowsDoubles: true }, base, both)).toEqual([]);
 });
 
-it("DC-K4 held out: dated session limits leave both long workouts one shared day", () => {
+it("DC-K4: a short stated booking doesn't take the long workout's place, and two short ones don't either", () => {
+  const base: Journal = { ...state, week: "2027-02-15", regularDays: ["Tue", "Sat"], available: ["Tue", "Sat"] };
+  const p = phase("2027-02-28", 80);
+  const ride = p.outlook.sports[0]!;
+  const both = [{ ...p, outlook: { ...p.outlook, sports: [ride, { ...ride, sport: "swim" as const, minutes: 70, longestMinutes: 70 }] } }];
+  const saturdays = (...minutes: number[]): Evidence => ({ ...athlete, allowsDoubles: false, weeklyLimit: 150,
+    bookings: ["2027-02-20", "2027-02-27"].flatMap(date => minutes.map(m =>
+      ({ date, sport: "bike" as const, title: "Club", minutes: m, timeBasis: "stated" as const }))) });
+  expect(crowdedLines(saturdays(80), base, both)).toEqual([]);
+  expect(crowdedLines(saturdays(25), base, both)[0]).toContain("at most 125 min");
+  expect(crowdedLines(saturdays(30, 30), base, both)[0]).toContain("doesn't fit together");
+  // One sport alone, with no stated steps to report it.
+  expect(crowdedLines(saturdays(25), { ...base, regularDays: ["Sat"], available: ["Sat"] }, [p])).toEqual([
+    "Ride: the example week through 28 Feb 2027 doesn't fit around your days, limits and other training."]);
+});
+
+it("DC-K4 held out: every stated rise needs a week that also holds the other sport", () => {
+  const base: Journal = { ...state, week: "2027-02-15", regularDays: ["Tue", "Thu"], available: ["Tue", "Thu"] };
+  const first = phase("2027-02-14", 60);
+  const next = phase("2027-02-28", 80);
+  const ride = next.outlook.sports[0]!;
+  const phases = [
+    { ...first, outlook: { ...first.outlook, sports: [...first.outlook.sports, { ...ride, sport: "run" as const, minutes: 40, longestMinutes: 40 }] } },
+    { ...next, outlook: { ...next.outlook, sports: [ride, { ...ride, sport: "run" as const, minutes: 60, longestMinutes: 60 }],
+      bridge: { sport: "bike" as const, maxStepMinutes: 10, easierWeeks: 0, after: "2027-02-14", fromMinutes: 60 } } },
+  ];
+  const record: Evidence = { ...athlete, allowsDoubles: false, history: [] };
+  expect(crowdedLines(record, base, phases)).toEqual([]);
+  expect(crowdedLines({ ...record, absences: [{ from: "2027-02-18", until: "2027-02-18" }] }, base, phases)).toEqual([
+    "Ride and Run: 1 week through 28 Feb 2027 can hold them together, and the Ride steps need 2. Run has no stated steps, so that rise is unchecked."]);
+});
+
+it("DC-K4: dated session limits leave both long workouts one shared day", () => {
   const base: Journal = { ...state, week: "2027-02-15", regularDays: ["Mon", "Sun"], available: ["Mon", "Sun"] };
   const p = phase("2027-02-28", 90);
   const ride = p.outlook.sports[0]!;
