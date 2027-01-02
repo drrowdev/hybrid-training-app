@@ -603,6 +603,25 @@ describe("main lift loading", () => {
     expect(await percent(Array(3).fill({ ...set, exercise: "Front squat" }))).toBe(75);
     expect(await percent([set, set], [set, set])).toBe(75);
     expect(await percent([set, set, set])).toBe(80);
+    // Accessory sets of the same lift are not it, and main sets marked skipped were not done.
+    expect(await percent(Array(3).fill({ ...set, accessory: true }))).toBe(75);
+    const skippedMain = [{ exercise: "Back squat", sets: 1 }];
+    const marked = (count: number) => context({ ...athlete, live: true as const, asOf: sessionDate(week.week, "Sun"), history: [...athlete.history,
+      { date, sport: "strength", minutes: 40, refs: ["watch"], skippedMain, sets: Array(count).fill(set) }] },
+    planningState(linked, "next")).strengthChoices!.comparisons[0]!.basis;
+    expect(marked(2)).toBe("missed");
+    expect(marked(3)).toBe("completed");
+  });
+
+  it("drops a pending repeat that only lacked a confirmation once the lift is confirmed", async () => {
+    const approved = await first();
+    const id = approved.accepted!.sessions[0]!.id!;
+    const data = { ...athlete, live: true as const, asOf: sessionDate(approved.week, "Sun") };
+    const bare = train(approved, 40, [{ exercise: "Back squat", reps: 5 } as ReturnType<typeof asPrescribed>[number]]);
+    const pending = reload(await propose(bare, "next", reply(["Back squat"], false, "strength", true), data));
+    expect(proposalIsCurrent(pending, data)).toBe(true);
+    expect(proposalIsCurrent(confirmLift(data, pending, id, "Back squat", false), data)).toBe(true);
+    expect(proposalIsCurrent(confirmLift(data, pending, id, "Back squat", true), data)).toBe(false);
   });
 
   it("DC-K4: after a gap, offers the previous, earned and lighter doses without silently advancing", async () => {

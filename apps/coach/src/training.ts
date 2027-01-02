@@ -40,7 +40,7 @@ const history = z.object({
   /** Main sets of this session the athlete skipped: not done, and no part of sets. */
   skippedMain: z.array(z.strictObject({ exercise: text, sets: duration })).optional(),
   /** Cardio blocks logged inside a strength or mixed session: part of it, not more training. */
-  blocks: z.array(z.strictObject({ name: text, metres: z.number().positive(), seconds: z.number().positive().optional() })).optional(),
+  blocks: z.array(z.strictObject({ name: text, metres: z.number().positive().optional(), seconds: z.number().positive().optional() })).optional(),
   /** From the recording's own activity type. Absent means unknown, not outdoors. */
   setting: z.enum(["indoor", "off-road"]).optional(),
   /** Totals the watch counted on a strength recording. Not sets the athlete confirmed; where sets are listed too, the same lifting. */
@@ -178,7 +178,8 @@ export const journal = z.strictObject({
   available: availability, regularDays: availability.optional(), daysConfirmed: z.literal(true).optional(), reminders: z.array(text),
   reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
   draft: z.strictObject({ week: date, available: availability, reason: text,
-    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional(), daysEdited: z.literal(true).optional() }).optional(),
+    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional(), daysEdited: z.literal(true).optional(),
+    held: z.array(text).optional() }).optional(),
   delegated: z.array(text),
   results: z.array(result),
   messages: z.array(message),
@@ -727,11 +728,13 @@ export function liftOutcome(athlete: Evidence, state: Journal, { week, plan, res
   const copy = linked && plan.sessions.some(other => other !== item && other.lifts?.some(l => l.exercise === exercise) &&
     logged(other) && sessionDate(week, other.day) === linked.date);
   const records = [logged(item), copy ? undefined : linked].flatMap(r => {
-    const sets = r?.sets?.filter(s => s.exercise === exercise);
+    // An accessory set of the same exercise is not the prescribed lift.
+    const sets = r?.sets?.filter(s => s.exercise === exercise && !("accessory" in s && s.accessory));
     return sets?.length ? [sets] : [];
   });
   const recorded = records.some(sets => liftDone(prescribed, sets)) ? "done" as const
-    : records.some(sets => liftShort(prescribed, sets)) ? "missed" as const : undefined;
+    : records.some(sets => liftShort(prescribed, sets)) || linked && !copy && linked.skippedMain?.some(s => s.exercise === exercise)
+      ? "missed" as const : undefined;
   const skip = !recorded && skipped(state, item);
   const answered = state.liftChecks?.find(c => c.sessionId === item.id && c.exercise === exercise)?.done;
   return {
@@ -1089,6 +1092,9 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   if (response.proposal) {
     next.pending = checkProposal(athlete, target, response.proposal);
     next.draft = { week: target.week, available: target.available, reason: response.message, ...(edited && { daysEdited: edited }) };
+    const held = [...new Set(next.pending.sessions.flatMap(s => s.lifts?.map(l => l.exercise) ?? []))]
+      .filter(exercise => ["missed", "not_confirmed"].includes(liftProgress(athlete, target, exercise).basis));
+    if (held.length) next.draft.held = held;
   }
   if (mode === "answer" && state.question) {
     const { text: prompt, week, action: asked, performance } = state.question;
@@ -1146,6 +1152,9 @@ export function proposalIsCurrent(state: Journal, athlete: Evidence) {
   const sessions = editableSessions(athlete, target).map(row => row.session);
   const maxes = loadableMaxes(athlete.maxes);
   if (sessions.some(s => s.lifts?.some(l => !maxes.some(m => m.exercise === l.exercise)))) return false;
+  // A lift held for missing evidence is chosen again once the work is recorded or confirmed.
+  if (state.draft?.held?.some(exercise => ["completed", "athlete_stated"].includes(liftProgress(athlete, target, exercise).basis)))
+    return false;
   try {
     const checked = checkProposal(athlete, target, { ...pending, sessions });
     return samePrescription(pending, checked);

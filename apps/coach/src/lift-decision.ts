@@ -10,7 +10,7 @@ export function strengthChoices(athlete: Evidence, state: Journal, names: string
     const dose = (choice: LiftChoice) => prescribeLifts(athlete.maxes, [exercise], liftPosition(progress, choice))[0]!;
     const next = dose("continue");
     const exposures = history.flatMap(({ date, effort, sets }) => {
-      const actual = sets?.filter(set => set.exercise === exercise);
+      const actual = sets?.filter(set => set.exercise === exercise && !("accessory" in set && set.accessory));
       return actual?.length ? [{ date, workoutEffort: effort, sets: actual }] : [];
     });
     const recorded = exposures.flatMap(row => row.sets.flatMap(set => set.kg !== undefined && set.reps !== undefined

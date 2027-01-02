@@ -523,8 +523,8 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       kinds.set(slug, [...kinds.get(slug) ?? [], kind]);
     }) : [];
     const skippedMain = new Map<string, number>();
-    for (const row of tables.set_logs!) {
-      if (row.session_id !== session?.id || row.skipped !== true || row.set_kind !== "main") continue;
+    for (const row of session ? tables.set_logs! : []) {
+      if (row.session_id !== session!.id || row.skipped !== true || row.set_kind !== "main") continue;
       const movement = tables.movements!.find((m) => m.id === row.movement_id);
       const name = movement && scrub(text(movement.display_name) || text(movement.slug));
       if (name) skippedMain.set(name, (skippedMain.get(name) ?? 0) + 1);
@@ -547,17 +547,23 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       }));
     });
     // Cardio inside a strength or mixed session (a row of 200 m or of 1000 m) is part of it, not more training.
-    const blocks = (modality === "strength" || modality === "hyrox") && session ? tables.cardio_logs!.flatMap(block => {
+    const logged = (modality === "strength" || modality === "hyrox") && session
+      ? tables.cardio_logs!.filter(block => block.session_id === session.id)
+        .sort((a, b) => Number(a.block_index) - Number(b.block_index)) : [];
+    const blocks = logged.flatMap(block => {
       const km = positive(block.distance_km);
-      if (block.session_id !== session.id || !km) return [];
+      const duration = positive(block.duration_sec);
+      // One second marks a station done without a time.
+      const seconds = duration && duration > 1 ? Math.round(duration) : undefined;
       const movement = tables.movements!.find((m) => m.id === block.movement_id);
+      // Without a distance, the first block may only be the whole session's time.
+      if (!km && (!seconds || (Number(block.block_index) === 0 && (!movement || logged.length === 1)))) return [];
       // A loaded station's block is already the metres of its sets.
       if (movement && sets.length && isLoadedStationSlug(text(movement.slug)) &&
-        tables.set_logs!.some(row => row.session_id === session.id && row.movement_id === movement.id)) return [];
-      const seconds = positive(block.duration_sec);
+        tables.set_logs!.some(row => row.session_id === session!.id && row.movement_id === movement.id)) return [];
       return [{ name: scrub((movement && text(movement.display_name)) || text(block.modality) || "cardio"),
-        metres: Math.round(km * 1000), ...(seconds && seconds > 1 && { seconds: Math.round(seconds) }) }];
-    }) : [];
+        ...(km && { metres: Math.round(km * 1000) }), ...(seconds && { seconds }) }];
+    });
     const distance = ["run", "bike", "swim", "row", "walk"].includes(modality)
       ? (activity ? watchCardioOf(activity) : loggedCardioOf(tables.cardio_logs!.filter((row) => row.session_id === session?.id)))?.distanceM
       : undefined;
@@ -593,7 +599,7 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ...(refs.length && { refs, time: new Date(start).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) }),
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
       ...(skippedMain.size && { skippedMain: [...skippedMain].map(([exercise, count]) => ({ exercise, sets: count })) }),
-      ...(blocks.length && { blocks: blocks.slice(0, 12) }),
+      ...(blocks.length && { blocks }),
     });
   }
   const history = out.sort((a, b) => a.date.localeCompare(b.date));

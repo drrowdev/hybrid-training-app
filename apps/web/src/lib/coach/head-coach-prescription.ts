@@ -10,7 +10,7 @@ export function headOrigin(prescription: unknown) {
 type Movement = { id: string; slug: string; exercise: string; kg: number };
 export const workoutErrors = {
   changed: "This workout changed. Check your plan.",
-  max: "Review your training maxes before starting.",
+  max: "A saved max changed. Ask Coach to update this workout.",
   sharing: "Enable Coach sharing in Settings to start this workout.",
   limited: "Review your limitations before starting this workout.",
   booking: "Open the scheduled workout from Plan.",

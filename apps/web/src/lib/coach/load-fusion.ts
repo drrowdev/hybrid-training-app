@@ -179,14 +179,18 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   });
   candidates.sort((a, b) => Number(b.sameSport) - Number(a.sameSport) || a.apart - b.apart || a.durationGap - b.durationGap || a.key.localeCompare(b.key));
   // Explicit links above win, but a guessed pair cannot cross an additional run's confirmation.
-  // A session started and finished in the app holds the time it happened: a guessed pair must have gone on then.
-  // One whose start and finish do not bracket its length was logged at another time, so its clock says nothing.
+  // A guessed pair cannot be a recording that began after the session was completed.
+  // A session started and finished in the app also holds the time it happened: the recording must have gone on then.
+  // One whose start and finish do not bracket its length was logged at another time, so its start says no more.
   const apartInTime = (session: Row, activity: Row) => {
+    if (!timed) return false;
     const minutes = num(session, "duration_min");
     const start = Date.parse(text(session, "performed_at") ?? "");
-    const span = (Date.parse(text(session, "completed_at") ?? "") - start) / 60_000;
-    if (!timed || minutes === null || minutes <= 0 || !(span >= minutes / 2 && span <= minutes * 2 + SAME_SESSION_MINUTES)) return false;
+    const completed = Date.parse(text(session, "completed_at") ?? "");
+    const span = (completed - start) / 60_000;
     const began = Date.parse(text(activity, "started_at")!);
+    if (span > 0 && began >= completed) return true;
+    if (minutes === null || minutes <= 0 || !(span >= minutes / 2 && span <= minutes * 2 + SAME_SESSION_MINUTES)) return false;
     const [own, theirs] = [minutes * 60_000, num(activity, "duration_s")! * 1000];
     return Math.min(start + own, began + theirs) - Math.max(start, began) < OVERLAP_SAME_SESSION * Math.min(own, theirs);
   };

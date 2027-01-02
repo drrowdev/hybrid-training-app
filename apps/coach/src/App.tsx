@@ -94,11 +94,15 @@ export function Availability({ available, change, disabled, elapsed = [] }: {
 }
 
 function Lifts({ lifts, prior, showMissing }: { lifts: Session["lifts"]; prior?: { athlete: Saved["athlete"]; date: string } | undefined; showMissing?: boolean }) {
+  const maxes = prior && loadableMaxes(prior.athlete.maxes);
   return lifts && <ul className="lifts" aria-label="Lifts">{lifts.map(l => {
     const last = prior && previousSets(prior.athlete, prior.date, l.exercise);
+    // The workout keeps its approved weights and doesn't start until it is updated.
+    const saved = maxes?.find(m => m.exercise === l.exercise);
     return <li key={l.exercise}>
       <strong>{l.exercise}</strong>
       <span><b>{liftDose(l)} · {l.kg} kg</b><small>{l.percent}% of {l.maxKg} kg 1RM</small></span>
+      {saved && saved.kg !== l.maxKg && <small>Saved max is now {saved.kg} kg</small>}
       {last && <details><summary>Previous sets · {fullDate(last.date)}</summary>
         <ol>{last.sets.map((set, i) => <li key={i}>{setDetails(set)}</li>)}</ol>
       </details>}

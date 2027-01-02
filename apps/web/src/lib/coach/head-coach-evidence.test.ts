@@ -697,6 +697,33 @@ describe("head coach live record", () => {
     }
   });
 
+  it("does not fuse a recording that began after the logged workout was completed", async () => {
+    const rows = tables();
+    rows.set_logs = [];
+    rows.planned_sessions = [];
+    rows.cardio_logs = [{ id: "c", session_id: "dawn", block_index: 0, modality: "run", duration_sec: 1920 }];
+    rows.garmin_activities = [owned({ garmin_activity_id: 60, sport: "running", started_at: "2027-01-05T16:17:00Z", duration_s: 2100, summary: {} })];
+    // Filled in at once, and left open until later.
+    for (const completed of ["2027-01-05T04:41:00Z", "2027-01-05T08:00:00Z"]) {
+      rows.sessions = [owned({ id: "dawn", performed_at: "2027-01-05T04:40:00Z", completed_at: completed, duration_min: 32 })];
+      expect((await read(rows).record).athlete.history.filter(s => s.date === "2027-01-05").map(s => s.minutes).sort()).toEqual([32, 35]);
+    }
+  });
+
+  it("keeps every recorded station of a mixed workout in block order", async () => {
+    const rows = tables();
+    rows.planned_sessions = [];
+    rows.movements!.push({ id: "erg", user_id: null, slug: "row-erg", display_name: "Row erg" });
+    const block = (index: number, extra: Row) => ({ id: `c${index}`, session_id: "done", movement_id: "erg", block_index: index,
+      modality: "row", duration_sec: 100 + index, ...extra });
+    const blocks = async () => (await read(rows).record).athlete.history.find(s => s.date === "2027-01-05")?.blocks;
+    rows.cardio_logs = [block(2, { duration_sec: 217 }), block(0, { distance_km: 0.83 }), block(1, { movement_id: null, modality: "run", distance_km: 1 })];
+    expect(await blocks()).toEqual([{ name: "Row erg", metres: 830, seconds: 100 }, { name: "run", metres: 1000, seconds: 101 }, { name: "Row erg", seconds: 217 }]);
+    rows.cardio_logs = Array.from({ length: 16 }, (_, i) => block(i + 1, {}));
+    rows.cardio_logs.push(block(0, { movement_id: null, duration_sec: 3840 }), block(17, { duration_sec: 1 }));
+    expect((await blocks())?.map(b => b.seconds)).toEqual(Array.from({ length: 16 }, (_, i) => 101 + i));
+  });
+
   it("does not take a warm-up rating as a workout rating when the working sets have no effort", async () => {
     const rows = tables();
     rows.set_logs![2]!.rpe = 7;
