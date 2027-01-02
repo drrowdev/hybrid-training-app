@@ -394,23 +394,33 @@ export function pastDay(athlete: Evidence, week: string, day: Session["day"]) {
   return !!athlete.live && sessionDate(week, day) < athlete.asOf;
 }
 
-export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
+/** Sports the calendar leaves open on a day, before counting what was logged there.
+ * A planned workout in one of them can still be changed or moved. */
+export function calendarSports(athlete: Evidence, state: Journal, day: Session["day"]) {
   const date = sessionDate(state.week, day);
   if (pastDay(athlete, state.week, day)) return [];
-  const observed = observations(athlete, state.week).filter(s => s.date === date);
   const held = athlete.bookings.filter(b => b.date === date);
   const other = outside(athlete, state);
   const recorded = state.results.filter(r => r.session.day === day);
   if (!state.available.includes(day)) return [];
-  // An unconfirmed log doesn't take an approved workout's place; it still rules out adding one.
-  const kept = new Set(state.accepted?.sessions.filter(s => s.day === day).map(s => s.sport));
-  const single = athlete.allowsDoubles === false;
-  if (single && ((observed.length && !kept.size) || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
+  if (athlete.allowsDoubles === false && (held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
     !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && (skipped(state, s) || linkedWorkout(athlete, state, state.week, s))) &&
-    (kept.has(sport) || !(single ? observed.length : observed.some(s => s.sport === sport))) &&
     !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
+}
+
+/** Sports that can take a workout on a day. With no doubles, logged activity fills the day.
+ * Otherwise a log rules out adding its sport, but not changing a workout already planned. */
+export function optionsForDay(athlete: Evidence, state: Journal, day: Session["day"]) {
+  const date = sessionDate(state.week, day);
+  const observed = observations(athlete, state.week).filter(s => s.date === date);
+  const open = calendarSports(athlete, state, day);
+  if (!observed.length) return open;
+  if (athlete.allowsDoubles === false) return [];
+  const drafted = !state.draft || state.draft.week === state.week ? state.pending?.sessions ?? [] : [];
+  const planned = new Set([...state.accepted?.sessions ?? [], ...drafted].filter(s => s.day === day).map(s => s.sport));
+  return open.filter(sport => planned.has(sport) || !observed.some(s => s.sport === sport));
 }
 
 export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], results: Result[]) {
@@ -744,17 +754,19 @@ export function liftPosition(progress: ReturnType<typeof liftProgress>, choice: 
 
 const dayMonth = (iso: string) => new Date(`${iso}T12:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 
-function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[]) {
+/** `keeping` lets an approved workout stay as it is on a day that has since been filled. */
+function scheduleConflict(athlete: Evidence, state: Journal, sessions: Session[], keeping = false) {
+  const single = athlete.allowsDoubles === false;
   const occupied = new Set<string>();
   for (const s of sessions) {
     const when = sessionDate(state.week, s.day);
     const on = `${s.day} ${dayMonth(when)}`;
-    if (!optionsForDay(athlete, state, s.day).includes(s.sport))
-      return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
-    // A day with activity already on it keeps its approved workout as it was, and takes nothing new.
-    if (athlete.allowsDoubles === false && (occupied.has(when) || (observations(athlete, state.week).some(o => o.date === when) &&
-      !state.accepted?.sessions.some(approved => sameSession(approved, s)))))
+    const filled = single && observations(athlete, state.week).some(o => o.date === when);
+    const kept = keeping && filled && state.accepted?.sessions.some(a => a.id === s.id && sameSession(a, s));
+    if (single && (occupied.has(when) || (filled && !kept)))
       return new ProposalError("double", `Only one workout is allowed on ${on}.`);
+    if (!(kept ? calendarSports : optionsForDay)(athlete, state, s.day).includes(s.sport))
+      return new ProposalError("unavailable", `${labels[s.sport]} on ${on} conflicts with your schedule.`);
     occupied.add(when);
     const cap = sessionLimitOn(athlete.limits, s.sport, s.day, when);
     if (cap !== null && s.minutes > cap)
@@ -831,7 +843,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
   }
   const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s))
     : state.results.map(r => r.session);
-  const conflict = scheduleConflict(athlete, state, candidate.sessions);
+  const conflict = scheduleConflict(athlete, state, candidate.sessions, true);
   if (conflict) throw conflict;
   const seen = new Set<string>();
   for (const s of candidate.sessions) {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
-import { checkProposal, editableSessions, optionsForDay, total } from "./training";
+import { checkProposal, decide, editableSessions, optionsForDay, proposalIsCurrent, recheckRecord, remainingConflict, total } from "./training";
+import { workoutTargets, type Live } from "./live";
 import { example, walkthrough } from "./sample";
 import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
@@ -54,26 +55,60 @@ describe("training record wording", () => {
     }
     const confirmed = { ...state, links: [{ sessionId: planned.id!, refs: ["a"] }] };
     expect(view(athlete([log(12, "a")]), confirmed)).toMatchObject({ editable: false, week: before.week - planned.minutes + 12 });
-    // With one session a day, extra activity still keeps the approved sport but admits no other.
-    expect(view(athlete([log(12, "a")], { allowsDoubles: false })).addable).toEqual([planned.sport]);
+    // With one session a day, the log fills the day; the approved workout still counts.
+    expect(view(athlete([log(12, "a")], { allowsDoubles: false }))).toMatchObject(
+      { addable: [], editable: true, week: before.week + 12, total: before.total + 12 });
   });
 
-  it("DC-K4: with no doubles an occupied day keeps the approved workout and takes no new or revised one", () => {
+  function occupiedDay(sport: "run" | "bike", allowsDoubles: boolean) {
     const base = walkthrough();
+    const { lifts: _, stepMinutes: __, ...first } = base.accepted!.sessions[0]!;
+    const kept = { ...first, sport, id: "33333333-3333-4333-8333-333333333333" };
+    const { loading: ___, ...plan } = base.accepted!;
+    const state = { ...base, pending: null, draft: undefined, accepted: { ...plan, sessions: [kept] } };
+    const athlete = { ...example, live: true as const, asOf: state.week, allowsDoubles, external: [], bookings: [],
+      limits: [], history: [{ date: state.week, sport, minutes: 6, refs: ["a"] }] };
+    return { athlete, state, plan, kept, elsewhere: state.available.find(d => d !== kept.day)!,
+      draft: { week: state.week, available: state.available, reason: "Update" } };
+  }
+  const replacement = "44444444-4444-4444-8444-444444444444";
+
+  it("DC-K4: with no doubles an occupied day takes no new or revised workout", () => {
     for (const sport of ["run", "bike"] as const) {
-      const { lifts: _, stepMinutes: __, ...first } = base.accepted!.sessions[0]!;
-      const kept = { ...first, sport, id: "33333333-3333-4333-8333-333333333333" };
-      const { loading: ___, ...plan } = base.accepted!;
-      const state = { ...base, pending: null, draft: undefined, accepted: { ...plan, sessions: [kept] } };
-      const check = (next: typeof kept, allowsDoubles: boolean) => () => checkProposal({ ...example, live: true,
-        asOf: state.week, allowsDoubles, external: [], bookings: [], limits: [],
-        history: [{ date: state.week, sport, minutes: 6, refs: ["a"] }] }, state, { ...plan, sessions: [next] });
-      const revised = { ...kept, minutes: kept.minutes + 6, id: "44444444-4444-4444-8444-444444444444" };
-      const elsewhere = { ...revised, day: state.available.find(d => d !== kept.day)! };
-      expect(check(kept, false)).not.toThrow();
-      expect(check(revised, false)).toThrow(/Only one workout/);
-      expect(check(elsewhere, false)).not.toThrow();
-      expect(check(revised, true)).not.toThrow();
+      const { athlete, state, plan, kept, elsewhere, draft } = occupiedDay(sport, false);
+      const check = (next: typeof kept) => () => checkProposal(athlete, state, { ...plan, sessions: [next] });
+      expect(optionsForDay(athlete, state, kept.day)).toEqual([]);
+      // The approval stands and is flagged; a copy of it under another ID is new work.
+      expect(remainingConflict(athlete, state, state.accepted)).toMatch(/Only one workout/);
+      expect(weeklyView(athlete, state, state.week, state.accepted.sessions).entries).toHaveLength(1);
+      expect(total(athlete, state, state.accepted).minutes).toBe(kept.minutes + 6);
+      expect(check(kept)).not.toThrow();
+      expect(check({ ...kept, id: replacement })).toThrow(/Only one workout/);
+      expect(check({ ...kept, minutes: kept.minutes + 6 })).toThrow(/Only one workout/);
+      expect(check({ ...kept, day: elsewhere })).not.toThrow();
+      const drafted = (next: typeof kept) => ({ ...state, pending: { ...plan, sessions: [next] }, draft });
+      expect(proposalIsCurrent(drafted({ ...kept, id: replacement }), athlete)).toBe(false);
+      expect(proposalIsCurrent(drafted({ ...kept, day: elsewhere }), athlete)).toBe(true);
+      const live = { state, athlete, canConsult: true, sync: false, reviewing: false, version: "a".repeat(64) };
+      expect(workoutTargets(live as unknown as Live).map(w => w.sessionId)).toEqual([kept.id]);
+    }
+  });
+
+  it("DC-K4: with doubles an unlinked log leaves a drafted workout approvable and editable, and adds none", () => {
+    for (const sport of ["run", "bike"] as const) {
+      const { athlete, state, plan, kept, draft } = occupiedDay(sport, true);
+      const other = { ...kept, sport: "swim" as const, day: "Sat" as const, id: replacement };
+      const approved = { ...state, accepted: { ...plan, sessions: [other] } };
+      const drafted = { ...approved, pending: { ...plan, sessions: [kept, other] }, draft };
+      expect(proposalIsCurrent(drafted, athlete)).toBe(true);
+      expect(decide(recheckRecord(athlete, drafted, true), true, athlete).accepted?.sessions).toHaveLength(2);
+      expect(() => checkProposal(athlete, drafted, { ...plan, sessions: [{ ...kept, minutes: kept.minutes + 6 }, other] }))
+        .not.toThrow();
+      expect(optionsForDay(athlete, approved, kept.day)).not.toContain(sport);
+      const linked = { ...drafted, links: [{ sessionId: kept.id, refs: ["a"] }] };
+      expect(editableSessions(athlete, linked).map(r => r.session.id)).toEqual([other.id]);
+      const booked = { ...athlete, bookings: [{ date: state.week, sport, title: "Held", minutes: 30 }] };
+      expect(proposalIsCurrent(drafted, booked)).toBe(false);
     }
   });
 

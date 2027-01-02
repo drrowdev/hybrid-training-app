@@ -1391,9 +1391,13 @@ told. Older code rejects a journal carrying the new `standing` or `times` fields
 
 **Matching.** Time or distance never identifies a workout. An unlinked log
 counts once beside the plan and does not block starting or editing approved
-work. Only a confirmed or native link reserves it. Where doubles are explicitly
-off, a day with recorded activity keeps its approved workout and takes no new or
-revised one.
+work. Only a confirmed or native link reserves it. Which sports the calendar
+leaves open on a day is separate from which can be placed there. Where doubles
+are explicitly off, a day with recorded activity can take nothing: its approved
+workout stays visible, counted and movable, is flagged as a conflict and can
+only be left exactly as it is. A copy under a new identity is new work. Where
+doubles are not ruled out, a log rules out adding its sport but not keeping or
+changing a workout of that sport already approved or drafted there.
 
 **Missing time.** A duration is asked for only when an explicit limit needs it.
 A stated or uniquely linked time is used for one log, stays marked as stated or

@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, optionsForDay, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { actions, calendarSports, completed, currentDiscussion, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
 import { duration, fullDate } from "./record";
 
 export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
@@ -88,7 +88,7 @@ export function workoutTargets(live: Live) {
   return editableSessions(athlete, target).flatMap(({ session, ref }) => {
     const { id, day, sport, title, minutes } = session;
     if (!id || live.startedWorkouts?.includes(id) || workoutLink(state, session) || completed(target, session) ||
-      !optionsForDay(athlete, target, day).includes(sport) || plan.sessions.filter(s => s.id === id).length !== 1) return [];
+      !calendarSports(athlete, target, day).includes(sport) || plan.sessions.filter(s => s.id === id).length !== 1) return [];
     const date = sessionDate(target.week, day);
     const subject = `${title} · ${day} ${fullDate(date)} · ${duration(minutes)}`;
     const prefix = `Change ${title} (${labels[sport]}, ${day} ${fullDate(date)}, ${duration(minutes)}): `;
