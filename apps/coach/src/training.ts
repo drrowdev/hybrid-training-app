@@ -151,8 +151,12 @@ export const discussionOptions = {
   suggestActions: z.literal(true).optional(), suggestGoal: z.literal(true).optional(), fromDiscussion: z.literal(true).optional(),
   daysEdited: z.literal(true).optional(),
 };
+/** The coach's reading of the athlete's own message: whether it should outlast recent chat, and
+ * which earlier statements (by position in the journal) it makes out of date. */
+const statementMemory = { lasting: z.literal(true).optional(), replaces: z.array(z.int().nonnegative()).optional() };
 export const reply = z.strictObject({ message: text, proposal: plan.nullable(), followUp: followUp.optional(),
-  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional(), suggestedGoal: suggestedGoal.optional() });
+  performance: performanceSource.optional(), suggestedAction: suggestedAction.optional(), suggestedGoal: suggestedGoal.optional(),
+  memory: z.strictObject(statementMemory).optional() });
 export type Reply = z.infer<typeof reply>;
 export const result = z.strictObject({
   session, minutes: z.number().int().nonnegative(), effort: z.number().int().min(1).max(10).nullable(),
@@ -169,7 +173,7 @@ const decision = z.strictObject({
 });
 const message = z.strictObject({
   role: z.enum(["coach", "athlete", "decision"]), text, week: date.optional(), action: z.enum(actions).optional(),
-  withdrawn: z.boolean().optional(),
+  withdrawn: z.boolean().optional(), ...statementMemory,
 });
 const question = z.strictObject({ text, week: date, action: z.enum(actions), performance: performanceSource.optional() });
 export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
@@ -1209,7 +1213,8 @@ export function respond(athlete: Evidence, state: Journal, question: string, res
   if (reviewed) delete next.reviewDue;
   const messages = [...state.messages];
   if (mode === "answer" && state.question) messages.push({ role: "coach", text: state.question.text, week: state.question.week, action });
-  if (mode !== "automatic" && !fromDiscussion) messages.push({ role: "athlete", text: text.parse(question), week: target.week, action });
+  if (mode !== "automatic" && !fromDiscussion)
+    messages.push({ role: "athlete", text: text.parse(question), week: target.week, action, ...response.memory });
   messages.push({ role: "coach", text: response.message, week: target.week, action });
   return { ...next, messages };
 }
@@ -1294,7 +1299,7 @@ export function recordResult(state: Journal, entry: Result): Journal {
   return { ...refreshRecord(state, true), results: [...state.results, actual] };
 }
 
-const answerLine = (week: string, prompt: string, reply: string) =>
+export const answerLine = (week: string, prompt: string, reply: string) =>
   `${week} · ${prompt} — ${reply}`.replace(/[\r\n]+/g, " ");
 
 /** respond records the original question immediately before its answer, even when the reply comes later. */

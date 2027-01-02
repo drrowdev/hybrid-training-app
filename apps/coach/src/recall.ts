@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, changedGoals, days, goalSports, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { answerLine, booked, changedGoals, days, goalSports, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -72,6 +72,25 @@ type Topics = ReturnType<typeof planningTopics>;
 // How much of what the athlete said before the latest exchanges travels with every request.
 const RECENT_STATEMENTS = 40;
 const RECENT_CHARACTERS = 8000;
+// Lasting statements travel however old they are, newest first within this.
+const LASTING_CHARACTERS = 6000;
+
+/** What the coach's replies recorded about the athlete's statements, by position in the journal.
+ * Positions are stable because messages are only ever added. */
+function statementLinks(messages: Journal["messages"]) {
+  const replacedBy = new Map<number, number>();
+  const replaces = new Map<number, number[]>();
+  const lasting = new Set<number>();
+  messages.forEach((m, i) => {
+    if (m.role !== "athlete") return;
+    const earlier = (m.replaces ?? []).filter(j => j < i && messages[j]?.role === "athlete");
+    for (const j of earlier) replacedBy.set(j, i);
+    if (earlier.length) replaces.set(i, earlier);
+    // Whatever replaces a lasting statement is now what lasts.
+    if (m.lasting || earlier.some(j => lasting.has(j))) lasting.add(i);
+  });
+  return { replacedBy, replaces, lasting };
+}
 
 /** Leave room for a different sport even after many reports on the same workout.
  * An explicit lookup still gets first choice. Return the evidence in journal order. */
@@ -107,10 +126,13 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
 export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
-  const omitted = (i: number) => {
+  const { replacedBy, replaces, lasting } = statementLinks(state.messages);
+  const forgotten = (i: number) => {
     const m = state.messages[i];
     return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
   };
+  // Forgetting a correction doesn't bring back what it corrected.
+  const omitted = (i: number): boolean => forgotten(i) || (replacedBy.has(i) && omitted(replacedBy.get(i)!));
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
     // A confirmed request has two replies to the same athlete line: discussion, then proposal.
@@ -157,13 +179,44 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
+  const historicalAnswers = recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`);
+
+  // Each statement keeps its position, so a reply can say which ones it replaces.
+  const label = (i: number) => ({ statement: `s${i}`, ...(replacedBy.has(i) && { replacedBy: `s${replacedBy.get(i)}` }) });
+  const statement = (m: Journal["messages"][number]) => {
+    const { lasting: _, replaces: __, ...said } = m;
+    return said.role === "athlete" ? { ...said, ...label(state.messages.indexOf(m)) } : said;
+  };
+  const indexOfAnswer = (a: Journal["answers"][number]) => keys.lastIndexOf(answerLine(a.week, a.text, a.answer));
+  const answered = (rows: Journal["answers"]) => rows.flatMap(a => {
+    const i = indexOfAnswer(a);
+    return i < 0 ? [a] : omitted(i) ? [] : [{ ...a, ...label(i) }];
+  });
+  // Messages shown elsewhere in the brief, and what links them to a current or replaced statement.
+  const shown = new Set([...recent, ...historicalStatements, ...earlierConversation].map(m => state.messages.indexOf(m)));
+  const carried = new Set<number>();
+  let lastingCharacters = 0;
+  for (const i of [...lasting].reverse()) {
+    if (replacedBy.has(i) || omitted(i) || state.reminders.includes(keys[i]!)) continue;
+    if ((lastingCharacters += keys[i]!.length) > LASTING_CHARACTERS) break;
+    carried.add(i);
+  }
+  const linked = [...shown, ...carried, ...[...recentAnswers, ...historicalAnswers].map(indexOfAnswer)];
+  for (const i of linked) for (const j of [replacedBy.get(i), ...replaces.get(i) ?? []]) {
+    if (j === undefined || omitted(j) || linked.includes(j)) continue;
+    linked.push(j);
+    carried.add(j);
+  }
+  const carriedStatements = [...carried].filter(i => !shown.has(i)).sort((a, b) => a - b)
+    .map(i => ({ week: state.messages[i]!.week, text: keys[i]!, ...label(i) }));
   return {
-    conversation: recent,
+    conversation: recent.map(statement),
     planningNotes,
-    recentAnswers,
-    historicalAnswers: recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`),
-    historicalStatements,
-    ...(earlierConversation.length > 0 && { earlierConversation }),
+    recentAnswers: answered(recentAnswers),
+    historicalAnswers: answered(historicalAnswers),
+    historicalStatements: historicalStatements.map(statement),
+    ...(earlierConversation.length > 0 && { earlierConversation: earlierConversation.map(statement) }),
+    ...(carriedStatements.length > 0 && { carriedStatements }),
     ...(olderDecisions.length > 0 && { earlierAcceptedDecisions: olderDecisions.map(d => ({
       week: d.week, reason: d.reason,
     })) }),

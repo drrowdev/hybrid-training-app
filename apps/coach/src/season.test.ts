@@ -6,6 +6,7 @@ import { prescribeLifts } from "./strength";
 import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, moveDays, moveWorkout, noteWorkout, planningState, recordResult, refreshRecord,
   remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { browserSnapshot } from "./live";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const seasonReview = { comparison: "No confirmed change in comparable effort.", path: "Repeat before extending.", decision: "retain" };
@@ -1476,6 +1477,48 @@ describe("durable recall", () => {
     // Far enough back to leave the latest statements, it still travels with what recalls the restriction.
     for (let i = 30; i < 60; i++) state = chat(state, `Swim note ${i}`);
     expect(said(context(example, reload(state), "Plan my bike week").earlierConversation)).toEqual([restriction, lifted]);
+  });
+
+  it("DC-K4: a linked correction replaces the old statement however far apart they were said", async () => {
+    const restriction = "My bike is broken, so no rides for now.";
+    const lifted = "The repair is complete. Outdoor sessions are fine again.";
+    const chat = (state: Journal, line: string, memory?: { lasting?: true; replaces?: number[] }) =>
+      respond(example, state, line, { message: "Noted", proposal: null, ...(memory && { memory }) });
+    // The restriction arrives with a plan request, so only its lasting mark keeps it within reach.
+    let state = respond(example, walkthrough(), restriction,
+      { message: "Draft", proposal: null, memory: { lasting: true } }, "adjust");
+    const old = state.messages.findIndex(m => m.text === restriction);
+    for (let i = 0; i < 60; i++) state = chat(state, `Swim note ${i}`);
+    const standing = context(example, reload(state), "Plan my week");
+    expect(standing.carriedStatements).toMatchObject([{ text: restriction, statement: `s${old}` }]);
+
+    const request = { athlete: example, state, question: lifted, action: "discuss" as const };
+    const reply = await consult(request, async instructions => {
+      expect(instructions).toContain("In replaces");
+      return { message: "Good to hear", followUp: null,
+        memory: { lasting: true, replaces: [`s${old}`, "s9999", "elsewhere"] } };
+    });
+    expect(reply.memory).toEqual({ lasting: true, replaces: [old] });
+    state = respond(example, state, lifted, reply);
+    const current = state.messages.findIndex(m => m.text === lifted);
+    for (let i = 60; i < 180; i++) state = chat(state, `Swim note ${i}`);
+    const brief = context(example, reload(state), "Plan my week");
+    expect(brief.carriedStatements).toMatchObject([
+      { text: restriction, statement: `s${old}`, replacedBy: `s${current}` },
+      { text: lifted, statement: `s${current}` },
+    ]);
+    expect(brief.carriedStatements![1]).not.toHaveProperty("replacedBy");
+
+    // Forgetting the correction must not make the restriction current again.
+    const forgotten = rememberMessage(rememberMessage(state, current, true), current, false);
+    const after = JSON.stringify(context(example, reload(forgotten), "Plan my week"));
+    expect(after).not.toContain(restriction);
+    expect(after).not.toContain(lifted);
+
+    const shown = browserSnapshot({ scope: "a".repeat(64), revision: "b".repeat(64), version: null, state,
+      athlete: example } as never);
+    expect(JSON.stringify(shown.state.messages)).not.toMatch(/"lasting"|"replaces"/);
+    expect(shown.state.messages).toHaveLength(state.messages.length);
   });
 
   it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {

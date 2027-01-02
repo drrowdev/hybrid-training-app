@@ -283,7 +283,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       const claim = await store.replace(version, saved.definition);
       const answer = await consult(fresh, { kind: "consult", action: "plan", mode: "manual", question: trialQuestion, available: fresh.available }, true);
       if (!answer.proposal) throw Error("The forecast needs a proposal.");
-      return { ...current, version: claim.version, forecast: { week: fresh.week, ...answer } };
+      const { memory: _, ...shown } = answer;
+      return { ...current, version: claim.version, forecast: { week: fresh.week, ...shown } };
     }
     case "trial":
     case "consult": {
