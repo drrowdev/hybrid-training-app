@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, changedGoals, days, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { booked, changedGoals, days, goalSports, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -25,9 +25,6 @@ function mentions(words: Set<string>, sport: Sport) {
   for (const word of words) if (word.startsWith(sport) || word.startsWith(label)) return true;
   return false;
 }
-
-export const goalSports = (goal: Evidence["goals"][number]) =>
-  goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
 export function demand(goal: Evidence["goals"][number], sport: string) {
   const course = goal.course;

@@ -2,9 +2,9 @@ import { z } from "zod/v4";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { keySessionLosses, progressionMargin } from "../../../packages/domain/src/training-schedule";
 import { ProposalError } from "./proposal-repair";
-import { demand, goalSports, sportPractice, trainingHistory } from "./recall";
+import { demand, sportPractice, trainingHistory } from "./recall";
 import { fullDate } from "./record";
-import { approvedMargin, blockedWeeks, bridgeTerms, historyWeeks, labels, openings, relevantGoals, sports, weekOf,
+import { approvedMargin, blockedWeeks, bridgeTerms, goalSports, historyWeeks, labels, openings, relevantGoals, sports, weekOf,
   type Evidence, type Journal, type Outlook, type Plan } from "./training";
 
 type Sport = keyof typeof labels;
@@ -180,8 +180,10 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
     const terms = phase.outlook?.bridge;
     const approvedSteps = terms?.sport === row.sport
       ? approvedMargin(athlete, state, terms, baseline.value, row.longestMinutes, phase.through, weeks) : undefined;
-    const reachable = (approvedSteps?.includingBookings ?? approvedSteps)?.reachableMinutes;
-    if (reachable !== undefined && reachable < row.longestMinutes) short.set(row.sport, reachable);
+    const steps = approvedSteps?.includingBookings ?? approvedSteps;
+    const reachable = steps?.reachableMinutes;
+    if (reachable !== undefined && reachable < row.longestMinutes)
+      short.set(row.sport, Math.min(reachable, steps?.roomMinutes ?? reachable));
     return [{ sport: row.sport, through: phase.through,
       basis: !previous ? BASELINE_BASIS
         : fallback === undefined ? "phase estimate" : "reachable after an earlier shortfall",
@@ -190,11 +192,8 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
       ...(row.sport === "bike" && { supportingMinutes: row.minutes - row.longestMinutes }),
       ...stressTest(weeks.map(w => w.week), baseline, row.longestMinutes) }];
   }));
-  // No date or block end, or no sport the app schedules: nothing here checks these.
-  const unchecked = goals.flatMap((goal, goalIndex) => {
-    const through = goal.date ?? goal.blockThrough;
-    return !through || through < state.week || !goalSports(goal).length ? [goalIndex] : [];
-  });
+  // No date or block end ahead, or no sport the app schedules: nothing here checks these.
+  const unchecked = goals.flatMap((_, goalIndex) => events.some(e => e.goalIndex === goalIndex) ? [] : [goalIndex]);
   return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Each sport is counted alone although sports share days and weekly time. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
     recentSince: from, events, paths, ...(unchecked.length && { unchecked }) };
 }
@@ -208,6 +207,18 @@ export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
     const basis = recorded ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
     const shorter = recorded && p.lastRecordedWeek
       ? latestShorter({ baseline: p.from, latest: p.lastRecordedWeek, recent: [] }) : "";
-    return [`${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min. From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.${shorter}`];
+    const lead = `${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min.`;
+    // A past length is no promise when the weeks ahead have less room than it took.
+    if (steps.roomMinutes !== null && steps.roomMinutes < p.from.value)
+      return [`${lead} ${steps.roomMinutes ? `No open week before then has room for more than ${steps.roomMinutes} min.` : "No open week is left before then."}`];
+    return [`${lead} From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.${shorter}`];
   });
+}
+
+/** An ongoing goal's first block that the proposed season stops short of. */
+export function horizonLines(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
+  const end = phases.at(-1)?.through;
+  if (!end) return [];
+  return relevantGoals(athlete.goals, state.week).flatMap(g => !g.date && g.blockThrough && g.blockThrough > end
+    ? [`${g.title}: this season ends ${fullDate(end)}, before the block ends ${fullDate(g.blockThrough)}.`] : []);
 }

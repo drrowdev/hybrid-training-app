@@ -1,11 +1,11 @@
 import { useEffect, type ReactNode } from "react";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { clock } from "./execution";
-import { goalSports, trainingHistory, weeklyPerformance } from "./recall";
+import { trainingHistory, weeklyPerformance } from "./recall";
 import { byGoalDate, dateRange, distance, duration, fullDate, goalDates, goalDetails, goalDistance, goalTitle, setDetails, sportName, stamp, weeklyView, type NativeSwim } from "./record";
 import { currentReview, goalPractice, liftIndex, liftNames, liftPractice, nearDistance, targetLifts } from "./progress-comparison";
 import type { Live } from "./live";
-import { historyWeeks, relevantGoals, weekOf, type Evidence, type Journal, type Session } from "./training";
+import { goalSports, historyWeeks, relevantGoals, weekOf, type Evidence, type Journal, type Session } from "./training";
 
 type Workout = Evidence["history"][number];
 

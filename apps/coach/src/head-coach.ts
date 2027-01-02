@@ -8,7 +8,7 @@ import { goalOffer, statedGoal } from "./goal-suggestion";
 import { componentRepair, editIssues, explainRejection, parseModelText, ProposalError, type Rejection } from "./proposal-repair";
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory, withCoachPurpose } from "./recall";
 import { loadableMaxes } from "./strength";
-import { seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
+import { horizonLines, seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
 import { actions, answerAction, awaitedAnswer, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, withTimes, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
@@ -51,7 +51,7 @@ const suggest = `Interpret the latest request in context. Only suggest a draft w
 Use only an action in actionWeeks, for the week shown: adjust to rearrange or revise existing or proposed work, next to build the following week or resume after a gap, plan to create or explicitly rebuild the season. Never substitute a different action or week. If intent is ambiguous, ask one plain question in message instead of suggesting an action. Reserve followUp for missing facts. With any followUp use null suggestedAction. Do not give a second schedule, mention action keys or claim to have prepared a draft.`;
 
 const season = `${SEASON_GUIDANCE}
-Propose one integrated season. A goal's date is an event unless targetOnly is true: that is a deadline for fitness, with no race, taper or race recovery. For an ongoing goal, startsOn and blockThrough bound its first block, not the goal. Do not restart an underway block.
+Propose one integrated season. A goal's date is an event unless targetOnly is true: that is a deadline for fitness, with no race, taper or race recovery. For an ongoing goal, startsOn and blockThrough bound its first block, not the goal: end the season no earlier than its blockThrough. Do not restart an underway block.
 Respect statedPriority and eventRecord priority (A peak, B important, C logged). Ask about a material conflict. Missing priority is unknown. Targets and statedExpectedMinutes are goals or expectations, not evidence of ability.
 For each phase give one estimated training week toward its end, excluding the event itself. Include each active sport once: sessions, total minutes including the longest outing, longestMinutes for that single outing and brief intensity guidance. Count fixed and outside training once. Respect weeklyLimit, not a quota. Omit paused sports; explain trade-offs in rationale. Never assign an integrated session to two sports.
 Make the checkpoint a measurable comparison and a decision: when to progress and what to hold or reduce otherwise. Bridge large gaps from recent loads to the event across the earlier phases, not only the final build. Include recovery and skill practice. Estimates are not readiness tests.
@@ -362,6 +362,8 @@ Give restSeconds between sets and allow time for the work. estimatedSecondsPerSe
       }
       // A season kept as it is must still say which approved step no longer fits.
       const shortfalls = preparation && !edits?.selected && proposal?.revision?.scope !== "season" ? shortfallLines(preparation) : [];
+      if (draft && (!state.accepted || proposal?.revision?.scope === "season"))
+        shortfalls.push(...horizonLines(athlete, state, draft.proposal.phases));
       if (draft) {
         if (typeof answer.message === "string")
           throw new ProposalError("schedule_mismatch", "A proposal needs a structured explanation, not a second schedule.", ["message"]);

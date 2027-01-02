@@ -4,11 +4,11 @@ import { ESTIMATED_SET_SECONDS } from "../../../packages/domain/src/strength-evi
 import { ProposalError, stepFacts } from "./proposal-repair";
 import { renderObservation, type Figures } from "./proposal-evidence";
 import type { editScope } from "./proposal-edit";
-import { goalSports, trainingHistory } from "./recall";
+import { trainingHistory } from "./recall";
 import { bridge, checkBridge } from "./season-path";
 import { liftDecisions, liftTime } from "./lift-decision";
 import { liftChoice, positions, prescribeLifts, type Lift, type LiftChoice } from "./strength";
-import { booked, checkOutlook, committedTime, days, labels, liftPosition, liftProgress, observations, optionsForDay, outlook,
+import { booked, checkOutlook, committedTime, days, goalSports, labels, liftPosition, liftProgress, observations, optionsForDay, outlook,
   outlookTime, outside, plan, recordedSet, relevantGoals, session, sports, timingsFit, type Evidence, type Journal, type Plan } from "./training";
 
 const text = session.shape.steps.element;

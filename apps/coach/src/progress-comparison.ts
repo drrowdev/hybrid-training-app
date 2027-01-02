@@ -1,8 +1,8 @@
 import { clock } from "./execution";
 import { goalLift, type GoalLift, type Live } from "./live";
-import { demand, goalSports } from "./recall";
+import { demand } from "./recall";
 import { distance, duration, fullDate } from "./record";
-import { changedGoals, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
+import { changedGoals, goalSports, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
 
 type Workout = Evidence["history"][number];
 type Goal = Evidence["goals"][number];
