@@ -9,7 +9,7 @@ import { componentRepair, editIssues, explainRejection, parseModelText, Proposal
 import { approvedBlock, conversation, lastEndedWeek, performance, planningTopics, trainingHistory, withCoachPurpose } from "./recall";
 import { loadableMaxes } from "./strength";
 import { seasonBrief, SEASON_GUIDANCE, shortfallLines } from "./season-path";
-import { actions, answerAction, awaitedAnswer, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
+import { actions, answerAction, awaitedAnswer, booked, canKeepWeek, changedGoals, checkProposal, committedTime, completed, currentDiscussion, datesFit, days, discussionOptions, evidence, expireReminders, followUp, isNextDraft, journal, linkedWorkout, nextWeek, observations, outside, pastDay, performanceSource, planningBlocker, planningState, relevantGoals, reviewAction, reviewReady, sameSession, seasonConflict, sessionDate, skipped, suggestedActions, withTimes, workoutLink, type Evidence, type Journal, type Plan, type Reply } from "./training";
 
 export const request = z.strictObject({
   athlete: evidence, state: journal, question: z.string().trim().min(1).max(1600),
@@ -123,7 +123,7 @@ export function context(athlete: Evidence, state: Journal, question = "", choice
     ...(state.pending && state.draft?.stale && { proposalOutOfDate: true }),
     recorded: state.results, standingInstructions: state.reminders,
     ...(state.reminderExpiry?.length && { instructionsValidThrough: state.reminderExpiry }),
-    observedThisWeek: withCoachPurpose(athlete, state, observations(athlete, state.week)),
+    observedThisWeek: withCoachPurpose(athlete, state, observations(withTimes(athlete, state, false), state.week)),
     confirmedResults: state.accepted?.sessions.flatMap(s => {
       const actual = linkedWorkout(athlete, state, state.week, s);
       return actual ? [{ prescription: s, actual, feedback: workoutLink(state, s)?.feedback }] : [];

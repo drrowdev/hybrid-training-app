@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, suggestedActions, total, type Evidence, type Journal, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -895,6 +895,31 @@ describe("athlete constraints", () => {
     const unknownLog = { date: "2027-02-09", sport: "strength", minutes: null };
     const live: Evidence = { ...example, live: true, asOf: unknownLog.date, history: [unknownLog] };
     expect(reviewBlocker(state, live)?.untimed).toEqual({ sport: unknownLog.sport, date: unknownLog.date });
+  });
+
+  it("DC-K4: counts a stated or confirmed-match duration and never guesses otherwise", () => {
+    const state = walkthrough();
+    const log = { date: "2027-02-09", sport: "strength", minutes: null, refs: ["a".repeat(64)] };
+    const live: Evidence = { ...example, live: true, asOf: log.date, history: [log], external: [], bookings: [] };
+    const blocked = reviewBlocker(state, live);
+    expect(blocked?.untimed).toEqual({ sport: "strength", date: log.date, ref: log.refs[0] });
+    const before = total(live, state, { sessions: [] });
+
+    const stated = stateTime(live, state, log.refs[0]!, 35);
+    expect(total(live, stated, { sessions: [] }).minutes).toBe(before.minutes + 35);
+    expect(reviewBlocker(stated, live)?.untimed).toBeUndefined();
+    expect(() => stateTime({ ...live, history: [{ ...log, minutes: 20 }] }, state, log.refs[0]!, 35)).toThrow();
+    // Another log's duration does not answer this one.
+    const other = { ...stated, times: [{ refs: ["b".repeat(64)], minutes: 35 }] };
+    expect(reviewBlocker(other, live)?.untimed?.sport).toBe("strength");
+
+    // A held commitment is not a duration for this log.
+    expect(total({ ...live, fixedMinutes: { strength: 90 } }, state, { sessions: [] }).unknown).toBe(true);
+
+    const planned = state.accepted!.sessions.find(s => s.sport === "strength")!;
+    const matched = { ...state, links: [{ sessionId: planned.id!, refs: log.refs }] };
+    expect(total(live, matched, { sessions: [] })).toMatchObject({ unknown: false, estimated: true });
+    expect(withTimes(live, matched, false).history[0]!.minutes).toBeNull();
   });
 
   it("DC-D5: does not generate a prescription with an unresolved restriction or unknown reserved time", async () => {

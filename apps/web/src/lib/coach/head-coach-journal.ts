@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -169,7 +169,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
       !isDeepStrictEqual(standing(current.inputs, record.athlete.asOf), standing(inputsOf(record.athlete), record.athlete.asOf))));
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
   }
-  return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
+  return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
       (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
     // Includes a workout the draft removes, and one left open in an earlier week.
@@ -242,6 +242,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       content.detached = detached;
       return commit(matchWorkout(athlete, state, command.sessionId, command.ref));
     }
+    case "time": return commit(stateTime(athlete, state, command.ref, command.minutes));
     case "skip":
       if (command.reason !== null && active.includes(command.sessionId)) throw new JournalConflict();
       return commit(reportSkip(athlete, state, command.sessionId, command.reason));

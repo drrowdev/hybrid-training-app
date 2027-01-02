@@ -30,7 +30,8 @@ export const liveSnapshot = z.strictObject({
 export type Live = z.infer<typeof liveSnapshot>;
 
 /** Already-open tabs strictly parse the original interval fields. Recovery is only used by the server. */
-export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false, version5 = false): Live {
+export function browserSnapshot(current: Live, version2 = false, version3 = false, version4 = false, version5 = false,
+  version6 = false): Live {
   const history = current.athlete.history.map(entry => {
     if (!entry.watch?.intervals) return entry;
     const { repeats, workSeconds, workMetres } = entry.watch.intervals;
@@ -41,6 +42,7 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
     if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
     if (state.question) { state.question = { ...state.question }; delete state.question.daysEdited; }
   }
+  if (!version6) delete state.times;
   if (!version2) {
     delete state.reminderExpiry;
     // A strict older tab must not present obsolete work as ready to accept.
@@ -171,6 +173,7 @@ export const command = z.discriminatedUnion("kind", [
     fromMessage: z.number().int().nonnegative().optional(),
     ...journal.pick({ available: true, reminders: true, delegated: true, reminderExpiry: true }).shape }),
   z.strictObject({ kind: z.literal("match"), sessionId: z.uuid(), ref: z.string().length(64).nullable() }),
+  z.strictObject({ kind: z.literal("time"), ref: z.string().length(64), minutes: z.int().min(1).max(1440) }),
   skippedWorkout.extend({ kind: z.literal("skip"), reason: skippedWorkout.shape.reason.nullable() }),
   z.strictObject({ kind: z.literal("feedback"), sessionId: z.uuid(), feedback: result.shape.feedback.min(1).nullable() }),
 ]);

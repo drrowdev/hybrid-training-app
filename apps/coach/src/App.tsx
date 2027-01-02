@@ -501,11 +501,19 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         </div>
       </div>;
     }
+    const ref = live && issue.untimed?.ref;
     return <div className="follow-up" role="status">
       <span>{issue.untimed ? `${sportName(issue.untimed.sport)} · ${issue.untimed.date ? fullDate(issue.untimed.date) : "Planned elsewhere"}. ${issue.message}` : issue.message}</span>
-      <button disabled={busy} onClick={() => live ? live.openProfile(issue.section === "health" ? "details" : "availability") : setProfile(true)}>
+      {ref ? <form className="untimed" onSubmit={e => {
+        e.preventDefault();
+        const minutes = Number(new FormData(e.currentTarget).get("minutes"));
+        void change({ kind: "time", ref, minutes });
+      }}>
+        <label>Minutes <input name="minutes" type="number" inputMode="numeric" min={1} max={1440} step={1} required disabled={busy} /></label>
+        <button disabled={busy}>Save</button>
+      </form> : <button disabled={busy} onClick={() => live ? live.openProfile(issue.section === "health" ? "details" : "availability") : setProfile(true)}>
         {issue.section === "health" ? "Review limitations" : "Training schedule"}
-      </button>
+      </button>}
     </div>;
   }
   const due = canConsult && !busy && !workout && reviewReady(state, athlete);

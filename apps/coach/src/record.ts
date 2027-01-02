@@ -1,5 +1,5 @@
 import { addDaysISO, daysBetweenISO } from "../../../packages/domain/src/swimming";
-import { booked, labels, linkedWorkout, observations, outside, possibleRecords, sessionDate, skipped, weeklyTime, weekOf, workoutLink, type Evidence, type Journal, type Plan, type RecordedSet, type Session } from "./training";
+import { booked, labels, linkedWorkout, observations, outside, possibleRecords, sessionDate, skipped, weeklyTime, weekOf, withTimes, workoutLink, type Evidence, type Journal, type Plan, type RecordedSet, type Session } from "./training";
 import { liftDose } from "./strength";
 import { clock } from "./execution";
 import type { Live } from "./live";
@@ -74,7 +74,8 @@ export type WeekEntry = {
 /** A date can establish a pool reservation but never a completed workout.
  * Only a unique source link consumes a log. Extra logs count toward time,
  * not toward the number of prescriptions completed. */
-export function weeklyView(athlete: Evidence, state: Journal, week: string, items: Session[], swims: NativeSwim[] = []) {
+export function weeklyView(recorded: Evidence, state: Journal, week: string, items: Session[], swims: NativeSwim[] = []) {
+  const athlete = withTimes(recorded, state);
   const logs = observations(athlete, week);
   const remaining = new Set(logs);
   const entries: WeekEntry[] = [];
@@ -115,8 +116,13 @@ export function weeklyView(athlete: Evidence, state: Journal, week: string, item
   const unknown = work.some(w => w.minutes === null) || external.some(e => e.minutes === null);
   const logged = logs.reduce((sum, w) => sum + (w.minutes ?? 0), 0);
   const time = `${duration(budget.minutes, estimated)}${unknown ? " + untimed" : ""}`;
+  // A planned time counts toward the week but is never shown as what was logged.
+  const shown = withTimes(recorded, state, false).history;
+  const recordedAs = new Map(athlete.history.map((log, i) => [log, shown[i]!]));
+  const show = (log: typeof logs[number]) => recordedAs.get(log) ?? log;
   return {
-    entries, extra, logs, ...budget, estimated, unknown, logged, time,
+    entries: entries.map(e => e.actual ? { ...e, actual: show(e.actual) } : e), extra: extra.map(show), logs: logs.map(show),
+    ...budget, estimated, unknown, logged, time,
     overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
     sessions: entries.flatMap(e => e.item && !e.booking ? [e.item] : []),
     completed: entries.filter(e => e.actual).length,

@@ -183,6 +183,8 @@ export const journal = z.strictObject({
   reviewDue: z.boolean().optional(),
   skips: z.array(skippedWorkout).optional(),
   links: z.array(z.strictObject({ sessionId: z.uuid(), refs: z.array(text).min(1), feedback: result.shape.feedback.optional() })).default([]),
+  /** Durations the athlete has given for logs recorded without one. */
+  times: z.array(z.strictObject({ refs: z.array(text).min(1), minutes: z.int().min(1).max(1440) })).optional(),
 });
 export type Journal = z.infer<typeof journal>;
 export const sessionDate = (week: string, day: Session["day"]) => addDaysISO(week, days.indexOf(day));
@@ -262,8 +264,31 @@ export function observations(athlete: Evidence, week: string) {
 }
 
 type Observation = Evidence["history"][number];
-function sharesSource(work: Observation, link: Journal["links"][number]) {
+function sharesSource(work: Observation, link: { refs: string[] }) {
   return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
+}
+
+/** A log without a duration takes the athlete's stated one. With `estimates`, one they confirmed as a
+ * planned workout takes its planned time. Anything else stays unknown. */
+export function withTimes<T extends Evidence>(athlete: T, state: Journal, estimates = true): T {
+  if (!athlete.live) return athlete;
+  const planned = [state.accepted, ...state.archive.map(w => w.plan)].flatMap(p => p?.sessions ?? []);
+  const history = athlete.history.map(log => {
+    if (log.minutes !== null || !log.refs?.length) return log;
+    const stated = state.times?.find(t => sharesSource(log, t));
+    if (stated) return { ...log, minutes: stated.minutes };
+    const link = estimates && state.links.find(l => sharesSource(log, l));
+    const item = link && planned.find(s => s.id === link.sessionId);
+    return item ? { ...log, minutes: item.minutes, mayBeSetSpan: true as const } : log;
+  });
+  return { ...athlete, history };
+}
+
+export function stateTime(athlete: Evidence, state: Journal, ref: string, minutes: number): Journal {
+  const log = athlete.live && athlete.history.find(s => s.refs?.includes(ref));
+  if (!log || !log.refs || log.minutes !== null) throw Error("This activity already has a duration or is no longer in your record.");
+  const times = [...(state.times ?? []).filter(t => !sharesSource(log, t)), { refs: log.refs, minutes }];
+  return recheckRecord(athlete, { ...state, times }, false);
 }
 
 export function workoutLink(state: Journal, item: Session) {
@@ -293,7 +318,7 @@ export const COVERING_SHARE = 0.5;
 /** Unconfirmed logs that may be the planned workout itself, so that it is not planned or counted twice. */
 export function possibleRecords(athlete: Evidence, state: Journal, week: string, item: Session) {
   const date = sessionDate(week, item.day);
-  const logs = observations(athlete, week).filter(s => s.date === date && s.sport === item.sport &&
+  const logs = observations(withTimes(athlete, state), week).filter(s => s.date === date && s.sport === item.sport &&
     !state.links.some(l => sharesSource(s, l)));
   const covers = logs.some(s => s.minutes === null || s.mayBeSetSpan) ||
     logs.reduce((sum, s) => sum + (s.minutes ?? 0), 0) >= item.minutes * COVERING_SHARE;
@@ -496,7 +521,7 @@ export function editableSessions(athlete: Evidence, state: Journal) {
 }
 
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
-  const observed = observations(athlete, state.week);
+  const observed = observations(withTimes(athlete, state), state.week);
   const held = [...booked(athlete, state.week), ...observed];
   const external = outside(athlete, state);
   const accounted = new Map<string, number>();
@@ -508,9 +533,10 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   const { minutes, reserved } = weeklyTime(accounted, external, athlete.fixedMinutes);
   const logged = loggedMinutes(athlete, observed, state.results);
   const untimed = held.find(b => b.minutes === null) ?? external.find(p => p.minutes === null);
+  const ref = untimed && "refs" in untimed ? untimed.refs?.[0] : undefined;
   return {
     minutes, aboveLimit: athlete.weeklyLimit !== null && minutes > athlete.weeklyLimit,
-    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined },
+    unknown: !!untimed, untimed: untimed && { sport: untimed.sport, date: "date" in untimed ? untimed.date : undefined, ...(ref && { ref }) },
     reserved,
     logged, estimated: observed.some(s => s.mayBeSetSpan) || booked(athlete, state.week).some(b => b.timeBasis === "estimated"),
     overrun: athlete.weeklyLimit !== null && logged > athlete.weeklyLimit,
@@ -723,7 +749,7 @@ export function canKeepWeek(athlete: Evidence, state: Journal) {
 }
 
 export class PlanningBlocked extends Error {
-  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined },
+  constructor(message: string, readonly untimed?: { sport: string; date: string | undefined; ref?: string },
     readonly section: "availability" | "health" = "availability") {
     super(message);
   }

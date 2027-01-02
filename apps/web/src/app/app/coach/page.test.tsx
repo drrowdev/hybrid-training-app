@@ -340,7 +340,7 @@ describe("Head Coach in the app shell", () => {
           await expect(result).resolves.toMatchObject({ version: v2, state: { pending: null } });
           expect(fetch).toHaveBeenCalledTimes(2);
           expect(posts(fetch)).toHaveLength(1);
-          for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get("X-Head-Coach")).toBe("5");
+          for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get("X-Head-Coach")).toBe("6");
         });
 
       it("does not take another record for the requested decision", async () => {
