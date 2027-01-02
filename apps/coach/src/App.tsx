@@ -53,6 +53,7 @@ export type CoachHeaderProps = {
 };
 const time = (n: number | null, estimated = false) => n === null ? "Untimed" : duration(n, estimated);
 export const observedTime = (s: Saved["athlete"]["history"][number]) => time(s.minutes, s.mayBeSetSpan);
+const maybeSame = (s?: Saved["athlete"]["history"][number]) => s?.maybeRecorded ? ` · May be the ${s.maybeRecorded.time} workout` : "";
 function loggedTime(review: ReturnType<typeof weekReview>) {
   if (!review.observed.length && review.sessions.length && review.sessions.every(s => s.status === "unknown")) return "Unreported";
   const logged = duration(review.recordedMinutes, review.observed.some(s => s.mayBeSetSpan));
@@ -258,7 +259,7 @@ function Profile({ data, canConsult, close, change }: { data: Saved; canConsult:
       {athlete.limitations.map((p, i) => <p key={i}>{p}</p>)}
       <label>Imported preferences<textarea rows={5} readOnly={!!athlete.live} value={preferences} onChange={e => setPreferences(e.target.value)} /></label></details>
     <details><summary>Recent training</summary>{athlete.history.slice(-20).reverse().map((s, i) =>
-      <p key={i}>{stamp(s.date)} · {sportName(s.sport)} · {observedTime(s)}{s.metres ? ` · ${distance(s.metres, s.sport)}` : ""}</p>)}</details>
+      <p key={i}>{stamp(s.date)} · {sportName(s.sport)} · {observedTime(s)}{s.metres ? ` · ${distance(s.metres, s.sport)}` : ""}{maybeSame(s)}</p>)}</details>
     {!athlete.live && <button onClick={() => { if (confirm(data.workout && hasInput(data.workout)
       ? "Clear this browser’s training record, including your unsaved workout, and return to the sample?"
       : "Clear this browser’s training record and return to the sample?")) change(demo()); }}>Reset to sample</button>}
@@ -972,7 +973,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
       {choices.map((work, index) => {
         const ref = work.refs?.[0];
         return ref && <button key={ref} disabled={busy} onClick={() => confirmMatch(ref)}>
-          {stamp(work.date)} · {work.time ?? `Workout ${index + 1}`} · {observedTime(work)}{work.metres ? ` · ${distance(work.metres, work.sport)}` : ""}
+          {stamp(work.date)} · {work.time ?? `Workout ${index + 1}`} · {observedTime(work)}          {work.metres ? ` · ${distance(work.metres, work.sport)}` : ""}{maybeSame(work)}
         </button>;
       })}
     </details>}
@@ -1075,11 +1076,11 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
         <div>{!sessions.length && !additional.length && !fixed.length && !native?.length && !removed.length && !elsewhere.length &&
           <span>{pastDay(athlete, week, d) ? "No log" : items.length ? "Rest" : "Nothing planned"}</span>}
           {elsewhere.map(p => <p key={p.sport}>{sportName(p.sport)} · Planned elsewhere</p>)}
-          {[...additional.map((s, i) => ({ at: s.time, node: live ? <Fragment key={`log-${i}`}><div className="log-row"><strong>{live.SportIcon && <live.SportIcon sport={s.sport} />}{sportName(s.sport)}<small>Logged{s.time && ` · ${s.time}`}</small></strong><span>{observedTime(s)}</span></div>{statedTime(s)}</Fragment>
-            : <p key={`log-${i}`}>{sportName(s.sport)} · {observedTime(s)} · Logged</p> })),
+          {[...additional.map((s, i) => ({ at: s.time, node: live ? <Fragment key={`log-${i}`}><div className="log-row"><strong>{live.SportIcon && <live.SportIcon sport={s.sport} />}{sportName(s.sport)}<small>Logged{s.time && ` · ${s.time}`}{maybeSame(s)}</small></strong><span>{observedTime(s)}</span></div>{statedTime(s)}</Fragment>
+            : <p key={`log-${i}`}>{sportName(s.sport)} · {observedTime(s)} · Logged{maybeSame(s)}</p> })),
           ...native ? native.map(({ booking: b, actual, item, missed }, i) => ({ at: actual?.time, node: b && <details className="session-review" key={b.id ?? i}>
             <summary><strong>{live?.SportIcon && <live.SportIcon sport={b.sport} />}{b.title}
-              {(missed || actual) && <small>{missed ? "Skipped" : `Logged${actual?.time ? ` · ${actual.time}` : ""}`}</small>}</strong>
+              {(missed || actual) && <small>{missed ? "Skipped" : `Logged${actual?.time ? ` · ${actual.time}` : ""}${maybeSame(actual)}`}</small>}</strong>
               <span>{actual ? observedTime(actual) : time(b.minutes, b.timeBasis !== "stated")}</span></summary>
             {actual && <p>{time(b.minutes, b.timeBasis !== "stated")} planned{actual.metres && ` · ${distance(actual.metres, actual.sport)} logged`}</p>}
             {actual && statedTime(actual)}
@@ -1237,7 +1238,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             <button onClick={() => setDay(workout.session.day)}>Resume</button>
           </div>}
           {unmatchedWorkouts(athlete, state, todayWeek, todayPlan?.sessions ?? []).filter(w => w.date === date).map((w, i) =>
-            <Fragment key={i}><p>Logged · {sportName(w.sport)} · {observedTime(w)}{w.time && ` · ${w.time}`}</p>{statedTime(w)}</Fragment>)}
+            <Fragment key={i}><p>Logged · {sportName(w.sport)} · {observedTime(w)}{w.time && ` · ${w.time}`}{maybeSame(w)}</p>{statedTime(w)}</Fragment>)}
           {external.filter(p => p.days.includes(day)).map(p => <article key={p.sport} className="workout cp-card"><h2>{sportName(p.sport)}</h2><p>Planned elsewhere</p></article>)}
           {held.filter(b => b.date === date).map((b, i) => <article key={i} className="workout cp-card">{scheduledWorkout(b)}</article>)}
           {!current && !draft && intro}

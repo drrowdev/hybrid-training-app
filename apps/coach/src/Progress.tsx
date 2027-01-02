@@ -16,6 +16,7 @@ function workoutResult(row: Workout) {
     finish ? `Reported finish ${clock(Math.round(finish))}` : row.minutes !== null && duration(row.minutes, row.mayBeSetSpan),
     row.sport === "swim" && (row.watch?.openWater ? "Open water" : row.watch?.poolLengthM && `${row.watch.poolLengthM} m pool`),
     row.effort !== undefined && `Effort ${row.effort}/10`,
+    row.maybeRecorded && `May be the ${row.maybeRecorded.time} workout`,
   ].filter(Boolean).join(" · ") || "Logged without a time";
 }
 

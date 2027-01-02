@@ -41,6 +41,8 @@ const history = z.object({
   skippedMain: z.array(z.strictObject({ exercise: text, sets: duration })).optional(),
   /** Cardio blocks logged inside a strength or mixed session: part of it, not more training. */
   blocks: z.array(z.strictObject({ name: text, metres: z.number().positive().optional(), seconds: z.number().positive().optional() })).optional(),
+  /** A log and a recording of one day and similar length that may be the same workout. Both are counted. */
+  maybeRecorded: z.strictObject({ time: text, ref: text.optional() }).optional(),
   /** From the recording's own activity type. Absent means unknown, not outdoors. */
   setting: z.enum(["indoor", "off-road"]).optional(),
   /** Totals the watch counted on a strength recording. Not sets the athlete confirmed; where sets are listed too, the same lifting. */
@@ -286,11 +288,28 @@ function sharesSource(work: Observation, link: { refs: string[] }) {
   return work.refs?.some(ref => link.refs.includes(ref)) ?? false;
 }
 
+/** A confirmation naming both rows of an uncertain pair says they are one workout: the recording. */
+export function joinConfirmed<T extends Evidence>(athlete: T, state: Journal): T {
+  let history = athlete.history;
+  for (const log of athlete.history) {
+    const ref = log.maybeRecorded?.ref;
+    const recording = ref ? history.find(s => s.refs?.includes(ref)) : undefined;
+    if (!recording || !state.links.some(l => sharesSource(log, l) && sharesSource(recording, l))) continue;
+    const joined: Observation = {
+      ...(recording.effort === undefined && log.effort !== undefined && { effort: log.effort }),
+      ...recording, refs: [...recording.refs!, ...log.refs!],
+    };
+    history = history.flatMap(s => s === log ? [] : [s === recording ? joined : s]);
+  }
+  return history === athlete.history ? athlete : { ...athlete, history };
+}
+
 /** A log without a duration takes the athlete's stated one. With `estimates`, one they confirmed as a
  * planned workout takes its planned time. Either applies only while it names exactly one log: after
  * sources split or fuse, the time is unknown again. */
-export function withTimes<T extends Evidence>(athlete: T, state: Journal, estimates = true): T {
-  if (!athlete.live) return athlete;
+export function withTimes<T extends Evidence>(recorded: T, state: Journal, estimates = true): T {
+  if (!recorded.live) return recorded;
+  const athlete = joinConfirmed(recorded, state);
   const planned = [{ week: state.week, plan: state.accepted }, ...state.archive];
   const history = athlete.history.map(log => {
     if (log.minutes !== null || !log.refs?.length) return log;
@@ -328,7 +347,7 @@ export function linkedWorkout(athlete: Evidence, state: Journal, week: string, i
   const link = workoutLink(state, item);
   if (!athlete.live || !link) return;
   // Count sources before filtering by week or sport: a split can change either.
-  const matches = athlete.history.filter(s => s.date <= athlete.asOf && sharesSource(s, link));
+  const matches = joinConfirmed(athlete, state).history.filter(s => s.date <= athlete.asOf && sharesSource(s, link));
   const hit = matches[0];
   if (!hit || matches.length !== 1 || hit.sport !== item.sport || weekOf(hit.date) !== week) return;
   return state.links.some(l => l !== link && sharesSource(hit, l)) ? undefined : hit;

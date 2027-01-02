@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import { context } from "../../../../coach/src/head-coach";
 import { Progress } from "../../../../coach/src/Progress";
-import { matchChoices, optionsForDay, start, weekOf, type Session } from "../../../../coach/src/training";
+import { linkedWorkout, matchChoices, optionsForDay, start, weekOf, withTimes, type Journal, type Session } from "../../../../coach/src/training";
 import { historicalFingerprint } from "./comparison-inputs";
 import { liveConsult, liveRecord } from "./head-coach-live";
 import { readEvidence } from "../../../scripts/head-coach-evidence";
@@ -521,6 +521,23 @@ describe("head coach live record", () => {
     ["with an imported block", editedRide({ external_source: "watch-file" })],
   ])("keeps the session's own time and effort for a workout %s", async (_, rows) => {
     expect(ride((await read(rows).record).athlete.history)).toMatchObject({ minutes: 32, effort: 7 });
+  });
+
+  it("keeps a log and a recording that only share a day and a length as two, and joins them once confirmed", async () => {
+    const rows = editedRide({}, { prescription: {}, completed_at: "2027-01-02T20:00:00Z" });
+    rows.garmin_activities!.push(owned({ garmin_activity_id: 20, sport: "cycling", started_at: "2027-01-02T05:00:00Z", duration_s: 2100 }));
+    const { athlete } = liveRecord((await read(rows).record).athlete, USER);
+    const pair = athlete.history.filter(s => s.date === "2027-01-02");
+    const log = pair.find(s => s.maybeRecorded)!;
+    const recording = pair.find(s => !s.maybeRecorded)!;
+    expect(pair).toHaveLength(2);
+    expect(recording).toMatchObject({ minutes: 35 });
+    expect(recording).not.toHaveProperty("effort");
+    expect(log).toMatchObject({ minutes: 32, effort: 7, maybeRecorded: { ref: recording.refs![0] } });
+    const planned: Session = { day: "Sat", sport: "bike", title: "Ride", purpose: "Endurance", minutes: 35, steps: ["Ride"], id: "planned" };
+    const state = { ...start(athlete), links: [{ sessionId: "planned", refs: [...log.refs!, ...recording.refs!] }] } as Journal;
+    expect(linkedWorkout(athlete, state, "2026-12-28", planned)).toMatchObject({ minutes: 35, effort: 7 });
+    expect(withTimes(athlete, state).history.filter(s => s.date === "2027-01-02")).toHaveLength(1);
   });
 
   it("offers completed mixed station work for a HYROX match without counting a plain run or an unfinished circuit", async () => {

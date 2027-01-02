@@ -597,6 +597,10 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ...(distance ? { metres: distance } : {}), ...effort, ...(sets.length ? { sets } : {}),
       ...(skippedMain.size && { skippedMain: [...skippedMain].map(([exercise, count]) => ({ exercise, sets: count })) }),
       ...(blocks.length && { blocks }),
+      ...(source.possibly && { maybeRecorded: {
+        time: new Date(text(source.possibly.started_at)).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }),
+        ...(reference && source.possibly.garmin_activity_id ? { ref: reference(`watch:${source.possibly.garmin_activity_id}`) } : {}),
+      } }),
     });
   }
   const history = out.sort((a, b) => a.date.localeCompare(b.date));

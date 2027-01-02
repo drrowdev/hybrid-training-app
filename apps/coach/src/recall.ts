@@ -359,8 +359,10 @@ export function previousSets(athlete: Evidence, date: string, exercise: string) 
   return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(working) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, skippedMain, blocks, mayBeSetSpan, statedTime, setting, coachPurpose }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, skippedMain, blocks, mayBeSetSpan, statedTime, setting, coachPurpose, ...rest }: TrainingEntry) {
+  const maybeRecorded = "maybeRecorded" in rest ? rest.maybeRecorded : undefined;
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }), ...(statedTime && { statedTime }),
+    ...(maybeRecorded && { maybeSameAs: maybeRecorded.time }),
     ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),

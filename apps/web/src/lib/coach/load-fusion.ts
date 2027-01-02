@@ -28,7 +28,9 @@ export type FusedSession = { date: string; day: string; modality: GarminModality
 export const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", swimming: "swim", walk: "walk" };
 
 /** Which app sessions are a watch activity, and which watch activities are an app session; and the app session each of those activities is. */
-export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row>; sessionOf: ReadonlyMap<Row, Row> };
+export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row>; sessionOf: ReadonlyMap<Row, Row>;
+  /** Timed matching only: a session and a recording that may be one workout, kept as two. */
+  possible?: ReadonlyMap<Row, Row> };
 
 /** How a session is named in {@link WatchLinks}: its id. */
 const sessionKey = (session: Row, index: number): string => text(session, "id") ?? `#${index}`;
@@ -222,12 +224,21 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     }
   }
   pairs.sort((a, b) => a.ratio - b.ratio);
-  for (const { key, activity } of pairs) pair(key, activity);
-  return { sessions: linkedSessions, activities: linkedActivities, sessionOf };
+  // Same day and a similar length don't show it was one workout. The timed record keeps both and says so.
+  const possible = new Map<Row, Row>();
+  const offered = new Set<Row>();
+  for (const { key, activity } of pairs) {
+    if (!timed) { pair(key, activity); continue; }
+    const session = sessionByKey.get(key)!;
+    if (linkedActivities.has(activity) || possible.has(session) || offered.has(activity)) continue;
+    possible.set(session, activity);
+    offered.add(activity);
+  }
+  return { sessions: linkedSessions, activities: linkedActivities, sessionOf, possible };
 }
 
 /** A session of the athlete's record with the records it was made from: the watch activity, and the app session it is or holds, when there are such. */
-export type FusedSource = FusedSession & { activity?: Row; session?: Row };
+export type FusedSource = FusedSession & { activity?: Row; session?: Row; possibly?: Row };
 
 /**
  * The athlete's sessions from the app's log and the watch together, one each. A watch activity that is an app session ({@link watchLinks}) is that session and its timer duration counts;
@@ -280,7 +291,8 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
     const id = text(session, "id");
     const cardio = id ? cardioSport.get(id) : undefined;
     const modality: GarminModality = coachKind(session) ?? (hasSets.has(id) ? "strength" : cardio?.sport ?? "other");
-    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session });
+    const possibly = links.possible?.get(session);
+    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session, ...(possibly && { possibly }) });
   });
   return out;
 }

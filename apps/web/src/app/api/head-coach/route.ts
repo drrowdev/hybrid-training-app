@@ -55,7 +55,11 @@ async function handle(request: Request, write: boolean) {
     const version3 = version4 || request.headers.get("X-Head-Coach") === "3";
     const version2 = version3 || request.headers.get("X-Head-Coach") === "2";
     const view = (live: Live) => json(browserSnapshot({ ...live, profileDetails: capture.profileDetails,
-      nativeSwims: capture.nativeSwims, liftTargets: capture.liftTargets }, version2, version3, version4, version5, version6));
+      nativeSwims: capture.nativeSwims,
+      // The browser's record is a row shorter for each pair a confirmation joined.
+      liftTargets: live.athlete.history.length === athlete.history.length ? capture.liftTargets : capture.liftTargets.map(t => ({ ...t,
+        workout: live.athlete.history.findIndex(row => row.sets === athlete.history[t.workout]!.sets) })),
+    }, version2, version3, version4, version5, version6));
     if (!input) return view(snapshot(record, saved, Date.now()));
     if (input.command.kind === "consult" && input.command.workout && !version4) throw new JournalConflict();
     const next = await handleJournal(storage, record, input, async (journal, intent) => {
