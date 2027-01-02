@@ -8709,3 +8709,10 @@ drafts; duration no longer matches a workout; missing time is asked only when a
 limit needs it; sparse baselines stay qualified; partial lift logs are unknown;
 comparisons work without exact distance, ascent or effort. Synthetic checks
 only; Linux and Postgres verification and owner UI approval remain open.
+
+## [2027-01-02] fix | Head Coach: audit corrections to evidence, memory, season and drafts
+
+ADR 0126, DC-K4. Guessed matches respect completion times, later corrections
+travel with recalled restrictions, the season check counts shared time without
+lowering evidence, and drafts keep in-day order and open questions. Synthetic
+checks only.

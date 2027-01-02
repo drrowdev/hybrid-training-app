@@ -1421,3 +1421,40 @@ Different settings, pool lengths or intervals are not compared, and a missing or
 different effort or ascent is named.
 
 Synthetic checks only; the real model was not run.
+
+## 2027-01-02: audit corrections
+
+DC-K4. Changes to existing functions; no new stores or model calls.
+
+**Evidence.** A guessed watch/app match does not cross a recorded completion,
+and a confirmed link stays. Measured mixed-station work keeps its recorded
+order. A saved max that no longer supports a lift is raised in review before
+Start, and late lift results reconsider a repeat that was waiting on them.
+
+**Memory.** A recalled restriction carries the statements that followed it.
+Reported free-text goals stay, with the date they were stated. A rebuild with
+next week already proposed leaves out the old block and its criterion.
+
+**Season.** A partial week does not lower established capacity. Recorded work
+and stated booking lengths use the shared weekly time. A blocked phase limits
+what is reported for that phase, not the evidence carried to the next. Goals
+the progression cannot check, or dates past the season, are named.
+
+**Planning.** Leaving out priority training for an incidental activity needs a
+reason. Step times that cannot fit the workout are refused. Reordering a day is
+a change to approve. Approving a week's plan settles the question that blocked
+it. A first draft survives the Monday it starts. Bookings after the drafted
+week do not retire the draft. A booked swim is counted once.
+
+**Bounds.**
+
+- Once next week is approved, this week's remaining workouts can't be adjusted.
+- Changing or removing a later booking still marks a draft stale.
+- A match entered after the fact can still rest on the same day and a similar
+  length.
+- A correction more than two statements after a recalled restriction, and older
+  than the recent conversation, is not carried.
+- Each sport's season progression is checked on its own.
+- The step-time check reads only a plain time or one `N x M min` set.
+
+Synthetic checks only; the real model was not run.
