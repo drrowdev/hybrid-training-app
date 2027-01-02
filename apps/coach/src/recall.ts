@@ -232,8 +232,11 @@ export function conversation(state: Journal, question: string, active?: Topics, 
       if (j !== undefined && !omitted(j)) carried.add(j);
   const carriedStatements = [...carried].filter(i => !shown.has(i)).sort((a, b) => a - b)
     .map(i => ({ week: state.messages[i]!.week, text: keys[i]!, ...label(i) }));
+  // Dates go with the instructions actually sent, so a replaced line doesn't come back through its date.
+  const validThrough = state.reminderExpiry?.filter(e => standingInstructions.includes(e.line));
   return {
     standingInstructions,
+    ...(validThrough?.length && { instructionsValidThrough: validThrough }),
     conversation: recent.map(m => statement(m, true)),
     planningNotes: planningNotes.map(({ i, ...note }) => ({ ...note, ...label(i, latestShown.has(i)) })),
     recentAnswers: answered(recentAnswers),

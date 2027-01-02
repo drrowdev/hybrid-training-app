@@ -78,6 +78,8 @@ describe("profile continuity", () => {
 
     const proposed = await send(original, replaced);
     expect(proposed.state.draft?.week).toBe(week);
+    const usable = proposed.state.draft!.available;
+    expect(usable).toEqual([...new Set(usable)]);
     expect(proposed.state.pending?.sessions[0]?.title).toBe("Short run");
     // Browsers that only know the strict shape can read it, and still see the other approval.
     const sent = liveSnapshot.parse(JSON.parse(JSON.stringify(browserSnapshot(proposed, true, true, true, true))));
@@ -90,8 +92,7 @@ describe("profile continuity", () => {
       expect(current.sessions[0]?.title).toBe(accept ? "Short run" : plan.sessions[0]!.title);
       expect(status === "approved" ? decided.state.accepted : decided.state.pending).toEqual(future);
       if (status === "pending") expect(decided.state.draft?.week).toBe(nextWeek);
-      expect(decided.state.week).toBe(status === "approved" ? nextWeek : week);
-      if (accept) {
+      expect(decided.state.week).toBe(status === "approved" ? nextWeek : week);      if (accept) {
         await store.replace((await store.read())!.version, { ...(await store.read())!.definition, state: ahead });
         await send(await change("Shorter"), replaced);
       }
@@ -104,6 +105,35 @@ describe("profile continuity", () => {
     expect(status === "approved" ? monday.state.accepted : monday.state.pending).toEqual(future);
     expect(monday.state.decisions.at(-1)).toMatchObject({ outcome: "superseded", week });
   });
+
+  it.each(["preferences", "next week", "the week after"] as const)(
+    "DC-K4: a change to %s while this week's edit is open is judged against the held next week", async change => {
+      const { store, state, submit } = fixture();
+      const now = { ...record, athlete: { ...record.athlete, asOf: state.week } };
+      const plan = { ...state.accepted!, sessions: state.accepted!.sessions.map(s => ({ ...s, id: randomUUID() })) };
+      const day = (n: number) => new Date(Date.parse(state.week) + n * 86_400_000).toISOString().slice(0, 10);
+      const saved = (await store.read())!;
+      await store.replace(saved.version, { ...saved.definition,
+        state: { ...state, accepted: plan, draft: { week: day(7), available: state.available, reason: "Next week" } } });
+      const send = (command: Command, data: Parameters<typeof handleJournal>[1] = now) => handleJournal(store, data, submit(command),
+        vi.fn(async () => ({ message: "Changed", proposal: { ...plan, sessions: plan.sessions.slice(1) } })), Date.now() + 120_000);
+      const target = workoutTargets(snapshot(now, await store.read(), Date.now())).find(t => t.sessionId === plan.sessions[0]!.id)!;
+      await send(changeWorkout(target, "Remove this one"));
+      if (change === "preferences") {
+        await send({ kind: "preferences", available: state.available, delegated: state.delegated, reminders: ["No long runs"] });
+      } else {
+        const date = day(change === "next week" ? 8 : 15);
+        const revision = "b".repeat(64);
+        const booked = { ...now, revision, basis: revision, legacyBasis: revision, athlete: { ...now.athlete,
+          bookings: [...now.athlete.bookings, { date, sport: "bike", title: "Club ride", minutes: 30, timeBasis: "stated" as const }] } };
+        await handleJournal(store, booked, { ...submit({ kind: "sync" }), revision }, vi.fn(), Date.now());
+        const declined = await handleJournal(store, booked, { ...submit({ kind: "decide", accept: false }), revision },
+          vi.fn(), Date.now());
+        expect(!!declined.state.draft?.stale).toBe(change === "next week");
+        return;
+      }
+      expect((await send({ kind: "decide", accept: false })).state.draft?.stale).toBe(true);
+    });
 
   it("DC-K4: keeps explicit week-day intent across a follow-up but hides it from older strict tabs", async () => {
     const { store, state, submit } = fixture();

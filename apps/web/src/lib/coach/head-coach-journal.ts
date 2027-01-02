@@ -128,7 +128,8 @@ function connectLogs(record: RecordData, current: Definition) {
       week === state.later?.approved?.week) continue;
     // An automatic match is not feedback: the snapshot rechecks the draft against it.
     if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
-      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft, reviewDue: state.reviewDue };
+      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft, reviewDue: state.reviewDue,
+        ...(state.later && { later: state.later }) };
   }
   return state;
 }
@@ -185,12 +186,14 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   if (current && sync) {
     const newResults = !!current.training && current.training !== record.training;
     // Without a fingerprint a changed record can't be told from changed settings.
-    const replaced = !!elapsed || !!unstarted || (changed && !!state.pending && (!current.standing ||
-      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf,
-        draft && sessionDate(draft.week, "Sun"))));
+    const outdated = (week: string | undefined) => changed && (!current.standing ||
+      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf, week && sessionDate(week, "Sun")));
+    const replaced = !!elapsed || !!unstarted || (!!state.pending && outdated(draft?.week));
+    const { later } = state;
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
-    if (replaced && state.later?.draft)
-      state = { ...state, later: { ...state.later, draft: { ...state.later.draft, stale: true } } };
+    // A held proposal is judged against changes up to its own week, not the week open for a change.
+    if (later) state = { ...state, later: later.draft && !later.draft.stale && outdated(later.draft.week)
+      ? { ...later, draft: { ...later.draft, stale: true } } : later };
   }
   return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>

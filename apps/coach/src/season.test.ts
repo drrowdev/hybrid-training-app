@@ -1560,7 +1560,7 @@ describe("durable recall", () => {
       respond(example, state, line, { message: "Noted", proposal: null });
     let state = chat(walkthrough(), pinned);
     const old = state.messages.findIndex(m => m.text === pinned);
-    state = rememberMessage(state, old, true);
+    state = rememberMessage(state, old, true, "2027-12-31");
     state = { ...state, reminders: [...state.reminders, typed] };
     for (let i = 0; i < 85; i++) state = chat(state, `Swim note ${i}`);
     expect(context(example, reload(state), "Plan my week")).toMatchObject({
@@ -1579,6 +1579,7 @@ describe("durable recall", () => {
     expect(forgotten.reminders).toEqual([pinned, typed]);
     const brief = context(example, reload(forgotten), "Plan my week");
     expect(brief.standingInstructions).toEqual([typed]);
+    expect(brief).not.toHaveProperty("instructionsValidThrough.0");
     expect(JSON.stringify(brief)).not.toContain(pinned);
     // Remembering it again says it still holds.
     expect(context(example, reload(rememberMessage(forgotten, old, true)), "Plan my week").standingInstructions)

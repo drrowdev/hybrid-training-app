@@ -393,12 +393,17 @@ export function matchWorkout(athlete: Evidence, state: Journal, sessionId: strin
 
 /** A corrected or added log keeps a draft that still passes the checks approval runs (DC-K4). */
 export function recheckRecord(athlete: Evidence, state: Journal, newResults: boolean): Journal {
-  if (state.pending && !state.draft?.stale && !proposalIsCurrent(state, athlete)) return refreshRecord(state, newResults);
+  // A held week's proposal is checked once it is back; a failing change to this week says nothing about it.
+  if (state.pending && !state.draft?.stale && !proposalIsCurrent(state, athlete))
+    return { ...refreshRecord(state, newResults), ...(state.later && { later: state.later }) };
   // New history alone is information. reviewReady finds the conflicts and the ended week.
   return state;
 }
 
+/** A change the athlete made retires the open proposal, and one held for a later week. */
 export function refreshRecord(state: Journal, newResults: boolean): Journal {
+  const held = state.later?.draft;
+  if (held && !held.stale) state = { ...state, later: { ...state.later!, draft: { ...held, stale: true } } };
   if (!state.pending || state.draft?.stale) return newResults ? { ...state, reviewDue: true } : state;
   const draft = state.draft ?? { week: state.week, available: state.available, reason: "Earlier proposal" };
   return { ...state, draft: { ...draft, stale: true }, ...(newResults && { reviewDue: true }) };
@@ -974,7 +979,7 @@ function heldWeek(athlete: Evidence, state: Journal) {
   const { plan, results } = approved;
   // Only the open week keeps its one-off days. An archived one has the usual days and those it already uses.
   const available = current ? state.available
-    : [...(state.regularDays ?? state.available), ...plan.sessions.map(s => s.day)];
+    : [...new Set([...(state.regularDays ?? state.available), ...plan.sessions.map(s => s.day)])];
   return { ...state, week, accepted: plan, results, available, pending: null, draft: undefined };
 }
 
