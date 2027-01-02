@@ -1,11 +1,12 @@
 import { z } from "zod/v4";
-import { addDaysISO } from "../../../packages/domain/src/swimming";
-import { keySessionLosses, progressionMargin } from "../../../packages/domain/src/training-schedule";
+import { addDaysISO, daysBetweenISO } from "../../../packages/domain/src/swimming";
+import { keySessionLosses, progressionMargin, sessionLimitOn } from "../../../packages/domain/src/training-schedule";
 import { ProposalError } from "./proposal-repair";
 import { demand, sportPractice, trainingHistory } from "./recall";
 import { fullDate } from "./record";
-import { approvedMargin, blockedWeeks, bridgeTerms, goalSports, historyWeeks, labels, openings, relevantGoals, sports, weekOf,
-  type Evidence, type Journal, type Outlook, type Plan } from "./training";
+import { analysisWeeks, approvedMargin, blockedWeeks, booked, bridgeTerms, eventWeeks, goalSports, historyWeeks, labels, openings,
+  optionsForDay, outside, placeable, relevantGoals, sessionDate, sports, weeklyTime, weekOf,
+  type Evidence, type ExampleRow, type Journal, type Outlook, type Plan } from "./training";
 
 type Sport = keyof typeof labels;
 
@@ -194,8 +195,9 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
   }));
   // No date or block end ahead, or no sport the app schedules: nothing here checks these.
   const unchecked = goals.flatMap((_, goalIndex) => events.some(e => e.goalIndex === goalIndex) ? [] : [goalIndex]);
-  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Each sport is counted alone although sports share days and weekly time. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
-    recentSince: from, events, paths, ...(unchecked.length && { unchecked }) };
+  const crowded = crowdedLines(athlete, state, carry);
+  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Events and paths count each sport alone; crowded lists phases whose example week doesn't fit together. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
+    recentSince: from, events, paths, ...(unchecked.length && { unchecked }), ...(crowded.length && { crowded }) };
 }
 
 /** The app's own statement of an approved step that no longer fits. It warns; the estimate stays (DC-K4). */
@@ -221,4 +223,64 @@ export function horizonLines(athlete: Evidence, state: Journal, phases: Plan["ph
   if (!end) return [];
   return relevantGoals(athlete.goals, state.week).flatMap(g => !g.date && g.blockThrough && g.blockThrough > end
     ? [`${g.title}: this season ends ${fullDate(end)}, before the block ends ${fullDate(g.blockThrough)}.`] : []);
+}
+
+/** Each sport may reach its phase length alone while no dated week can hold them together. Warn with
+ * what is short; one week that holds the whole example is enough (DC-K4). */
+export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
+  const single = athlete.allowsDoubles === false;
+  const external = outside(athlete, state);
+  // A week partly gone can't show whether a whole week would fit.
+  let start = athlete.live && athlete.asOf > state.week ? addDaysISO(state.week, 7) : state.week;
+  return phases.flatMap(phase => {
+    if (phase.through < start) return [];
+    const from = start;
+    start = addDaysISO(phase.through, 1);
+    const rows = phase.outlook?.sports.filter(row => row.sessions && !external.some(p => p.sport === row.sport)) ?? [];
+    if (rows.length < 2 || daysBetweenISO(state.week, phase.through) >= 7 * analysisWeeks) return [];
+    const weeks: { spare: number; free: number; needed: number; days: boolean; alone: boolean[] }[] = [];
+    for (let week = weekOf(from); week <= phase.through; week = addDaysISO(week, 7)) {
+      if (rows.some(row => eventWeeks(athlete, row.sport).has(week))) continue;
+      const target = week === state.week ? state :
+        { ...state, week, available: state.regularDays ?? state.available, accepted: null, results: [] };
+      const open = target.available.filter(day => {
+        const date = sessionDate(week, day);
+        return date >= from && date <= phase.through && optionsForDay(athlete, target, day).length > 0;
+      });
+      const held = booked(athlete, week);
+      const accounted = new Map<string, number>(rows.map(row => [row.sport, row.minutes]));
+      for (const sport of new Set(held.map(b => b.sport))) {
+        const minutes = held.filter(b => b.sport === sport).reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+        accounted.set(sport, Math.max(accounted.get(sport) ?? 0, minutes));
+      }
+      const example = rows.reduce((sum, row) => sum + row.minutes, 0);
+      const spare = athlete.weeklyLimit === null ? Infinity
+        : athlete.weeklyLimit - (weeklyTime(accounted, external, athlete.fixedMinutes).minutes - example);
+      // A booking stands for one workout of its sport; a stated shorter length can't stand for the long one.
+      const remaining = rows.flatMap(row => {
+        const mine = held.filter(b => b.sport === row.sport);
+        const sessions = row.sessions - mine.length;
+        if (sessions <= 0) return [];
+        const covered = mine.some(b => b.timeBasis !== "stated" || (b.minutes ?? 0) >= row.longestMinutes);
+        const minutes = Math.max(sessions, row.minutes - mine.reduce((sum, b) => sum + (b.minutes ?? 0), 0));
+        return [{ ...row, sessions, minutes, longestMinutes: covered ? Math.ceil(minutes / sessions) : row.longestMinutes }];
+      });
+      const fits = (some: ExampleRow[]) => placeable(some, open, (row, day) =>
+        optionsForDay(athlete, target, day).includes(row.sport)
+          ? Math.floor(sessionLimitOn(athlete.limits, row.sport, day, sessionDate(week, day)) ?? Infinity) : 0, single);
+      weeks.push({ spare, free: open.length, needed: remaining.reduce((sum, row) => sum + row.sessions, 0),
+        days: fits(remaining), alone: rows.map(row => fits(remaining.filter(r => r.sport === row.sport))) });
+    }
+    const minutes = rows.reduce((sum, row) => sum + row.minutes, 0);
+    if (!weeks.length || weeks.some(w => w.days && minutes <= w.spare)) return [];
+    // A sport that never fits by itself is reported by its own checks.
+    if (rows.some((row, i) => !weeks.some(w => w.alone[i] && row.minutes <= w.spare))) return [];
+    const spare = Math.max(...weeks.map(w => w.spare));
+    const reason = spare < minutes
+      ? `It needs ${minutes} min; the ${athlete.weeklyLimit}-minute weekly limit leaves at most ${Math.max(0, spare)} min beside booked and other training.`
+      : single && weeks.every(w => w.needed > w.free)
+        ? `It needs ${Math.min(...weeks.map(w => w.needed))} separate days; no week before then has that many free.`
+        : "No week before then has both the time and the days for it.";
+    return [`${rows.map(row => labels[row.sport]).join(" and ")}: the example week through ${fullDate(phase.through)} doesn't fit together. ${reason}`];
+  });
 }

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example } from "./sample";
-import { horizonLines, seasonBrief, shortfallLines } from "./season-path";
+import { crowdedLines, horizonLines, seasonBrief, shortfallLines } from "./season-path";
 import { decide, journal, openings, planningState, respond, reviewReady, seasonConflict, start, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, goals: [{ sport: "bike", date: "2027-03-14", title: "Road race" }] };
@@ -48,6 +48,36 @@ it("DC-K4: reconcile only a future example whose long workouts compete for the s
     });
     expect(accepted.proposal?.phases[1]?.outlook?.sports).toEqual(combined.sports);
   }
+});
+
+it("DC-K4: warn when each sport fits alone but no week holds them together", () => {
+  const days = ["Tue" as const, "Thu" as const, "Sat" as const];
+  const base: Journal = { ...state, week: "2027-02-15", regularDays: days, available: days };
+  const record: Evidence = { ...athlete, allowsDoubles: false, weeklyLimit: 180 };
+  const p = phase("2027-02-28", 90);
+  const ride = p.outlook.sports[0]!;
+  const both = [{ ...p, outlook: { ...p.outlook, sports: [{ ...ride, sport: "run" as const, minutes: 60, longestMinutes: 60 }, ride] } }];
+  const swims = (minutes: number): Evidence => ({ ...record, bookings: ["2027-02-16", "2027-02-23"].map(date =>
+    ({ date, sport: "swim" as const, title: "Club", minutes, timeBasis: "stated" as const })) });
+  const away = (...dates: string[]): Evidence => ({ ...swims(30), absences: dates.map(date => ({ from: date, until: date })) });
+  expect(crowdedLines(swims(30), base, both)).toEqual([]);
+  expect(crowdedLines(swims(31), base, both)).toEqual([
+    "Run and Ride: the example week through 28 Feb 2027 doesn't fit together. It needs 150 min; the 180-minute weekly limit leaves at most 149 min beside booked and other training."]);
+  expect(crowdedLines(away("2027-02-18", "2027-02-25"), base, both)[0]).toContain("It needs 2 separate days");
+  // One week that holds the whole example is enough.
+  expect(crowdedLines(away("2027-02-18"), base, both)).toEqual([]);
+  expect(crowdedLines({ ...away("2027-02-18", "2027-02-25"), allowsDoubles: true }, base, both)).toEqual([]);
+});
+
+it("DC-K4 held out: dated session limits leave both long workouts one shared day", () => {
+  const base: Journal = { ...state, week: "2027-02-15", regularDays: ["Mon", "Sun"], available: ["Mon", "Sun"] };
+  const p = phase("2027-02-28", 90);
+  const ride = p.outlook.sports[0]!;
+  const both = [{ ...p, outlook: { ...p.outlook, sports: [{ ...ride, sport: "swim" as const }, ride] } }];
+  const limits = ["swim", "bike"].map(modality => ({ modality, days: ["Mon" as const], maxMinutes: 45 }));
+  const record: Evidence = { ...athlete, allowsDoubles: false };
+  expect(crowdedLines({ ...record, limits }, base, both)[0]).toContain("time and the days");
+  expect(crowdedLines(record, base, both)).toEqual([]);
 });
 
 it("DC-K4 held out: count outside days once, not a dated booking or a delegated programme", () => {

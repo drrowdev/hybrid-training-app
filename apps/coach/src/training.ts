@@ -441,12 +441,12 @@ export function loggedMinutes(athlete: Evidence, observed: Evidence["history"], 
 type Opening = { week: string; maxMinutes: number | null };
 
 // Analysis window only: never shorten the athlete's season or allocate training outside it.
-const analysisWeeks = 104;
+export const analysisWeeks = 104;
 export const goalSports = (goal: Evidence["goals"][number]) =>
   goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
 /** An event takes its week. A C event in another sport leaves the week for the rest. */
-function eventWeeks(athlete: Evidence, sport: Session["sport"]) {
+export function eventWeeks(athlete: Evidence, sport: Session["sport"]) {
   return new Set(athlete.goals.flatMap(g => g.date && !g.targetOnly &&
     ((g.statedPriority ?? g.eventRecord?.priority) !== "C" || goalSports(g).includes(sport)) ? [weekOf(g.date)] : []));
 }
@@ -696,31 +696,38 @@ function exampleConflict(athlete: Evidence, state: Journal, phases: Plan["phases
     const rows = phase.outlook?.sports.filter(row => !external.some(p => p.sport === row.sport));
     if (!rows?.length) continue;
     const standing = athlete.limits.filter(l => (!l.from || l.from <= from) && (!l.until || l.until >= phase.through));
-    const fits = (index: number, free: typeof regular): boolean => {
-      const row = rows[index];
-      if (!row) return true;
-      if (single && row.sessions > free.length) return false;
-      // Each workout takes a positive whole number of minutes.
-      const capacities = free.map(day => Math.min(row.longestMinutes,
-        Math.floor(sessionLimitOn(standing, row.sport, day, from) ?? Infinity)));
-      if (!capacities.includes(row.longestMinutes)) return false;
-      if (!single) return fits(index + 1, free);
-      // At most seven slots. Try distinct days jointly: two long outings may
-      // each fit on Saturday but nowhere else. Do not prescribe any placement.
-      if (!standing.length) return fits(index + 1, free.slice(row.sessions));
-      for (let mask = 1; mask < (1 << free.length); mask++) {
-        const assigned = capacities.filter((_, j) => mask & (1 << j));
-        if (assigned.length !== row.sessions || assigned.includes(0) || !assigned.includes(row.longestMinutes)
-          || assigned.reduce((sum, m) => sum + m, 0) < row.minutes) continue;
-        if (fits(index + 1, free.filter((_, j) => !(mask & (1 << j))))) return true;
-      }
-      return false;
-    };
-    if (!fits(0, regular)) return new ProposalError("session_limit", regular.length
-      ? `The example week for the phase through ${phase.through} doesn't fit your limits on your usual open days (${regular.join(", ")}).`
-      : "No regular training days are free for the workouts in this example week.", ["proposal", "milestones", i, "outlook"]);
+    if (!placeable(rows, regular, (row, day) => Math.floor(sessionLimitOn(standing, row.sport, day, from) ?? Infinity), single))
+      return new ProposalError("session_limit", regular.length
+        ? `The example week for the phase through ${phase.through} doesn't fit your limits on your usual open days (${regular.join(", ")}).`
+        : "No regular training days are free for the workouts in this example week.", ["proposal", "milestones", i, "outlook"]);
   }
   return undefined;
+}
+
+export type ExampleRow = Outlook["sports"][number];
+
+/** Whether every example workout has a day that can hold it. With no doubles, each takes its own. */
+export function placeable(rows: ExampleRow[], open: Session["day"][], limit: (row: ExampleRow, day: Session["day"]) => number,
+  single: boolean) {
+  const fits = (index: number, free: Session["day"][]): boolean => {
+    const row = rows[index];
+    if (!row) return true;
+    if (single && row.sessions > free.length) return false;
+    // Each workout takes a positive whole number of minutes.
+    const capacities = free.map(day => Math.min(row.longestMinutes, limit(row, day)));
+    if (!capacities.includes(row.longestMinutes)) return false;
+    if (!single) return fits(index + 1, free);
+    // At most seven slots. Try distinct days jointly: two long outings may
+    // each fit on Saturday but nowhere else. Do not prescribe any placement.
+    for (let mask = 1; mask < (1 << free.length); mask++) {
+      const assigned = capacities.filter((_, j) => mask & (1 << j));
+      if (assigned.length !== row.sessions || assigned.includes(0) || !assigned.includes(row.longestMinutes)
+        || assigned.reduce((sum, m) => sum + m, 0) < row.minutes) continue;
+      if (fits(index + 1, free.filter((_, j) => !(mask & (1 << j))))) return true;
+    }
+    return false;
+  };
+  return fits(0, open);
 }
 
 /** Each lift earns its own wave position, once per approved week. Never pool
