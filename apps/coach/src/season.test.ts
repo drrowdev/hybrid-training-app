@@ -1553,6 +1553,38 @@ describe("durable recall", () => {
       .toEqual(["Rides start at 198.", "Rides start at 199."]);
   });
 
+  it("DC-K4: a pinned statement can be replaced, and is no longer sent as an instruction", async () => {
+    const pinned = "I can only use the gym on Sundays.";
+    const typed = "Keep answers short.";
+    const chat = (state: Journal, line: string) =>
+      respond(example, state, line, { message: "Noted", proposal: null });
+    let state = chat(walkthrough(), pinned);
+    const old = state.messages.findIndex(m => m.text === pinned);
+    state = rememberMessage(state, old, true);
+    state = { ...state, reminders: [...state.reminders, typed] };
+    for (let i = 0; i < 85; i++) state = chat(state, `Swim note ${i}`);
+    expect(context(example, reload(state), "Plan my week")).toMatchObject({
+      standingInstructions: [pinned, typed],
+      carriedStatements: [{ statement: `s${old}`, status: "current" }],
+    });
+
+    const correction = "The gym is open to me every day now.";
+    const reply = await consult({ athlete: example, state, question: correction, action: "discuss" },
+      async () => ({ message: "Good", followUp: null, memory: { lasting: true, replaces: [`s${old}`] } }));
+    state = respond(example, state, correction, reply);
+    const current = state.messages.findIndex(m => m.text === correction);
+    expect(context(example, reload(state), "Plan my week").standingInstructions).toEqual([typed]);
+
+    const forgotten = rememberMessage(rememberMessage(state, current, true), current, false);
+    expect(forgotten.reminders).toEqual([pinned, typed]);
+    const brief = context(example, reload(forgotten), "Plan my week");
+    expect(brief.standingInstructions).toEqual([typed]);
+    expect(JSON.stringify(brief)).not.toContain(pinned);
+    // Remembering it again says it still holds.
+    expect(context(example, reload(rememberMessage(forgotten, old, true)), "Plan my week").standingInstructions)
+      .toContain(pinned);
+  });
+
   it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {
     const preference = "Use the community track this week.";
     let state = respond(example, walkthrough(), preference, { message: `Noted: ${preference}`, proposal: null });

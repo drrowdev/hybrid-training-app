@@ -121,7 +121,7 @@ export function context(athlete: Evidence, state: Journal, question = "", choice
     ...(missed?.length && { skippedThisWeek: missed }),
     proposalWeek: state.pending ? state.draft?.week : undefined,
     ...(state.pending && state.draft?.stale && { proposalOutOfDate: true }),
-    recorded: state.results, standingInstructions: state.reminders,
+    recorded: state.results,
     ...(state.reminderExpiry?.length && { instructionsValidThrough: state.reminderExpiry }),
     observedThisWeek: withCoachPurpose(athlete, state, observations(withTimes(athlete, state, false), state.week)),
     confirmedResults: state.accepted?.sessions.flatMap(s => {

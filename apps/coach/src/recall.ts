@@ -127,6 +127,13 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const { replacedBy, replaces, lasting } = statementLinks(state.messages);
+  // A line the athlete pinned from the chat is still their statement: it can be replaced like any other.
+  // Pins typed as preferences have no statement and stay as they are.
+  const pins = new Map(state.reminders.map(line => [line, keys.findLastIndex((key, i) =>
+    state.messages[i]!.role === "athlete" && (key === line || state.messages[i]!.text === line))]));
+  for (const i of pins.values()) if (i >= 0) lasting.add(i);
+  for (const [i, earlier] of replaces) if (earlier.some(j => lasting.has(j))) lasting.add(i);
+  const standingInstructions = state.reminders.filter(line => !replacedBy.has(pins.get(line)!));
   const forgotten = (i: number) => {
     const m = state.messages[i];
     return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
@@ -217,6 +224,7 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     if ((lastingCharacters += keys[i]!.length) > LASTING_CHARACTERS) break;
     carried.add(i);
   }
+  for (const i of pins.values()) if (i >= 0 && !replacedBy.has(i) && !omitted(i)) carried.add(i);
   // One step each way: the latest word on what is shown, and what a shown correction last replaced.
   // Long chains are never walked into the brief.
   for (const i of [...shown, ...carried, ...[...recentAnswers, ...historicalAnswers].map(indexOfAnswer)])
@@ -225,6 +233,7 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const carriedStatements = [...carried].filter(i => !shown.has(i)).sort((a, b) => a - b)
     .map(i => ({ week: state.messages[i]!.week, text: keys[i]!, ...label(i) }));
   return {
+    standingInstructions,
     conversation: recent.map(m => statement(m, true)),
     planningNotes: planningNotes.map(({ i, ...note }) => ({ ...note, ...label(i, latestShown.has(i)) })),
     recentAnswers: answered(recentAnswers),

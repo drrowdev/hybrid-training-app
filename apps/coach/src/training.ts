@@ -1427,6 +1427,8 @@ export function rememberMessage(state: Journal, index: number, keep: boolean, un
   const reminderExpiry = state.reminderExpiry?.filter(entry => reminders.includes(entry.line));
   if (!keep) return { ...next, reminders, reminderExpiry, ...withdraw(state, [line], keys) };
   const expiry = until ?? state.reminderExpiry?.find(entry => entry.line === line)?.until;
+  // Remembering a line again says it still holds, whatever had replaced it.
   return { ...next, reminders: [...reminders, line], reminderExpiry: expiry ? [...(reminderExpiry ?? []), { line, until: expiry }] : reminderExpiry,
-    messages: state.messages.map((m, i) => i === index ? { ...m, withdrawn: false } : m) };
+    messages: state.messages.map((m, i) => i === index ? { ...m, withdrawn: false }
+      : m.replaces?.includes(index) ? { ...m, replaces: m.replaces.filter(j => j !== index) } : m) };
 }
