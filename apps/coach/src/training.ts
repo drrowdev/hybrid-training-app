@@ -3,6 +3,7 @@ import { ProposalError } from "./proposal-repair";
 import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../../packages/domain/src/swimming";
 import { suggestedGoal } from "./goal-suggestion";
 import { namedDates } from "./named-dates";
+import { goalSports } from "./recall";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
 import { lift, liftDone, liftShort, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
@@ -438,9 +439,24 @@ type Opening = { week: string; maxMinutes: number | null };
 
 // Analysis window only: never shorten the athlete's season or allocate training outside it.
 const analysisWeeks = 104;
+/** An event takes its week. A C event in another sport leaves the week for the rest. */
+function eventWeeks(athlete: Evidence, sport: Session["sport"]) {
+  return new Set(athlete.goals.flatMap(g => g.date && !g.targetOnly &&
+    ((g.statedPriority ?? g.eventRecord?.priority) !== "C" || goalSports(g).includes(sport)) ? [weekOf(g.date)] : []));
+}
+
+/** What the weekly limit leaves for one more outing beside bookings and other standing commitments. */
+function weeklyRoom(athlete: Evidence, state: Journal, week: string, sport: Session["sport"], without?: Evidence["bookings"][number]) {
+  if (athlete.weeklyLimit === null) return Infinity;
+  const accounted = new Map<string, number>();
+  for (const b of booked(athlete, week))
+    if (b !== without) accounted.set(b.sport, (accounted.get(b.sport) ?? 0) + (b.minutes ?? 0));
+  const { [sport]: _, ...fixed } = athlete.fixedMinutes ?? {};
+  return athlete.weeklyLimit - weeklyTime(accounted, outside(athlete, state), fixed).minutes;
+}
+
 export function openings(athlete: Evidence, state: Journal) {
   const external = outside(athlete, state);
-  const events = new Set(athlete.goals.flatMap(g => g.date && !g.targetOnly ? [weekOf(g.date)] : []));
   const calendar = new Map<string, ReadonlySet<Session["sport"]>>();
   const choicesFor = (week: string, day: Session["day"]) => {
     const date = sessionDate(week, day);
@@ -458,6 +474,7 @@ export function openings(athlete: Evidence, state: Journal) {
     const first = from > state.week ? from : state.week;
     const monday = weekOf(first);
     const span = daysBetweenISO(monday, through);
+    const events = eventWeeks(athlete, sport);
     for (let offset = 0; offset <= span; offset += 7) {
       const week = addDaysISO(monday, offset);
       if (events.has(week)) continue;
@@ -469,6 +486,7 @@ export function openings(athlete: Evidence, state: Journal) {
         longest = Math.max(longest, Math.floor(sessionLimitOn(athlete.limits, sport, day, date) ?? Infinity));
         if (longest === Infinity) break;
       }
+      longest = Math.min(longest, weeklyRoom(athlete, state, week, sport));
       if (longest > 0) weeks.push({ week, maxMinutes: longest === Infinity ? null : longest });
     }
     return weeks;
@@ -486,8 +504,9 @@ export function blockedWeeks(athlete: Evidence, week: string, from: string, thro
 }
 
 /** A booking may cover the outing. It isn't an extra free day or a completed step. */
-export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<typeof approvedBridge>,
+export function approvedMargin(athlete: Evidence, state: Journal, terms: z.infer<typeof approvedBridge>,
   from: number, to: number, through: string, weeks: Opening[]) {
+  const { week } = state;
   const start = addDaysISO(weekOf(terms.after), 7);
   const elapsed = Math.max(0, Math.floor(daysBetweenISO(start, week) / 7));
   const held = new Map<string, { date: string; minutes: number | null }[]>();
@@ -503,16 +522,18 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
   const margin = progressionMargin(terms, from, to, weeks.map(w => w.maxMinutes), elapsed,
     blockedWeeks(athlete, week, start, through, weeks));
   for (const open of weeks) if (open.maxMinutes === null) held.delete(open.week);
-  for (const g of athlete.goals) if (g.date && !g.targetOnly) held.delete(weekOf(g.date));
+  for (const event of eventWeeks(athlete, terms.sport)) held.delete(event);
   if (!held.size) return { ...margin, bookedWeeksToCheck: undefined, includingBookings: undefined };
   const bookedWeeksToCheck = [...held].sort(([a], [b]) => a.localeCompare(b)).map(([week, bookings]) => ({ week, bookings }));
   const possible = new Map(weeks.map(w => [w.week, w.maxMinutes]));
   for (const [monday, bookings] of held) {
-    // A booked duration is an estimate. Only the athlete's limit constrains this upper bound.
+    // A booked duration is an estimate. Only the athlete's limits constrain this upper bound.
     let best = possible.get(monday) ?? 0;
-    for (const { date } of bookings) {
-      const day = days[(weekdayOfISO(date) + 6) % 7]!;
-      best = Math.max(best, Math.floor(sessionLimitOn(athlete.limits, terms.sport, day, date) ?? Infinity));
+    for (const booking of booked(athlete, monday)) {
+      if (booking.sport !== terms.sport || booking.date < week) continue;
+      const day = days[(weekdayOfISO(booking.date) + 6) % 7]!;
+      best = Math.max(best, Math.floor(Math.min(sessionLimitOn(athlete.limits, terms.sport, day, booking.date) ?? Infinity,
+        weeklyRoom(athlete, state, monday, terms.sport, booking))));
     }
     if (best > 0) possible.set(monday, best === Infinity ? null : best);
   }
@@ -621,13 +642,16 @@ export function seasonConflict(athlete: Evidence, state: Journal, phases: Plan["
 function progressionConflict(athlete: Evidence, state: Journal, phases: Plan["phases"]) {
   const from = athlete.live && athlete.asOf > state.week ? athlete.asOf : state.week;
   const open = openings(athlete, state);
+  // This calendar week's and the planned week's recordings can already have reached a target.
+  const lately = [weekOf(athlete.asOf), state.week].flatMap(week => observations(athlete, week));
   for (const phase of phases) {
     const terms = phase.outlook?.bridge;
     if (!terms || terms.after < from) continue;
     const row = phase.outlook?.sports.find(s => s.sport === terms.sport);
     const weeks = open(terms.sport, addDaysISO(weekOf(terms.after), 7), phase.through);
     if (!row || !weeks) continue;
-    const margin = approvedMargin(athlete, state.week, terms, terms.fromMinutes, row.longestMinutes, phase.through, weeks);
+    if (lately.some(s => s.sport === terms.sport && !s.mayBeSetSpan && (s.minutes ?? 0) >= row.longestMinutes)) continue;
+    const margin = approvedMargin(athlete, state, terms, terms.fromMinutes, row.longestMinutes, phase.through, weeks);
     const best = margin.includingBookings ?? margin;
     if (best.spareWeeks < 0 || best.limitedToMinutes !== undefined)
       return `${labels[terms.sport]}: the planned progression no longer fits the weeks left through ${phase.through}.`;

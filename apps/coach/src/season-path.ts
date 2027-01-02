@@ -15,7 +15,7 @@ atRecordedPace is arithmetic from one recording, not a prediction or training ta
 spareWeeksIfBlockedWeeksWereEasier is optimistic: not being able to train is not evidence of recovery or a taper. Rely on it only if the athlete's account shows the week was or will be easy.
 afterEvent and beforeEvent mark open weeks beside an event. Decide which go to recovery, repeating a load or taper, and count them in easierWeeks.
 Fit checkpoints to the sport when records allow: run pace, effort and terrain; continuous swim distance apart from the session total; ride power or time; strength sets, reps and load; mixed-race stations and late run splits.
-Use regularDays for later weeks and availableDays for this one. In approvedSteps, negative spareWeeks means too few weeks; zero leaves no margin. reachableMinutes short of the estimate needs a stated fallback and what gives way, never reassurance. limitedToMinutes is an optimistic ceiling under dated limits and the chosen step. Compare free days with includingBookings only if bookedWeeksToCheck could cover the work. Bookings aren't free days or completed sessions; their minutes are estimates. Elapsed weeks need not have been easier. In an active phase, restarting from the last recorded week is hypothetical. Check earlier comparable work: a lighter week alone doesn't show lost fitness.
+Use regularDays for later weeks and availableDays for this one. A path without approvedSteps has no checked progression, and unchecked goals have no checked path: call such estimates uncertain. In approvedSteps, negative spareWeeks means too few weeks; zero leaves no margin. reachableMinutes short of the estimate needs a stated fallback and what gives way, never reassurance. limitedToMinutes is an optimistic ceiling under dated limits and the chosen step. Compare free days with includingBookings only if bookedWeeksToCheck could cover the work. Bookings aren't free days or completed sessions; their minutes are estimates. Elapsed weeks need not have been easier. In an active phase, restarting from the last recorded week is hypothetical. Check earlier comparable work: a lighter week alone doesn't show lost fitness.
 For a specific step size or easier weeks as a sport's longest session increases from the previous phase, or in the first phase from the last recorded week, give the limiting sport in outlook.bridge. Use positive whole step minutes and zero or more weeks without a rise. Otherwise use null. Leave the arithmetic to the app.`;
 
 export const bridge = bridgeTerms.nullable().optional().describe("Increase in the longest outing using open weeks outside events. Easier, recovery, repeated and taper weeks add no increase. Null for strength.");
@@ -35,19 +35,34 @@ function recordedLongest(athlete: Evidence, state: Journal) {
   const from = addDaysISO(state.week, -7 * historyWeeks);
   const bySport = new Map<string, Map<string, number>>();
   for (const s of trainingHistory(athlete, state)) {
-    if (s.sport === "strength" || !s.minutes || s.mayBeSetSpan || s.date < from || s.date >= state.week || s.date > athlete.asOf) continue;
+    if (s.sport === "strength" || !s.minutes || s.mayBeSetSpan || s.date < from || s.date >= addDaysISO(state.week, 7) || s.date > athlete.asOf) continue;
     const weeks = bySport.get(s.sport) ?? new Map<string, number>();
     const week = weekOf(s.date);
     bySport.set(s.sport, weeks.set(week, Math.max(weeks.get(week) ?? 0, s.minutes)));
   }
+  // A week still under way can show more than before, never less.
+  const underWay = athlete.asOf < addDaysISO(weekOf(athlete.asOf), 6) ? weekOf(athlete.asOf) : undefined;
   return new Map([...bySport].map(([sport, weeks]) => {
     const dated: Outing[] = [...weeks].map(([week, value]) => ({ week, value })).sort((a, b) => b.week.localeCompare(a.week));
-    const latest = dated[0]!;
-    const recent = dated.filter(row => row.week >= addDaysISO(latest.week, -7 * BASELINE_SPAN_WEEKS)).slice(0, BASELINE_WEEKS);
-    const middle = recent.toSorted((a, b) => b.value - a.value || b.week.localeCompare(a.week))[Math.floor((recent.length - 1) / 2)]!;
-    return [sport, { baseline: middle.value > latest.value ? middle : latest, latest, recent }] as const;
+    const ended = dated.filter(row => row.week !== underWay);
+    const partial = dated.find(row => row.week === underWay);
+    const usual = usualOuting(ended);
+    const shown = partial && (!usual || partial.value > usual.baseline.value)
+      ? { baseline: partial, latest: partial, recent: [partial, ...usual?.recent ?? []] } : usual!;
+    return [sport, shown] as const;
   }));
 }
+
+function usualOuting(dated: Outing[]) {
+  const latest = dated[0];
+  if (!latest) return;
+  const recent = dated.filter(row => row.week >= addDaysISO(latest.week, -7 * BASELINE_SPAN_WEEKS)).slice(0, BASELINE_WEEKS);
+  const middle = recent.toSorted((a, b) => b.value - a.value || b.week.localeCompare(a.week))[Math.floor((recent.length - 1) / 2)]!;
+  return { baseline: middle.value > latest.value ? middle : latest, latest, recent };
+}
+
+/** The first week a step from a recorded start can still use. */
+const stepsFrom = (state: Journal, baseline: Outing) => baseline.week >= state.week ? addDaysISO(state.week, 7) : state.week;
 
 /** Says so wherever a start other than the latest recorded week is shown. */
 function latestShorter(recorded: ReturnType<ReturnType<typeof recordedLongest>["get"]>) {
@@ -67,7 +82,7 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   const path = ["proposal", "milestones", index, "outlook"];
   if (sport === "strength" || !from || !to || to <= from)
     throw new ProposalError("season_review", "Use null bridge unless the same sport's longest session increases from the previous phase or recorded week.", path);
-  const after = previous?.through ?? addDaysISO(state.week, -1);
+  const after = previous?.through ?? addDaysISO(recorded ? stepsFrom(state, recorded.baseline) : state.week, -1);
   const start = addDaysISO(weekOf(after), 7);
   const weeks = openings(athlete, state)(sport, start, through);
   if (!weeks)
@@ -77,7 +92,7 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   const { increases: steps, spareWeeks, limitedToMinutes } = progressionMargin(value, from, to, caps, 0, blocked);
   if (limitedToMinutes !== undefined)
     throw new ProposalError("season_review",
-      `${labels[sport]}: from ${from} min, the dated session limits and steps of up to ${maxStepMinutes} min allow at most ${limitedToMinutes} min on free days, not ${to}. Reconcile the estimate or leave the progression open.`, path);
+      `${labels[sport]}: from ${from} min, the stated limits and steps of up to ${maxStepMinutes} min allow at most ${limitedToMinutes} min on free days, not ${to}. Reconcile the estimate or leave the progression open.`, path);
   if (spareWeeks < 0)
     throw new ProposalError("season_review",
       `${labels[sport]}: ${from} to ${to} min needs ${steps} increases at ${maxStepMinutes} min plus ${easierWeeks} easier weeks; ${weeks.length} open weeks outside events. Reconcile the estimate or leave the progression open.`, path);
@@ -160,11 +175,11 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
       : recorded.get(row.sport)?.baseline;
     short.delete(row.sport);
     if (!baseline || baseline.value >= row.longestMinutes) return [];
-    const weeks = open(row.sport, previous ? addDaysISO(baseline.week, 7) : state.week, phase.through);
+    const weeks = open(row.sport, previous ? addDaysISO(baseline.week, 7) : stepsFrom(state, baseline), phase.through);
     if (!weeks) return [];
     const terms = phase.outlook?.bridge;
     const approvedSteps = terms?.sport === row.sport
-      ? approvedMargin(athlete, state.week, terms, baseline.value, row.longestMinutes, phase.through, weeks) : undefined;
+      ? approvedMargin(athlete, state, terms, baseline.value, row.longestMinutes, phase.through, weeks) : undefined;
     const reachable = (approvedSteps?.includingBookings ?? approvedSteps)?.reachableMinutes;
     if (reachable !== undefined && reachable < row.longestMinutes) short.set(row.sport, reachable);
     return [{ sport: row.sport, through: phase.through,
@@ -175,8 +190,13 @@ export function seasonBrief(athlete: Evidence, state: Journal, carry: Plan["phas
       ...(row.sport === "bike" && { supportingMinutes: row.minutes - row.longestMinutes }),
       ...stressTest(weeks.map(w => w.week), baseline, row.longestMinutes) }];
   }));
-  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
-    recentSince: from, events, paths };
+  // No date or block end, or no sport the app schedules: nothing here checks these.
+  const unchecked = goals.flatMap((goal, goalIndex) => {
+    const through = goal.date ?? goal.blockThrough;
+    return !through || through < state.week || !goalSports(goal).length ? [goalIndex] : [];
+  });
+  return { basis: "Open weeks exclude event weeks and need a free day, not proof of capacity. Each sport is counted alone although sports share days and weekly time. Even steps are hypothetical. Null means unknown, external or beyond the analysis window.",
+    recentSince: from, events, paths, ...(unchecked.length && { unchecked }) };
 }
 
 /** The app's own statement of an approved step that no longer fits. It warns; the estimate stays (DC-K4). */

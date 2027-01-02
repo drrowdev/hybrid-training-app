@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example } from "./sample";
 import { seasonBrief, shortfallLines } from "./season-path";
-import { decide, journal, planningState, respond, reviewReady, seasonConflict, start, type Evidence, type Journal } from "./training";
+import { decide, journal, openings, planningState, respond, reviewReady, seasonConflict, start, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, goals: [{ sport: "bike", date: "2027-03-14", title: "Road race" }] };
 const state = start(athlete);
@@ -209,8 +209,7 @@ it("DC-K4: a first-phase progression is checked from recorded work and says when
   expect((await consult(input, async () => draft(0))).proposal?.phases[0]?.rationale).not.toContain("105 min");
 });
 
-it("DC-K4: one short week doesn't become the start of a progression; a sustained change does", () => {
-  const through = "2027-03-14";
+it("DC-K4: one short week doesn't become the start of a progression; a sustained change does", () => {  const through = "2027-03-14";
   const now = { ...state, week: "2027-02-22" };
   const start = (...weeks: [string, number][]) => seasonBrief({ ...athlete, asOf: "2027-02-22",
     history: weeks.map(([date, minutes]) => ({ date, sport: "bike" as const, minutes })) }, now, [phase(through, 150)]).paths[0]?.from;
@@ -369,4 +368,36 @@ it("DC-K4 held out: one triathlon deadline, independent leg availability, distan
     farthest: { date: "2027-02-01", metres: 6500, effort: 4 } });
   const race = seasonBrief({ ...record, goals: [goal] }, limited, []);
   expect(race.events.find(e => e.sport === "run")?.openWeeks).toBe(1);
+});
+
+it("DC-K4: a week still under way can raise a progression's start, never lower it", () => {
+  const start = (monday: number) => seasonBrief({ ...athlete, asOf: "2027-02-22", history: [
+    { date: "2027-02-03", sport: "bike" as const, minutes: 100 }, { date: "2027-02-10", sport: "bike" as const, minutes: 100 },
+    { date: "2027-02-17", sport: "bike" as const, minutes: 15 }, { date: "2027-02-22", sport: "bike" as const, minutes: monday },
+  ] }, { ...state, week: "2027-03-01" }, [phase("2027-03-14", 150)]).paths[0]?.from.value;
+  expect(start(10)).toBe(100);
+  expect(start(130)).toBe(130);
+});
+
+it("DC-K4: a target already reached this week isn't reported as out of reach", () => {
+  const record: Evidence = { ...athlete, live: true, asOf: "2027-02-24",
+    history: [{ date: "2027-02-17", sport: "bike", minutes: 60 }, { date: "2027-02-23", sport: "bike", minutes: 130 }] };
+  const bridge = { sport: "bike" as const, maxStepMinutes: 10, easierWeeks: 0, after: "2027-02-28", fromMinutes: 60 };
+  const entry = phase("2027-03-07", 120);
+  const phases = [{ ...entry, outlook: { ...entry.outlook, bridge } }, phase("2027-03-14", 60)];
+  const now = { ...start(record), week: "2027-02-22" };
+  expect(shortfallLines(seasonBrief(record, now, phases))).toEqual([]);
+  expect(seasonConflict(record, now, phases)).toBeNull();
+  const short = { ...record, history: record.history.slice(0, 1) };
+  expect(seasonConflict(short, now, phases)).toMatch(/no longer fits/);
+});
+
+it("DC-K4: bookings use the weekly limit, and only an event that matters takes a sport's week", () => {
+  const record: Evidence = { ...athlete, weeklyLimit: 180,
+    bookings: ["2027-03-02", "2027-03-09"].map(date => ({ date, sport: "swim" as const, title: "Club", minutes: 90 })),
+    goals: [{ ...athlete.goals[0]!, date: "2027-04-11" }, { sport: "run", date: "2027-03-20", title: "Fun run", statedPriority: "C" as const }] };
+  const weeks = (sport: "bike" | "run") => openings(record, start(record))(sport, "2027-03-01", "2027-03-21");
+  expect(weeks("bike")).toEqual([{ week: "2027-03-01", maxMinutes: 90 }, { week: "2027-03-08", maxMinutes: 90 },
+    { week: "2027-03-15", maxMinutes: 180 }]);
+  expect(weeks("run")?.map(w => w.week)).toEqual(["2027-03-01", "2027-03-08"]);
 });
