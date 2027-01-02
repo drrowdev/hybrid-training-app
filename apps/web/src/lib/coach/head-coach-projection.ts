@@ -599,7 +599,6 @@ function historyOf(intake: Row & { activityResults: ActivityResult[] }, raw: Row
       ...(blocks.length && { blocks }),
       ...(source.possibly && { maybeRecorded: {
         time: new Date(text(source.possibly.started_at)).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }),
-        ...(reference && source.possibly.garmin_activity_id ? { ref: reference(`watch:${source.possibly.garmin_activity_id}`) } : {}),
       } }),
     });
   }
