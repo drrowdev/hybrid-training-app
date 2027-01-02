@@ -106,7 +106,8 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
   return rows.filter(row => chosen.has(row));
 }
 
-/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
+/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */
+export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {

@@ -375,11 +375,11 @@ describe("evidence-backed revisions", () => {
 
   it("DC-K4: a rebuild keeps committed work but not the earlier season's targets or reasons", async () => {
     const state = approveSeason();
-    const read = async (action: "plan" | "adjust") => {
-      let raw = "";
-      await consult({ athlete: baseline, state, question: "Rebuild the season", action, mode: "manual" },
-        async (_, input) => { raw = input; throw Error("captured"); }).catch(() => {});
-      return { raw, data: JSON.parse(raw) };
+    const read = async (action: "plan" | "adjust", journal = state) => {
+      let raw = "", instructions = "";
+      await expect(consult({ athlete: baseline, state: journal, question: "Rebuild the season", action, mode: "manual" },
+        async (system, input) => { instructions = system; raw = input; throw Error("captured"); })).rejects.toThrow("captured");
+      return { raw, instructions, data: JSON.parse(raw) };
     };
     const { raw, data } = await read("plan");
     expect(data.accepted.sessions).toHaveLength(state.accepted!.sessions.length);
@@ -387,6 +387,13 @@ describe("evidence-backed revisions", () => {
     expect(raw).not.toContain(state.accepted!.block);
     expect(raw).not.toContain("Race build");
     expect((await read("adjust")).raw).toContain(state.accepted!.block);
+    // With next week already proposed, the approved week is reviewed as a record, not as a criterion to meet.
+    const pending = { ...planningState(state, "next", undefined, baseline), pending: state.accepted };
+    const ahead = await read("plan", pending);
+    expect(ahead.data.previousWeek.sessions).toHaveLength(state.accepted!.sessions.length);
+    expect(ahead.raw).not.toContain(state.accepted!.block);
+    expect(ahead.raw).not.toContain(state.accepted!.reassess);
+    expect(ahead.instructions).not.toContain("Review previousWeek");
   });
 
   it.each([

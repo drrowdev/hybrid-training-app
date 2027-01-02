@@ -225,6 +225,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
     accepted: workOnly(full.accepted), proposedNotAccepted: workOnly(full.proposedNotAccepted),
     decisions: full.decisions.map(({ block: _, reason: __, ...decision }) => decision),
     trends: full.trends.map(({ reassess: _, phaseCheckpoints: __, ...week }) => week),
+    previousWeek: full.previousWeek && { ...full.previousWeek, block: undefined, reassess: undefined },
   };
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
@@ -294,7 +295,7 @@ export async function consult(input: Request, model: Model, interaction: "intera
       .refine(value => value.proposal !== null || !!value.followUp, { path: ["followUp"], message: "Ask a direct question or provide the week." })
     : response({ proposal: format, ...fields.shape, message: explanation });
   const schema = contract(proposed, model);
-  const review = advancing ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including missing outcomes. Progress by phase unless explicit feedback, a limit or comparable same-sport results call for holding or reducing; effort only supports that. Explain any change. Do not assume completed events or compensate for skipped work." : "";
+  const review = advancing && !rebuild ? "Review previousWeek against its reassess criterion. It is the last approved week, not necessarily last week. Check dates and intervening training. Compare planned and actual work, including missing outcomes. Progress by phase unless explicit feedback, a limit or comparable same-sport results call for holding or reducing; effort only supports that. Explain any change. Do not assume completed events or compensate for skipped work." : "";
   const horizon = edits?.selected ? "Keep the source season and all other workouts. If the requested change conflicts with them, explain the conflict instead of replanning."
     : conflict ? `${conflict} Rebuild the season around the current goals and time limit, preserve unaffected work and explain what changes. ${season}`
     : carry.length ? `Complete seasonReview before choosing the week, even with unchanged goals and availability. In comparison test remaining approvedPhases' example weeks and checkpoints against dated outcomes across sports: frequency, weekly and longest minutes, performance at similar effort and feedback. Distinguish a trend from an isolated disruption or missing data.
