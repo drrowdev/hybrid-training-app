@@ -1045,7 +1045,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
           : canOpen && item.id && <live.Link className="cp-btn" aria-label={`View workout: ${subject}`}
               href={`/app/coach/workout/${item.id}?from=${from}`}>View workout</live.Link>}
         {change}
-        {!target && item.id && !live.sync && !live.activeWorkouts?.includes(item.id) && !live.startedWorkouts?.includes(item.id) &&
+        {(!target || week !== preview.week) && item.id && !live.sync && !live.activeWorkouts?.includes(item.id) && !live.startedWorkouts?.includes(item.id) &&
           !!moveDays(athlete, state, week, item.id).length && <button className="cp-btn" aria-label={`Move workout: ${subject}`}
             disabled={busy} onClick={() => { setSkipping(undefined); setMoving({ week, item }); }}>Move workout</button>}
         {canOpen && !busy && !live.sync && !draft && date >= athlete.asOf && !athlete.limitations.length &&
@@ -1097,7 +1097,7 @@ function Coach({ initial, live }: { initial: NonNullable<ReturnType<typeof init>
             const result = completed(view, s);
             const actual = linkedWorkout(athlete, state, week, s);
             const old = diff ? diff.pairs.get(s) : undefined;
-            const target = primary && s.id ? targets.find(t => t.sessionId === s.id && t.date === date) : undefined;
+            const target = s.id ? targets.find(t => t.sessionId === s.id && t.date === date) : undefined;
             const change = old ? [old.day !== s.day && `From ${old.day}`, old.title !== s.title && old.title,
               old.minutes !== s.minutes && duration(old.minutes)].filter(Boolean).join(" · ") || prescriptionChange(old, s)
               : diff && diff.added.includes(s) ? "Added" : "";

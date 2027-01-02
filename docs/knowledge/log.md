@@ -8715,6 +8715,6 @@ only; Linux and Postgres verification and owner UI approval remain open.
 ADR 0126, DC-K4. Guessed matches respect completion times, later corrections
 travel with recalled restrictions, the season check counts shared time without
 lowering evidence, and drafts keep in-day order and open questions. This week's
-remaining workouts can be moved beside next week's plan, later booking changes
-no longer retire a draft, and a coach question can be dismissed. Synthetic
-checks only.
+remaining workouts can be moved, changed or removed beside next week's plan,
+later booking changes no longer retire a draft, and a coach question can be
+dismissed. Synthetic checks only.

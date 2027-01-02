@@ -177,14 +177,18 @@ const message = z.strictObject({
 });
 const question = z.strictObject({ text, week: date, action: z.enum(actions), performance: performanceSource.optional() });
 export const skippedWorkout = z.strictObject({ sessionId: z.uuid(), reason: result.shape.feedback });
+const openDraft = z.strictObject({ week: date, available: availability, reason: text,
+  stale: z.literal(true).optional(), daysChanged: z.literal(true).optional(), daysEdited: z.literal(true).optional(),
+  held: z.array(text).optional() });
 export const journal = z.strictObject({
   week: date, accepted: plan.nullable(), pending: plan.nullable(),
   approvedGoals: evidence.shape.goals.optional(),
   available: availability, regularDays: availability.optional(), daysConfirmed: z.literal(true).optional(), reminders: z.array(text),
   reminderExpiry: z.array(z.strictObject({ line: text, until: date })).optional(),
-  draft: z.strictObject({ week: date, available: availability, reason: text,
-    stale: z.literal(true).optional(), daysChanged: z.literal(true).optional(), daysEdited: z.literal(true).optional(),
-    held: z.array(text).optional() }).optional(),
+  draft: openDraft.optional(),
+  /** The following week's approval or proposal, set aside while this week's workouts are changed. */
+  later: z.strictObject({ pending: plan.nullable(), draft: openDraft.optional(), regular: availability,
+    goals: evidence.shape.goals.optional(), approved: closedWeek.optional(), available: availability.optional() }).optional(),
   delegated: z.array(text),
   results: z.array(result),
   messages: z.array(message),
@@ -972,6 +976,35 @@ function heldWeek(athlete: Evidence, state: Journal) {
   const available = current ? state.available
     : [...(state.regularDays ?? state.available), ...plan.sessions.map(s => s.day)];
   return { ...state, week, accepted: plan, results, available, pending: null, draft: undefined };
+}
+
+/** This week's approval opened for a change, with the following week set aside until it is settled. */
+export function holdWeek(athlete: Evidence, state: Journal, date: string): Journal | undefined {
+  if (state.later) return;
+  const view = heldWeek(athlete, state);
+  if (!view || weekOf(date) !== view.week) return;
+  const approved = state.week !== view.week && state.accepted
+    ? { week: state.week, plan: state.accepted, results: state.results } : undefined;
+  if (state.week !== view.week && !approved) return;
+  return { ...view, ...(approved && { archive: state.archive.filter(w => w.week !== view.week) }),
+    later: { pending: state.pending, ...(state.draft && { draft: state.draft }),
+      regular: state.regularDays ?? state.available, ...(state.approvedGoals && { goals: state.approvedGoals }),
+      ...(approved && { approved, available: state.available }) } };
+}
+
+/** Puts the following week back once no change to this one is open, or this one has passed. */
+export function restoreLater(state: Journal, monday?: string): Journal {
+  if (!state.later || (state.pending && !(monday && state.week < monday))) return state;
+  const { later, draft: _, approvedGoals: __, ...open } = state.pending ? closeDraft(state, "superseded") : state;
+  const regular = open.regularDays ?? open.available;
+  const changed = canonical([...regular].sort()) !== canonical([...later!.regular].sort());
+  const draft = later!.draft && (changed ? { ...later!.draft, daysChanged: true as const } : later!.draft);
+  return { ...open, pending: later!.pending, ...(draft && { draft }), ...(later!.goals && { approvedGoals: later!.goals }),
+    ...(later!.approved && {
+      archive: [...open.archive, { week: open.week, plan: open.accepted!, results: open.results }],
+      week: later!.approved.week, accepted: later!.approved.plan, results: later!.approved.results,
+      available: changed ? regular : later!.available ?? regular,
+    }) };
 }
 
 /** Days a workout still ahead in that week can be moved to, unchanged. */

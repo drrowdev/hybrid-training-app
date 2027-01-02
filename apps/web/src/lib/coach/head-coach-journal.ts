@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, dismissQuestion, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, moveWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
+import { awaitedAnswer, changePreferences, confirmLift, currentDiscussion, decide, dismissQuestion, displacedByProposal, evidence, expireReminders, holdWeek, journal, matchChoices, matchWorkout, moveWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, restoreLater, reviewAction, reviewReady, sameSession, sessionDate, start, stateTime, suggestedActions, weekOf, withTimes,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
@@ -114,7 +114,8 @@ export async function withLegacy<T>(store: JournalStore, run: (selection: string
 }
 
 export function approvedSessions(state: Journal) {
-  return [...state.archive, { week: state.week, plan: state.accepted }].flatMap(({ week, plan }) =>
+  const later = state.later?.approved ? [state.later.approved] : [];
+  return [...state.archive, { week: state.week, plan: state.accepted }, ...later].flatMap(({ week, plan }) =>
     (plan?.sessions ?? []).flatMap(item => item.id ? [{ week, item, id: item.id, date: sessionDate(week, item.day) }] : []));
 }
 
@@ -123,7 +124,8 @@ function connectLogs(record: RecordData, current: Definition) {
   const refs = new Set(record.athlete.history.flatMap(entry => entry.refs ?? []));
   for (const { week, item, id } of approvedSessions(state)) {
     const ref = record.logRef(id);
-    if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id)) continue;
+    if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id) ||
+      week === state.later?.approved?.week) continue;
     // An automatic match is not feedback: the snapshot rechecks the draft against it.
     if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
       state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft, reviewDue: state.reviewDue };
@@ -162,9 +164,9 @@ function sameStanding(saved: ReturnType<typeof standingOf>, now: ReturnType<type
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
-  const current = saved?.definition;
-  const draft = current?.state.draft;
   const monday = weekOf(record.athlete.asOf);
+  const current = saved && { ...saved.definition, state: restoreLater(saved.definition.state, monday) };
+  const draft = current?.state.draft;
   const firstWeek = current?.planner === "head" ? start(record.athlete).week : monday;
   // A first draft for this week stays open on the Monday it starts.
   const unstarted = current && !current.state.accepted && current.state.week < firstWeek &&
@@ -178,7 +180,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   const changed = !!current && current.basis !== record.basis && current.basis !== record.legacyBasis;
   // A saved proposal without a fingerprint gets one while its record is known to be unchanged.
   const unmarked = !!current && !current.standing && current.basis === record.basis && !!state.pending && !draft?.stale;
-  const sync = !current || changed || unmarked || !!elapsed || !!unstarted || state !== current.state ||
+  const sync = !current || changed || unmarked || !!elapsed || !!unstarted || state !== saved!.definition.state ||
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
   if (current && sync) {
     const newResults = !!current.training && current.training !== record.training;
@@ -187,10 +189,14 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
       !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf,
         draft && sessionDate(draft.week, "Sun"))));
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
+    if (replaced && state.later?.draft)
+      state = { ...state, later: { ...state.later, draft: { ...state.later.draft, stale: true } } };
   }
   return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
-      (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
+      (state.pending ?? state.accepted)?.sessions.some(s => s.id === id) ||
+      // This week's workouts can still be changed while a later week is open.
+      approvedSessions(state).some(s => s.id === id && s.week === monday)) }),
     // Includes a workout the draft removes, and one left open in an earlier week.
     ...(record.activeWorkouts && { activeWorkouts: record.activeWorkouts.filter(id =>
       approvedSessions(state).some(s => s.id === id)) }),
@@ -231,7 +237,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training,
     standing: standingOf(record.athlete), asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
-    snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
+    snapshot(record, await store.replace(expected, { ...content, state: restoreLater(next) }), Date.now());
   switch (command.kind) {
     case "sync": return current.sync ? commit(state) : current;
     case "decide": {
@@ -311,8 +317,12 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
           JSON.stringify(intent.available) !== JSON.stringify(workout.available)) throw new JournalConflict();
         requestedWorkout = workout.ref;
       }
+      // A change to this week's workout is planned with the following week set aside.
+      const held = intent.workout && holdWeek(athlete, state, intent.workout.date);
+      const base = held || state;
+      if (state.later && intent.action === "next") throw new JournalConflict();
       if (intent.action !== "discuss") {
-        const target = planningState(state, intent.action, intent.available, athlete, intent.mode);
+        const target = planningState(base, intent.action, intent.available, athlete, intent.mode);
         const blocker = planningBlocker(athlete, target);
         if (blocker) throw blocker;
       }
@@ -322,9 +332,11 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
       let suggestion: Reply["suggestedAction"];
       let goal: Reply["suggestedGoal"];
       try {
-        const answer = await consult(state, requestedWorkout ? { ...intent, requestedWorkout } : intent, trial);
-        next = respond(athlete, state, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion, intent.daysEdited);
-        if (answer.proposal && repeatsApproval(athlete, state, next)) next = { ...next, pending: null, draft: undefined };
+        const answer = await consult(base, requestedWorkout ? { ...intent, requestedWorkout } : intent, trial);
+        next = respond(athlete, base, intent.question, answer, intent.action, intent.available, intent.mode, intent.fromDiscussion, intent.daysEdited);
+        if (answer.proposal && repeatsApproval(athlete, base, next)) next = { ...next, pending: null, draft: undefined };
+        if (held && next.pending && state.pending) next.messages.splice(-2, 0, { role: "decision", week: held.week,
+          text: "Next week's proposal is set aside until you decide on this change" });
         // A clarification is not permission to replan the week on the next turn.
         if (intent.workout && answer.followUp && next.question?.text === answer.followUp)
           next.question = { ...next.question, action: "discuss" };
@@ -335,7 +347,7 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
           goal = answer.suggestedGoal;
         if (answer.proposal && intent.workout) {
           const selected = intent.workout.sessionId;
-          const before = (state.pending ?? state.accepted)?.sessions;
+          const before = (base.pending ?? base.accepted)?.sessions;
           // Reprinting the approved week leaves no draft; the selected workout must still have changed.
           const after = (next.pending ?? next.accepted)?.sessions;
           if (!before || !after || after.length > before.length || before.some(item => item.id === selected
@@ -343,8 +355,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
             : !after.some(s => s.id === item.id && sameSession(s, item)))) throw new WorkoutChangeRejected();
         }
         if (answer.proposal && next.pending) {
-          const prior = [...approvedSessions(state), ...(state.pending?.sessions ?? []).map(item => ({
-            item, id: item.id, week: state.draft?.week ?? state.week,
+          const prior = [...approvedSessions(base), ...(base.pending?.sessions ?? []).map(item => ({
+            item, id: item.id, week: base.draft?.week ?? base.week,
           }))];
           next.pending.sessions = next.pending.sessions.map(item => {
             const kept = prior.find(p => p.week === next.draft?.week && p.id === item.id && sameSession(p.item, item));

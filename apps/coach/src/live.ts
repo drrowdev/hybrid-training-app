@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { suggestedGoal } from "./goal-suggestion";
-import { actions, calendarSports, completed, currentDiscussion, days, discussionOptions, editableSessions, evidence, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
+import { actions, calendarSports, completed, currentDiscussion, days, discussionOptions, editableSessions, evidence, holdWeek, isNextDraft, journal, labels, nextWeek, planningState, result, sameSession, sessionDate, skippedWorkout, suggestedAction, suggestedActions, workoutLink, type Evidence, type Journal } from "./training";
 import { duration, fullDate } from "./record";
 
 export const goalLift = evidence.shape.goals.element.shape.eventRecord.unwrap().shape.targetLiftsKg.unwrap().keyof();
@@ -39,6 +39,11 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
   }).map(({ statedTime, ...entry }) => version6 && statedTime ? { ...entry, statedTime } : entry);
   const state = { ...current.state };
   // Only the server reads these; open tabs reject draft and message fields they don't know.
+  if (state.later) {
+    // The later week's approval still shows with the past weeks while this one is being changed.
+    if (state.later.approved) state.archive = [...state.archive, state.later.approved];
+    delete state.later;
+  }
   if (state.draft) { state.draft = { ...state.draft }; delete state.draft.held; }
   state.messages = state.messages.map(({ lasting: _, replaces: __, ...message }) => message);
   if (!version5) {
@@ -82,12 +87,18 @@ const workoutTarget = z.strictObject({ sessionId: z.uuid(), date: z.iso.date() }
 /** Resolve the same editable prescription on the client and again before
  * claiming the journal. Neither the title nor the weekday is an identity. */
 export function workoutTargets(live: Live) {
-  const { athlete } = live;
+  if (!live.canConsult || live.sync || live.reviewing || !live.version) return [];
   // A question still waiting for an answer doesn't hold back changing one chosen workout.
   const state = { ...live.state, question: undefined };
-  if (!live.canConsult || live.sync || live.reviewing || !live.version || state.draft?.stale ||
-    !suggestedActions(athlete, state).includes("adjust")) return [];
-  const target = planningState(live.state, "adjust", undefined, athlete);
+  // This week stays open to changes while the next one is proposed or approved.
+  const held = holdWeek(live.athlete, state, live.athlete.asOf);
+  return [...targetsIn(live, state), ...held ? targetsIn(live, held) : []];
+}
+
+function targetsIn(live: Live, state: Journal) {
+  const { athlete } = live;
+  if (state.draft?.stale || !suggestedActions(athlete, state).includes("adjust")) return [];
+  const target = planningState(state, "adjust", undefined, athlete);
   const plan = target.pending ?? target.accepted;
   if (!plan) return [];
   return editableSessions(athlete, target).flatMap(({ session, ref }) => {
@@ -237,13 +248,17 @@ export class InterruptedConsultation extends Error {
       next.scope !== before.scope || next.revision !== before.revision) return false;
     const { state } = next;
     const prior = before.state.messages;
-    const added = intent.fromDiscussion ? 1 : intent.mode === "answer" ? 3 : 2;
+    const held = intent.workout && holdWeek(before.athlete, before.state, intent.workout.date);
+    const base = held || before.state;
+    // A change proposed for this week also records that the next week's proposal was set aside.
+    const setAside = held && before.state.pending && state.draft?.week === held.week ? 1 : 0;
+    const added = (intent.fromDiscussion ? 1 : intent.mode === "answer" ? 3 : 2) + setAside;
     if (state.messages.length !== prior.length + added ||
       JSON.stringify(state.messages.slice(0, prior.length)) !== JSON.stringify(prior)) return false;
     const sent = state.messages.at(-2), reply = state.messages.at(-1);
     if (reply?.role !== "coach" || reply.withdrawn || reply.action !== intent.action) return false;
     if (intent.fromDiscussion && !currentDiscussion(before.athlete, before.state, intent)) return false;
-    const target = planningState(before.state, intent.action, intent.available, before.athlete, intent.mode);
+    const target = planningState(base, intent.action, intent.available, before.athlete, intent.mode);
     if (reply.week !== target.week || (!intent.fromDiscussion && (sent?.role !== "athlete" || sent.withdrawn ||
       sent.text !== intent.question.trim() || sent.action !== intent.action || sent.week !== target.week))) return false;
     if (intent.mode === "answer") {
@@ -256,7 +271,8 @@ export class InterruptedConsultation extends Error {
     // Optional feedback stays open across other work and says nothing about this reply.
     const asked = askedNow(before, next);
     const open = asked?.performance ? undefined : asked;
-    if (intent.workout && ((!state.draft && !open) || open?.action === "discuss")) return true;
+    const drafted = held ? state.draft?.week === held.week : !!state.draft;
+    if (intent.workout && ((!drafted && !open) || open?.action === "discuss")) return true;
     const plan = state.draft ?? open;
     // A reply that reprinted the approved week leaves no draft behind.
     if (!plan) return !state.pending && state.week === target.week &&

@@ -1450,15 +1450,19 @@ booking after the drafted week does not retire the draft. A booked swim is
 counted once.
 
 **This week beside next week.** With next week drafted or approved, a remaining
-workout of this week can be moved to another allowed day. The athlete makes the
-move; it writes this week's accepted plan only. A question the athlete would
-rather not answer can be dismissed, with no answer recorded, and does not block
-a direct change to a selected workout.
+workout of this week can be moved, changed or removed, named by its ID and date.
+A move writes the accepted plan directly. A change or removal is a proposal like
+any other and needs approval. While it is open, next week's proposal is set
+aside and returns as it was, or stale if this week's change affects it. An
+approved next week is never altered, and a change left open when its week ends
+lapses. A question the athlete would rather not answer can be dismissed, with no
+answer recorded, and does not block a direct change to a selected workout.
 
 **Bounds.**
 
-- With next week drafted or approved, this week's workouts can be moved, not
-  rewritten or replaced. The move is offered in My plan, not on Today's week card.
+- A change to this week is reasoned without next week's sessions, and next
+  week's loading is not derived again.
+- An ordinary chat message, with no workout selected, still goes to next week.
 - A draft saved before this change is retired once by a changed or removed later
   booking.
 - A match entered after the fact can still rest on the same day and a similar
