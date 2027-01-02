@@ -287,6 +287,19 @@ export function matchChoices(athlete: Evidence, state: Journal, week: string, it
     !state.links.some(l => sharesSource(s, l)));
 }
 
+/** A replaceable default: a shorter same-day session is extra activity, not the planned workout. */
+export const COVERING_SHARE = 0.5;
+
+/** Unconfirmed logs that may be the planned workout itself, so that it is not planned or counted twice. */
+export function possibleRecords(athlete: Evidence, state: Journal, week: string, item: Session) {
+  const date = sessionDate(week, item.day);
+  const logs = observations(athlete, week).filter(s => s.date === date && s.sport === item.sport &&
+    !state.links.some(l => sharesSource(s, l)));
+  const covers = logs.some(s => s.minutes === null || s.mayBeSetSpan) ||
+    logs.reduce((sum, s) => sum + (s.minutes ?? 0), 0) >= item.minutes * COVERING_SHARE;
+  return covers ? logs : [];
+}
+
 function approvedWorkout(athlete: Evidence, state: Journal, sessionId: string) {
   const weeks = [...state.archive, { week: state.week, plan: state.accepted }];
   const week = weeks.find(w => w.plan?.sessions.some(s => s.id === sessionId));
@@ -362,10 +375,15 @@ export function optionsForDay(athlete: Evidence, state: Journal, day: Session["d
   const other = outside(athlete, state);
   const recorded = state.results.filter(r => r.session.day === day);
   if (!state.available.includes(day)) return [];
-  if (athlete.allowsDoubles === false && (observed.length || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
+  // Extra activity doesn't take an approved workout's place; it still rules out adding one.
+  const kept = new Set(state.accepted?.sessions.filter(s => s.day === day &&
+    !possibleRecords(athlete, state, state.week, s).length).map(s => s.sport));
+  const single = athlete.allowsDoubles === false;
+  if (single && ((observed.length && !kept.size) || held.length || other.some(p => p.days.includes(day)) || recorded.some(r => r.minutes))) return [];
   return sports.filter(sport => !other.some(p => p.sport === sport) &&
     !state.accepted?.sessions.some(s => s.day === day && s.sport === sport && (skipped(state, s) || linkedWorkout(athlete, state, state.week, s))) &&
-    !observed.some(s => s.sport === sport) && !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
+    (kept.has(sport) || !(single ? observed.length : observed.some(s => s.sport === sport))) &&
+    !held.some(b => b.sport === sport) && !recorded.some(r => r.session.sport === sport) &&
     !athlete.absences.some(a => (!a.modality || a.modality === sport) && a.from <= date && date <= a.until));
 }
 
@@ -462,18 +480,17 @@ export function approvedMargin(athlete: Evidence, week: string, terms: z.infer<t
     blockedWeeks(athlete, week, start, through, sorted.map(([monday, maxMinutes]) => ({ week: monday, maxMinutes })))) };
 }
 
-/** Reserve same-sport observations without claiming they completed the prescription. */
-function fixedWork(athlete: Evidence, state: Journal, s: Session, observed: Evidence["history"]) {
+/** Reserve work that is past, reported or possibly logged, without claiming it was completed. */
+function fixedWork(athlete: Evidence, state: Journal, s: Session) {
   const date = sessionDate(state.week, s.day);
   return date < athlete.asOf || !!skipped(state, s) || !!linkedWorkout(athlete, state, state.week, s) ||
-    observed.some(r => r.date === date && r.sport === s.sport);
+    possibleRecords(athlete, state, state.week, s).length > 0;
 }
 
 export function editableSessions(athlete: Evidence, state: Journal) {
   const source = state.pending ?? state.accepted;
-  const observed = observations(athlete, state.week);
   return source?.sessions.flatMap((session, index) => {
-    if (athlete.live ? fixedWork(athlete, state, session, observed) : completed(state, session)) return [];
+    if (athlete.live ? fixedWork(athlete, state, session) : completed(state, session)) return [];
     return [{ ref: `S${index + 1}`, session }];
   }) ?? [];
 }
@@ -485,7 +502,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   const accounted = new Map<string, number>();
   for (const s of held) accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (s.minutes ?? 0));
   for (const s of draft.sessions) {
-    if (athlete.live && fixedWork(athlete, state, s, observed)) continue;
+    if (athlete.live && fixedWork(athlete, state, s)) continue;
     accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
   }
   const { minutes, reserved } = weeklyTime(accounted, external, athlete.fixedMinutes);
@@ -690,8 +707,7 @@ function overLimit(time: ReturnType<typeof total>, athlete: Evidence, week?: str
 }
 
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
-  const observed = observations(athlete, state.week);
-  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s, observed) : !completed(state, s));
+  const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s) : !completed(state, s));
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
@@ -752,8 +768,7 @@ export function checkProposal(athlete: Evidence, state: Journal, candidate: Plan
     if (revision.weeks.some(week => !recorded.has(week))) throw new ProposalError("revision_evidence", "The proposed change cites a week without recorded training or a reported skip.");
     if (revision.blockThrough < state.week || revision.blockThrough >= from) throw new ProposalError("block_dates", "The block must fall within the proposed season.");
   }
-  const observed = observations(athlete, state.week);
-  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s, observed))
+  const protectedWork = athlete.live ? (state.accepted?.sessions ?? []).filter(s => fixedWork(athlete, state, s))
     : state.results.map(r => r.session);
   const conflict = scheduleConflict(athlete, state, candidate.sessions);
   if (conflict) throw conflict;

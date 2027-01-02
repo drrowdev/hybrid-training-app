@@ -147,6 +147,24 @@ describe("planner selection and native training", () => {
     expect(await headWorkouts(client, user, today)).toMatchObject([{ done: true, href: `/app/sessions/${id}` }]);
   });
 
+  it("DC-K4: a short standalone log of the same sport doesn't stop the approved workout; a covering one does", async () => {
+    const { approve, begin, tables } = setup();
+    await approve();
+    const extra = (minutes: number) => ({ id: randomUUID(), user_id: user, title: "Extra", deleted_at: null, prescription: {},
+      performed_at: "2027-01-03T22:05:00Z", completed_at: now.toISOString(), duration_min: minutes });
+    const set = (session: string) => ({ session_id: session, movement_id: movement, movement: tables.movements![0],
+      reps: 5, weight_kg: 40, set_kind: "main" });
+    const covering = extra(40);
+    tables.sessions!.push(covering);
+    tables.set_logs!.push(set(covering.id));
+    await expect(begin()).rejects.toMatchObject({ code: "recorded" });
+    const short = extra(8);
+    tables.sessions!.splice(0, 1, short);
+    tables.set_logs!.splice(0, 1, set(short.id));
+    expect(await begin()).toBe(id);
+    expect(tables.sessions).toHaveLength(2);
+  });
+
   it("DC-D5: refuses limited, skipped, linked and inactive work before inserting", async () => {
     const { approve, begin, store, tables } = setup();
     const saved = await approve();

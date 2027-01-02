@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
+import { editableSessions, optionsForDay, total } from "./training";
 import { example, walkthrough } from "./sample";
 import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
 import { prescribeLifts } from "./strength";
@@ -30,6 +31,29 @@ describe("training record wording", () => {
     expect(weeklyView(athlete, state, state.week, [run, other], [completed])).toMatchObject({
       completed: 1, extra: [extra], minutes: 122, entries: [{ item: other }, { item: run }, { booking: athlete.bookings[0] }],
     });
+  });
+
+  it("DC-K4: a short extra log counts once beside the approved session, a covering log stands in for it", () => {
+    const state = { ...walkthrough(), pending: null, draft: undefined };
+    const planned = state.accepted!.sessions[0]!;
+    const athlete = (history: object[], more: object = {}) =>
+      ({ ...example, live: true as const, asOf: state.week, history: history as typeof example.history, ...more });
+    const log = (minutes: number | null, ref: string) => ({ date: state.week, sport: planned.sport, minutes, refs: [ref] });
+    const view = (a: ReturnType<typeof athlete>) => ({
+      editable: editableSessions(a, state).some(row => row.session.title === planned.title),
+      addable: optionsForDay(a, state, planned.day),
+      week: weeklyView(a, state, state.week, state.accepted!.sessions).minutes,
+      total: total(a, state, { sessions: state.accepted!.sessions }).minutes,
+    });
+    const before = view(athlete([]));
+    const short = view(athlete([log(12, "a")]));
+    expect(short).toMatchObject({ editable: true, week: before.week + 12, total: before.total + 12 });
+    for (const covering of [[log(planned.minutes, "a")], [log(null, "a")], [log(12, "a"), log(12, "b")]]) {
+      const logged = covering.reduce((sum, s) => sum + (s.minutes ?? 0), 0);
+      expect(view(athlete(covering))).toMatchObject({ editable: false, week: before.week - planned.minutes + logged });
+    }
+    // With one session a day, extra activity still keeps the approved sport but admits no other.
+    expect(view(athlete([log(12, "a")], { allowsDoubles: false })).addable).toEqual([planned.sport]);
   });
 
   it("keeps distinct doubles, untimed bookings and stated reservations in the same view", () => {

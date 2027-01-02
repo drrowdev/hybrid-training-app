@@ -1,5 +1,5 @@
 import { addDaysISO, daysBetweenISO } from "../../../packages/domain/src/swimming";
-import { booked, labels, linkedWorkout, observations, outside, sessionDate, skipped, weeklyTime, weekOf, workoutLink, type Evidence, type Journal, type Plan, type RecordedSet, type Session } from "./training";
+import { booked, labels, linkedWorkout, observations, outside, possibleRecords, sessionDate, skipped, weeklyTime, weekOf, workoutLink, type Evidence, type Journal, type Plan, type RecordedSet, type Session } from "./training";
 import { liftDose } from "./strength";
 import { clock } from "./execution";
 import type { Live } from "./live";
@@ -104,7 +104,9 @@ export function weeklyView(athlete: Evidence, state: Journal, week: string, item
   entries.sort((a, b) => a.date.localeCompare(b.date));
   const extra = [...remaining];
   const accounted = new Map<string, number>();
-  const upcoming = entries.filter(e => !e.missed && !e.actual && e.date >= athlete.asOf);
+  // A log that may be a planned workout already accounts for its time.
+  const upcoming = entries.filter(e => !e.missed && !e.actual && e.date >= athlete.asOf &&
+    !(athlete.live && e.item && !e.booking && possibleRecords(athlete, state, week, e.item).length));
   const work = [...logs, ...upcoming];
   for (const w of work) accounted.set(w.sport, (accounted.get(w.sport) ?? 0) + (w.minutes ?? 0));
   const external = outside(athlete, state);
