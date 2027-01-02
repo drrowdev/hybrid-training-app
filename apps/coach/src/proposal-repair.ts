@@ -28,6 +28,7 @@ const fields = new Set([
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "restSeconds", "choice", "moves", "changes",
   "intent", "paused", "restReason", "step", "phase", "basedOn", "why", "tradeoff",
+  "repeats", "work", "workSeconds", "recoverySeconds", "recoveryAfterLast",
 ]);
 
 export type Rejection = {
@@ -57,9 +58,11 @@ export function explainRejection(error: ProposalError | z.ZodError, attempt: 1 |
   const failures: Rejection["failures"] = [];
   const hints = new Set<string>();
   for (const outer of error.issues) {
-    // A lift object can fail both the plain-text branch and a required field of the object branch.
+    // A step object can fail both the plain-text branch and a field of its own object branch,
+    // which is the branch with the fewest issues.
     const inner = outer.code === "invalid_union" && outer.path.includes("steps")
-      ? outer.errors.flat().find(i => i.path.some(key => typeof key === "string" && fields.has(key))) : undefined;
+      ? outer.errors.toSorted((a, b) => a.length - b.length).flat()
+        .find(i => i.path.some(key => typeof key === "string" && fields.has(key))) : undefined;
     const issue = inner ?? outer;
     const field = issue.path.length === 2 && issue.path[0] === "seasonReview" && issue.path[1] === "decision"
       ? "seasonReview.decision"
@@ -89,6 +92,9 @@ const object = (value: unknown): value is Record<PropertyKey, unknown> => typeof
 
 export function stepFacts(value: unknown) {
   if (typeof value !== "string") {
+    const repeat = z.object({ repeats: z.int().positive(),     workSeconds: z.int().positive().nullable(), recoverySeconds: z.int().nonnegative() })
+      .safeParse(value).data;
+        if (repeat) return { kind: "interval", partsSeconds: [repeat.workSeconds ?? 0, repeat.recoverySeconds], repeats: repeat.repeats };
     const restSeconds = z.object({ restSeconds: z.int().positive() }).safeParse(value).data?.restSeconds;
     return { kind: "lift", restSeconds };
   }

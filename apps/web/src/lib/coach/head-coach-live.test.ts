@@ -155,7 +155,6 @@ describe("live Head Coach provider boundary", () => {
       }
       visit(schema, 0);
       expect(count).toBeLessThanOrEqual(100);
-      console.log("COUNT", i, count);
       if (test.mode === "automatic") expect(JSON.stringify(schema.properties.decision.enum)).toContain("keep");
       if (i === 1) expect(JSON.stringify(schema).match(/Épaulé/g)).toHaveLength(1);
       if (i === 6) expect(schema.properties).not.toHaveProperty("seasonReview");

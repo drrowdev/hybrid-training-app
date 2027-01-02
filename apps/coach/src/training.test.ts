@@ -752,6 +752,29 @@ describe("athlete constraints", () => {
     expect(context(example, next).previousWeek?.sessions[1]).toMatchObject({ stepMinutes: [10, 65, 10] });
   });
 
+  it("DC-K4: checks an interval step's repeats and recoveries and writes them into the workout", async () => {
+    const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
+    const repeats = { repeats: 8, work: "Run at threshold effort.", workSeconds: 240, recoverySeconds: 90, recoveryAfterLast: false };
+    // The second answer is a correction that only restates the step times.
+    const workout = (minutes: number, stepMinutes: number[] | null, step: object = repeats) => {
+      const reply = answer([{ ...run, minutes, steps: ["Warm up", "placeholder", "Cool down"] }]);
+      Object.assign(reply.proposal.week.Mon![0]!, { steps: ["Warm up", step, "Cool down"], stepMinutes });
+      return vi.fn().mockResolvedValueOnce(reply).mockResolvedValue(stepMinutes ? { stepMinutes } : reply);
+    };
+    // 8 × 4 min with seven 90 s recoveries is 42.5 min; after every repeat it is 44 min.
+    const timed = await consult(request, workout(63, [10, 43, 10]));
+    expect(timed.proposal?.sessions[0]?.steps).toEqual(
+      ["Warm up", "8 × 4 min: Run at threshold effort. 90 s recovery between repeats.", "Cool down"]);
+    for (const model of [
+      workout(62, [10, 42, 10]),
+      workout(70, [10, 50, 10]),
+      workout(63, [10, 43, 10], { ...repeats, recoveryAfterLast: true }),
+      workout(40, null),
+    ]) await expect(consult(request, model)).rejects.toMatchObject({ code: "step_minutes" });
+    const counted = await consult(request, workout(30, [10, 12, 8], { ...repeats, workSeconds: null, work: "Hill strides" }));
+    expect(counted.proposal?.sessions[0]?.steps[1]).toBe("8 × Hill strides. 90 s recovery between repeats.");
+  });
+
   it("requests one correction for timings that do not fit the steps or session", async () => {
     const request = { athlete: example, state: start(example), action: "plan" as const, question: "Plan" };
     const timed = (stepMinutes: number[]) => answer([{ ...run, steps: ["Warm up", "Run"], stepMinutes }]);
