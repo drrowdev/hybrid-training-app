@@ -98,7 +98,29 @@ it("DC-K4 held out: every stated rise needs a week that also holds the other spo
   const record: Evidence = { ...athlete, allowsDoubles: false, history: [] };
   expect(crowdedLines(record, base, phases)).toEqual([]);
   expect(crowdedLines({ ...record, absences: [{ from: "2027-02-18", until: "2027-02-18" }] }, base, phases)).toEqual([
-    "Ride and Run: 1 week through 28 Feb 2027 can hold them together, and the Ride steps need 2. Run has no stated steps, so that rise is unchecked."]);
+    "Ride and Run: together, the Ride steps reach about 70 min by 28 Feb 2027, not 80. Run has no stated steps, so that rise is unchecked."]);
+});
+
+it("DC-K4: the order of shared room decides how far the steps get", () => {
+  const days = ["Wed" as const, "Sun" as const];
+  const base: Journal = { ...state, week: "2027-02-15", regularDays: days, available: days };
+  const before = phase("2027-02-14", 50);
+  const target = phase("2027-03-07", 75);
+  const swim = { ...target.outlook.sports[0]!, sport: "swim" as const };
+  const ride = { ...swim, sport: "bike" as const, minutes: 40, longestMinutes: 40 };
+  const phases = [
+    { ...before, outlook: { ...before.outlook, sports: [{ ...swim, minutes: 50, longestMinutes: 50 }, ride] } },
+    { ...target, outlook: { ...target.outlook, sports: [swim, ride],
+      bridge: { sport: "swim" as const, maxStepMinutes: 10, easierWeeks: 0, after: "2027-02-14", fromMinutes: 50 } } },
+  ];
+  // Tuesday's bookings leave this much of 130 min for the swim beside the ride.
+  const room = (...swims: number[]) => crowdedLines({ ...athlete, allowsDoubles: false, weeklyLimit: 130, history: [],
+    bookings: swims.map((minutes, i) => ({ date: ["2027-02-16", "2027-02-23", "2027-03-02"][i]!, sport: "strength" as const,
+      title: "Club", minutes: 130 - 40 - minutes, timeBasis: "stated" as const })) }, base, phases);
+  expect(room(55, 65, 75)).toEqual([]);
+  expect(room(60, 70, 75)).toEqual([]);
+  for (const short of [room(60, 60, 75), room(75, 70, 60)]) expect(short).toEqual([
+    "Swim and Ride: together, the Swim steps reach about 70 min by 7 Mar 2027, not 75."]);
 });
 
 it("DC-K4: dated session limits leave both long workouts one shared day", () => {

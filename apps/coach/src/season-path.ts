@@ -237,8 +237,8 @@ export function horizonLines(athlete: Evidence, state: Journal, phases: Plan["ph
 }
 
 /** Each sport may reach its phase length alone while no dated week can hold them together. Warn with
- * what is short; one week that holds the whole example is enough (DC-K4). A stated build also needs a
- * week for each of its rises beside the other sports as they start. */
+ * what is short; one week that holds the whole example is enough (DC-K4). A stated build is also run
+ * through its dated weeks beside the other sports as they start. */
 export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["phases"], reported: ReadonlySet<string> = new Set()) {
   const single = athlete.allowsDoubles === false;
   const external = outside(athlete, state);
@@ -252,23 +252,31 @@ export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["ph
     const rows = phase.outlook?.sports.filter(row => row.sessions && !external.some(p => p.sport === row.sport)) ?? [];
     if (!rows.length || daysBetweenISO(state.week, phase.through) >= 7 * analysisWeeks) return [];
 
-    // Lower bounds for a build week: the stated sport one step up, the others no bigger than they start.
+    // Lower bounds for a build week: the stated sport at some length, the others no bigger than they start.
     const previous = phases[index - 1]?.outlook?.sports;
     const terms = phase.outlook?.bridge;
     const built = rows.find(row => row.sport === terms?.sport);
     const length = built && terms ? Math.max(terms.fromMinutes, recorded.get(built.sport)?.baseline.value ?? 0) : 0;
-    const rises = built && terms ? Math.ceil(Math.max(0, built.longestMinutes - length) / terms.maxStepMinutes) : 0;
-    const starting = !rises ? [] : rows.flatMap((row): ExampleRow[] => {
+    const others = !built || built.longestMinutes <= length ? [] : rows.flatMap((row): ExampleRow[] => {
       const before = previous ? previous.find(r => r.sport === row.sport) : row;
-      if (!before?.sessions) return [];
-      const longest = row === built ? Math.min(row.longestMinutes, length + terms!.maxStepMinutes)
-        : Math.min(row.longestMinutes, before.longestMinutes, previous ? Infinity : recorded.get(row.sport)?.baseline.value ?? Infinity);
+      if (row === built || !before?.sessions) return [];
+      const longest = Math.min(row.longestMinutes, before.longestMinutes,
+        previous ? Infinity : recorded.get(row.sport)?.baseline.value ?? Infinity);
       const sessions = Math.min(row.sessions, before.sessions);
-      const minutes = Math.max(longest, Math.min(row.minutes, before.minutes) - (row === built ? before.longestMinutes - longest : 0));
+      const minutes = Math.max(longest, Math.min(row.minutes, before.minutes));
       return [{ ...row, sessions, minutes: Math.max(sessions, Math.min(minutes, sessions * longest)), longestMinutes: longest }];
     });
+    const builtBefore = others.length ? previous ? previous.find(r => r.sport === built!.sport) : built : undefined;
+    const buildRow = (longest: number): ExampleRow => {
+      const sessions = Math.min(built!.sessions, builtBefore!.sessions);
+      const minutes = Math.max(longest, Math.min(built!.minutes, builtBefore!.minutes) - (builtBefore!.longestMinutes - longest));
+      return { ...built!, sessions, minutes: Math.max(sessions, Math.min(minutes, sessions * longest)), longestMinutes: longest };
+    };
+    // The steps start after the week they were approved from.
+    const stepsStart = terms && addDaysISO(weekOf(terms.after), 7);
 
-    const weeks: { spare: number; free: number; needed: number; days: boolean; alone: boolean[]; build: boolean[] }[] = [];
+    const weeks: { spare: number; free: number; needed: number; days: boolean; alone: boolean[];
+      cap: { alone: number; together: number } | undefined }[] = [];
     for (let week = weekOf(from); week <= phase.through; week = addDaysISO(week, 7)) {
       if (rows.some(row => eventWeeks(athlete, row.sport).has(week))) continue;
       const target = week === state.week ? state :
@@ -313,9 +321,22 @@ export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["ph
         return total <= spare && fits(remaining);
       };
       const whole = around(rows);
+      let cap: { alone: number; together: number } | undefined;
+      if (builtBefore?.sessions && week >= stepsStart!) {
+        // The longest the built sport can be that week, alone and beside the others.
+        const longest = (beside: ExampleRow[]) => {
+          let low = length - 1, high = built!.longestMinutes;
+          while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (holds([...beside, buildRow(mid)])) low = mid;
+            else high = mid - 1;
+          }
+          return low < length ? 0 : low;
+        };
+        cap = { alone: longest([]), together: longest(others) };
+      }
       weeks.push({ spare: whole.spare, free: open.length, needed: whole.remaining.reduce((sum, row) => sum + row.sessions, 0),
-        days: fits(whole.remaining), alone: rows.map(row => holds([row])),
-        build: starting.length > 1 ? [holds(starting.filter(r => r.sport === built!.sport)), holds(starting)] : [] });
+        days: fits(whole.remaining), alone: rows.map(row => holds([row])), cap });
     }
     if (!weeks.length) return [];
     const through = fullDate(phase.through);
@@ -336,13 +357,18 @@ export function crowdedLines(athlete: Evidence, state: Journal, phases: Plan["ph
           : "No week before then has both the time and the days for it.";
       lines.push(`${names}: the example week through ${through} doesn't fit together. ${reason}`);
     }
-    const alone = weeks.filter(w => w.build[0]).length;
-    const together = weeks.filter(w => w.build[1]).length;
-    if (starting.length > 1 && alone >= rises && together < rises) {
+    const caps = weeks.flatMap(w => w.cap ? [w.cap] : []);
+    if (!caps.length || reported.has(`${built!.sport}:${phase.through}`)) return lines;
+    const elapsed = Math.max(0, Math.floor(daysBetweenISO(stepsStart!, state.week) / 7));
+    const reach = (by: "alone" | "together") => progressionMargin(terms!, length, built!.longestMinutes,
+      caps.map(c => c[by]), elapsed).reachableMinutes;
+    const together = reach("together");
+    // What the sport can't reach by itself is its own step warning.
+    if (together !== undefined && reach("alone") === undefined) {
       const unstated = rows.filter(row => row !== built
         && row.longestMinutes > (previous?.find(r => r.sport === row.sport)?.longestMinutes
           ?? recorded.get(row.sport)?.baseline.value ?? Infinity));
-      lines.push(`${names}: ${together || "no"} ${together === 1 ? "week" : "weeks"} through ${through} can hold them together, and the ${labels[built!.sport]} steps need ${rises}.${
+      lines.push(`${names}: together, the ${labels[built!.sport]} steps reach about ${together} min by ${through}, not ${built!.longestMinutes}.${
         unstated.length ? ` ${unstated.map(row => labels[row.sport]).join(" and ")} has no stated steps, so that rise is unchecked.` : ""}`);
     }
     return lines;
