@@ -28,7 +28,9 @@ export type FusedSession = { date: string; day: string; modality: GarminModality
 export const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", swimming: "swim", walk: "walk" };
 
 /** Which app sessions are a watch activity, and which watch activities are an app session; and the app session each of those activities is. */
-export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row>; sessionOf: ReadonlyMap<Row, Row> };
+export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row>; sessionOf: ReadonlyMap<Row, Row>;
+  /** Timed matching only: a session and a recording that may be one workout, kept as two. */
+  possible?: ReadonlyMap<Row, Row> };
 
 /** How a session is named in {@link WatchLinks}: its id. */
 const sessionKey = (session: Row, index: number): string => text(session, "id") ?? `#${index}`;
@@ -92,7 +94,8 @@ const OVERLAP_SAME_SESSION = 0.5;
  * whose time is only when it was logged (a workout the coach saved before the watch synced, or one logged after) and the one watch activity of the same sport on the same day that is not linked yet and whose length is within
  * {@link SAME_ACTIVITY_DURATION_RATIO} of it; the closest lengths pair first, and a session and an activity pair once. Pure, on the same export the coach summary reads.
  */
-export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[], pendingRunCutoffs: readonly number[] = []): WatchLinks {
+export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[], pendingRunCutoffs: readonly number[] = [],
+  { timed = false }: { timed?: boolean } = {}): WatchLinks {
   const timeZone = profileTimeZone(raw);
   const window = SAME_SESSION_MINUTES * 60_000;
   const until = Date.parse(text(raw, "exported_at") ?? "");
@@ -178,10 +181,29 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   });
   candidates.sort((a, b) => Number(b.sameSport) - Number(a.sameSport) || a.apart - b.apart || a.durationGap - b.durationGap || a.key.localeCompare(b.key));
   // Explicit links above win, but a guessed pair cannot cross an additional run's confirmation.
+  // A guessed pair cannot be a recording that began after the session was completed.
+  // A session started and finished in the app also holds the time it happened: the recording must have gone on then.
+  // One whose start and finish do not bracket its length was logged at another time, so its start says no more.
+  const apartInTime = (session: Row, activity: Row) => {
+    if (!timed) return false;
+    const minutes = num(session, "duration_min");
+    const start = Date.parse(text(session, "performed_at") ?? "");
+    const completed = Date.parse(text(session, "completed_at") ?? "");
+    const span = (completed - start) / 60_000;
+    const began = Date.parse(text(activity, "started_at")!);
+    if (span > 0 && began >= completed) return true;
+    // A Head Coach workout's start is when it was started in the app: a recording already over by then is not it.
+    const meta = isRow(session.prescription) ? session.prescription.meta : undefined;
+    const head = session.headSport ?? (isRow(meta) && isRow(meta.headCoach) && isRow(meta.headCoach.item) ? meta.headCoach.item.sport : null);
+    if (head && began + num(activity, "duration_s")! * 1000 <= start) return true;
+    if (minutes === null || minutes <= 0 || !(span >= minutes / 2 && span <= minutes * 2 + SAME_SESSION_MINUTES)) return false;
+    const [own, theirs] = [minutes * 60_000, num(activity, "duration_s")! * 1000];
+    return Math.min(start + own, began + theirs) - Math.max(start, began) < OVERLAP_SAME_SESSION * Math.min(own, theirs);
+  };
   const eligible = (key: string, activity: Row) => {
-    if (!runCutoffs.length) return true;
     const session = sessionByKey.get(key)!;
-    if (cardioSport.get(key) !== "run") return true;
+    if (apartInTime(session, activity)) return false;
+    if (!runCutoffs.length || cardioSport.get(key) !== "run") return true;
     const start = Date.parse(text(activity, "started_at")!);
     const completed = Date.parse(text(session, "completed_at")!);
     return start > (matchAfter.get(key) ?? -Infinity) && !runCutoffs.some((cutoff) => completed <= cutoff && cutoff < start);
@@ -202,12 +224,21 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     }
   }
   pairs.sort((a, b) => a.ratio - b.ratio);
-  for (const { key, activity } of pairs) pair(key, activity);
-  return { sessions: linkedSessions, activities: linkedActivities, sessionOf };
+  // Same day and a similar length don't show it was one workout. The timed record keeps both and says so.
+  const possible = new Map<Row, Row>();
+  const offered = new Set<Row>();
+  for (const { key, activity } of pairs) {
+    if (!timed) { pair(key, activity); continue; }
+    const session = sessionByKey.get(key)!;
+    if (linkedActivities.has(activity) || possible.has(session) || offered.has(activity)) continue;
+    possible.set(session, activity);
+    offered.add(activity);
+  }
+  return { sessions: linkedSessions, activities: linkedActivities, sessionOf, possible };
 }
 
 /** A session of the athlete's record with the records it was made from: the watch activity, and the app session it is or holds, when there are such. */
-export type FusedSource = FusedSession & { activity?: Row; session?: Row };
+export type FusedSource = FusedSession & { activity?: Row; session?: Row; possibly?: Row };
 
 /**
  * The athlete's sessions from the app's log and the watch together, one each. A watch activity that is an app session ({@link watchLinks}) is that session and its timer duration counts;
@@ -219,10 +250,10 @@ export function fusedSessions(raw: Record<string, unknown>, rules?: readonly Wat
 }
 
 /** The sessions of {@link fusedSessions}, each with the records it was made from. */
-export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: readonly WatchRule[]): FusedSource[] {
+export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: readonly WatchRule[], match?: { timed?: boolean }): FusedSource[] {
   const timeZone = profileTimeZone(raw);
   const out: FusedSource[] = [];
-  const links = watchLinks(raw, rules);
+  const links = watchLinks(raw, rules, [], match);
   // Only explicit completion links identify the session. Calendar proximity
   // and the existence of a prescription do not establish work performed.
   const completed = new Map(rowsOf(raw.planned_sessions).flatMap((plan) => {
@@ -260,7 +291,8 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
     const id = text(session, "id");
     const cardio = id ? cardioSport.get(id) : undefined;
     const modality: GarminModality = coachKind(session) ?? (hasSets.has(id) ? "strength" : cardio?.sport ?? "other");
-    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session });
+    const possibly = links.possible?.get(session);
+    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session, ...(possibly && { possibly }) });
   });
   return out;
 }

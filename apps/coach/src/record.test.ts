@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { absenceText, byGoalDate, goalDates, goalDetails, goalTitle, limitText, priorityLabels, seasonTimeline, weeklyView, workoutInstructions } from "./record";
 import { demand } from "./recall";
-import { checkProposal, decide, editableSessions, optionsForDay, proposalIsCurrent, recheckRecord, remainingConflict, total } from "./training";
+import { checkProposal, decide, dismissQuestion, editableSessions, optionsForDay, proposalIsCurrent, recheckRecord, remainingConflict, total } from "./training";
 import { workoutTargets, type Live } from "./live";
 import { example, walkthrough } from "./sample";
 import { currentReview, goalPractice, liftIndex, liftPractice, progressComparison, targetLifts } from "./progress-comparison";
@@ -92,6 +92,12 @@ describe("training record wording", () => {
       const live: Live = { scope: "a".repeat(64), revision: "b".repeat(64), version: "55555555-5555-4555-8555-555555555555",
         state, athlete, canConsult: true, sync: false, reviewing: false };
       expect(workoutTargets(live).map(w => w.sessionId)).toEqual([kept.id]);
+      // A question left unanswered doesn't hold back changing one chosen workout.
+      const asked = { ...state, question: { text: "Any pain?", week: state.week, action: "plan" as const } };
+      expect(workoutTargets({ ...live, state: asked }).map(w => w.sessionId)).toEqual([kept.id]);
+      const dismissed = dismissQuestion(asked, "Any pain?");
+      expect([dismissed.question, dismissed.answers, dismissed.accepted]).toEqual([undefined, asked.answers, asked.accepted]);
+      expect(() => dismissQuestion(asked, "Another question")).toThrow();
     }
   });
 
@@ -188,6 +194,9 @@ describe("training record wording", () => {
       expect(read(change)?.change).not.toContain("same effort");
     }
     expect(read({ metres: 4900 })?.change).toMatch(/s\/km faster/);
+    // A recent like-for-like effort is the reference, not an old one that matches the distance to the metre.
+    const old = { ...run, date: "2026-03-01", minutes: 30 };
+    expect(progressComparison([old, { ...run, metres: 4950 }, next], goal, "run")?.basis[0]).toMatch(/^1 Feb 2027/);
     // Held out: a hillier course is shown without calling it faster or slower.
     expect(read({ watch: { ascentM: 90 } })?.change).toBe("Different ascent");
     for (const change of [{ metres: 6000 }, { mayBeSetSpan: true as const }, { setting: "indoor" as const },

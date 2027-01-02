@@ -160,6 +160,7 @@ summary:focus-visible { outline: 2px solid var(--cp-accent); }
 .trial { margin: 0 0 12px; color: var(--cp-text-muted); font-size: .875rem; }
 .follow-up { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; background: var(--cp-accent-soft); }
 .follow-up button { flex: none; }
+.follow-up > strong { margin-right: auto; }
 .untimed { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .untimed label { display: flex; align-items: center; gap: 8px; margin: 0; }
 .untimed input { width: 5.5em; min-height: 44px; margin: 0; font-size: 16px; }

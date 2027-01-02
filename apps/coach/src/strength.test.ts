@@ -5,7 +5,8 @@ import { recordedFigures } from "./proposal-evidence";
 import { workoutInstructions, workoutSteps } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { positions, prescribeLifts } from "./strength";
-import { confirmLift, decide, journal, planningState, proposalIsCurrent, recordResult, reply as browserReply, reportSkip, respond, sessionDate, start, type Evidence, type Journal, type Session } from "./training";
+import { confirmLift, decide, journal, planningState, proposalIsCurrent, recordResult, remainingConflict, reply as browserReply, reportSkip, respond, reviewReady, sessionDate, start, type Evidence, type Journal, type Session } from "./training";
+import { browserSnapshot } from "./live";
 
 const athlete: Evidence = { ...example, maxes: [
   { exercise: "Back squat", kg: 142.5, loadable: true },
@@ -603,6 +604,42 @@ describe("main lift loading", () => {
     expect(await percent(Array(3).fill({ ...set, exercise: "Front squat" }))).toBe(75);
     expect(await percent([set, set], [set, set])).toBe(75);
     expect(await percent([set, set, set])).toBe(80);
+    // Accessory sets of the same lift are not it, and main sets marked skipped were not done.
+    expect(await percent(Array(3).fill({ ...set, accessory: true }))).toBe(75);
+    const skippedMain = [{ exercise: "Back squat", sets: 1 }];
+    const marked = (count: number) => context({ ...athlete, live: true as const, asOf: sessionDate(week.week, "Sun"), history: [...athlete.history,
+      { date, sport: "strength", minutes: 40, refs: ["watch"], skippedMain, sets: Array(count).fill(set) }] },
+    planningState(linked, "next")).strengthChoices!.comparisons[0]!.basis;
+    expect(marked(2)).toBe("missed");
+    expect(marked(3)).toBe("completed");
+  });
+
+  it("drops a pending repeat that only lacked a confirmation once the lift is confirmed", async () => {
+    const approved = await first();
+    const id = approved.accepted!.sessions[0]!.id!;
+    const data = { ...athlete, live: true as const, asOf: sessionDate(approved.week, "Sun") };
+    const bare = train(approved, 40, [{ exercise: "Back squat", reps: 5 } as ReturnType<typeof asPrescribed>[number]]);
+    const pending = reload(await propose(bare, "next", reply(["Back squat"], false, "strength", true), data));
+    expect(proposalIsCurrent(pending, data)).toBe(true);
+    expect(proposalIsCurrent(confirmLift(data, pending, id, "Back squat", false), data)).toBe(true);
+    expect(proposalIsCurrent(confirmLift(data, pending, id, "Back squat", true), data)).toBe(false);
+    // Open tabs strictly parse drafts, so the server's own note of what was pending stays behind.
+    expect(pending.draft?.held).toEqual(["Back squat"]);
+    const shown = browserSnapshot({ scope: "a".repeat(64), revision: "b".repeat(64), version: null, state: pending,
+      athlete: data, sync: false, reviewing: false, canConsult: true }, true, true, true, true, true);
+    expect(shown.state.draft).toBeDefined();
+    expect(shown.state.draft).not.toHaveProperty("held");
+  });
+
+  it("DC-K4: says before Start that a remaining workout's saved max changed, and offers a review", async () => {
+    const approved = await first();
+    const data = { ...athlete, live: true as const, asOf: approved.week };
+    expect(remainingConflict(data, approved, approved.accepted!)).toBeNull();
+    const raised = { ...data, maxes: data.maxes.map(m => ({ ...m, kg: m.kg + 10 })) };
+    expect(remainingConflict(raised, approved, approved.accepted!)).toMatch(/saved max for Back squat has changed/);
+    expect(reviewReady(approved, raised)).toBe(true);
+    // Work already past keeps its weights without a notice.
+    expect(remainingConflict({ ...raised, asOf: sessionDate(approved.week, "Sun") }, approved, approved.accepted!)).toBeNull();
   });
 
   it("DC-K4: after a gap, offers the previous, earned and lighter doses without silently advancing", async () => {

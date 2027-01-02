@@ -3,9 +3,10 @@ import { consult, context, type Model } from "./head-coach";
 import { WorkoutChangeRejected } from "./proposal-edit";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { prescribeLifts } from "./strength";
-import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, noteWorkout, planningState, recordResult, refreshRecord,
+import { answerAction, changePreferences, completed, days, decide, expireReminders, journal, linkedWorkout, matchChoices, matchWorkout, moveDays, moveWorkout, noteWorkout, planningState, recordResult, refreshRecord,
   remainingConflict, rememberMessage, reportSkip, respond, reviewAction, reviewReady, sessionDate, thisWeeksApproval, total, type Evidence, type Journal, type Session } from "./training";
 import { addDaysISO } from "../../../packages/domain/src/swimming";
+import { browserSnapshot } from "./live";
 
 const reload = (state: Journal) => journal.parse(JSON.parse(JSON.stringify(state)));
 const seasonReview = { comparison: "No confirmed change in comparable effort.", path: "Repeat before extending.", decision: "retain" };
@@ -372,6 +373,29 @@ describe("evidence-backed revisions", () => {
     const proposal = { ...state.accepted!, block: "Marathon build" };
     return reload(decide(respond(baseline, state, "Plan", { message: "Race build", proposal }), true, baseline));
   }
+
+  it("DC-K4: a rebuild keeps committed work but not the earlier season's targets or reasons", async () => {
+    const state = approveSeason();
+    const read = async (action: "plan" | "adjust", journal = state) => {
+      let raw = "", instructions = "";
+      await expect(consult({ athlete: baseline, state: journal, question: "Rebuild the season", action, mode: "manual" },
+        async (system, input) => { instructions = system; raw = input; throw Error("captured"); })).rejects.toThrow("captured");
+      return { raw, instructions, data: JSON.parse(raw) };
+    };
+    const { raw, data } = await read("plan");
+    expect(data.accepted.sessions).toHaveLength(state.accepted!.sessions.length);
+    expect(data.accepted.phases).toBeUndefined();
+    expect(raw).not.toContain(state.accepted!.block);
+    expect(raw).not.toContain("Race build");
+    expect((await read("adjust")).raw).toContain(state.accepted!.block);
+    // With next week already proposed, the approved week is reviewed as a record, not as a criterion to meet.
+    const pending = { ...planningState(state, "next", undefined, baseline), pending: state.accepted };
+    const ahead = await read("plan", pending);
+    expect(ahead.data.previousWeek.sessions).toHaveLength(state.accepted!.sessions.length);
+    expect(ahead.raw).not.toContain(state.accepted!.block);
+    expect(ahead.raw).not.toContain(state.accepted!.reassess);
+    expect(ahead.instructions).not.toContain("Review previousWeek");
+  });
 
   it.each([
     { title: "Lake crossing", sport: "swim" }, { statedPriority: "C" as const },
@@ -1062,6 +1086,43 @@ describe("season continuity", () => {
     expect(thisWeeksApproval(skipped, { ...athlete, asOf: "2027-02-07" })).toBeUndefined();
   });
 
+  it("DC-K4: this week's remaining workout moves without touching next week's draft or approval", () => {
+    const athlete: Evidence = { ...example, live: true, asOf: "2027-02-09" };
+    const state = walkthrough();
+    const ride = { ...state.accepted!.sessions[3]!, id: crypto.randomUUID(), day: "Thu" as const };
+    state.available = ["Wed", "Thu", "Sat"];
+    state.regularDays = ["Wed", "Sat"];
+    state.accepted = { ...state.accepted!, sessions: [ride] };
+    const future = { ...state.accepted, sessions: [{ ...ride, id: crypto.randomUUID() }] };
+    const drafted = { ...state, pending: future, draft: { week: "2027-02-15", reason: "Next week", available: ["Thu" as const] } };
+    const approved = reload(decide(drafted, true, athlete));
+
+    for (const [held, kept] of [
+      [drafted, (s: Journal) => [s.pending, s.draft]],
+      [approved, (s: Journal) => [s.accepted, s.week]],
+    ] as const) {
+      const days = moveDays(athlete, held, state.week, ride.id);
+      expect(days).toContain("Sat");
+      expect(days).not.toContain("Mon");
+      const moved = reload(moveWorkout(athlete, held, ride.id, "2027-02-11", "Sat"));
+      const plan = moved.week === state.week ? moved.accepted : moved.archive.at(-1)!.plan;
+      expect(plan?.sessions).toEqual([{ ...ride, day: "Sat" }]);
+      expect(kept(moved)).toEqual(kept(held));
+      expect(moved.messages.at(-1)).toMatchObject({ role: "decision", week: state.week });
+      // The ID and date name one workout of this week.
+      expect(() => moveWorkout(athlete, held, ride.id, "2027-02-18", "Sat")).toThrow();
+      expect(() => moveWorkout(athlete, held, future.sessions[0]!.id, "2027-02-11", "Sat")).toThrow();
+      expect(moveDays(athlete, held, "2027-02-15", future.sessions[0]!.id)).toEqual([]);
+      // Calendar limits hold as they do for any plan.
+      const away = { ...athlete, absences: [{ from: "2027-02-13", until: "2027-02-13" }] };
+      expect(moveDays(away, held, state.week, ride.id)).not.toContain("Sat");
+      expect(moveDays({ ...athlete, asOf: "2027-02-12" }, held, state.week, ride.id)).toEqual([]);
+      expect(moveDays(athlete, reportSkip({ ...athlete, asOf: "2027-02-11" }, held, ride.id, "Away"), state.week, ride.id)).toEqual([]);
+    }
+    // With nothing drafted ahead, the ordinary change of the week is the way.
+    expect(moveDays(athlete, state, state.week, ride.id)).toEqual([]);
+  });
+
   it("DC-K4: a new week stays separate through revision, decline and intervening results", async () => {
     const state = walkthrough();
     const first = state.accepted!.sessions[0]!;
@@ -1398,10 +1459,131 @@ describe("durable recall", () => {
       state = respond(example, state, `Other topic ${i}`, { message: "Noted", proposal: null });
     const brief = context(example, reload(state), "What should I consider?");
     expect(brief.earlierConversation?.some(m => m.text === preference)).toBe(true);
-    expect(brief.earlierConversation!.length).toBeLessThanOrEqual(12);
+    expect(brief.earlierConversation!.length).toBeLessThanOrEqual(40);
     const index = state.messages.findIndex(m => m.text === preference);
     state = rememberMessage(rememberMessage(state, index, true), index, false);
     expect(JSON.stringify(context(example, reload(state), "What should I consider?"))).not.toContain(preference);
+  });
+
+  it("DC-K4: a later correction reaches planning with the restriction it lifts, however it is worded", () => {
+    const restriction = "My bike is broken, so no rides for now.";
+    const lifted = "The repair is complete. Outdoor sessions are fine again.";
+    const chat = (state: Journal, line: string) => respond(example, state, line, { message: "Noted", proposal: null });
+    let state = chat(chat(walkthrough(), restriction), lifted);
+    for (let i = 0; i < 30; i++) state = chat(state, `Swim note ${i}`);
+    const said = (rows: { text: string }[] | undefined) => rows!.map(m => m.text).filter(t => t === restriction || t === lifted);
+    const brief = context(example, reload(state), "Plan my bike week");
+    expect(said(brief.earlierConversation)).toEqual([restriction, lifted]);
+    // Far enough back to leave the latest statements, it still travels with what recalls the restriction.
+    for (let i = 30; i < 60; i++) state = chat(state, `Swim note ${i}`);
+    expect(said(context(example, reload(state), "Plan my bike week").earlierConversation)).toEqual([restriction, lifted]);
+  });
+
+  it("DC-K4: a linked correction replaces the old statement however far apart they were said", async () => {
+    const restriction = "My bike is broken, so no rides for now.";
+    const lifted = "The repair is complete. Outdoor sessions are fine again.";
+    const chat = (state: Journal, line: string, memory?: { lasting?: true; replaces?: number[] }) =>
+      respond(example, state, line, { message: "Noted", proposal: null, ...(memory && { memory }) });
+    // The restriction arrives with a plan request, so only its lasting mark keeps it within reach.
+    let state = respond(example, walkthrough(), restriction,
+      { message: "Draft", proposal: null, memory: { lasting: true } }, "adjust");
+    const old = state.messages.findIndex(m => m.text === restriction);
+    for (let i = 0; i < 60; i++) state = chat(state, `Swim note ${i}`);
+    const standing = context(example, reload(state), "Plan my week");
+    expect(standing.carriedStatements).toMatchObject([{ text: restriction, statement: `s${old}` }]);
+
+    const request = { athlete: example, state, question: lifted, action: "discuss" as const };
+    const reply = await consult(request, async instructions => {
+      expect(instructions).toContain("In replaces");
+      return { message: "Good to hear", followUp: null,
+        memory: { lasting: true, replaces: [`s${old}`, "s9999", "elsewhere"] } };
+    });
+    expect(reply.memory).toEqual({ lasting: true, replaces: [old] });
+    state = respond(example, state, lifted, reply);
+    const current = state.messages.findIndex(m => m.text === lifted);
+    for (let i = 60; i < 180; i++) state = chat(state, `Swim note ${i}`);
+    const brief = context(example, reload(state), "Plan my week");
+    expect(brief.carriedStatements).toMatchObject([
+      { text: restriction, statement: `s${old}`, replacedBy: `s${current}` },
+      { text: lifted, statement: `s${current}` },
+    ]);
+    expect(brief.carriedStatements![1]).not.toHaveProperty("replacedBy");
+    expect(brief.carriedStatements!.map(m => m.status)).toEqual(["replaced", "current"]);
+
+    // Forgetting the correction must not make the restriction current again.
+    const forgotten = rememberMessage(rememberMessage(state, current, true), current, false);
+    const after = JSON.stringify(context(example, reload(forgotten), "Plan my week"));
+    expect(after).not.toContain(restriction);
+    expect(after).not.toContain(lifted);
+
+    const shown = browserSnapshot({ scope: "a".repeat(64), revision: "b".repeat(64), version: null, state,
+      athlete: example } as never);
+    expect(JSON.stringify(shown.state.messages)).not.toMatch(/"lasting"|"replaces"/);
+    expect(shown.state.messages).toHaveLength(state.messages.length);
+  });
+
+  it("DC-K4 held out: a statement keeps its status when recalled, and an unsent reference replaces nothing", async () => {
+    const rule = "No trail running on weekdays.";
+    const passing = "Trail running felt odd on Sunday.";
+    const chat = (state: Journal, line: string, memory?: { lasting?: true; replaces?: number[] }) =>
+      respond(example, state, line, { message: "Noted", proposal: null, ...(memory && { memory }) });
+    let state = chat(walkthrough(), "My old flat had no shower.");
+    const unsent = state.messages.findIndex(m => m.role === "athlete");
+    state = chat(state, rule, { lasting: true });
+    state = chat(state, passing);
+    for (let i = 0; i < 80; i++) state = chat(state, `Swim note ${i}`);
+    const ask = context(example, reload(state), "Can I go trail running on Tuesday?");
+    expect(ask.historicalStatements).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: rule, status: "current" }),
+      expect.objectContaining({ text: passing, status: "historical" }),
+    ]));
+
+    const reply = await consult({ athlete: example, state, question: "Swam today.", action: "discuss" }, async (_, raw) => {
+      expect(raw).not.toContain(`"s${unsent}"`);
+      return { message: "Good", followUp: null, memory: { lasting: false, replaces: [`s${unsent}`] } };
+    });
+    expect(reply.memory).toBeUndefined();
+
+    // A long chain of corrections brings only its ends.
+    let chain = chat(walkthrough(), "Rides start at 6.", { lasting: true });
+    for (let i = 7; i < 200; i++) chain = chat(chain, `Rides start at ${i}.`,
+      { replaces: [chain.messages.findLastIndex(m => m.role === "athlete")] });
+    for (let i = 0; i < 80; i++) chain = chat(chain, `Swim note ${i}`);
+    expect(context(example, reload(chain), "Plan my week").carriedStatements!.map(m => m.text))
+      .toEqual(["Rides start at 198.", "Rides start at 199."]);
+  });
+
+  it("DC-K4: a pinned statement can be replaced, and is no longer sent as an instruction", async () => {
+    const pinned = "I can only use the gym on Sundays.";
+    const typed = "Keep answers short.";
+    const chat = (state: Journal, line: string) =>
+      respond(example, state, line, { message: "Noted", proposal: null });
+    let state = chat(walkthrough(), pinned);
+    const old = state.messages.findIndex(m => m.text === pinned);
+    state = rememberMessage(state, old, true, "2027-12-31");
+    state = { ...state, reminders: [...state.reminders, typed] };
+    for (let i = 0; i < 85; i++) state = chat(state, `Swim note ${i}`);
+    expect(context(example, reload(state), "Plan my week")).toMatchObject({
+      standingInstructions: [pinned, typed],
+      carriedStatements: [{ statement: `s${old}`, status: "current" }],
+    });
+
+    const correction = "The gym is open to me every day now.";
+    const reply = await consult({ athlete: example, state, question: correction, action: "discuss" },
+      async () => ({ message: "Good", followUp: null, memory: { lasting: true, replaces: [`s${old}`] } }));
+    state = respond(example, state, correction, reply);
+    const current = state.messages.findIndex(m => m.text === correction);
+    expect(context(example, reload(state), "Plan my week").standingInstructions).toEqual([typed]);
+
+    const forgotten = rememberMessage(rememberMessage(state, current, true), current, false);
+    expect(forgotten.reminders).toEqual([pinned, typed]);
+    const brief = context(example, reload(forgotten), "Plan my week");
+    expect(brief.standingInstructions).toEqual([typed]);
+    expect(brief).not.toHaveProperty("instructionsValidThrough.0");
+    expect(JSON.stringify(brief)).not.toContain(pinned);
+    // Remembering it again says it still holds.
+    expect(context(example, reload(rememberMessage(forgotten, old, true)), "Plan my week").standingInstructions)
+      .toContain(pinned);
   });
 
   it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {

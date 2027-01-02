@@ -683,13 +683,14 @@ describe("Head Coach in the app shell", () => {
       for (const session of record.state.pending!.sessions) session.id = crypto.randomUUID();
       record.state.draft = { week: "2027-02-15", reason: "New week", available: record.state.available };
       record.state.delegated = [];
-      expect(workoutTargets(record).map(w => w.date)).toEqual(["2027-02-16", "2027-02-20"]);
-      expect(changes()).toHaveLength(2);
+      // This week's remaining ride stays editable beside next week's proposal.
+      expect(workoutTargets(record).map(w => w.date)).toEqual(["2027-02-16", "2027-02-20", "2027-02-13"]);
+      expect(changes()).toHaveLength(3);
       record.athlete.limitations = ["Pause training"];
       expect(changes()).toHaveLength(0);
       record.athlete.limitations = [];
       record.state.draft.stale = true;
-      expect(changes()).toHaveLength(0);
+      expect(changes()).toHaveLength(1);
     });
 
     it("DC-K4: only a lease rotation allows retry after refusal; an answer may change the conversation, not the plan", () => {

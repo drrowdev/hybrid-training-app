@@ -28,6 +28,7 @@ const fields = new Set([
   "revision", "scope", "reason", "weeks", "blockThrough", "progression", "reassess", "week", "purpose",
   "steps", "stepMinutes", "exercise", "cue", "restSeconds", "choice", "moves", "changes",
   "intent", "paused", "restReason", "step", "phase", "basedOn", "why", "tradeoff",
+  "repeats", "work", "workSeconds", "recoverySeconds", "recoveryAfterLast",
 ]);
 
 export type Rejection = {
@@ -57,9 +58,11 @@ export function explainRejection(error: ProposalError | z.ZodError, attempt: 1 |
   const failures: Rejection["failures"] = [];
   const hints = new Set<string>();
   for (const outer of error.issues) {
-    // A lift object can fail both the plain-text branch and a required field of the object branch.
+    // A step object can fail both the plain-text branch and a field of its own object branch,
+    // which is the branch with the fewest issues.
     const inner = outer.code === "invalid_union" && outer.path.includes("steps")
-      ? outer.errors.flat().find(i => i.path.some(key => typeof key === "string" && fields.has(key))) : undefined;
+      ? outer.errors.toSorted((a, b) => a.length - b.length).flat()
+        .find(i => i.path.some(key => typeof key === "string" && fields.has(key))) : undefined;
     const issue = inner ?? outer;
     const field = issue.path.length === 2 && issue.path[0] === "seasonReview" && issue.path[1] === "decision"
       ? "seasonReview.decision"
@@ -87,8 +90,18 @@ export function editIssues(output: unknown, error: z.ZodError) {
 const coordinate = z.object({ through: z.iso.date() });
 const object = (value: unknown): value is Record<PropertyKey, unknown> => typeof value === "object" && value !== null;
 
+const repeatTiming = z.object({ repeats: z.int().positive(), workSeconds: z.int().positive().nullable(),
+  recoverySeconds: z.int().nonnegative(), recoveryAfterLast: z.boolean() });
+
+/** The clocked time of an interval step: only its recoveries when the work is not done to the clock. */
+export const intervalSeconds = ({ repeats, workSeconds, recoverySeconds, recoveryAfterLast }: z.infer<typeof repeatTiming>) =>
+  repeats * (workSeconds ?? 0) + (repeats - (recoveryAfterLast ? 0 : 1)) * recoverySeconds;
+
 export function stepFacts(value: unknown) {
   if (typeof value !== "string") {
+    const repeat = repeatTiming.safeParse(value).data;
+    if (repeat) return { kind: "interval", ...repeat, ...(repeat.workSeconds === null
+      ? { moreThanSeconds: intervalSeconds(repeat) } : { stepMinutes: Math.ceil(intervalSeconds(repeat) / 60) }) };
     const restSeconds = z.object({ restSeconds: z.int().positive() }).safeParse(value).data?.restSeconds;
     return { kind: "lift", restSeconds };
   }
@@ -99,6 +112,13 @@ export function stepFacts(value: unknown) {
   // are context, not a claim about the duration of the entire repeat.
   const seconds = durations.length === 1 && line.match(/\d+/g)?.length === 1 && /\d[\s-]*min/i.test(line) ? durations[0] : undefined;
   return seconds ? { kind: "timed", seconds } : { kind: "instruction", partsSeconds: durations.slice(0, 6) };
+}
+
+/** The least time a step states for itself: "N x M min" done once through, or one plain elapsed time. */
+export function statedSeconds(line: string) {
+  const repeat = line.normalize("NFKC").match(/(?:^|[:·]\s*)(?:(\d{1,2})\s*[-–]\s*)?(\d{1,2})\s*[x×]\s*(\d{1,4})[\s-]*(min(?:ute)?s?|s(?:ec(?:ond)?s?)?)\b(?!\s*\/)/i);
+  return repeat ? Number(repeat[1] ?? repeat[2]) * Number(repeat[3]) * (repeat[4]!.toLowerCase().startsWith("m") ? 60 : 1)
+    : stepFacts(line).seconds ?? 0;
 }
 
 /** Only replace a known component when every reported issue belongs to it.

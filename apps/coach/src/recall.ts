@@ -1,6 +1,6 @@
 import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { loadableMaxes } from "./strength";
-import { booked, changedGoals, days, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
+import { answerLine, booked, changedGoals, days, goalSports, historyWeeks, labels, linkedWorkout, loggedMinutes, observations, recalledAnswers, relevantGoals, reminderLines, sameSession, sessionDate, skipped, sports, weekOf, workoutLink, type Evidence, type Journal, type Plan } from "./training";
 
 const terms = (value: string) => new Set(value.toLowerCase().match(/\p{L}{3,}|\d{4}-\d{2}-\d{2}/gu));
 
@@ -25,9 +25,6 @@ function mentions(words: Set<string>, sport: Sport) {
   for (const word of words) if (word.startsWith(sport) || word.startsWith(label)) return true;
   return false;
 }
-
-export const goalSports = (goal: Evidence["goals"][number]) =>
-  goal.sport === "triathlon" ? ["swim", "bike", "run"] : [goal.sport];
 
 export function demand(goal: Evidence["goals"][number], sport: string) {
   const course = goal.course;
@@ -72,6 +69,29 @@ export function planningTopics(athlete: Evidence, state: Journal, question: stri
 
 type Topics = ReturnType<typeof planningTopics>;
 
+// How much of what the athlete said before the latest exchanges travels with every request.
+const RECENT_STATEMENTS = 40;
+const RECENT_CHARACTERS = 8000;
+// Lasting statements travel however old they are, newest first within this.
+const LASTING_CHARACTERS = 6000;
+
+/** What the coach's replies recorded about the athlete's statements, by position in the journal.
+ * Positions are stable because messages are only ever added. */
+function statementLinks(messages: Journal["messages"]) {
+  const replacedBy = new Map<number, number>();
+  const replaces = new Map<number, number[]>();
+  const lasting = new Set<number>();
+  messages.forEach((m, i) => {
+    if (m.role !== "athlete") return;
+    const earlier = (m.replaces ?? []).filter(j => j < i && messages[j]?.role === "athlete");
+    for (const j of earlier) replacedBy.set(j, i);
+    if (earlier.length) replaces.set(i, earlier);
+    // Whatever replaces a lasting statement is now what lasts.
+    if (m.lasting || earlier.some(j => lasting.has(j))) lasting.add(i);
+  });
+  return { replacedBy, replaces, lasting };
+}
+
 /** Leave room for a different sport even after many reports on the same workout.
  * An explicit lookup still gets first choice. Return the evidence in journal order. */
 function recallForPlan<T>(rows: T[], question: string, active: Topics | undefined, describe: (row: T) => string,
@@ -106,10 +126,28 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
 export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
-  const omitted = (i: number) => {
+  const { replacedBy, replaces, lasting } = statementLinks(state.messages);
+  // A line the athlete pinned from the chat is still their statement: it can be replaced like any other.
+  // Pins typed as preferences have no statement and stay as they are.
+  const pins = new Map(state.reminders.map(line => [line, keys.findLastIndex((key, i) =>
+    state.messages[i]!.role === "athlete" && (key === line || state.messages[i]!.text === line))]));
+  for (const i of pins.values()) if (i >= 0) lasting.add(i);
+  for (const [i, earlier] of replaces) if (earlier.some(j => lasting.has(j))) lasting.add(i);
+  const standingInstructions = state.reminders.filter(line => !replacedBy.has(pins.get(line)!));
+  const forgotten = (i: number) => {
     const m = state.messages[i];
     return m?.role === "athlete" && (m.withdrawn || hidden.has(i));
   };
+  // A correction always comes later, so one pass from the newest settles every chain.
+  // Forgetting a correction doesn't bring back what it corrected.
+  const gone = new Set<number>();
+  const latestWord = new Map<number, number>();
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const next = replacedBy.get(i);
+    if (next !== undefined) latestWord.set(i, latestWord.get(next) ?? next);
+    if (forgotten(i) || (next !== undefined && gone.has(next))) gone.add(i);
+  }
+  const omitted = (i: number) => gone.has(i);
   const withheld = new Set<string>();
   const messages = state.messages.flatMap((m, i) => {
     // A confirmed request has two replies to the same athlete line: discussion, then proposal.
@@ -124,6 +162,16 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
     !state.reminders.includes(m.text) && keys[i] === m.text);
   const older = earlier.flatMap(({ m }) => m.action === "discuss" && (!active || m.week) ? [m] : []);
+  const historicalStatements = recallForPlan(older, question, active, m => `${m.week} ${m.text}`);
+  // A recalled statement can have been corrected in words that share nothing with the question, so the
+  // latest statements travel together, as do each recalled one and what was said right after it.
+  const kept = new Set(historicalStatements.flatMap(m => older.slice(older.indexOf(m), older.indexOf(m) + 3)));
+  let characters = 0;
+  for (const m of older.toReversed().slice(0, RECENT_STATEMENTS)) {
+    if ((characters += m.text.length) > RECENT_CHARACTERS) break;
+    kept.add(m);
+  }
+  const earlierConversation = older.filter(m => kept.has(m));
   const since = addDaysISO(state.week, -historyWeeks * 7);
   // A planning request can explain a result. Do not recover it from ambiguous or discarded advice.
   const planningNotes = earlier.flatMap(({ m, i }) => {
@@ -131,7 +179,7 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     const reply = state.messages[i + 1];
     if (reply?.role !== "coach" || reply.withdrawn) return [];
     const matches = state.decisions.filter(d => d.week === m.week && d.reason === reply.text);
-    return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ week: m.week, text: m.text }] : [];
+    return matches.length === 1 && matches[0]?.outcome === "accepted" ? [{ i, week: m.week, text: m.text }] : [];
   }).slice(-historyWeeks);
   // A saved rationale is a second copy of the coach's reply, which may quote the withdrawn message.
   const decisions = state.decisions.filter(d => fresh ? d.outcome === "accepted" : d.outcome !== "superseded").map(d =>
@@ -146,13 +194,56 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const recentAnswers = answers.slice(-4);
   const latest = new Map(answers.map(a => [a.text, a]));
   const olderAnswers = answers.slice(0, -4).filter(a => latest.get(a.text) === a);
+  const historicalAnswers = recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`);
+
+  // Each statement keeps its position, so a reply can say which ones it replaces. Its status travels
+  // with it wherever it is shown; only the latest exchanges can go without one.
+  const label = (i: number, latest = false) => {
+    const status = replacedBy.has(i) ? "replaced" : lasting.has(i) ? "current" : latest ? undefined : "historical";
+    return { statement: `s${i}`, ...(status && { status }),
+      ...(replacedBy.has(i) && { replacedBy: `s${latestWord.get(i)}` }) };
+  };
+  const statement = (m: Journal["messages"][number], latest = false) => {
+    const { lasting: _, replaces: __, ...said } = m;
+    return said.role === "athlete" ? { ...said, ...label(state.messages.indexOf(m), latest) } : said;
+  };
+  const indexOfAnswer = (a: Journal["answers"][number]) => keys.lastIndexOf(answerLine(a.week, a.text, a.answer));
+  const latestShown = new Set(recent.map(m => state.messages.indexOf(m)));
+  const answered = (rows: Journal["answers"]) =>
+    rows.flatMap((a): (Journal["answers"][number] & { status?: string; statement?: string; replacedBy?: string })[] => {
+      const i = indexOfAnswer(a);
+      return i < 0 ? [{ ...a, status: "historical" }]
+        : omitted(i) ? [] : [{ ...a, ...label(i, latestShown.has(i)) }];
+    });
+  // Messages shown elsewhere in the brief, and what links them to a current or replaced statement.
+  const shown = new Set([...recent, ...historicalStatements, ...earlierConversation].map(m => state.messages.indexOf(m)));
+  const carried = new Set<number>();
+  let lastingCharacters = 0;
+  for (const i of [...lasting].reverse()) {
+    if (replacedBy.has(i) || omitted(i) || state.reminders.includes(keys[i]!)) continue;
+    if ((lastingCharacters += keys[i]!.length) > LASTING_CHARACTERS) break;
+    carried.add(i);
+  }
+  for (const i of pins.values()) if (i >= 0 && !replacedBy.has(i) && !omitted(i)) carried.add(i);
+  // One step each way: the latest word on what is shown, and what a shown correction last replaced.
+  // Long chains are never walked into the brief.
+  for (const i of [...shown, ...carried, ...[...recentAnswers, ...historicalAnswers].map(indexOfAnswer)])
+    for (const j of [latestWord.get(i), replaces.get(i)?.at(-1)])
+      if (j !== undefined && !omitted(j)) carried.add(j);
+  const carriedStatements = [...carried].filter(i => !shown.has(i)).sort((a, b) => a - b)
+    .map(i => ({ week: state.messages[i]!.week, text: keys[i]!, ...label(i) }));
+  // Dates go with the instructions actually sent, so a replaced line doesn't come back through its date.
+  const validThrough = state.reminderExpiry?.filter(e => standingInstructions.includes(e.line));
   return {
-    conversation: recent,
-    planningNotes,
-    recentAnswers,
-    historicalAnswers: recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`),
-    historicalStatements: recallForPlan(older, question, active, m => `${m.week} ${m.text}`),
-    ...(older.length > 0 && { earlierConversation: older.slice(-12) }),
+    standingInstructions,
+    ...(validThrough?.length && { instructionsValidThrough: validThrough }),
+    conversation: recent.map(m => statement(m, true)),
+    planningNotes: planningNotes.map(({ i, ...note }) => ({ ...note, ...label(i, latestShown.has(i)) })),
+    recentAnswers: answered(recentAnswers),
+    historicalAnswers: answered(historicalAnswers),
+    historicalStatements: historicalStatements.map(m => statement(m)),
+    ...(earlierConversation.length > 0 && { earlierConversation: earlierConversation.map(m => statement(m)) }),
+    ...(carriedStatements.length > 0 && { carriedStatements }),
     ...(olderDecisions.length > 0 && { earlierAcceptedDecisions: olderDecisions.map(d => ({
       week: d.week, reason: d.reason,
     })) }),
@@ -218,7 +309,7 @@ export function weekReview(week: Journal["archive"][number], athlete: Evidence, 
       mayBeSetSpan: actual?.mayBeSetSpan,
       effort: actual?.effort ?? entry?.effort ?? null, unverifiedLogRpe: actual?.unverifiedLogRpe,
       feedback: actual ? workoutLink(state, s)?.feedback : missed?.reason ?? entry?.feedback,
-      sets: actual?.sets ?? entry?.sets, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
+      sets: actual?.sets ?? entry?.sets, skippedMain: actual?.skippedMain, blocks: actual?.blocks, metres: actual?.metres, watch: actual?.watch, watchStrength: actual?.watchStrength,
       setting: actual?.setting,
     };
   });
@@ -260,19 +351,22 @@ function liftSessions(history: TrainingEntry[], exercise: string) {
 
 export function previousSets(athlete: Evidence, date: string, exercise: string) {
   if (!loadableMaxes(athlete.maxes).some(max => max.exercise === exercise)) return;
-  const entries = liftSessions(athlete.history, exercise).filter(s => s.date <= athlete.asOf && s.date < date);
+  // Accessory work of a lift says nothing about where its main sets stand.
+  const working = (s: TrainingEntry) => s.sets?.filter(set => set.exercise === exercise && !("accessory" in set && set.accessory)) ?? [];
+  const entries = athlete.history.filter(s => s.date <= athlete.asOf && s.date < date && working(s).length);
   const latest = entries.reduce((day, s) => s.date > day ? s.date : day, "");
   if (!latest) return;
-  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(s =>
-    s.sets?.filter(set => set.exercise === exercise) ?? []) };
+  return { date: latest, sets: entries.filter(s => s.date === latest).flatMap(working) };
 }
 
-function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, mayBeSetSpan, statedTime, setting, coachPurpose }: TrainingEntry) {
+function summary({ date, sport, minutes, metres, effort, unverifiedLogRpe, watch, watchStrength, skippedMain, blocks, mayBeSetSpan, statedTime, setting, coachPurpose, ...rest }: TrainingEntry) {
+  const maybeRecorded = "maybeRecorded" in rest ? rest.maybeRecorded : undefined;
   return { date, sport, minutes, ...(mayBeSetSpan && { mayBeSetSpan }), ...(statedTime && { statedTime }),
+    ...(maybeRecorded && { maybeSameAs: maybeRecorded.time }),
     ...(setting && { setting }), ...(coachPurpose && { coachPurpose }),
     ...(metres !== undefined && { metres }), ...(effort !== undefined && { effort }),
     ...(unverifiedLogRpe !== undefined && { unverifiedLogRpe }), ...(watch && { watch }),
-    ...(watchStrength && { watchStrength }) };
+    ...(watchStrength && { watchStrength }), ...(skippedMain && { skippedMain }), ...(blocks && { blocks }) };
 }
 
 /** Keeps a week's summary bounded; the detailed sets are carried with the recent sessions. */
@@ -426,7 +520,7 @@ export function performance(athlete: Evidence, state: Journal, question: string,
         sport: s.sport, day: s.day, status: s.status, actualDate: s.actualDate,
         minutes: s.actualMinutes, planned: s.plannedMinutes, effort: s.effort, unverifiedLogRpe: s.unverifiedLogRpe,
         mayBeSetSpan: s.mayBeSetSpan,
-        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, setting: s.setting,
+        metres: s.metres, watch: s.watch, watchStrength: s.watchStrength, skippedMain: s.skippedMain, blocks: s.blocks, setting: s.setting,
         ...(s.feedback && { feedback: s.feedback }),
         ...(w !== previous && { purpose: s.purpose, steps: s.steps, stepMinutes: s.stepMinutes, prescribedLifts: s.lifts }),
         ...(w !== previous && s.sets?.length && !shownSets.has(s.sets) && { sets: s.sets }),

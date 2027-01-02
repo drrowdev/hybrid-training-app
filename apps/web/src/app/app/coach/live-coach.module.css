@@ -77,6 +77,8 @@
 .live :global(.head-coach) :global(.skip-form) { display: grid; gap: 10px; max-width: 520px; margin-bottom: 20px; }
 .live :global(.skip-form) :is(h2, h3, p) { margin: 0; }
 .live :global(.skip-form) :is(input, select, textarea) { font-size: 16px; }
+.live :global(.skip-form) label:has(select) { display: grid; gap: 6px; justify-items: start; }
+.live :global(.skip-form) select { min-height: 44px; }
 .live :global(.skip-form) :global(.line) { justify-content: start; gap: 8px; }
 .live :global(.skip-form) button:global(.cp-btn) { margin: 0; width: auto; min-height: 44px; }
 .live :global(.today) > :global(.line), .live :global(.season-strip) > :global(.line), .live :global(.next-week) > :global(.line),

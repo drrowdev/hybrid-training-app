@@ -4,7 +4,7 @@ import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import { browserSnapshot, changeWorkout, InterruptedConsultation, liveSnapshot, updateProposal, workoutTargets, type Command } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { answerAction, changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
+import { answerAction, changedGoals, PlanningBlocked, reviewReady, sessionDate } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot, standingOf } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
@@ -30,6 +30,111 @@ function fixture() {
 }
 
 describe("profile continuity", () => {
+  it("DC-K4: moves this week's workout beside next week's draft, but not one with an open or started log", async () => {
+    const { store, state, submit } = fixture();
+    const now = { ...record, athlete: { ...record.athlete, asOf: "2027-02-09" } };
+    const open = state.accepted!.sessions.find(s => sessionDate(state.week, s.day) >= now.athlete.asOf)!;
+    open.id = randomUUID();
+    state.draft = { week: "2027-02-15", available: state.available, reason: "Next week" };
+    const day = state.available.find(d => d !== open.day && sessionDate(state.week, d) >= now.athlete.asOf)!;
+    state.accepted!.sessions = [open];
+    const saved = (await store.read())!;
+    await store.replace(saved.version, { ...saved.definition, state });
+    const move: Command = { kind: "move", sessionId: open.id, date: sessionDate(state.week, open.day), day };
+    const send = (data: typeof record) => handleJournal(store, data, submit(move), vi.fn(), Date.now());
+    for (const held of [{ activeWorkouts: [open.id] }, { startedWorkouts: [open.id] }])
+      await expect(send({ ...now, ...held })).rejects.toThrow(JournalConflict);
+    const moved = await send(now);
+    expect(moved.state.accepted?.sessions[0]?.day).toBe(day);
+    expect(moved.state.pending).toEqual(state.pending);
+  });
+
+  it.each(["approved", "pending"] as const)("DC-K4: changes or removes one of this week's workouts while next week is %s", async status => {
+    const { store, state, submit } = fixture();
+    const now = { ...record, athlete: { ...record.athlete, asOf: state.week } };
+    const plan = { ...state.accepted!, sessions: state.accepted!.sessions.map(s => ({ ...s, id: randomUUID() })) };
+    const future = { ...plan, sessions: plan.sessions.map(s => ({ ...s, id: randomUUID(), title: `Later ${s.title}` })) };
+    const week = state.week, nextWeek = new Date(Date.parse(week) + 7 * 86_400_000).toISOString().slice(0, 10);
+    const ahead = status === "approved"
+      ? { ...state, week: nextWeek, accepted: future, pending: null, draft: undefined, archive: [{ week, plan, results: [] }] }
+      : { ...state, accepted: plan, pending: future, draft: { week: nextWeek, available: state.available, reason: "Next week" } };
+    const saved = (await store.read())!;
+    await store.replace(saved.version, { ...saved.definition, state: ahead });
+    const send = (command: Command, answer = vi.fn(), data: Parameters<typeof handleJournal>[1] = now) =>
+      handleJournal(store, data, submit(command), answer, Date.now() + 120_000);
+    const chosen = plan.sessions[0]!.id;
+    // A browser names the workout as its latest view shows it.
+    const change = async (text: string) => changeWorkout(workoutTargets(snapshot(now, await store.read(), Date.now()))
+      .find(t => t.sessionId === chosen)!, text);
+    const edit = (sessions: typeof plan.sessions) => vi.fn(async () => ({ message: "Changed", proposal: { ...plan, sessions } }));
+    const replaced = edit(plan.sessions.map((s, i) => i ? s : { ...s, title: "Short run", minutes: 20, stepMinutes: [5, 10, 5] }));
+
+    // The other week's workout and a date that isn't its own can't be named.
+    const original = await change("Shorter");
+    for (const wrong of [{ sessionId: future.sessions[0]!.id, date: nextWeek }, { sessionId: chosen, date: nextWeek }])
+      await expect(send({ ...original, workout: wrong }, replaced)).rejects.toThrow(JournalConflict);
+    await expect(send(original, replaced, { ...now, startedWorkouts: [chosen] })).rejects.toThrow(JournalConflict);
+    expect(replaced).not.toHaveBeenCalled();
+
+    const proposed = await send(original, replaced);
+    expect(proposed.state.draft?.week).toBe(week);
+    const usable = proposed.state.draft!.available;
+    expect(usable).toEqual([...new Set(usable)]);
+    expect(proposed.state.pending?.sessions[0]?.title).toBe("Short run");
+    // Browsers that only know the strict shape can read it, and still see the other approval.
+    const sent = liveSnapshot.parse(JSON.parse(JSON.stringify(browserSnapshot(proposed, true, true, true, true))));
+    expect(sent.state).not.toHaveProperty("later");
+    if (status === "approved") expect(sent.state.archive.find(w => w.week === nextWeek)?.plan).toEqual(future);
+
+    for (const accept of [true, false]) {
+      const decided = await send({ kind: "decide", accept });
+      const current = status === "approved" ? decided.state.archive.find(w => w.week === week)!.plan : decided.state.accepted!;
+      expect(current.sessions[0]?.title).toBe(accept ? "Short run" : plan.sessions[0]!.title);
+      expect(status === "approved" ? decided.state.accepted : decided.state.pending).toEqual(future);
+      if (status === "pending") expect(decided.state.draft?.week).toBe(nextWeek);
+      expect(decided.state.week).toBe(status === "approved" ? nextWeek : week);      if (accept) {
+        await store.replace((await store.read())!.version, { ...(await store.read())!.definition, state: ahead });
+        await send(await change("Shorter"), replaced);
+      }
+    }
+
+    // An unanswered change lapses with its week and the later work comes back.
+    const removed = await send(await change("Remove this one"), edit(plan.sessions.slice(1)));
+    expect(removed.state.pending?.sessions.map(s => s.id)).not.toContain(chosen);
+    const monday = snapshot({ ...now, athlete: { ...now.athlete, asOf: nextWeek } }, await store.read(), Date.now());
+    expect(status === "approved" ? monday.state.accepted : monday.state.pending).toEqual(future);
+    expect(monday.state.decisions.at(-1)).toMatchObject({ outcome: "superseded", week });
+  });
+
+  it.each(["preferences", "next week", "the week after"] as const)(
+    "DC-K4: a change to %s while this week's edit is open is judged against the held next week", async change => {
+      const { store, state, submit } = fixture();
+      const now = { ...record, athlete: { ...record.athlete, asOf: state.week } };
+      const plan = { ...state.accepted!, sessions: state.accepted!.sessions.map(s => ({ ...s, id: randomUUID() })) };
+      const day = (n: number) => new Date(Date.parse(state.week) + n * 86_400_000).toISOString().slice(0, 10);
+      const saved = (await store.read())!;
+      await store.replace(saved.version, { ...saved.definition,
+        state: { ...state, accepted: plan, draft: { week: day(7), available: state.available, reason: "Next week" } } });
+      const send = (command: Command, data: Parameters<typeof handleJournal>[1] = now) => handleJournal(store, data, submit(command),
+        vi.fn(async () => ({ message: "Changed", proposal: { ...plan, sessions: plan.sessions.slice(1) } })), Date.now() + 120_000);
+      const target = workoutTargets(snapshot(now, await store.read(), Date.now())).find(t => t.sessionId === plan.sessions[0]!.id)!;
+      await send(changeWorkout(target, "Remove this one"));
+      if (change === "preferences") {
+        await send({ kind: "preferences", available: state.available, delegated: state.delegated, reminders: ["No long runs"] });
+      } else {
+        const date = day(change === "next week" ? 8 : 15);
+        const revision = "b".repeat(64);
+        const booked = { ...now, revision, basis: revision, legacyBasis: revision, athlete: { ...now.athlete,
+          bookings: [...now.athlete.bookings, { date, sport: "bike", title: "Club ride", minutes: 30, timeBasis: "stated" as const }] } };
+        await handleJournal(store, booked, { ...submit({ kind: "sync" }), revision }, vi.fn(), Date.now());
+        const declined = await handleJournal(store, booked, { ...submit({ kind: "decide", accept: false }), revision },
+          vi.fn(), Date.now());
+        expect(!!declined.state.draft?.stale).toBe(change === "next week");
+        return;
+      }
+      expect((await send({ kind: "decide", accept: false })).state.draft?.stale).toBe(true);
+    });
+
   it("DC-K4: keeps explicit week-day intent across a follow-up but hides it from older strict tabs", async () => {
     const { store, state, submit } = fixture();
     state.pending = null;
@@ -660,6 +765,39 @@ describe("server-owned Head Coach commands", () => {
     expect(updateProposal(next.state, later.athlete).action).toEqual("plan");
     expect(next.state.archive).toEqual([]);
     expect(next.state.reviewDue).toBeUndefined();
+  });
+
+  it("DC-K4: a first draft stays open on the Monday its week starts", async () => {
+    const { store, state } = fixture();
+    state.accepted = null;
+    const monday = liveRecord({ ...example, asOf: state.week }, "fixture");
+    const next = snapshot(monday, await store.read(), Date.now());
+    expect(next.state.week).toBe(state.week);
+    expect(next.state.pending).toEqual(state.pending);
+  });
+
+  it("DC-K4: a booking after the drafted week leaves the draft open, one inside it does not", async () => {
+    const { store, state } = fixture();
+    const row = await store.read();
+    const booked = (date: string) => snapshot(liveRecord({ ...example,
+      bookings: [...example.bookings, { date, sport: "bike", minutes: 30, title: "Club ride" }] }, "fixture"), row, Date.now());
+    const after = sessionDate(state.week, "Sun").replace(/^\d{4}/, y => `${Number(y) + 1}`), within = sessionDate(state.week, "Thu");
+    expect(booked(after).state.draft?.stale).toBeUndefined();
+    expect(booked(within).state.draft?.stale).toBe(true);
+  });
+
+  it("DC-K4: changing or removing a booking after the drafted week leaves the draft open", async () => {
+    const { store, state } = fixture();
+    const row = (await store.read())!;
+    const next = (date: string) => sessionDate(date, "Sun").replace(/^\d{4}/, y => `${Number(y) + 1}`);
+    const ride = { date: next(state.week), sport: "bike" as const, minutes: 30, title: "Club ride" };
+    const before = liveRecord({ ...example, bookings: [...example.bookings, ride] }, "fixture");
+    const saved = { ...row, definition: { ...row.definition, basis: before.basis, standing: standingOf(before.athlete) } };
+    const after = (bookings: typeof example.bookings) => snapshot(liveRecord({ ...example,
+      bookings: [...example.bookings, ...bookings] }, "fixture"), saved, Date.now()).state.draft?.stale;
+    expect(after([{ ...ride, minutes: 45 }])).toBeUndefined();
+    expect(after([])).toBeUndefined();
+    expect(after([{ ...ride, date: sessionDate(state.week, "Thu") }])).toBe(true);
   });
 
   it("DC-K4: an automatic review cannot claim an outstanding question or a pending decision", async () => {

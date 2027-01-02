@@ -1,8 +1,8 @@
 import { clock } from "./execution";
 import { goalLift, type GoalLift, type Live } from "./live";
-import { demand, goalSports } from "./recall";
+import { demand } from "./recall";
 import { distance, duration, fullDate } from "./record";
-import { changedGoals, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
+import { changedGoals, goalSports, relevantGoals, remainingConflict, seasonConflict, weekOf, type Evidence, type Journal, type RecordedSet } from "./training";
 
 type Workout = Evidence["history"][number];
 type Goal = Evidence["goals"][number];
@@ -126,8 +126,9 @@ function timedComparison(work: Workout[], latest: Workout, goal: Goal, target: n
   if (!metres || !now) return;
   const comparable = work.filter(w => w.date < latest.date && nearDistance(w.metres, metres) &&
     conditions(w) === conditions(latest) && timing(w)?.basis === now.basis);
-  // A like-for-like pair says the most; otherwise the most recent similar one, with the differences named.
-  const prior = comparable.findLast(w => w.metres === metres && !effortNote(latest, w) && !ascentNote(latest, w))
+  // The most recent like-for-like effort, whether or not its distance is identical: an old exact match says
+  // less about current form than a recent one within a few percent. Otherwise the most recent, differences named.
+  const prior = comparable.findLast(w => !effortNote(latest, w) && !ascentNote(latest, w))
     ?? comparable.at(-1);
   if (!prior) return;
   const before = timing(prior)!;
