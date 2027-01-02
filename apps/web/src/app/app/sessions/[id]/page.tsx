@@ -1767,7 +1767,8 @@ export default async function SessionDetailPage({
             completedAt: session.completed_at as string | null,
             setLogCount: sets.length,
             cardioLogCount: cardio?.length ?? 0,
-            hasPrescription: !!plannedPrescription,
+            // A written Head Coach strength workout has no exercise cards to start from.
+            hasPrescription: !!plannedPrescription && !(head && !plannedPrescription.items.length),
             freestyleMovementCount: resolvedFreestyle.length,
           })}
         />

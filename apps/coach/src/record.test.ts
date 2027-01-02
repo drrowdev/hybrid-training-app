@@ -188,6 +188,9 @@ describe("training record wording", () => {
       expect(read(change)?.change).not.toContain("same effort");
     }
     expect(read({ metres: 4900 })?.change).toMatch(/s\/km faster/);
+    // A recent like-for-like effort is the reference, not an old one that matches the distance to the metre.
+    const old = { ...run, date: "2026-03-01", minutes: 30 };
+    expect(progressComparison([old, { ...run, metres: 4950 }, next], goal, "run")?.basis[0]).toMatch(/^1 Feb 2027/);
     // Held out: a hillier course is shown without calling it faster or slower.
     expect(read({ watch: { ascentM: 90 } })?.change).toBe("Different ascent");
     for (const change of [{ metres: 6000 }, { mayBeSetSpan: true as const }, { setting: "indoor" as const },
