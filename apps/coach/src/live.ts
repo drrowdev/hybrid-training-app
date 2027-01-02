@@ -38,6 +38,8 @@ export function browserSnapshot(current: Live, version2 = false, version3 = fals
     return { ...entry, watch: { ...entry.watch, intervals: { repeats, workSeconds, workMetres } } };
   }).map(({ statedTime, ...entry }) => version6 && statedTime ? { ...entry, statedTime } : entry);
   const state = { ...current.state };
+  // Only the server reads this; open tabs reject draft fields they don't know.
+  if (state.draft) { state.draft = { ...state.draft }; delete state.draft.held; }
   if (!version5) {
     if (state.draft) { state.draft = { ...state.draft }; delete state.draft.daysEdited; }
     if (state.question) { state.question = { ...state.question }; delete state.question.daysEdited; }

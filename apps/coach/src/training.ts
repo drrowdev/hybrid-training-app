@@ -789,6 +789,10 @@ function overLimit(time: ReturnType<typeof total>, athlete: Evidence, week?: str
 export function remainingConflict(athlete: Evidence, state: Journal, existing: Plan) {
   const remaining = existing.sessions.filter(s => athlete.live ? !fixedWork(athlete, state, s) : !completed(state, s));
   if (remaining.length && athlete.limitations.length) return "Check the limitations in your training record before following this plan.";
+  // The same refusal Start gives: an approved weight is only good for the max it was worked out from.
+  const maxes = loadableMaxes(athlete.maxes);
+  const outdated = remaining.flatMap(s => s.lifts ?? []).find(l => maxes.find(m => m.exercise === l.exercise)?.kg !== l.maxKg);
+  if (outdated) return `The saved max for ${outdated.exercise} has changed since these weights were set. Ask Coach to update this week.`;
   const scheduled = total(athlete, state, existing);
   if (scheduled.aboveLimit && scheduled.minutes > scheduled.logged)
     return overLimit(scheduled, athlete, state.week);
