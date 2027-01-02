@@ -5,7 +5,7 @@ import { addDaysISO } from "../../../packages/domain/src/swimming";
 import { prescribedMinutes } from "./recall";
 import { dateRange, duration, fullDate, goalDates, goalDetails, goalTitle, seasonTimeline, sportName, stamp, workoutSteps, type weeklyView } from "./record";
 import { liftDose, sameLifts } from "./strength";
-import { labels, order, outlookTime, sameSession, sessionDate, type Evidence, type Journal, type Plan, type Session } from "./training";
+import { days, labels, order, outlookTime, sameSession, sessionDate, type Evidence, type Journal, type Plan, type Session } from "./training";
 
 export function ReservedTime({ reserved }: Pick<ReturnType<typeof outlookTime>, "reserved">) {
   return reserved.length > 0 && <p>{reserved.map(r =>
@@ -102,8 +102,17 @@ export function changedSessions(before: Session[], after: Session[]) {
     removed: removed.filter(item => !pairedBefore.has(item)),
     added: added.filter(item => !pairs.has(item)),
   };
-  return { removed, added, pairs, unpaired, hasUnpaired: unpaired.added.length > 0 || unpaired.removed.length > 0 };
+  // Days holding the same workouts in another order.
+  const reordered = days.flatMap(day => {
+    const old = before.filter(s => s.day === day), next = after.filter(s => s.day === day);
+    const names = (all: Session[]) => all.map(s => s.title);
+    return next.length > 1 && !isEqualList(names(old), names(next)) &&
+      isEqualList(names(old).toSorted(), names(next).toSorted()) ? [{ day, titles: names(next) }] : [];
+  });
+  return { removed, added, pairs, unpaired, reordered, hasUnpaired: unpaired.added.length > 0 || unpaired.removed.length > 0 };
 }
+
+const isEqualList = (a: string[], b: string[]) => a.length === b.length && a.every((item, i) => item === b[i]);
 
 type Changes = ReturnType<typeof changedSessions>;
 
@@ -139,6 +148,9 @@ function changeLine(old: Session, next: Session, week: string, flag = true) {
     flag && prescriptionChange(old, next)].filter(Boolean).join(" · ");
 }
 
+const orderLine = (week: string, day: Session["day"], titles: string[]) =>
+  `${day} ${stamp(sessionDate(week, day))} · ${titles.join(", then ")}`;
+
 export function datedChanges(changes: Changes, week: string) {
   const { added, removed, pairs } = changes;
   const paired = new Set(pairs.values());
@@ -148,6 +160,7 @@ export function datedChanges(changes: Changes, week: string) {
       return old ? changeLine(old, next, week) : `Add ${next.title} · ${dated(week, next)} · ${duration(next.minutes)}`;
     }),
     ...removed.filter(old => !paired.has(old)).map(old => `Remove ${old.title} · ${dated(week, old)}`),
+    ...changes.reordered.map(({ day, titles }) => orderLine(week, day, titles)),
   ];
 }
 
@@ -160,7 +173,7 @@ export function changeSubject(changes: Changes | undefined, week: string) {
     pairs.size && `${pairs.size} changed`, unpaired.removed.length && `${unpaired.removed.length} removed`,
     unpaired.added.length && `${unpaired.added.length} added`,
   ].filter(Boolean).join(" · ");
-  return `${added.length + removed.length - pairs.size} workout changes`;
+  return `${added.length + removed.length - pairs.size + changes.reordered.length} workout changes`;
 }
 
 type Revision = NonNullable<ReturnType<typeof workoutRevision>>;
@@ -216,7 +229,8 @@ export function WeekReview({ changes, summary, before, week, reason, children }:
       : <WeekTotals summary={summary} />}
     {reason && <CoachText text={reason} />}
     {changes && (changes.added.length || changes.removed.length
-      ? <Comparison changes={changes} week={week} /> : <p>Workouts unchanged</p>)}
+      ? <Comparison changes={changes} week={week} /> : !changes.reordered.length && <p>Workouts unchanged</p>)}
+    {changes && <ChangeLines lines={changes.reordered.map(({ day, titles }) => orderLine(week, day, titles))} />}
     {changes ? <details><summary>Full week</summary>{children}</details> : children}
   </section>;
 }

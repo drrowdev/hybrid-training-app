@@ -28,6 +28,13 @@ describe("dated change lines", () => {
     expect(lines[0]).toMatch(/^Easy run · Thu 11 Feb\w* → Fri 12 Feb/);
   });
 
+  it("names the new order of workouts that stay on their day", () => {
+    const ride: Session = { ...run, sport: "bike", title: "Easy ride" };
+    const changes = changedSessions([run, ride], [ride, run]);
+    expect(datedChanges(changes, "2027-02-08")).toEqual([expect.stringMatching(/^Thu 11 Feb\w* · Easy ride, then Easy run$/)]);
+    expect(datedChanges(changedSessions([run, ride], [run, ride]), "2027-02-08")).toEqual([]);
+  });
+
   it("does not pair a removed workout with an added one of another sport", () => {
     const lines = datedChanges(changedSessions([run], [{ ...run, sport: "bike", title: "Easy ride" }]), "2027-02-08");
     expect(lines).toEqual([

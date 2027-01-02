@@ -4,7 +4,7 @@ import { consult, context } from "../../../../coach/src/head-coach";
 import { example, walkthrough } from "../../../../coach/src/sample";
 import { browserSnapshot, changeWorkout, InterruptedConsultation, liveSnapshot, updateProposal, workoutTargets, type Command } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { answerAction, changedGoals, PlanningBlocked, reviewReady } from "../../../../coach/src/training";
+import { answerAction, changedGoals, PlanningBlocked, reviewReady, sessionDate } from "../../../../coach/src/training";
 import { CoachingDisabled, handleJournal, JournalConflict, snapshot, standingOf } from "./head-coach-journal";
 import { liveRecord } from "./head-coach-live";
 import { forecastBinding, trialBinding, TrialLimit } from "./head-coach-trial";
@@ -660,6 +660,25 @@ describe("server-owned Head Coach commands", () => {
     expect(updateProposal(next.state, later.athlete).action).toEqual("plan");
     expect(next.state.archive).toEqual([]);
     expect(next.state.reviewDue).toBeUndefined();
+  });
+
+  it("DC-K4: a first draft stays open on the Monday its week starts", async () => {
+    const { store, state } = fixture();
+    state.accepted = null;
+    const monday = liveRecord({ ...example, asOf: state.week }, "fixture");
+    const next = snapshot(monday, await store.read(), Date.now());
+    expect(next.state.week).toBe(state.week);
+    expect(next.state.pending).toEqual(state.pending);
+  });
+
+  it("DC-K4: a booking after the drafted week leaves the draft open, one inside it does not", async () => {
+    const { store, state } = fixture();
+    const row = await store.read();
+    const booked = (date: string) => snapshot(liveRecord({ ...example,
+      bookings: [...example.bookings, { date, sport: "bike", minutes: 30, title: "Club ride" }] }, "fixture"), row, Date.now());
+    const after = sessionDate(state.week, "Sun").replace(/^\d{4}/, y => `${Number(y) + 1}`), within = sessionDate(state.week, "Thu");
+    expect(booked(after).state.draft?.stale).toBeUndefined();
+    expect(booked(within).state.draft?.stale).toBe(true);
   });
 
   it("DC-K4: an automatic review cannot claim an outstanding question or a pending decision", async () => {

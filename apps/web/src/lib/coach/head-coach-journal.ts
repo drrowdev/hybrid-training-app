@@ -147,9 +147,18 @@ export function standingOf(athlete: RecordData["athlete"]) {
   ];
 }
 
-function sameStanding(a: ReturnType<typeof standingOf>, b: ReturnType<typeof standingOf>, today: string) {
-  const current = (all: typeof a) => all.filter(e => !e.until || e.until >= today).map(e => e.hash).sort();
+/** `ignored` are bookings after the drafted week: adding one doesn't retire the draft. */
+function sameStanding(a: ReturnType<typeof standingOf>, b: ReturnType<typeof standingOf>, today: string,
+  ignored: Set<string>) {
+  const current = (all: typeof a) => all.filter(e => (!e.until || e.until >= today) && !ignored.has(e.hash))
+    .map(e => e.hash).sort();
   return isDeepStrictEqual(current(a), current(b));
+}
+
+function laterBookings(athlete: RecordData["athlete"], draft: Definition["state"]["draft"]) {
+  const end = draft && sessionDate(draft.week, "Sun");
+  const bookings = end ? athlete.bookings.filter(b => b.date > end) : [];
+  return new Set(standingOf({ ...athlete, goals: [], absences: [], limits: [], bookings }).slice(1).map(e => e.hash));
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
@@ -157,7 +166,9 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   const draft = current?.state.draft;
   const monday = weekOf(record.athlete.asOf);
   const firstWeek = current?.planner === "head" ? start(record.athlete).week : monday;
-  const unstarted = current && !current.state.accepted && current.state.week < firstWeek;
+  // A first draft for this week stays open on the Monday it starts.
+  const unstarted = current && !current.state.accepted && current.state.week < firstWeek &&
+    !(current.state.pending && draft && !draft.stale && draft.week >= monday);
   const elapsed = current && draft && !draft.stale && (draft.week < monday || current.state.pending?.sessions.some(s => {
     const date = sessionDate(draft.week, s.day);
     return date >= current.asOf && date < record.athlete.asOf;
@@ -173,7 +184,7 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
     const newResults = !!current.training && current.training !== record.training;
     // Without a fingerprint a changed record can't be told from changed settings.
     const replaced = !!elapsed || !!unstarted || (changed && !!state.pending && (!current.standing ||
-      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf)));
+      !sameStanding(current.standing, standingOf(record.athlete), record.athlete.asOf, laterBookings(record.athlete, draft))));
     state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
   }
   return { scope: record.scope, athlete: withTimes(record.athlete, state, false), revision: record.revision, version: saved?.version ?? null,

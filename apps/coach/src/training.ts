@@ -564,6 +564,13 @@ export function editableSessions(athlete: Evidence, state: Journal) {
   }) ?? [];
 }
 
+/** The week shows a booked swim instead of an unstarted planned one that day. */
+function replacedByBooking(athlete: Evidence, state: Journal, s: Session) {
+  const date = sessionDate(state.week, s.day);
+  return s.sport === "swim" && !workoutLink(state, s) &&
+    athlete.bookings.some(b => b.sport === "swim" && b.date === date);
+}
+
 export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sessions">) {
   const observed = observations(withTimes(athlete, state), state.week);
   const held = [...booked(athlete, state.week), ...observed];
@@ -571,7 +578,7 @@ export function total(athlete: Evidence, state: Journal, draft: Pick<Plan, "sess
   const accounted = new Map<string, number>();
   for (const s of held) accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (s.minutes ?? 0));
   for (const s of draft.sessions) {
-    if (athlete.live && fixedWork(athlete, state, s)) continue;
+    if (athlete.live && (fixedWork(athlete, state, s) || replacedByBooking(athlete, state, s))) continue;
     accounted.set(s.sport, (accounted.get(s.sport) ?? 0) + (completed(state, s)?.minutes ?? s.minutes));
   }
   const { minutes, reserved } = weeklyTime(accounted, external, athlete.fixedMinutes);
@@ -1103,11 +1110,11 @@ export function repeatsApproval(athlete: Evidence, state: Journal, replied: Jour
     canonical([saved.block, saved.reassess, saved.phases]) !== canonical([next.block, next.reassess, next.phases]) ||
     (next.revision && canonical(next.revision) !== canonical(saved.revision)) ||
     saved.sessions.length !== next.sessions.length || !!saved.loading !== !!next.loading) return false;
-  const unmatched = [...next.sessions];
-  return saved.sessions.every(original => {
-    const i = unmatched.findIndex(s => sameSession(original, s) && original.stepMinutes?.length === s.stepMinutes?.length);
-    if (i < 0) return false;
-    unmatched.splice(i, 1);
+  // Sorting by day keeps the order within one, so doing the same workouts in another order is a change.
+  const reprinted = next.sessions.toSorted(order);
+  return saved.sessions.toSorted(order).every((original, i) => {
+    const s = reprinted[i]!;
+    if (!sameSession(original, s) || original.stepMinutes?.length !== s.stepMinutes?.length) return false;
     return !saved.loading || !next.loading || (original.lifts ?? []).every(({ exercise }) =>
       canonical(positionFor(saved.loading!, exercise)) === canonical(positionFor(next.loading!, exercise)));
   });
@@ -1216,7 +1223,13 @@ export function decide(state: Journal, accept: boolean, athlete?: Evidence): Jou
     (athlete && !proposalIsCurrent(state, athlete))))
     throw Error("Update this proposal before accepting it.");
   const closed = closeDraft(state, accept ? "accepted" : "declined");
-  const next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
+  let next = accept ? planningState(closed, week === state.week ? "plan" : "next", state.draft?.available, athlete) : closed;
+  // An approved plan settles whatever was asked in place of one for its week.
+  const asked = next.question;
+  if (accept && asked?.week === week && !asked.performance && asked.action !== "discuss") {
+    const { question: _, ...rest } = next;
+    next = rest;
+  }
   return { ...next, accepted: accept ? state.pending : state.accepted,
     ...(accept && athlete && { approvedGoals: relevantGoals(athlete.goals, week) }),
     messages: [...state.messages, { role: "decision", week, text: accept ? "Plan accepted" : "Proposal declined" }] };

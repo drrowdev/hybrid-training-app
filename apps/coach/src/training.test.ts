@@ -3,7 +3,7 @@ import { consult, context } from "./head-coach";
 import { workoutInstructions } from "./record";
 import { example, sampleOutlook, walkthrough } from "./sample";
 import { responsesModel } from "./responses";
-import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, planningState, recordResult, rememberMessage, reportSkip, respond, reviewBlocker, reviewReady, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
+import { answerAction, checkProposal, days, decide, journal, matchWorkout, openTrainingFile, planningState, recordResult, rememberMessage, repeatsApproval, reportSkip, respond, reviewBlocker, reviewReady, sessionDate, start, stateTime, suggestedActions, total, withTimes, type Evidence, type Journal, type Session } from "./training";
 
 const plan = walkthrough().accepted!;
 const run: Session = { day: "Mon", sport: "run", title: "Run", minutes: 40, purpose: "Endurance", steps: ["Easy for 40 min"] };
@@ -672,6 +672,34 @@ describe("what a new proposal accounts for", () => {
     }
     const natural = { ...work, message: { ...work.message, why: "Short strides will strengthen your cadence." } };
     expect((await propose(natural)).message).toContain(natural.message.why);
+  });
+});
+
+describe("what stays open around a week's plan", () => {
+  it("DC-K4: doing a day's workouts in another order is a change to approve", () => {
+    const first: Session = { ...run, id: "00000000-0000-4000-8000-000000000001" };
+    const second: Session = { ...ride, day: "Mon", id: "00000000-0000-4000-8000-000000000002" };
+    const saved = withSessions(first, second);
+    const state: Journal = { ...walkthrough(), accepted: saved };
+    const replied = (...sessions: Session[]): Journal => ({ ...state, pending: { ...saved, sessions },
+      draft: { week: state.week, reason: "Checked", available: state.available } });
+    expect(repeatsApproval(example, state, replied(first, second))).toBe(true);
+    expect(repeatsApproval(example, state, replied(second, first))).toBe(false);
+  });
+
+  it("DC-K4: approving a week's plan settles the question asked in its place, declining does not", () => {
+    const drafted = respond(example, start(example), "Plan", { message: "Draft", proposal: withSessions(run, ride) }, "plan");
+    const state: Journal = { ...drafted, question: { text: "Which days?", week: drafted.week, action: "plan" } };
+    expect(decide(state, true, example).question).toBeUndefined();
+    expect(decide(state, false, example).question).toMatchObject({ text: "Which days?" });
+  });
+
+  it("DC-K4: a booked swim added after approval counts once beside the planned one", () => {
+    const state = start(example);
+    const booking = { date: sessionDate(state.week, "Mon"), sport: "swim", minutes: 40, title: "Pool swim" };
+    const athlete: Evidence = { ...example, live: true, bookings: [booking] };
+    const swim: Session = { ...run, sport: "swim", title: "Swim", minutes: 50, steps: ["50 min easy"] };
+    expect(total(athlete, state, { sessions: [swim] })).toEqual(total(athlete, state, { sessions: [] }));
   });
 });
 
