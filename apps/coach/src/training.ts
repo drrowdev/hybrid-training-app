@@ -338,6 +338,12 @@ export function matchWorkout(athlete: Evidence, state: Journal, sessionId: strin
   return { ...refreshRecord(state, true), links };
 }
 
+/** A corrected or added log keeps a draft that still passes the checks approval runs (DC-K4). */
+export function recheckRecord(athlete: Evidence, state: Journal, newResults: boolean): Journal {
+  if (!proposalIsCurrent(state, athlete)) return refreshRecord(state, newResults);
+  return newResults ? { ...state, reviewDue: true } : state;
+}
+
 export function refreshRecord(state: Journal, newResults: boolean): Journal {
   if (!state.pending || state.draft?.stale) return newResults ? { ...state, reviewDue: true } : state;
   const draft = state.draft ?? { week: state.week, available: state.available, reason: "Earlier proposal" };

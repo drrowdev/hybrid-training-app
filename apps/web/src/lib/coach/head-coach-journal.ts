@@ -1,17 +1,22 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/v4";
 import { liveRequest, workoutTargets, type Live } from "../../../../coach/src/live";
 import { WorkoutChangeRejected } from "../../../../coach/src/proposal-edit";
-import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
+import { awaitedAnswer, changePreferences, currentDiscussion, decide, displacedByProposal, evidence, expireReminders, journal, matchChoices, matchWorkout, noteWorkout, planningBlocker, planningState, proposalIsCurrent, recheckRecord, refreshRecord, rememberMessage, repeatsApproval, reportSkip, respond, reviewAction, reviewReady, sameSession, sessionDate, start, suggestedActions, weekOf,
   type Journal, type Reply } from "../../../../coach/src/training";
 import type { liveRecord } from "./head-coach-live";
 import { goalRequest } from "./head-coach-goals";
 import { forecastBinding, trialBinding } from "./head-coach-trial";
 
 type RecordData = ReturnType<typeof liveRecord> & { startedWorkouts?: readonly string[]; activeWorkouts?: readonly string[] };
+/** What the athlete has set or booked, as opposed to what they have done. */
+const planningInputs = evidence.pick({ goals: true, recentEvents: true, weeklyLimit: true, fixedMinutes: true,
+  preferences: true, external: true, absences: true, limits: true, allowsDoubles: true, limitations: true, bookings: true });
 const definition = z.strictObject({
   state: journal, basis: z.string(), training: z.string(), asOf: z.iso.date(), leaseUntil: z.number().optional(),
+  inputs: planningInputs.optional(),
   planner: z.enum(["head", "sxc"]).optional(),
   selection: z.uuid().optional(),
   legacy: z.record(z.uuid(), z.number()).optional(),
@@ -122,10 +127,25 @@ function connectLogs(record: RecordData, current: Definition) {
   for (const { week, item, id } of approvedSessions(state)) {
     const ref = record.logRef(id);
     if (!refs.has(ref) || current.detached?.includes(id) || state.links.some(link => link.sessionId === id)) continue;
+    // An automatic match is not feedback: the snapshot rechecks the draft against it.
     if (matchChoices(record.athlete, state, week, item).filter(s => s.refs?.includes(ref)).length === 1)
-      state = matchWorkout(record.athlete, state, id, ref);
+      state = { ...matchWorkout(record.athlete, state, id, ref), draft: state.draft };
   }
   return state;
+}
+
+function inputsOf({ asOf: _, live: _live, maxes: _maxes, history: _history, ...inputs }: RecordData["athlete"]) {
+  return inputs;
+}
+
+function standing(inputs: z.infer<typeof planningInputs>, today: string): unknown {
+  return JSON.parse(JSON.stringify({ ...inputs,
+    goals: inputs.goals.filter(g => !g.date || g.date >= today),
+    absences: inputs.absences.filter(a => a.until >= today),
+    limits: inputs.limits.filter(l => !l.until || l.until >= today),
+    // An estimate moves with the record. The approval checks hold it to the weekly limit.
+    bookings: inputs.bookings.filter(b => b.date >= today).map(b => b.timeBasis === "estimated" ? { ...b, minutes: null } : b),
+  }));
 }
 
 export function snapshot(record: RecordData, saved: Row | null, now: number): Live {
@@ -140,9 +160,15 @@ export function snapshot(record: RecordData, saved: Row | null, now: number): Li
   }));
   const matched = current?.planner === "head" ? connectLogs(record, current) : current?.state;
   let state = matched ? expireReminders(matched, record.athlete.asOf) : start(record.athlete);
-  const sync = !current || (current.basis !== record.basis && current.basis !== record.legacyBasis) || !!elapsed || !!unstarted || state !== current.state ||
+  const changed = !!current && current.basis !== record.basis && current.basis !== record.legacyBasis;
+  const sync = !current || changed || !!elapsed || !!unstarted || state !== current.state ||
     (!!state.pending && !draft?.stale && !proposalIsCurrent(state, record.athlete));
-  if (current && sync) state = refreshRecord(state, !!current.training && current.training !== record.training);
+  if (current && sync) {
+    const newResults = !!current.training && current.training !== record.training;
+    const replaced = !!elapsed || !!unstarted || (changed && (!current.inputs ||
+      !isDeepStrictEqual(standing(current.inputs, record.athlete.asOf), standing(inputsOf(record.athlete), record.athlete.asOf))));
+    state = replaced ? refreshRecord(state, newResults) : recheckRecord(record.athlete, state, newResults);
+  }
   return { scope: record.scope, athlete: record.athlete, revision: record.revision, version: saved?.version ?? null,
     ...(record.startedWorkouts && { startedWorkouts: record.startedWorkouts.filter(id =>
       (state.pending ?? state.accepted)?.sessions.some(s => s.id === id)) }),
@@ -183,7 +209,8 @@ export async function handleJournal(store: Pick<ReturnType<typeof journalStore>,
   if (current.reviewing || version !== current.version || revision !== current.revision) throw new JournalConflict();
   const { athlete, state } = current;
   const active = record.activeWorkouts ?? [];
-  const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training, asOf: athlete.asOf };
+  const content = { ...saved?.definition, leaseUntil: undefined, state, basis: record.basis, training: record.training,
+    inputs: inputsOf(record.athlete), asOf: athlete.asOf };
   const commit = async (next: Journal, expected = version) =>
     snapshot(record, await store.replace(expected, { ...content, state: next }), Date.now());
   switch (command.kind) {

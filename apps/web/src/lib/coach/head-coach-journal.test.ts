@@ -60,6 +60,40 @@ describe("profile continuity", () => {
     expect(changedGoals(changed.athlete, changed.state)).toBeDefined();
   });
 
+  it("DC-K4: corrected or unrelated history keeps a valid draft approvable, while a changed limit or a clashing log does not", async () => {
+    const { store, state } = fixture();
+    const model = vi.fn();
+    const send = (data: typeof record, command: Command, version: string | null) =>
+      handleJournal(store, data, { version, revision: data.revision, command }, model, Date.now());
+    const { asOf: _, live: _live, maxes: _maxes, history: _history, ...inputs } = record.athlete;
+    const saved = (await store.read())!;
+    await store.replace(saved.version, { ...saved.definition, inputs } as typeof saved.definition);
+    const updated = await send(record, { kind: "sync" }, (await store.read())!.version);
+    const pending = updated.state.pending;
+    expect(updated.state.draft?.stale).toBeUndefined();
+    const live = (changes: object) => liveRecord({ ...example, ...changes }, "fixture", true);
+    const older = { date: "2026-11-02", sport: "bike", minutes: 45, refs: ["older"] };
+    for (const history of [[...example.history, older], example.history.map(h => ({ ...h, effort: 9 }))]) {
+      const view = snapshot(live({ history }), await store.read(), Date.now());
+      expect(view.state.draft?.stale).toBeUndefined();
+      expect(view.state.pending).toEqual(pending);
+    }
+    const day = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+    const planned = pending!.sessions[0]!;
+    const date = new Date(Date.parse(state.week) + day[planned.day] * 86_400_000).toISOString().slice(0, 10);
+    // A long unplanned session takes the week over the athlete's stated limit.
+    const clash = live({ asOf: date, history: [...example.history,
+      { date, sport: planned.sport, minutes: 600, refs: ["long"] }] });
+    expect(snapshot(clash, await store.read(), Date.now()).state.draft?.stale).toBe(true);
+    for (const changes of [{ weeklyLimit: 600 }, { limitations: ["Sore calf"] }])
+      expect(snapshot(live(changes), await store.read(), Date.now()).state.draft?.stale).toBe(true);
+    const harmless = live({ history: [...example.history, older] });
+    const view = snapshot(harmless, await store.read(), Date.now());
+    const approved = await send(harmless, { kind: "decide", accept: true }, view.version);
+    expect(approved.state.accepted).toEqual(pending);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("DC-K4: an edited chat memory withdraws the original and leaves days unstated until explicitly set", async () => {
     const { store, state, submit } = fixture();
     state.messages = [{ role: "athlete", text: "Keep Sundays free" }];
