@@ -40,8 +40,9 @@ export function liftDecisions() {
   function add(lift: Lift, progress: ReturnType<typeof liftProgress>, choice: LiftChoice) {
     const lighter = progress.consecutiveLighter + (progress.basis === "approved" && progress.recovery ? 0 : 1);
     const reason = choice === "lighter" ? (lighter > 1 ? `Lighter work (${lighter} consecutive prescriptions)` : "Lighter work")
-      : choice === "repeat" && progress.basis === "completed" ? "Repeat the completed step"
+      : choice === "repeat" && (progress.basis === "completed" || progress.basis === "athlete_stated") ? "Repeat the completed step"
       : progress.basis === "completed" ? `Wave step ${progress.week} after completing the prescribed work`
+      : progress.basis === "athlete_stated" ? `Wave step ${progress.week} after you marked the prescribed work done`
       : progress.basis === "not_confirmed" ? "Repeat because completion was not confirmed"
       : progress.basis === "missed" ? "Repeat because the prescribed work wasn’t completed"
       : progress.basis === "lighter" ? "Resume after lighter work"

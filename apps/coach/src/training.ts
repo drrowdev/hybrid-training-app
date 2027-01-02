@@ -4,7 +4,7 @@ import { addDaysISO, daysBetweenISO, SWIM_EFFORTS, weekdayOfISO } from "../../..
 import { suggestedGoal } from "./goal-suggestion";
 import { namedDates } from "./named-dates";
 import { progressionMargin, sessionLimitOn, weeklySportMinutes } from "../../../packages/domain/src/training-schedule";
-import { lift, liftDone, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
+import { lift, liftDone, liftShort, loadableMaxes, loading, positionFor, positions, prescribeLifts, sameLifts, type LiftChoice } from "./strength";
 
 const date = z.iso.date();
 const text = z.string().trim().min(1);
@@ -691,19 +691,21 @@ export function liftProgress(athlete: Evidence, state: Journal, exercise: string
   const { plan, week: lastPlannedWeek, results } = last;
   const { week, recovery } = positionFor(last.plan.loading, exercise);
   const prescribed = plan.sessions.filter(item => item.lifts?.some(l => l.exercise === exercise));
-  const outcomes = prescribed.map(item => liftOutcome(athlete, state, { week: lastPlannedWeek, plan, results }, item, exercise).outcome);
+  const answers = prescribed.map(item => liftOutcome(athlete, state, { week: lastPlannedWeek, plan, results }, item, exercise));
+  const outcomes = answers.map(a => a.outcome);
   const trained = !recovery && outcomes.every(o => o === "done");
   return {
     week: trained ? week % 6 + 1 : week, previousStep: week, previousKind, consecutiveLighter, lastPlannedWeek,
-    basis: recovery ? "lighter" as const : trained ? "completed" as const
+    basis: recovery ? "lighter" as const
+      : trained ? answers.some(a => a.stated) ? "athlete_stated" as const : "completed" as const
       : outcomes.includes("missed") ? "missed" as const : "not_confirmed" as const,
   };
 }
 
 type PlannedWeek = { week: string; plan: Plan; results: Result[] };
 
-/** Recorded sets decide. Without a full record of them, a reported skip or the athlete's own answer does;
- * otherwise the lift stays unknown. Nothing here infers sets. */
+/** Recorded sets decide when they show the work done or short of it. Missing rows show neither, so then a
+ * reported skip or the athlete's own answer does; otherwise the lift stays unknown. Nothing here infers sets. */
 export function liftOutcome(athlete: Evidence, state: Journal, { week, plan, results }: PlannedWeek, item: Session, exercise: string) {
   const prescribed = item.lifts!.find(l => l.exercise === exercise)!;
   const logged = (other: Session) => results.find(r => r.minutes > 0 && sameSession(r.session, other));
@@ -715,13 +717,13 @@ export function liftOutcome(athlete: Evidence, state: Journal, { week, plan, res
     return sets?.length ? [sets] : [];
   });
   const recorded = records.some(sets => liftDone(prescribed, sets)) ? "done" as const
-    : records.some(sets => sets.every(s => s.reps !== undefined && s.kg !== undefined)) ? "missed" as const : undefined;
+    : records.some(sets => liftShort(prescribed, sets)) ? "missed" as const : undefined;
   const skip = !recorded && skipped(state, item);
   const answered = state.liftChecks?.find(c => c.sessionId === item.id && c.exercise === exercise)?.done;
   return {
     outcome: recorded ?? (skip ? "missed" : answered === undefined ? "unknown" : answered ? "done" : "missed"),
     /** The athlete may answer only where no record or skip already has. */
-    open: !recorded && !skip, answered,
+    open: !recorded && !skip, answered, stated: !recorded && !skip && answered === true,
   };
 }
 

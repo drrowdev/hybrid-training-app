@@ -29,8 +29,8 @@ const BASELINE_BASIS = "longest timed session in a representative recent week";
 type Outing = { week: string; value: number };
 
 /** Where each sport's longest session starts from: the last recorded week, unless the middle of the last
- * few recorded weeks was longer, so one short week doesn't stand for a sustained change. Lifting isn't
- * measured by minutes. */
+ * few recorded weeks was longer, so one short week doesn't stand for a sustained change. With only two,
+ * neither outweighs the other and the longer stays the comparison. Lifting isn't measured by minutes. */
 function recordedLongest(athlete: Evidence, state: Journal) {
   const from = addDaysISO(state.week, -7 * historyWeeks);
   const bySport = new Map<string, Map<string, number>>();
@@ -44,9 +44,15 @@ function recordedLongest(athlete: Evidence, state: Journal) {
     const dated: Outing[] = [...weeks].map(([week, value]) => ({ week, value })).sort((a, b) => b.week.localeCompare(a.week));
     const latest = dated[0]!;
     const recent = dated.filter(row => row.week >= addDaysISO(latest.week, -7 * BASELINE_SPAN_WEEKS)).slice(0, BASELINE_WEEKS);
-    const middle = recent.toSorted((a, b) => b.value - a.value || b.week.localeCompare(a.week))[Math.floor(recent.length / 2)]!;
+    const middle = recent.toSorted((a, b) => b.value - a.value || b.week.localeCompare(a.week))[Math.floor((recent.length - 1) / 2)]!;
     return [sport, { baseline: middle.value > latest.value ? middle : latest, latest, recent }] as const;
   }));
+}
+
+/** Says so wherever a start other than the latest recorded week is shown. */
+function latestShorter(recorded: ReturnType<ReturnType<typeof recordedLongest>["get"]>) {
+  return recorded && recorded.latest.week !== recorded.baseline.week
+    ? ` The latest recorded week, ${fullDate(recorded.latest.week)}, reached ${recorded.latest.value} min.` : "";
 }
 
 /** Test only the coach's own explicit arithmetic, never a preferred rate of progression. */
@@ -54,8 +60,9 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   outlook: Outlook, index: number, athlete: Evidence, state: Journal) {
   if (!value) return;
   const { sport, maxStepMinutes, easierWeeks } = value;
+  const recorded = previous ? undefined : recordedLongest(athlete, state).get(sport);
   const from = previous ? previous.outlook?.sports.find(row => row.sport === sport)?.longestMinutes
-    : recordedLongest(athlete, state).get(sport)?.baseline.value;
+    : recorded?.baseline.value;
   const to = outlook.sports.find(row => row.sport === sport)?.longestMinutes;
   const path = ["proposal", "milestones", index, "outlook"];
   if (sport === "strength" || !from || !to || to <= from)
@@ -81,7 +88,7 @@ export function checkBridge(value: z.infer<typeof bridge>, previous: { through: 
   }, undefined) : undefined;
   return { terms: { ...value, after, fromMinutes: from },
     summary: `${labels[sport]}: from ${from} to ${to} min in steps of up to ${maxStepMinutes} min${easierWeeks ? `, with ${easierWeeks} easier ${easierWeeks === 1 ? "week" : "weeks"}` : ""}.${
-      afterLoss === undefined ? "" : ` No week to spare: losing one leaves about ${afterLoss} min.`}` };
+      afterLoss === undefined ? "" : ` No week to spare: losing one leaves about ${afterLoss} min.`}${latestShorter(recorded)}` };
 }
 
 /** Even steps are a comparison only. Never turn a missed week into catch-up work. */
@@ -177,8 +184,10 @@ export function shortfallLines({ paths }: ReturnType<typeof seasonBrief>) {
   return paths.flatMap(p => {
     const steps = p.approvedSteps?.includingBookings ?? p.approvedSteps;
     if (steps?.reachableMinutes === undefined || steps.reachableMinutes >= p.toMinutes) return [];
-    const basis = p.basis === BASELINE_BASIS
-      ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
-    return [`${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min. From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.`];
+    const recorded = p.basis === BASELINE_BASIS;
+    const basis = recorded ? `recorded in the week of ${fullDate(p.from.week)}` : "estimated for the phase before";
+    const shorter = recorded && p.lastRecordedWeek
+      ? latestShorter({ baseline: p.from, latest: p.lastRecordedWeek, recent: [] }) : "";
+    return [`${labels[p.sport]}: ${p.toMinutes} min by ${fullDate(p.through)} no longer fits the planned steps of up to ${steps.maxStepMinutes} min. From ${p.from.value} min ${basis}, about ${steps.reachableMinutes} min fits.${shorter}`];
   });
 }

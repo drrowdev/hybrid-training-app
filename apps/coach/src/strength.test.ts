@@ -697,19 +697,26 @@ describe("main lift loading", () => {
     const bare = train(approved, 40, [{ exercise: "Back squat", reps: 5 } as ReturnType<typeof asPrescribed>[number]]);
     expect(read(bare)).toEqual({ week: 1, basis: "not_confirmed" });
     const confirmed = confirmLift(data, bare, id, "Back squat", true);
-    expect(read(confirmed)).toEqual({ week: 2, basis: "completed" });
+    expect(read(confirmed)).toEqual({ week: 2, basis: "athlete_stated" });
     expect(confirmed.results).toEqual(bare.results);
     expect(read(reload(confirmLift(data, confirmed, id, "Back squat", false)))).toEqual({ week: 1, basis: "missed" });
     expect(read(confirmLift(data, confirmed, id, "Back squat", null))).toEqual({ week: 1, basis: "not_confirmed" });
     // No log at all: the answer alone is enough, and a reported skip counts against it.
-    expect(read(confirmLift(data, approved, id, "Back squat", true))).toEqual({ week: 2, basis: "completed" });
+    expect(read(confirmLift(data, approved, id, "Back squat", true))).toEqual({ week: 2, basis: "athlete_stated" });
     const skipped = reportSkip(data, confirmLift(data, approved, id, "Back squat", true), id, "Away");
     expect(read(skipped)).toEqual({ week: 1, basis: "missed" });
     expect(() => confirmLift(data, skipped, id, "Back squat", true)).toThrow("can no longer be confirmed");
-    // Recorded sets decide either way, so there is nothing to confirm.
-    const short = train(approved, 40, asPrescribed(approved).slice(0, 1));
-    expect(read(short)).toEqual({ week: 1, basis: "missed" });
-    for (const state of [short, train(approved)])
+    // One complete set of several isn't a miss: the other rows may just be unlogged.
+    const set = asPrescribed(approved)[0]!;
+    const partial = train(approved, 40, [{ ...set, kg: set.kg - 20 }, set]);
+    expect(read(partial)).toEqual({ week: 1, basis: "not_confirmed" });
+    expect(read(confirmLift(data, partial, id, "Back squat", true))).toEqual({ week: 2, basis: "athlete_stated" });
+    // Held out: fewer reps, a dropped weight and only lighter sets contradict, so there is nothing to confirm.
+    const contrary = [[set, { ...set, reps: set.reps - 1 }], [set, { ...set, kg: set.kg - 5 }], [{ ...set, kg: set.kg - 5 }]]
+      .map(sets => train(approved, 40, sets));
+    for (const state of contrary) expect(read(state)).toEqual({ week: 1, basis: "missed" });
+    expect(read(train(approved))).toEqual({ week: 2, basis: "completed" });
+    for (const state of [...contrary, train(approved)])
       expect(() => confirmLift(data, state, id, "Back squat", true)).toThrow("can no longer be confirmed");
     expect(() => confirmLift(data, approved, id, "Bench press", true)).toThrow();
     expect(() => confirmLift({ ...data, asOf: sessionDate(approved.week, "Mon") }, approved, id, "Back squat", true)).toThrow();

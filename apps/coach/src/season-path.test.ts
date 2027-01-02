@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { consult } from "./head-coach";
 import { example } from "./sample";
-import { seasonBrief } from "./season-path";
+import { seasonBrief, shortfallLines } from "./season-path";
 import { decide, journal, planningState, respond, reviewReady, seasonConflict, start, type Evidence, type Journal } from "./training";
 
 const athlete: Evidence = { ...example, goals: [{ sport: "bike", date: "2027-03-14", title: "Road race" }] };
@@ -221,6 +221,17 @@ it("DC-K4: one short week doesn't become the start of a progression; a sustained
   // Held out: an old long outing across a gap, and one outside the window, are history rather than a start.
   expect(start(["2026-12-23", 140], ["2026-12-30", 140], ["2027-02-17", 50])).toEqual({ week: "2027-02-15", value: 50 });
   expect(start(["2026-09-02", 200], ["2027-02-17", 50])).toEqual({ week: "2027-02-15", value: 50 });
+  // Two observations can't show a sustained change, so the earlier one stays the comparison.
+  expect(start(["2027-02-10", 100], ["2027-02-17", 15])).toEqual({ week: "2027-02-08", value: 100 });
+  expect(start(["2027-02-03", 100], ["2027-02-10", 15], ["2027-02-17", 15])).toEqual({ week: "2027-02-15", value: 15 });
+  // Held out: another sport with only two observations, shown with the shorter latest week beside it.
+  const sparse = seasonBrief({ ...athlete, asOf: "2027-02-22", history: [
+    { date: "2027-02-03", sport: "swim", minutes: 55 }, { date: "2027-02-17", sport: "swim", minutes: 20 }] }, now,
+  [{ through, focus: "Swim", rationale: "Steady", outlook: { checkpoint: "Compare",
+    sports: [{ sport: "swim", sessions: 1, minutes: 120, longestMinutes: 120, intensity: "Easy" }],
+    bridge: { sport: "swim", maxStepMinutes: 1, easierWeeks: 0, after: "2027-02-21", fromMinutes: 55 } } }]);
+  expect(sparse.paths[0]).toMatchObject({ from: { value: 55 }, lastRecordedWeek: { value: 20 } });
+  expect(shortfallLines(sparse)[0]).toMatch(/From 55 min .*reached 20 min/);
 });
 
 it("DC-K4: lifting minutes aren't a load path, and distance arithmetic carries its source", () => {
@@ -321,7 +332,7 @@ it("DC-K4: a booked week may cover one step, not two, and shares only dates and 
 
 it("DC-K4 held out: don't treat an earlier estimated swim or a missed week as measured progress", () => {
   const swimmer: Evidence = { ...example, live: true, asOf: "2027-02-21", goals: [],
-    history: [{ date: "2027-02-10", sport: "swim", minutes: 40 }, { date: "2027-02-17", sport: "swim", minutes: 32, metres: 1200 }] };
+    history: [{ date: "2027-02-10", sport: "swim", minutes: 30 }, { date: "2027-02-17", sport: "swim", minutes: 32, metres: 1200 }] };
   const first = { ...start(swimmer), week: "2027-02-15" };
   const through = "2027-03-14";
   const entry = { through, focus: "Swim", rationale: "Steady", outlook: {
