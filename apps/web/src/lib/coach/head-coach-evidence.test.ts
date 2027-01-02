@@ -177,11 +177,14 @@ describe("head coach evidence", () => {
 
   it.each([
     [undefined, []],
-    ["2026-06-01", []],
+    ["2028-01-01", []],
+    ["2026-06-01", ["Get stronger", "Swim weekly"]],
     ["2027-01-03", ["Get stronger", "Swim weekly"]],
-  ])("keeps free-text goals only when confirmed lately (%s)", (reportedOn, kept) => {
+  ])("keeps confirmed free-text goals with the date they were stated (%s)", (reportedOn, kept) => {
     const rows = withIntake({ goals: reported({ main: "Get stronger", alsoWants: ["Swim weekly"], reportedOn }) });
-    expect(readEvidence(capture(rows)).goals.map((goal) => goal.title)).toEqual(kept);
+    const { goals } = readEvidence(capture(rows));
+    expect(goals.map((goal) => goal.title)).toEqual(kept);
+    expect(goals.every((goal) => goal.statedOn === reportedOn)).toBe(true);
   });
 
   it("gives an unknown duration as null", () => {

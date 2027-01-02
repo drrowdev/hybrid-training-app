@@ -24,7 +24,7 @@ export type Model = (instructions: string, input: string, schema: Record<string,
 const instructions = `You are one personal head coach for all sports. Address the athlete directly. No greeting.
 Use the dated training record and athlete feedback, not assumptions about fitness, recovery or readiness.
 Don't mistake plans, previous advice, missing data or skipped work for training. State uncertainty.
-Check events around the start of the week. An event date does not prove participation. Even a marked completion does not establish effort, results or recovery. Never add events to recorded training totals.
+Check events around the start of the week. A goal with statedOn is the athlete's words from that date; newer statements replace it. An event date does not prove participation. Even a marked completion does not establish effort, results or recovery. Never add events to recorded training totals.
 reportedResult is the athlete's account of that recording. Its finish and ordered splits are not additional work, a measure of effort or proof of recovery.
 watch.intervals gives recorded work totals and, separately, total recovery time when known. Compare both. These are parts of one session, not extra work or proof of effort. Missing splits do not imply easy work.
 Recent weekly minutes count known durations only. Judge lifting by sets, not minutes. strength.logged is [sets, reps, top kg]; watchStrength and watchCounted totals do not show working sets, load, effort or completion; setsFrom or repsFrom means the total covers only that many of its sessions. watchStrength beside logged sets is the same lifting, possibly more of it than was logged; never add them. skippedMain sets were not done, and accessory sets are not main-lift performance. Summaries, detailed workouts and reviews overlap; never add them together. pastEndurance shows older long sessions, not current capacity.
@@ -217,7 +217,15 @@ export async function consult(input: Request, model: Model, interaction: "intera
   // Planning anew builds from the athlete's record, not from advice they haven't accepted.
   // Changing an open proposal (adjust), or drafting what was just discussed, keeps that conversation.
   const fresh = action === "plan" && !input.fromDiscussion;
-  const brief = context(athlete, state, recallQuery, exercises, producing, input.daysEdited, fresh);
+  const full = context(athlete, state, recallQuery, exercises, producing, input.daysEdited, fresh);
+  // A rebuild keeps what happened and what is committed, but not the earlier season's targets or reasons for them.
+  const workOnly = (plan: Journal["accepted"]) => plan && { sessions: plan.sessions, loading: plan.loading };
+  const brief = !rebuild ? full : {
+    ...full, approvedBlock: undefined, earlierAcceptedDecisions: undefined,
+    accepted: workOnly(full.accepted), proposedNotAccepted: workOnly(full.proposedNotAccepted),
+    decisions: full.decisions.map(({ block: _, reason: __, ...decision }) => decision),
+    trends: full.trends.map(({ reassess: _, phaseCheckpoints: __, ...week }) => week),
+  };
   const figures = producing ? recordedFigures(brief.last) : {};
   const conflict = producing && (carry.length || previousGoals) ? seasonConflict(athlete, state, carry, previousGoals) : null;
   const edits = action === "adjust" ? editScope(athlete, state, !subject && !conflict && (!!carry.length || !approved), input.requestedWorkout) : undefined;

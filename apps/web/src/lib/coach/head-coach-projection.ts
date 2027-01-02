@@ -53,9 +53,6 @@ export type HeadCoachEvidence = {
 /** The message is a fixed code and never holds any of the athlete's data. */
 export class EvidenceError extends Error {}
 
-/** A default with no source: how long a free-text goal the athlete confirmed still counts as current. */
-const FREE_TEXT_GOAL_DAYS = 90;
-
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -185,11 +182,11 @@ function goalsOf(intake: Row, tables: EvidenceTables, asOf: string, results: Act
   }
   const freeText = isRow(intake.goals) ? intake.goals : {};
   const said = text(freeText.reportedOn);
-  const current = freeText.provenance === "reported" && /^\d{4}-\d\d-\d\d$/.test(said) &&
-    said <= asOf && said >= addDaysToYmd(asOf, -FREE_TEXT_GOAL_DAYS);
+  // These stay until the athlete replaces them; the date says how old they are.
+  const current = freeText.provenance === "reported" && /^\d{4}-\d\d-\d\d$/.test(said) && said <= asOf;
   for (const value of current ? [freeText.main, ...list(freeText.alsoWants)] : []) {
     if (text(value)) {
-      goals.push({ title: scrub(text(value)), date: null, sport: "general" });
+      goals.push({ title: scrub(text(value)), date: null, sport: "general", statedOn: said });
       origins.push("note");
     }
   }

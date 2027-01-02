@@ -66,6 +66,7 @@ export const evidence = z.strictObject({
       }).optional(),
     }).optional(),
     startsOn: date.optional(), blockThrough: date.optional(), targetOnly: z.literal(true).optional(),
+    statedOn: date.optional(),
     course: z.object({
       distance: text, swimMetres: z.number().positive(), rideKm: z.number().positive(), runKm: z.number().positive(), from: text,
     }).optional(),

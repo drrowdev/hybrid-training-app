@@ -72,6 +72,10 @@ export function planningTopics(athlete: Evidence, state: Journal, question: stri
 
 type Topics = ReturnType<typeof planningTopics>;
 
+// How much of what the athlete said before the latest exchanges travels with every request.
+const RECENT_STATEMENTS = 40;
+const RECENT_CHARACTERS = 8000;
+
 /** Leave room for a different sport even after many reports on the same workout.
  * An explicit lookup still gets first choice. Return the evidence in journal order. */
 function recallForPlan<T>(rows: T[], question: string, active: Topics | undefined, describe: (row: T) => string,
@@ -102,8 +106,7 @@ function recallForPlan<T>(rows: T[], question: string, active: Topics | undefine
   return rows.filter(row => chosen.has(row));
 }
 
-/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */
-export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
+/** `fresh` leaves out the coach's chat and proposals that weren't accepted. The athlete's words stay. */export function conversation(state: Journal, question: string, active?: Topics, fresh = false) {
   const keys = reminderLines(state);
   const { answers, hidden } = recalledAnswers(state, keys);
   const omitted = (i: number) => {
@@ -124,6 +127,16 @@ export function conversation(state: Journal, question: string, active?: Topics, 
   const earlier = messages.slice(0, -12).filter(({ m, i }) => m.role === "athlete" &&
     !state.reminders.includes(m.text) && keys[i] === m.text);
   const older = earlier.flatMap(({ m }) => m.action === "discuss" && (!active || m.week) ? [m] : []);
+  const historicalStatements = recallForPlan(older, question, active, m => `${m.week} ${m.text}`);
+  // A recalled statement can have been corrected in words that share nothing with the question, so the
+  // latest statements travel together, as do each recalled one and what was said right after it.
+  const kept = new Set(historicalStatements.flatMap(m => older.slice(older.indexOf(m), older.indexOf(m) + 3)));
+  let characters = 0;
+  for (const m of older.toReversed().slice(0, RECENT_STATEMENTS)) {
+    if ((characters += m.text.length) > RECENT_CHARACTERS) break;
+    kept.add(m);
+  }
+  const earlierConversation = older.filter(m => kept.has(m));
   const since = addDaysISO(state.week, -historyWeeks * 7);
   // A planning request can explain a result. Do not recover it from ambiguous or discarded advice.
   const planningNotes = earlier.flatMap(({ m, i }) => {
@@ -151,8 +164,8 @@ export function conversation(state: Journal, question: string, active?: Topics, 
     planningNotes,
     recentAnswers,
     historicalAnswers: recallForPlan(olderAnswers, question, active, a => `${a.week} ${a.text} ${a.answer}`),
-    historicalStatements: recallForPlan(older, question, active, m => `${m.week} ${m.text}`),
-    ...(older.length > 0 && { earlierConversation: older.slice(-12) }),
+    historicalStatements,
+    ...(earlierConversation.length > 0 && { earlierConversation }),
     ...(olderDecisions.length > 0 && { earlierAcceptedDecisions: olderDecisions.map(d => ({
       week: d.week, reason: d.reason,
     })) }),

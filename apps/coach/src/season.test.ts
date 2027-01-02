@@ -373,6 +373,22 @@ describe("evidence-backed revisions", () => {
     return reload(decide(respond(baseline, state, "Plan", { message: "Race build", proposal }), true, baseline));
   }
 
+  it("DC-K4: a rebuild keeps committed work but not the earlier season's targets or reasons", async () => {
+    const state = approveSeason();
+    const read = async (action: "plan" | "adjust") => {
+      let raw = "";
+      await consult({ athlete: baseline, state, question: "Rebuild the season", action, mode: "manual" },
+        async (_, input) => { raw = input; throw Error("captured"); }).catch(() => {});
+      return { raw, data: JSON.parse(raw) };
+    };
+    const { raw, data } = await read("plan");
+    expect(data.accepted.sessions).toHaveLength(state.accepted!.sessions.length);
+    expect(data.accepted.phases).toBeUndefined();
+    expect(raw).not.toContain(state.accepted!.block);
+    expect(raw).not.toContain("Race build");
+    expect((await read("adjust")).raw).toContain(state.accepted!.block);
+  });
+
   it.each([
     { title: "Lake crossing", sport: "swim" }, { statedPriority: "C" as const },
     { eventRecord: { targetTime: "3:45:00" } }, { targetOnly: true as const }, null,
@@ -1398,10 +1414,24 @@ describe("durable recall", () => {
       state = respond(example, state, `Other topic ${i}`, { message: "Noted", proposal: null });
     const brief = context(example, reload(state), "What should I consider?");
     expect(brief.earlierConversation?.some(m => m.text === preference)).toBe(true);
-    expect(brief.earlierConversation!.length).toBeLessThanOrEqual(12);
+    expect(brief.earlierConversation!.length).toBeLessThanOrEqual(40);
     const index = state.messages.findIndex(m => m.text === preference);
     state = rememberMessage(rememberMessage(state, index, true), index, false);
     expect(JSON.stringify(context(example, reload(state), "What should I consider?"))).not.toContain(preference);
+  });
+
+  it("DC-K4: a later correction reaches planning with the restriction it lifts, however it is worded", () => {
+    const restriction = "My bike is broken, so no rides for now.";
+    const lifted = "The repair is complete. Outdoor sessions are fine again.";
+    const chat = (state: Journal, line: string) => respond(example, state, line, { message: "Noted", proposal: null });
+    let state = chat(chat(walkthrough(), restriction), lifted);
+    for (let i = 0; i < 30; i++) state = chat(state, `Swim note ${i}`);
+    const said = (rows: { text: string }[] | undefined) => rows!.map(m => m.text).filter(t => t === restriction || t === lifted);
+    const brief = context(example, reload(state), "Plan my bike week");
+    expect(said(brief.earlierConversation)).toEqual([restriction, lifted]);
+    // Far enough back to leave the latest statements, it still travels with what recalls the restriction.
+    for (let i = 30; i < 60; i++) state = chat(state, `Swim note ${i}`);
+    expect(said(context(example, reload(state), "Plan my bike week").earlierConversation)).toEqual([restriction, lifted]);
   });
 
   it("DC-K4: expired older instructions and their quoted accepted rationale stay out of generic recall", () => {
